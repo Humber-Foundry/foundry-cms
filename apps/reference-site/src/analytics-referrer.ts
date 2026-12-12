@@ -4,7 +4,7 @@
  * Only a bare host, or one of the channel words the read model allows, ever
  * leaves this module. The path, the query string and the fragment of a
  * referring address are dropped here, before any analytics code sees them, so
- * they cannot reach the read model. See ADR-0003 and ADR-0047.
+ * they cannot reach the read model. See ADR-0003 and ADR-0055.
  */
 
 import {

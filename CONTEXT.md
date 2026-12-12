@@ -419,6 +419,11 @@ logged.
 **Retention floor** — The instant, 25 months back, before which aggregate facts
 and their revision audit rows are deleted on each scheduled run.
 
+**Page-view beacon** — The small inline script on each public page, and the
+same-origin route it sends to, `/api/analytics/page-view`. One page load sends
+one beacon, and the Worker writes one anonymous page view. The beacon carries
+only the page path and the referring host. It sets no cookie. See ADR-0055.
+
 **Poll band** — How far back a provider run asks for changed campaigns: 72
 hours on every run, 30 days once a day, 97 days once a week. The widest band
 covers 97 days, which puts a campaign's final reconciliation at or after day

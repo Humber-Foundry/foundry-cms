@@ -46,7 +46,8 @@ import {
   type AnalyticsProjectionEnvironment,
 } from "./src/analytics-projection-runtime";
 import {
-  withWebTrafficCounting,
+  isPageViewBeaconRequest,
+  receivePageViewBeacon,
   type WebTrafficEnvironment,
 } from "./src/web-traffic-collector";
 import {
@@ -139,18 +140,6 @@ const dashboardFetch = createDashboardIdentityBoundary<
     openNextWorker.fetch(request, environment, context),
 });
 
-/**
- * Serves the page, then counts it. A public page view is one anonymous point:
- * the page, the referring host and an arrival marker. No cookie is set, no
- * address is read, and the answer is never changed. See ADR-0047.
- */
-const publicFetch = withWebTrafficCounting<
-  McpProductionEnvironment & WebTrafficEnvironment,
-  ExecutionContext
->((request, environment, context) =>
-  dashboardFetch(request, environment, context),
-);
-
 async function fetch(
   request: Request,
   environment: McpProductionEnvironment &
@@ -177,6 +166,15 @@ async function fetch(
       );
     }
   }
+  // A public page view is counted from the page's own beacon, before Next.js
+  // loads. One anonymous point: the page, the referring host and an arrival
+  // marker. No cookie is set and no address is read. See ADR-0055.
+  if (isPageViewBeaconRequest(request)) {
+    return receivePageViewBeacon({
+      request,
+      dataset: environment.FOUNDRY_INTERACTIONS,
+    });
+  }
   // Public pages and posts are static files that Cloudflare serves without
   // the Worker (ADR-0051). Any other path that is not a Worker route has no
   // page, so it gets the static not-found page before Next.js loads. A build
@@ -187,7 +185,7 @@ async function fetch(
       return notFound;
     }
   }
-  return publicFetch(request, environment, context);
+  return dashboardFetch(request, environment, context);
 }
 
 export default {

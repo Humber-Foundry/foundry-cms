@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-07-26
+- **Amended:** 2026-12-12 by issue #286 (default traffic source; see
+  ADR-0055)
 
 ## Context
 
@@ -57,11 +59,39 @@ complete privacy notice and jurisdiction-specific obligations.
 | Newsletter provider | Provider-reported sent, delivered, bounce, complaint, unsubscribe, open, and click measurements | Canonical consent, subscriber identity, cross-provider comparability, or the dashboard's historical schema |
 | D1 `analytics_*` tables | Normalized aggregate snapshots, definitions, source health, completeness, and retained rollups | Subscriber rows, email addresses or hashes, raw provider events, IP addresses, user agents, query strings, or arbitrary dimensions |
 
+> **Amended 2026-12-12 (issue #286).** The default traffic source is now the
+> site's own same-origin page-view beacon (ADR-0055). It writes page views,
+> visits and referrers to Workers Analytics Engine. Cloudflare Web Analytics is
+> an optional traffic source, turned on by a setting (issue #288). The
+> paragraph below records the original decision. See "Traffic source" at the
+> end of this section.
+
 Cloudflare Web Analytics remains the traffic authority because it is free,
 privacy-first, has no custom-account setup outside Cloudflare, and deliberately
 does not support custom events or query-string/UTM collection. Analytics Engine
 fills only the small custom-event gap. D1 remains authoritative whenever the
 CMS has already committed the underlying operation.
+
+### Traffic source (amended 2026-12-12)
+
+Public pages are static files that the Worker does not see (ADR-0051).
+Spec #280 section 4.3 chose how page views are counted after that change. The
+product owner approved it on 2026-12-12.
+
+- **Default: the same-origin beacon (option A).** Each public page sends one
+  `navigator.sendBeacon` request to `/api/analytics/page-view`. The Worker
+  writes one Workers Analytics Engine point with the same fields ADR-0047
+  stored. It sets no cookie, creates no identifier and stores no network
+  address. ADR-0055 records the details.
+- **Setting: Cloudflare Web Analytics (option B).** An installation can turn
+  on the Cloudflare Web Analytics beacon as a traffic source. It stays off
+  until its settings exist. Issue #288 adds the setting.
+
+`web.page_views`, `web.visits` and `content.page_views` may come from either
+source. Facts from the two sources are never added together, as the
+source-mapping rules below require. Where the table below and the
+"Web and content" section name Cloudflare Web Analytics as the only traffic
+source, this amendment replaces them.
 
 ### Canonical vocabulary and source mapping
 

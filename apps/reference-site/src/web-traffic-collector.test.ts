@@ -3,30 +3,28 @@ import { describe, expect, it } from "vitest";
 import { assertAggregateAnalyticsPayload } from "@humber-foundry/application";
 
 import { webTrafficEventKind } from "./analytics-engine-source";
+import { pageViewBeaconPath } from "./page-view-beacon";
 import {
+  isPageViewBeaconRequest,
   isPublicPagePath,
   publishedContentRoutes,
-  recordWebTraffic,
-  webTrafficPointFor,
-  withWebTrafficCounting,
+  receivePageViewBeacon,
   writeWebTrafficPoint,
   type WebTrafficPoint,
 } from "./web-traffic-collector";
 
+type WrittenPoint = {
+  blobs: ReadonlyArray<string>;
+  doubles?: ReadonlyArray<number>;
+  indexes?: ReadonlyArray<string>;
+};
+
 /** Collects what the Worker would write to the Analytics Engine dataset. */
 function recordingDataset() {
-  const points: Array<{
-    blobs: ReadonlyArray<string>;
-    doubles?: ReadonlyArray<number>;
-    indexes?: ReadonlyArray<string>;
-  }> = [];
+  const points: WrittenPoint[] = [];
   return {
     points,
-    writeDataPoint(point: {
-      blobs: ReadonlyArray<string>;
-      doubles?: ReadonlyArray<number>;
-      indexes?: ReadonlyArray<string>;
-    }) {
+    writeDataPoint(point: WrittenPoint) {
       points.push(point);
     },
   };
@@ -38,32 +36,59 @@ const routes = new Map([
   ["/blog/first-post", "post_first"],
 ]);
 
-function htmlResponse(overrides: { status?: number; type?: string } = {}) {
-  return new Response("<html></html>", {
-    status: overrides.status ?? 200,
+const site = "https://example.ca";
+
+/** The request `navigator.sendBeacon` makes from a page on this site. */
+function beacon(
+  payload: unknown,
+  {
+    headers = {},
+    method = "POST",
+    body,
+  }: {
+    headers?: Record<string, string>;
+    method?: string;
+    body?: string;
+  } = {},
+) {
+  return new Request(`${site}${pageViewBeaconPath}`, {
+    method,
     headers: {
-      "content-type": overrides.type ?? "text/html; charset=utf-8",
+      "content-type": "text/plain;charset=UTF-8",
+      origin: site,
+      "sec-fetch-site": "same-origin",
+      ...headers,
     },
+    body: method === "GET" ? undefined : (body ?? JSON.stringify(payload)),
   });
 }
 
-function pageRequest(
-  url: string,
-  headers: Record<string, string> = {},
-  method = "GET",
-) {
-  return new Request(url, { method, headers });
+async function receive(request: Request) {
+  const dataset = recordingDataset();
+  const response = await receivePageViewBeacon({ request, dataset, routes });
+  return { response, points: dataset.points };
 }
 
-describe("which requests count as a page view", () => {
-  it("counts a public page the site serves", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about"),
-      response: htmlResponse(),
-      routes,
-    });
+/** The four labels and one marker one written point holds. */
+function pointOf(written: WrittenPoint | undefined) {
+  if (written === undefined) return undefined;
+  return {
+    contentId: written.blobs[1],
+    referrerKey: written.blobs[2],
+    referrerValue: written.blobs[3],
+    arrival: written.doubles?.[1] === 1,
+  };
+}
 
-    expect(point).toEqual({
+describe("which beacons count as a page view", () => {
+  it("counts a public page the site publishes", async () => {
+    const { response, points } = await receive(
+      beacon({ path: "/about", referrerHost: "" }),
+    );
+
+    expect(response.status).toBe(204);
+    expect(points).toHaveLength(1);
+    expect(pointOf(points[0])).toEqual({
       contentId: "page_about",
       referrerKey: "referrer_channel",
       referrerValue: "direct",
@@ -71,80 +96,101 @@ describe("which requests count as a page view", () => {
     });
   });
 
-  it("counts a page the site does not own, without naming it", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/gone"),
-      response: htmlResponse(),
-      routes,
-    });
+  it("counts a page the site does not own, without naming it", async () => {
+    const { points } = await receive(beacon({ path: "/gone", referrerHost: "" }));
 
-    expect(point?.contentId).toBe("");
+    expect(pointOf(points[0])?.contentId).toBe("");
   });
 
-  it("treats a trailing slash as the same address", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about/"),
-      response: htmlResponse(),
-      routes,
-    });
+  it("treats a trailing slash and an encoded address as the same page", async () => {
+    const { points } = await receive(
+      beacon({ path: "/%61bout/", referrerHost: "" }),
+    );
 
-    expect(point?.contentId).toBe("page_about");
+    expect(pointOf(points[0])?.contentId).toBe("page_about");
   });
 
-  it("ignores a dashboard page, an API call and an asset", () => {
+  it("ignores a dashboard page, an API path and an internal path", async () => {
     for (const path of [
       "/dash",
       "/dash/analytics",
       "/api/analytics/interactions",
       "/_next/static/chunk.js",
+      "/__foundry/preview",
     ]) {
       expect(isPublicPagePath(path)).toBe(false);
+      const { response, points } = await receive(
+        beacon({ path, referrerHost: "" }),
+      );
+      expect(response.status).toBe(204);
+      expect(points).toHaveLength(0);
     }
-    expect(
-      webTrafficPointFor({
-        request: pageRequest("https://example.ca/dash/analytics"),
-        response: htmlResponse(),
-        routes,
-      }),
-    ).toBeNull();
   });
 
-  it("ignores anything that is not a served HTML page", () => {
+  it("ignores a beacon whose body is not the beacon's own shape", async () => {
+    for (const body of [
+      "not json",
+      "null",
+      "[]",
+      JSON.stringify({ path: 7, referrerHost: "" }),
+      JSON.stringify({ path: "/about", referrerHost: null }),
+      JSON.stringify({ path: "about", referrerHost: "" }),
+      JSON.stringify({ path: "/%E0%A4%A", referrerHost: "" }),
+      JSON.stringify({ path: "/about", referrerHost: "x".repeat(254) }),
+    ]) {
+      const { response, points } = await receive(beacon(null, { body }));
+      expect(response.status).toBe(204);
+      expect(points).toHaveLength(0);
+    }
+  });
+
+  it("ignores a body longer than a page address could need", async () => {
+    const { points } = await receive(
+      beacon({ path: `/${"a".repeat(600)}`, referrerHost: "" }),
+    );
+
+    expect(points).toHaveLength(0);
+  });
+
+  it("ignores a beacon sent from another site", async () => {
+    const foreignHeaders: Array<Record<string, string>> = [
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+      { origin: "https://elsewhere.example" },
+    ];
+    for (const headers of foreignHeaders) {
+      const { response, points } = await receive(
+        beacon({ path: "/about", referrerHost: "" }, { headers }),
+      );
+      expect(response.status).toBe(204);
+      expect(points).toHaveLength(0);
+    }
+  });
+
+  it("answers anything other than POST with 405", async () => {
+    const { response, points } = await receive(beacon(null, { method: "GET" }));
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
+    expect(points).toHaveLength(0);
+  });
+
+  it("recognises the beacon route by its exact path", () => {
+    expect(isPageViewBeaconRequest(beacon({}))).toBe(true);
     expect(
-      webTrafficPointFor({
-        request: pageRequest("https://example.ca/about"),
-        response: htmlResponse({ status: 404 }),
-        routes,
-      }),
-    ).toBeNull();
-    expect(
-      webTrafficPointFor({
-        request: pageRequest("https://example.ca/about"),
-        response: htmlResponse({ type: "application/json" }),
-        routes,
-      }),
-    ).toBeNull();
-    expect(
-      webTrafficPointFor({
-        request: pageRequest("https://example.ca/about", {}, "POST"),
-        response: htmlResponse(),
-        routes,
-      }),
-    ).toBeNull();
+      isPageViewBeaconRequest(new Request(`${site}${pageViewBeaconPath}/x`)),
+    ).toBe(false);
+    expect(isPageViewBeaconRequest(new Request(`${site}/about`))).toBe(false);
   });
 });
 
 describe("what one page view records", () => {
-  it("keeps the referring host, and never its address or query string", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about?utm_source=news", {
-        referer: "https://Partner.Example.COM/some/page?who=me",
-      }),
-      response: htmlResponse(),
-      routes,
-    });
+  it("keeps the referring host", async () => {
+    const { points } = await receive(
+      beacon({ path: "/about", referrerHost: "Partner.Example.COM" }),
+    );
 
-    expect(point).toEqual({
+    expect(pointOf(points[0])).toEqual({
       contentId: "page_about",
       referrerKey: "referrer_host",
       referrerValue: "partner.example.com",
@@ -152,35 +198,29 @@ describe("what one page view records", () => {
     });
   });
 
-  it("names a search engine by channel rather than by host", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/", {
-        referer: "https://google.com/search?q=boats",
-      }),
-      response: htmlResponse(),
-      routes,
-    });
+  it("names a search engine by channel rather than by host", async () => {
+    const { points } = await receive(
+      beacon({ path: "/", referrerHost: "google.com" }),
+    );
 
-    expect(point?.referrerValue).toBe("search");
+    expect(pointOf(points[0])?.referrerValue).toBe("search");
   });
 
-  it("keeps an unusual referring host out of the read model", () => {
+  it("keeps an unusual referring host out of the read model", async () => {
     // A machine name with no dot, an address literal and a name with an
     // underscore are all refused by the read model. Storing one would make
     // the projector refuse the whole run, so each becomes a plain channel.
-    for (const referer of [
-      "http://localhost:3000/link",
-      "http://[2001:db8::1]/link",
-      "http://my_site.example.com/link",
-      "http://192.0.2.10/link",
+    for (const referrerHost of [
+      "localhost",
+      "[2001:db8::1]",
+      "my_site.example.com",
+      "192.0.2.10",
     ]) {
-      const point = webTrafficPointFor({
-        request: pageRequest("https://example.ca/about", { referer }),
-        response: htmlResponse(),
-        routes,
-      });
+      const { points } = await receive(
+        beacon({ path: "/about", referrerHost }),
+      );
 
-      expect(point).toMatchObject({
+      expect(pointOf(points[0])).toMatchObject({
         referrerKey: "referrer_channel",
         referrerValue: "referral",
         arrival: true,
@@ -188,52 +228,17 @@ describe("what one page view records", () => {
     }
   });
 
-  it("counts a move inside the site as a page view but not an arrival", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about", {
-        referer: "https://example.ca/",
-      }),
-      response: htmlResponse(),
-      routes,
-    });
+  it("counts a move inside the site as a page view but not an arrival", async () => {
+    const { points } = await receive(
+      beacon({ path: "/about", referrerHost: "example.ca" }),
+    );
 
-    expect(point).toEqual({
+    expect(pointOf(points[0])).toEqual({
       contentId: "page_about",
       referrerKey: "",
       referrerValue: "",
       arrival: false,
     });
-  });
-
-  it("reads the browser's own same-site marker when there is no referrer", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about", {
-        "sec-fetch-site": "same-origin",
-      }),
-      response: htmlResponse(),
-      routes,
-    });
-
-    expect(point).toEqual({
-      contentId: "page_about",
-      referrerKey: "",
-      referrerValue: "",
-      arrival: false,
-    });
-  });
-
-  it("counts an arrival when the browser says the reader came from elsewhere", () => {
-    const point = webTrafficPointFor({
-      request: pageRequest("https://example.ca/about", {
-        "sec-fetch-site": "cross-site",
-        referer: "https://partner.example.com/page",
-      }),
-      response: htmlResponse(),
-      routes,
-    });
-
-    expect(point?.arrival).toBe(true);
-    expect(point?.referrerValue).toBe("partner.example.com");
   });
 
   it("writes four labels and two numbers, and nothing else", () => {
@@ -264,29 +269,26 @@ describe("what one page view records", () => {
 
 describe("the privacy rules the read model enforces", () => {
   const personalHeaders = {
-    referer: "https://partner.example.com/profile/someone?email=a@b.example",
     "user-agent": "Mozilla/5.0 (Macintosh)",
     "cf-connecting-ip": "203.0.113.7",
     cookie: "session=abc123",
     "x-forwarded-for": "203.0.113.7",
+    referer: "https://example.ca/about?email=someone@example.com",
   };
 
-  it("records nothing that identifies a person, a device or a request", () => {
-    const dataset = recordingDataset();
-
-    recordWebTraffic({
-      request: pageRequest(
-        "https://example.ca/about?email=someone@example.com",
-        personalHeaders,
+  it("records nothing that identifies a person, a device or a request", async () => {
+    const { points } = await receive(
+      beacon(
+        { path: "/about", referrerHost: "partner.example.com" },
+        { headers: personalHeaders },
       ),
-      response: htmlResponse(),
-      dataset,
-      routes,
-    });
+    );
 
-    const [written] = dataset.points;
+    const [written] = points;
     // The same guard the projector runs before a fact reaches the store.
     assertAggregateAnalyticsPayload(written);
+    expect(written.blobs).toHaveLength(4);
+    expect(written.doubles).toEqual([1, 1]);
     for (const value of written.blobs) {
       // The checks migration 0025 states for a dimension value: no address,
       // no query string, and no more than 253 characters.
@@ -295,97 +297,44 @@ describe("the privacy rules the read model enforces", () => {
       expect(value).not.toContain("://");
       expect(value.length).toBeLessThanOrEqual(253);
     }
-    expect(JSON.stringify(written)).not.toContain("203.0.113.7");
-    expect(JSON.stringify(written)).not.toContain("Mozilla");
-    expect(JSON.stringify(written)).not.toContain("abc123");
+    const stored = JSON.stringify(written);
+    expect(stored).not.toContain("203.0.113.7");
+    expect(stored).not.toContain("Mozilla");
+    expect(stored).not.toContain("abc123");
   });
 
-  it("sets no cookie and changes nothing about the answer", () => {
-    const dataset = recordingDataset();
-    const response = htmlResponse();
+  it("sets no cookie and keeps nothing in a cache", async () => {
+    const { response } = await receive(
+      beacon({ path: "/about", referrerHost: "" }),
+    );
 
-    recordWebTraffic({
-      request: pageRequest("https://example.ca/about"),
-      response,
-      dataset,
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe("");
+  });
+
+  it("answers the same when the site has no analytics dataset", async () => {
+    const response = await receivePageViewBeacon({
+      request: beacon({ path: "/about", referrerHost: "" }),
+      dataset: undefined,
       routes,
     });
 
-    expect(response.headers.get("set-cookie")).toBeNull();
-    expect(response.status).toBe(200);
-    expect(dataset.points).toHaveLength(1);
+    expect(response.status).toBe(204);
   });
 
-  it("counts nothing when the site has no analytics dataset", () => {
-    expect(() =>
-      recordWebTraffic({
-        request: pageRequest("https://example.ca/about"),
-        response: htmlResponse(),
-        dataset: undefined,
-        routes,
-      }),
-    ).not.toThrow();
-  });
-});
+  it("answers the same when the dataset refuses the point", async () => {
+    const response = await receivePageViewBeacon({
+      request: beacon({ path: "/about", referrerHost: "" }),
+      dataset: {
+        writeDataPoint() {
+          throw new Error("dataset unavailable");
+        },
+      },
+      routes,
+    });
 
-describe("the Worker request path", () => {
-  it("counts one page view for a public page it serves", async () => {
-    const dataset = recordingDataset();
-    const served = htmlResponse();
-    const counted = withWebTrafficCounting<
-      { FOUNDRY_INTERACTIONS?: typeof dataset },
-      undefined
-    >(async () => served, routes);
-
-    const answer = await counted(
-      pageRequest("https://example.ca/about"),
-      { FOUNDRY_INTERACTIONS: dataset },
-      undefined,
-    );
-
-    expect(answer).toBe(served);
-    expect(dataset.points).toHaveLength(1);
-    expect(dataset.points[0].blobs[0]).toBe(webTrafficEventKind);
-    expect(dataset.points[0].doubles?.[0]).toBe(1);
-  });
-
-  it("counts three page views for three public pages", async () => {
-    const dataset = recordingDataset();
-    const counted = withWebTrafficCounting<
-      { FOUNDRY_INTERACTIONS?: typeof dataset },
-      undefined
-    >(async () => htmlResponse(), routes);
-
-    for (const path of ["/", "/about", "/blog/first-post"]) {
-      await counted(
-        pageRequest(`https://example.ca${path}`),
-        { FOUNDRY_INTERACTIONS: dataset },
-        undefined,
-      );
-    }
-
-    expect(dataset.points).toHaveLength(3);
-    expect(dataset.points.map((point) => point.blobs[1])).toEqual([
-      "page_home",
-      "page_about",
-      "post_first",
-    ]);
-  });
-
-  it("counts nothing for a dashboard page it serves", async () => {
-    const dataset = recordingDataset();
-    const counted = withWebTrafficCounting<
-      { FOUNDRY_INTERACTIONS?: typeof dataset },
-      undefined
-    >(async () => htmlResponse(), routes);
-
-    await counted(
-      pageRequest("https://example.ca/dash/analytics"),
-      { FOUNDRY_INTERACTIONS: dataset },
-      undefined,
-    );
-
-    expect(dataset.points).toHaveLength(0);
+    expect(response.status).toBe(204);
   });
 });
 
