@@ -16,6 +16,11 @@ const nextConfig: NextConfig = {
       process.env.FOUNDRY_RELEASE_COMMIT_SHA ??
       "",
   },
+  // The app has one root layout per top-level route (ADR-0053), so the page
+  // for an unmatched address comes from `app/global-not-found.tsx`.
+  experimental: {
+    globalNotFound: true,
+  },
   transpilePackages: [
     "@humber-foundry/application",
     "@humber-foundry/site-definition",
