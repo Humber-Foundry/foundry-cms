@@ -5,6 +5,11 @@
 - Supersedes in part: [ADR-0003](ADR-0003-unified-privacy-first-analytics.md)
 - Issue: [#239](https://github.com/Humber-Foundry/foundry-cms/issues/239)
 
+> **Note, 2026-12-12 (issue #283).** Public pages and posts are now static
+> files that Cloudflare serves without the Worker (ADR-0051). So this count no
+> longer sees public page views. Issue #286 replaces it with a same-origin
+> beacon.
+
 ## Context
 
 ADR-0003 named Cloudflare Web Analytics as the source of page views, visits

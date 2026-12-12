@@ -49,6 +49,11 @@ import {
   withWebTrafficCounting,
   type WebTrafficEnvironment,
 } from "./src/web-traffic-collector";
+import {
+  isWorkerRoute,
+  staticNotFoundResponse,
+  type StaticAssets,
+} from "./src/static-public-output";
 
 type ExecutionContext = Readonly<{
   waitUntil(promise: Promise<unknown>): void;
@@ -148,7 +153,9 @@ const publicFetch = withWebTrafficCounting<
 
 async function fetch(
   request: Request,
-  environment: McpProductionEnvironment & WebTrafficEnvironment,
+  environment: McpProductionEnvironment &
+    WebTrafficEnvironment &
+    Readonly<{ ASSETS: StaticAssets }>,
   context: ExecutionContext,
 ) {
   if (isMcpProductionRequest(request)) {
@@ -169,6 +176,12 @@ async function fetch(
         },
       );
     }
+  }
+  // Public pages and posts are static files that Cloudflare serves without
+  // the Worker (ADR-0051). Any other path that is not a Worker route has no
+  // page, so it gets the static not-found page before Next.js loads.
+  if (!isWorkerRoute(new URL(request.url).pathname)) {
+    return staticNotFoundResponse(request, environment.ASSETS);
   }
   return publicFetch(request, environment, context);
 }

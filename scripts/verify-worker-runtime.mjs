@@ -103,6 +103,43 @@ try {
 
   assertReferencePage(publicHtml);
 
+  // Public pages are static files (ADR-0051). A path with no file and no
+  // Worker route gets the site's not-found page with status 404.
+  const blogResponse = await fetch(`${origin}/blog`, { redirect: "manual" });
+  if (blogResponse.status !== 200) {
+    throw new Error(`The post list returned ${blogResponse.status}; expected 200.`);
+  }
+  const unknownResponse = await fetch(`${origin}/no-such-page`, {
+    redirect: "manual",
+  });
+  const unknownHtml = await unknownResponse.text();
+  if (
+    unknownResponse.status !== 404 ||
+    !unknownHtml.includes("This page is not available.")
+  ) {
+    throw new Error(
+      `An unknown path returned ${unknownResponse.status} without the ` +
+        "site's not-found page; expected 404 with that page.",
+    );
+  }
+  const releaseResponse = await fetch(
+    `${origin}/.well-known/foundry-release.json`,
+    { redirect: "manual" },
+  );
+  // A build with no commit SHA answers 503 `release_marker_unavailable`. Both
+  // answers are JSON from the Worker, which is what this check needs to see.
+  const releaseType = releaseResponse.headers.get("content-type") ?? "";
+  await releaseResponse.body?.cancel();
+  if (
+    ![200, 503].includes(releaseResponse.status) ||
+    !releaseType.startsWith("application/json")
+  ) {
+    throw new Error(
+      `The release marker returned ${releaseResponse.status} ` +
+        `(${releaseType}); expected JSON from the Worker.`,
+    );
+  }
+
   const dashboardResponse = await fetch(`${origin}/dash`, {
     redirect: "manual",
   });
