@@ -26,10 +26,10 @@ Three pieces of machinery already exist and must be reused rather than rebuilt:
   [#110](https://github.com/Humber-Foundry/foundry-cms/issues/110) and
   [ADR-0012](ADR-0012-page-image-field-media-reference.md): a page-component
   image field holds a gallery photo as its public media path
-  `/api/media/<assetId>`; `resolveMediaImageSrc` serves it through the
-  authenticated route while a draft is previewed and the public route once
-  published; `siteDefinitionMediaAssetIds` is the one set that decides which
-  assets the site may serve.
+  `/api/media/<assetId>`; draft preview resolves it through the authenticated
+  route, while published pages resolve it to a static `/media/<assetId>.<ext>`
+  file at build time. `siteDefinitionMediaAssetIds` is the set that decides
+  which referenced photos are copied or may be served.
 - The SEO and sharing field set from
   [#113](https://github.com/Humber-Foundry/foundry-cms/issues/113) and
   [ADR-0008](ADR-0008-seo-metadata-shared-field-set.md): a post already carries
@@ -38,9 +38,10 @@ Three pieces of machinery already exist and must be reused rather than rebuilt:
 
 ## Decision
 
-**A blog post carries three photo controls, all reusing the ADR-0012 media
-reference format `/api/media/<assetId>` and the shared picker. Site Definition
-schema moves to 1.6.0.**
+**A blog post carries three photo controls, all storing the ADR-0012 media
+reference format `/api/media/<assetId>` and using the shared picker. Published
+posts resolve those references to static `/media/<assetId>.<ext>` files during
+the static copy step. Site Definition schema moves to 1.6.0.**
 
 ### 1. Main image is a new post field
 
@@ -91,15 +92,20 @@ Site Definition, whose `const` version gates the whole shape.
 
 ### Serving the photos
 
-`siteDefinitionMediaAssetIds` now also walks every **published** blog post —
+`siteDefinitionMediaAssetIds` walks every **published** blog post —
 `targetVisibility === "public"` — collecting its `mainImage`, its
 `seo.shareImage` and every inline image `src` that is a `/api/media/<assetId>`
-reference. This is the one chokepoint ADR-0012 established:
+reference. The static copy step uses this published set when it prepares the
+photo files:
 
-- The public route `/api/media/[assetId]` serves an asset the published site
-  references, so a published post's three kinds of photo are public.
+- A published post's three kinds of photo are copied to static
+  `/media/<assetId>.<ext>` files, retaining the source content type. Draft-only
+  and unpublished-post photos are not copied.
 - The authenticated preview and dashboard media grants cover the same set, so an
   exact draft preview fetches each photo at full resolution.
+
+The `/api/media/[assetId]` route remains available for campaign images and
+legacy links under ADR-0014; published blog HTML uses the static file paths.
 
 Only **public** posts contribute. An unpublished post is off the site, so its
 photos are not made publicly serveable by its presence in the stored definition.

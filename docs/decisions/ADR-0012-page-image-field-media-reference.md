@@ -26,9 +26,10 @@ page:
 
 1. **Media occurrences** (`definition.home.media`) — a fixed pair of placements,
    `occurrence_home_hero` and `occurrence_home_detail`, set only in the Photos
-   manager. They render through `/api/media/<assetId>` on the published site and
-   through the authenticated media route in an exact preview. The public route
-   served an asset only when a published occurrence referenced it.
+   manager. They render through the authenticated media route in a draft or
+   exact preview. Published pages use static photo files (issue #287). The public
+   media route continues to serve campaign images and legacy links under
+   ADR-0014.
 2. **Page-component image fields** (`imageSrc` on `imageCopyStory`, `photoBand`,
    the attention story) — a plain URL string pointing at a bundled file, drawn
    as `<img src>` with no gallery connection.
@@ -42,11 +43,10 @@ field does not need.
 
 ## Decision
 
-**A page-component image field may hold a reference to a gallery media asset,
-stored as that asset's public media path `/api/media/<assetId>`. The photo the
-published Site Definition references is served exactly as a placed occurrence's
-photo is; the same reference resolves through the authenticated media route
-while a draft is edited or previewed.**
+**A page-component image field stores a gallery media reference as
+`/api/media/<assetId>`. Drafts and exact previews resolve that reference
+through the authenticated media route. At build time, published pages resolve
+it to `/media/<assetId>.<ext>` and serve the photo as a static file.**
 
 ### Storing the reference
 
@@ -60,21 +60,24 @@ while a draft is edited or previewed.**
   itself is confirmed in the exact preview and on the published page.
 - Choosing a gallery photo, or uploading and choosing a new one, stores
   `/api/media/<assetId>` in the field. This value already passes the existing
-  safe-image validation, which accepts a site-absolute path.
+  safe-image validation, which accepts a site-absolute path. Publishing does
+  not change the stored Site Definition or draft reference.
 - The swap is an ordinary page-composition edit. It advances the draft revision,
   previews and publishes with every other change. There is no separate media
   mutation path for a page image.
 
 ### Serving the reference
 
-- A media asset the **published** Site Definition references — through a media
-  occurrence or a page-component image field — is public. The public route
-  `/api/media/[assetId]` serves an asset when
-  `siteDefinitionMediaAssetIds(published)` contains it. This generalizes the
-  earlier rule ("a published occurrence's asset is public") to the same
-  principle for image fields: a photo the owner placed on the published page is
-  meant to be seen.
-- While editing or previewing a draft, the same reference resolves to the
+- A media asset referenced by a **published page** — through a media occurrence
+  or a page-component image field — is copied from private R2 into the static
+  output as `/media/<assetId>.<ext>`, with its original image content type.
+  The static copy step obtains the extension from the asset content type and
+  fails the build when a published photo cannot be read. It copies no draft-only
+  photos. This keeps the public photo beside the static page and avoids a Worker
+  request for each image.
+- `/api/media/[assetId]` remains for campaign images and legacy links as
+  specified by ADR-0014. It is not the URL emitted for a published page photo.
+- While editing or previewing a draft, the stored reference resolves to the
   authenticated route `/api/foundry-cms/media?assetId=…&accessToken=…`. The
   renderer switches on the delivery mode already threaded through
   `SiteRenderer` for occurrences. The preview's media-access capability, and the
@@ -90,24 +93,20 @@ while a draft is edited or previewed.**
   are untouched. This decision adds a second, lighter way to place a photo; it
   does not replace the first.
 - The thumbnail variant, the library capability and the per-asset access
-  capability from ADR-0011 are unchanged. This decision only widens the set of
-  assets the per-asset capability and the public route recognize, using the same
-  tokens and routes.
-- The public route still refuses any asset the published site does not
-  reference, and the authenticated route still refuses any asset the caller's
-  capability does not name. No new capability type is introduced.
+  capability from ADR-0011 are unchanged. The static build reads only the
+  published page's referenced source photos; draft-only photos remain private.
+- The authenticated route still refuses any asset the caller's capability does
+  not name. The campaign and legacy public route remains governed by ADR-0014.
 
 ## Consequences
 
 - The owner picks a page photo the same way everywhere: one shared picker,
   reached by clicking the image. No address is typed.
-- The security surface grows only by the assets the owner themself placed on
-  their own site. A page image reference cannot unlock a photo the site does not
-  reference, cannot reach another site, and cannot change what a visitor sees,
-  because the published render is always produced from the referenced source.
-- The set of publicly serveable assets is now computed from the whole published
-  home definition, not just its occurrence list. It is a small, deterministic
-  walk of the definition for `/api/media/<assetId>` references.
+- Only source photos referenced by published pages enter the static output;
+  draft-only photos are not copied. Their URLs are deterministic paths carrying
+  the original content type's extension.
+- The set of photos copied is computed from the published Site Definition,
+  including media occurrences and page image fields.
 - The editor canvas draws page images with published delivery, as it already
   does for occurrences, so a just-chosen draft photo shows in the canvas only
   once published. The picker's own preview shows the chosen photo immediately,
