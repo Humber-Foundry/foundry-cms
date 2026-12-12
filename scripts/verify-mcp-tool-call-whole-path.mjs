@@ -1,0 +1,240 @@
+import { createHash, randomBytes } from "node:crypto";
+
+import { withWorkerHarness } from "./lib/worker-harness.mjs";
+
+/**
+ * An MCP client connects to the built Worker and calls two read tools.
+ *
+ * The client registers itself, the signed-in Owner approves the connection on
+ * the consent page, and the client exchanges the code for a token with PKCE.
+ * Then it starts an MCP session and calls `foundry.site.get` and
+ * `foundry.content.list`. The Worker runs in Wrangler's local runtime, which
+ * refuses code made from strings as a deployed Worker does. So a tool input
+ * check that compiles a schema at call time fails here with -32603 (#290).
+ *
+ * `--reuse-build` skips the build when the current source has just been
+ * built, as Product CI does.
+ */
+
+const protocolVersion = "2025-11-25";
+// The client's own loopback address. Nothing listens there: the check reads
+// the code from the approval's redirect, and answers the address itself.
+const redirectUri = "http://127.0.0.1:9/callback";
+
+function base64Url(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+
+async function expectStatus(response, status, label) {
+  if (response.status() !== status) {
+    throw new Error(
+      `${label}_status:${response.status()}:${await response.text()}`,
+    );
+  }
+}
+
+async function registerClient(request, origin) {
+  const response = await request.post(`${origin}/api/foundry-mcp/oauth/register`, {
+    headers: { "content-type": "application/json" },
+    data: {
+      client_name: "Whole-path check",
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+    },
+  });
+  await expectStatus(response, 201, "mcp_register");
+  return (await response.json()).client_id;
+}
+
+async function approveOnConsentPage(harness, { clientId, challenge, state }) {
+  const page = await harness.newSignedInPage();
+  // Nothing listens at the client's address. The check answers it, so the
+  // approval's redirect ends there.
+  await page
+    .context()
+    .route(`${redirectUri}**`, (route) =>
+      route.fulfill({ status: 200, body: "client callback" }),
+    );
+  const authorize = new URL(
+    `${harness.origin}/api/foundry-cms/mcp/oauth/authorize`,
+  );
+  for (const [name, value] of Object.entries({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    resource: `${harness.origin}/api/foundry-mcp`,
+    scope: "site.read",
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  })) {
+    authorize.searchParams.set(name, value);
+  }
+  const consent = await page.goto(authorize.href, {
+    waitUntil: "domcontentloaded",
+  });
+  if (consent?.status() !== 200) {
+    throw new Error(`mcp_consent_status:${consent?.status()}`);
+  }
+  await page.getByRole("button", { name: "Approve this connection" }).waitFor();
+  // The Owner's approval is the consent form's own fields, CSRF token
+  // included. The check sends them with `fetch`. Clicking the button would
+  // send them as a form, and Chromium refuses the form's 303 to the client's
+  // address under the consent page's `form-action 'self'` (#306).
+  const approval = await page.locator("form").evaluate((form) =>
+    new URLSearchParams(new FormData(form)).toString(),
+  );
+  // The consent page allows no `fetch`, so the approval is sent from the
+  // site's public page, which has the same origin.
+  await page.goto(`${harness.origin}/`, { waitUntil: "domcontentloaded" });
+  const approved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === authorize.pathname,
+  );
+  await page.evaluate(
+    ({ path, body }) =>
+      fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+        mode: "no-cors",
+        // What happens after the redirect does not matter here. The check
+        // reads the 303 itself below.
+      }).then(
+        () => undefined,
+        () => undefined,
+      ),
+    { path: authorize.pathname, body: approval },
+  );
+  const answer = await approved;
+  if (answer.status() !== 303) {
+    throw new Error(`mcp_approval_status:${answer.status()}`);
+  }
+  const returned = new URL(answer.headers().location);
+  if (returned.searchParams.get("state") !== state) {
+    throw new Error("mcp_approval_state_mismatch");
+  }
+  await page.context().close();
+  return returned.searchParams.get("code");
+}
+
+async function exchangeCode(request, origin, { clientId, code, verifier }) {
+  const response = await request.post(`${origin}/api/foundry-mcp/oauth/token`, {
+    form: {
+      grant_type: "authorization_code",
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      resource: `${origin}/api/foundry-mcp`,
+      code_verifier: verifier,
+    },
+  });
+  await expectStatus(response, 200, "mcp_token");
+  return (await response.json()).access_token;
+}
+
+function mcpClient(request, origin, accessToken) {
+  let sessionId;
+  return async function send(id, method, params) {
+    const response = await request.post(`${origin}/api/foundry-mcp`, {
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        origin,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": protocolVersion,
+        ...(sessionId === undefined ? {} : { "mcp-session-id": sessionId }),
+      },
+      data: {
+        jsonrpc: "2.0",
+        ...(id === null ? {} : { id }),
+        method,
+        ...(params === undefined ? {} : { params }),
+      },
+    });
+    if (id === null) {
+      await expectStatus(response, 202, `mcp_${method}`);
+      return null;
+    }
+    await expectStatus(response, 200, `mcp_${method}`);
+    sessionId ??= response.headers()["mcp-session-id"];
+    return response.json();
+  };
+}
+
+/** The tool's structured result, or an error that says what came back. */
+function toolResult(answer, toolName) {
+  if (answer?.result?.isError !== false) {
+    throw new Error(`mcp_tool_call_failed:${toolName}:${JSON.stringify(answer)}`);
+  }
+  return answer.result.structuredContent.result;
+}
+
+try {
+  await withWorkerHarness(
+    { build: !process.argv.includes("--reuse-build") },
+    async (harness) => {
+      const visitor = await harness.newVisitorPage();
+      const request = visitor.context().request;
+      const verifier = base64Url(randomBytes(48));
+      const challenge = base64Url(
+        createHash("sha256").update(verifier).digest(),
+      );
+
+      const clientId = await registerClient(request, harness.origin);
+      const code = await approveOnConsentPage(harness, {
+        clientId,
+        challenge,
+        state: base64Url(randomBytes(16)),
+      });
+      const accessToken = await exchangeCode(request, harness.origin, {
+        clientId,
+        code,
+        verifier,
+      });
+
+      const send = mcpClient(request, harness.origin, accessToken);
+      await send(1, "initialize", {
+        protocolVersion,
+        capabilities: {},
+        clientInfo: { name: "whole-path-check", version: "1" },
+      });
+      await send(null, "notifications/initialized");
+
+      const site = toolResult(
+        await send(2, "tools/call", {
+          name: "foundry.site.get",
+          arguments: {},
+        }),
+        "foundry.site.get",
+      );
+      if (site.siteId !== "site_foundry_reference") {
+        throw new Error(`mcp_site_get_site:${site.siteId}`);
+      }
+      const content = toolResult(
+        await send(3, "tools/call", {
+          name: "foundry.content.list",
+          arguments: { kind: null, limit: 20, cursor: null },
+        }),
+        "foundry.content.list",
+      );
+      if (!Array.isArray(content.items) || content.items.length === 0) {
+        throw new Error(`mcp_content_list_items:${JSON.stringify(content)}`);
+      }
+      await visitor.context().close();
+
+      if (harness.refusedOutbound.length > 0) {
+        throw new Error(
+          `worker_sent_unexpected_requests:${harness.refusedOutbound.join(", ")}`,
+        );
+      }
+    },
+  );
+  process.stdout.write("MCP tool call whole path: ok\n");
+} catch (error) {
+  process.stderr.write(`${error?.stack ?? String(error)}\n`);
+  process.exitCode = 1;
+}

@@ -238,6 +238,7 @@ function workerSettings({ origin, accessStandIn }) {
     FOUNDRY_CSRF_SECRET: randomSecret(),
     FOUNDRY_SUBSCRIBER_IDENTITY_SECRET: randomSecret(),
     FOUNDRY_NEWSLETTER_DELIVERY_SECRET: randomSecret(),
+    FOUNDRY_MCP_OAUTH_SIGNING_KEY: randomSecret(),
   };
 }
 

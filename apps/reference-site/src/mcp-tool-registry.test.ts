@@ -28,8 +28,11 @@ import {
 } from "@humber-foundry/application";
 import { homePage, referenceSiteDefinition } from "@humber-foundry/site-definition";
 
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { mcpToolInputValidators } from "./mcp-tool-input-validators.mjs";
 import {
   createMcpToolRegistry,
+  mcpToolInputSchemas,
   type McpReadApplication,
 } from "./mcp-tool-registry";
 
@@ -1423,5 +1426,64 @@ describe("MCP campaign and analytics tool registry", () => {
     expect(listed).not.toContain("foundry.analytics.read");
     expect(registryValue.get("foundry.campaign.create")).toBeNull();
     expect(registryValue.get("foundry.analytics.read")).toBeNull();
+  });
+});
+
+describe("precompiled MCP tool input validators (#290)", () => {
+  function restructureInput(sectionType: unknown) {
+    return {
+      workspaceId: "workspace_registry",
+      expectedRevision: 0,
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+      pageId: "home",
+      operations: [{ op: "add", sectionType, position: 0 }],
+    };
+  }
+
+  it("has exactly one validator for each tool's input schema", () => {
+    expect(Object.keys(mcpToolInputValidators).sort()).toEqual(
+      Object.keys(mcpToolInputSchemas).sort(),
+    );
+  });
+
+  it("reads the section types from the installation, not from the file", () => {
+    const validate = mcpToolInputValidators["foundry.page.restructure"]!;
+    const installed = { installedSectionTypes: ["installation_banner"] };
+
+    expect(validate.call(installed, restructureInput("installation_banner")))
+      .toBe(true);
+    // A reference section type is refused when this installation does not
+    // have it, so the reference list is not compiled into the file.
+    expect(validate.call(installed, restructureInput("hero"))).toBe(false);
+    // With no list, nothing is a section type.
+    expect(
+      validate.call(
+        undefined as never,
+        restructureInput("installation_banner"),
+      ),
+    ).toBe(false);
+  });
+
+  it("decides a section type as the advertised schema does", () => {
+    const advertised = new Ajv2020({
+      strict: false,
+      formats: { uuid: true },
+    }).compile(mcpToolInputSchemas["foundry.page.restructure"]);
+    const inputIsValid = registry().get("foundry.page.restructure")!
+      .inputIsValid;
+    const [installedType] = installedPageComponentRegistry.allowedComponents;
+
+    for (const sectionType of [
+      installedType,
+      "not_a_section_type",
+      "",
+      7,
+      null,
+      [installedType],
+    ]) {
+      const input = restructureInput(sectionType);
+      expect(inputIsValid(input)).toBe(advertised(input));
+    }
+    expect(inputIsValid(restructureInput(installedType))).toBe(true);
   });
 });

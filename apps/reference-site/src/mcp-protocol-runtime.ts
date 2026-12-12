@@ -13,7 +13,6 @@ import {
   type McpExecutionContext,
 } from "@humber-foundry/application";
 import type { SiteId } from "@humber-foundry/site-definition";
-import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
 
 import {
   RequestBodyLimitError,
@@ -318,16 +317,6 @@ export function createMcpProtocolRuntime({
   now?: () => Date;
 }) {
   const tools = createMcpToolRegistry(readApplication);
-  const schemaValidator = new Ajv2020({
-    strict: false,
-    formats: {
-      uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu,
-      "date-time": true,
-      uri: true,
-      "uri-reference": true,
-    },
-  });
-  const toolInputValidators = new Map<string, ValidateFunction>();
   const activeRequests = new Map<string, () => void>();
 
   function activeRequestKey(
@@ -339,15 +328,6 @@ export function createMcpProtocolRuntime({
       `${principal.actorId}:${sessionId}:` +
       `${typeof requestId}:${String(requestId)}`
     );
-  }
-
-  function toolInputIsValid(name: string, schema: object, input: unknown) {
-    let validate = toolInputValidators.get(name);
-    if (validate === undefined) {
-      validate = schemaValidator.compile(schema);
-      toolInputValidators.set(name, validate);
-    }
-    return validate(input);
   }
 
   function paginationCursor(nextCursor: string | null) {
@@ -561,10 +541,7 @@ export function createMcpProtocolRuntime({
     const visible = tools
       .list(principal)
       .some(({ name: visibleName }) => visibleName === name);
-    if (
-      visible &&
-      !toolInputIsValid(name, tool.descriptor.inputSchema, argumentsValue)
-    ) {
+    if (visible && !tool.inputIsValid(argumentsValue)) {
       return null;
     }
     try {
