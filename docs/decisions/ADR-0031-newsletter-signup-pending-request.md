@@ -14,7 +14,10 @@
 > `src/newsletter-signup-endpoint.ts`, `src/newsletter-confirm-page.ts` and
 > `src/newsletter-unsubscribe-page.ts`. The Next.js route files run the same
 > code under `next dev`. Every other method, and every other spelling of
-> these paths, still goes to OpenNext.
+> these paths, still goes to OpenNext. The `GET` signup status moved too,
+> because it is the same path and every page with a signup form still asks for
+> it. Issue #284 writes that status into the page at build time, and decides
+> then whether the `GET` route stays.
 
 ## Context
 

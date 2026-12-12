@@ -177,7 +177,7 @@ async function loadStores() {
  * The signup application for one set of Cloudflare bindings. The Worker entry
  * passes its own `env`, so a signup does not load Next.js (#285).
  */
-export function newsletterSignupApplicationFor(
+export function newsletterSignupApplicationFromBindings(
   environment: NewsletterSignupRuntimeEnvironment,
 ): NewsletterSignupApplication {
   return createNewsletterSignupRuntime(storesFor(environment));

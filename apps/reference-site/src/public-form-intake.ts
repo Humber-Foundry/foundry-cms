@@ -19,7 +19,7 @@ import {
  * Public form intake for one set of Cloudflare bindings.
  *
  * The caller passes the bindings in. The Worker entry passes its own `env`, so
- * a form send does not load Next.js (#285). `public-form-runtime.ts` reads the
+ * a submission does not load Next.js (#285). `public-form-runtime.ts` reads the
  * bindings through OpenNext and passes them here under `next dev`.
  *
  * This module carries no `server-only` marker, because the Worker entry is not
@@ -77,7 +77,7 @@ async function sha256(value: unknown): Promise<string> {
  * id and a missing setting give the same answer, so nobody can use this to
  * learn which forms a site declares or how it is configured.
  */
-export function publicFormStatusFor(
+export function publicFormStatusFromBindings(
   environment: PublicFormEnvironment,
   formId: string,
 ): PublicFormPublicStatus {
@@ -87,7 +87,7 @@ export function publicFormStatusFor(
   );
 }
 
-export async function acceptPublicFormSubmissionWith(
+export async function acceptPublicFormSubmissionFromBindings(
   environment: PublicFormEnvironment,
   command: AcceptPublicFormCommand,
 ) {

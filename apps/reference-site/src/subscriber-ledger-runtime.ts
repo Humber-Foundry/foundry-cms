@@ -20,13 +20,11 @@ import {
   type AuthenticatedHumanIdentityContext,
   type HumanAccessRequestContext,
 } from "./human-access-runtime";
-import {
-  HumanAccessConfigurationError,
-  readSubscriberIdentityKeySecret,
-} from "./human-access-configuration";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
-import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
-import { createSubscriberLedgerIntegrationApplication } from "./subscriber-ledger-integration";
+import {
+  createSubscriberLedgerIntegrationApplication,
+  subscriberLedgerDependenciesFromBindings,
+} from "./subscriber-ledger-integration";
 import { installedSite } from "../foundry/site-definition.server";
 
 export type SubscriberLedgerRequestContext = Readonly<{
@@ -78,14 +76,9 @@ async function loadDependencies(): Promise<{
         "local-development-subscriber-identity-secret",
     };
   }
-  const environment = await loadHumanAccessEnvironment();
-  if (environment.FOUNDRY_DB === undefined) {
-    throw new HumanAccessConfigurationError();
-  }
-  return {
-    store: createD1SubscriberLedgerStore(environment.FOUNDRY_DB),
-    identityKeySecret: readSubscriberIdentityKeySecret(environment),
-  };
+  return subscriberLedgerDependenciesFromBindings(
+    await loadHumanAccessEnvironment(),
+  );
 }
 
 export async function loadSubscriberLedgerIntegrationApplication() {

@@ -45,16 +45,25 @@ export function createSubscriberLedgerIntegrationApplication({
   });
 }
 
-/** The same ledger, built from one set of Cloudflare bindings. */
-export function subscriberLedgerIntegrationApplicationFor(
+/** The ledger store and identity key secret from one set of bindings. */
+export function subscriberLedgerDependenciesFromBindings(
   environment: HumanAccessEnvironment,
-): SubscriberLedgerApplication {
+): { store: SubscriberLedgerStore; identityKeySecret: string } {
   if (environment.FOUNDRY_DB === undefined) {
     throw new HumanAccessConfigurationError();
   }
-  return createSubscriberLedgerIntegrationApplication({
-    siteId: installedSiteDefinition.site.id,
+  return {
     store: createD1SubscriberLedgerStore(environment.FOUNDRY_DB),
     identityKeySecret: readSubscriberIdentityKeySecret(environment),
+  };
+}
+
+/** The same ledger, built from one set of Cloudflare bindings. */
+export function subscriberLedgerIntegrationApplicationFromBindings(
+  environment: HumanAccessEnvironment,
+): SubscriberLedgerApplication {
+  return createSubscriberLedgerIntegrationApplication({
+    siteId: installedSiteDefinition.site.id,
+    ...subscriberLedgerDependenciesFromBindings(environment),
   });
 }

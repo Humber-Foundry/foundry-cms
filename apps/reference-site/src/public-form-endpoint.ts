@@ -11,10 +11,10 @@ import type { PublicFormPublicStatus } from "./public-form-public-status";
 /**
  * The public form route, `/api/forms/<formId>/submissions`.
  *
- * The Worker entry answers this route before OpenNext, so a form send does not
+ * The Worker entry answers this route before OpenNext, so a submission does not
  * load Next.js (#285). The Next.js route file answers the same route with this
  * same code under `next dev`. Each caller passes in how to read the form status
- * and how to accept a message, because the two callers read their Cloudflare
+ * and how to accept a submission, because the two callers read their Cloudflare
  * bindings in different ways.
  *
  * This module carries no `server-only` marker, because the Worker entry is not

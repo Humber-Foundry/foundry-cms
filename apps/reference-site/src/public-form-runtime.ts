@@ -4,8 +4,8 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { AcceptPublicFormCommand } from "@humber-foundry/application";
 
 import {
-  acceptPublicFormSubmissionWith,
-  publicFormStatusFor,
+  acceptPublicFormSubmissionFromBindings,
+  publicFormStatusFromBindings,
   type PublicFormEnvironment,
 } from "./public-form-intake";
 import {
@@ -32,11 +32,11 @@ export async function readPublicFormStatus(
   } catch {
     return publicFormPublicStatus(undefined, {});
   }
-  return publicFormStatusFor(environment, formId);
+  return publicFormStatusFromBindings(environment, formId);
 }
 
 export async function acceptPublicFormSubmission(
   command: AcceptPublicFormCommand,
 ) {
-  return acceptPublicFormSubmissionWith(await loadEnvironment(), command);
+  return acceptPublicFormSubmissionFromBindings(await loadEnvironment(), command);
 }

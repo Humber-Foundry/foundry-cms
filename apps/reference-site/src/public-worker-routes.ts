@@ -9,7 +9,7 @@ import {
   type NewsletterSignupEndpointDependencies,
 } from "./newsletter-signup-endpoint";
 import {
-  newsletterSignupApplicationFor,
+  newsletterSignupApplicationFromBindings,
   type NewsletterSignupRuntimeEnvironment,
 } from "./newsletter-signup-runtime";
 import {
@@ -23,17 +23,17 @@ import {
   type PublicFormEndpointDependencies,
 } from "./public-form-endpoint";
 import {
-  acceptPublicFormSubmissionWith,
-  publicFormStatusFor,
+  acceptPublicFormSubmissionFromBindings,
+  publicFormStatusFromBindings,
   type PublicFormEnvironment,
 } from "./public-form-intake";
-import { subscriberLedgerIntegrationApplicationFor } from "./subscriber-ledger-integration";
+import { subscriberLedgerIntegrationApplicationFromBindings } from "./subscriber-ledger-integration";
 
 /**
  * The public form and newsletter routes the Worker entry answers before
- * OpenNext, so none of them loads Next.js (#285). A route through Next.js
- * costs over 100 ms of CPU on a new Worker instance. These stay far below the
- * 10 ms the Workers Free plan allows.
+ * OpenNext, so none of them loads Next.js (#285). On a new Worker instance, a
+ * route through Next.js used 109–179 ms of CPU (spec #280, section 3.3). The
+ * Workers Free plan allows 10 ms.
  *
  * Each route runs the same code as its Next.js route file. Only the way the
  * Cloudflare bindings are read differs: here they are the Worker's own `env`.
@@ -69,9 +69,9 @@ function formDependencies(
 ): PublicFormEndpointDependencies {
   return {
     async readStatus(formId) {
-      return publicFormStatusFor(environment, formId);
+      return publicFormStatusFromBindings(environment, formId);
     },
-    accept: (command) => acceptPublicFormSubmissionWith(environment, command),
+    accept: (command) => acceptPublicFormSubmissionFromBindings(environment, command),
   };
 }
 
@@ -83,7 +83,7 @@ function signupDependencies(
       return environment;
     },
     async loadApplication() {
-      return newsletterSignupApplicationFor(environment);
+      return newsletterSignupApplicationFromBindings(environment);
     },
   };
 }
@@ -96,7 +96,7 @@ function unsubscribeDependencies(
       return environment;
     },
     async loadLedgerApplication() {
-      return subscriberLedgerIntegrationApplicationFor(environment);
+      return subscriberLedgerIntegrationApplicationFromBindings(environment);
     },
   };
 }
