@@ -102,5 +102,5 @@ export async function copyStaticPublicPages(root) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const written = await copyStaticPublicPages(appRoot);
-  console.log(`Published ${written.length} static public HTML files.`);
+  console.log(`Copied ${written.length} static public HTML files.`);
 }

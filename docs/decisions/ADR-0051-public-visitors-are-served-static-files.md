@@ -119,6 +119,9 @@ and get a 429 answer after it. Public paths must never set it.
   toward the 100,000 requests a day on the Free plan.
 - A request for an unknown path still runs the Worker, but it does not load
   Next.js.
+- A build that skips the static copy step serves public pages through the
+  Worker again (section 4). `scripts/verify-worker-runtime.mjs` fails in that
+  case, because `/404` is not a static file.
 - The Worker no longer sees public page views. So the page-view count of
   ADR-0047 stops counting them. Issue #286 replaces it with a same-origin
   beacon.

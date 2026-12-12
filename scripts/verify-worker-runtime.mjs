@@ -109,6 +109,16 @@ try {
   if (blogResponse.status !== 200) {
     throw new Error(`The post list returned ${blogResponse.status}; expected 200.`);
   }
+  // OpenNext answers 404 for `/404`. Only the static file answers 200, so
+  // this proves the static copy step ran and the Worker is not falling back.
+  const staticNotFound = await fetch(`${origin}/404`, { redirect: "manual" });
+  await staticNotFound.body?.cancel();
+  if (staticNotFound.status !== 200) {
+    throw new Error(
+      `The static not-found file returned ${staticNotFound.status}; expected ` +
+        "200. The static copy step did not run.",
+    );
+  }
   const unknownResponse = await fetch(`${origin}/no-such-page`, {
     redirect: "manual",
   });
