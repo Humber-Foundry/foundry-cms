@@ -49,6 +49,14 @@ import {
   withWebTrafficCounting,
   type WebTrafficEnvironment,
 } from "./src/web-traffic-collector";
+import {
+  servePublicWorkerRoute,
+  type PublicWorkerRouteEnvironment,
+} from "./src/public-worker-routes";
+
+type WorkerEnvironment = McpProductionEnvironment &
+  WebTrafficEnvironment &
+  PublicWorkerRouteEnvironment;
 
 type ExecutionContext = Readonly<{
   waitUntil(promise: Promise<unknown>): void;
@@ -138,17 +146,20 @@ const dashboardFetch = createDashboardIdentityBoundary<
  * Serves the page, then counts it. A public page view is one anonymous point:
  * the page, the referring host and an arrival marker. No cookie is set, no
  * address is read, and the answer is never changed. See ADR-0047.
+ *
+ * The public form and newsletter routes are answered first, without loading
+ * Next.js (#285). They stay inside the count, so a newsletter page that is
+ * counted today is still counted.
  */
-const publicFetch = withWebTrafficCounting<
-  McpProductionEnvironment & WebTrafficEnvironment,
-  ExecutionContext
->((request, environment, context) =>
-  dashboardFetch(request, environment, context),
+const publicFetch = withWebTrafficCounting<WorkerEnvironment, ExecutionContext>(
+  (request, environment, context) =>
+    servePublicWorkerRoute(request, environment) ??
+    dashboardFetch(request, environment, context),
 );
 
 async function fetch(
   request: Request,
-  environment: McpProductionEnvironment & WebTrafficEnvironment,
+  environment: WorkerEnvironment,
   context: ExecutionContext,
 ) {
   if (isMcpProductionRequest(request)) {

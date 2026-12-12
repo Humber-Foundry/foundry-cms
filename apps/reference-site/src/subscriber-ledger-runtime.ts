@@ -26,6 +26,7 @@ import {
 } from "./human-access-configuration";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
+import { createSubscriberLedgerIntegrationApplication } from "./subscriber-ledger-integration";
 import { installedSite } from "../foundry/site-definition.server";
 
 export type SubscriberLedgerRequestContext = Readonly<{
@@ -88,13 +89,9 @@ async function loadDependencies(): Promise<{
 }
 
 export async function loadSubscriberLedgerIntegrationApplication() {
-  const dependencies = await loadDependencies();
-  return createSubscriberLedgerApplication({
+  return createSubscriberLedgerIntegrationApplication({
     siteId: installedSite.application.siteId,
-    ...dependencies,
-    authorize: async () => {
-      throw new AccessDeniedError("capability_not_authorized");
-    },
+    ...(await loadDependencies()),
   });
 }
 

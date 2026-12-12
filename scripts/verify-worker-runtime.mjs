@@ -158,10 +158,56 @@ try {
     );
   }
 
+  // The public form and newsletter routes are answered by the Worker entry
+  // before OpenNext, so they never load Next.js (#285). OpenNext marks each
+  // answer it gives with `x-opennext`. The public page must carry that mark,
+  // or the check below proves nothing.
+  if (publicResponse.headers.get("x-opennext") === null) {
+    throw new Error(
+      "The public page carries no x-opennext header, so this check cannot " +
+        "tell which answers came from OpenNext.",
+    );
+  }
+  const workerRoutes = [
+    { method: "GET", path: "/api/forms/contact/submissions", status: 200 },
+    {
+      method: "POST",
+      path: "/api/forms/contact/submissions",
+      status: 400,
+      headers: { "content-type": "text/plain" },
+      body: "not a form envelope",
+    },
+    { method: "GET", path: "/api/newsletter/signup", status: 200 },
+    { method: "GET", path: "/newsletter/confirm", status: 400 },
+    { method: "GET", path: "/newsletter/unsubscribe", status: 400 },
+  ];
+  for (const route of workerRoutes) {
+    const response = await fetch(`${origin}${route.path}`, {
+      method: route.method,
+      headers: route.headers,
+      body: route.body,
+      redirect: "manual",
+    });
+    await response.arrayBuffer();
+    if (response.status !== route.status) {
+      throw new Error(
+        `${route.method} ${route.path} returned ${response.status}; ` +
+          `expected ${route.status}.`,
+      );
+    }
+    if (response.headers.get("x-opennext") !== null) {
+      throw new Error(
+        `${route.method} ${route.path} was answered by OpenNext; the Worker ` +
+          "entry must answer it before Next.js loads.",
+      );
+    }
+  }
+
   console.log(
     "Verified the public page, fail-closed dashboard with its " +
-      "Content-Security-Policy, and bearer-guarded public integration " +
-      "callback in workerd.",
+      "Content-Security-Policy, bearer-guarded public integration " +
+      "callback, and the public form and newsletter routes answered " +
+      "before OpenNext, in workerd.",
   );
 } catch (error) {
   process.stderr.write(previewOutput);

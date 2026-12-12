@@ -1,4 +1,6 @@
-import "server-only";
+// This store carries no `server-only` marker. The Worker entry writes a public
+// form message through it before OpenNext runs (#285), and that marker throws
+// outside a Next.js server component.
 
 import type {
   PublicFormAcceptance,
