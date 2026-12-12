@@ -122,6 +122,9 @@ try {
   });
   ajv.addKeyword(installedSectionTypeKeyword);
 
+  const installedSectionTypeList = JSON.stringify(
+    mcpInstalledSectionTypeSchema.enum,
+  );
   const exports = {};
   let replacedSectionTypes = 0;
   for (const [toolName, inputSchema] of Object.entries(mcpToolInputSchemas)) {
@@ -135,6 +138,12 @@ try {
       mcpInstalledSectionTypeSchema,
     );
     replacedSectionTypes += replaced;
+    // A copy of the section type schema is a different object, so the
+    // replacement above misses it. Then this installation's list would be
+    // compiled into the file. Refuse that.
+    if (JSON.stringify(schema).includes(installedSectionTypeList)) {
+      throw new Error(`mcp_tool_input_installed_section_types_compiled:${toolName}`);
+    }
     ajv.addSchema({ $id: id, ...schema });
     exports[name] = id;
   }

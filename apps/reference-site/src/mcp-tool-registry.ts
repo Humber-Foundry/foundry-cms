@@ -2845,7 +2845,8 @@ const descriptors = {
  * Every tool's input schema, by tool name, whatever this installation offers.
  *
  * `npm run generate:mcp-validators` compiles these into
- * `mcp-tool-input-validators.mjs` before the build. A Worker cannot compile a
+ * `mcp-tool-input-validators.mjs`. Run it after you change an input schema.
+ * Product CI fails when that file is out of date. A Worker cannot compile a
  * schema when a tool is called, because Cloudflare Workers refuse code made
  * from strings (#290).
  */

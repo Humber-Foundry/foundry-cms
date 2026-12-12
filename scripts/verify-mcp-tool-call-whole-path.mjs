@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { withWorkerHarness } from "./lib/worker-harness.mjs";
+import { siteId, withWorkerHarness } from "./lib/worker-harness.mjs";
 
 /**
  * An MCP client connects to the built Worker and calls two read tools.
  *
  * The client registers itself, the signed-in Owner approves the connection on
- * the consent page, and the client exchanges the code for a token with PKCE.
+ * the consent screen, and the client exchanges the code for a token with PKCE.
  * Then it starts an MCP session and calls `foundry.site.get` and
  * `foundry.content.list`. The Worker runs in Wrangler's local runtime, which
  * refuses code made from strings as a deployed Worker does. So a tool input
@@ -48,7 +48,7 @@ async function registerClient(request, origin) {
   return (await response.json()).client_id;
 }
 
-async function approveOnConsentPage(harness, { clientId, challenge, state }) {
+async function approveOnConsentScreen(harness, { clientId, challenge, state }) {
   const page = await harness.newSignedInPage();
   // Nothing listens at the client's address. The check answers it, so the
   // approval's redirect ends there.
@@ -82,11 +82,11 @@ async function approveOnConsentPage(harness, { clientId, challenge, state }) {
   // The Owner's approval is the consent form's own fields, CSRF token
   // included. The check sends them with `fetch`. Clicking the button would
   // send them as a form, and Chromium refuses the form's 303 to the client's
-  // address under the consent page's `form-action 'self'` (#306).
+  // address under the consent screen's `form-action 'self'` (#306).
   const approval = await page.locator("form").evaluate((form) =>
     new URLSearchParams(new FormData(form)).toString(),
   );
-  // The consent page allows no `fetch`, so the approval is sent from the
+  // The consent screen allows no `fetch`, so the approval is sent from the
   // site's public page, which has the same origin.
   await page.goto(`${harness.origin}/`, { waitUntil: "domcontentloaded" });
   const approved = page.waitForResponse(
@@ -114,11 +114,16 @@ async function approveOnConsentPage(harness, { clientId, challenge, state }) {
     throw new Error(`mcp_approval_status:${answer.status()}`);
   }
   const returned = new URL(answer.headers().location);
-  if (returned.searchParams.get("state") !== state) {
-    throw new Error("mcp_approval_state_mismatch");
+  const returnedState = returned.searchParams.get("state");
+  if (returnedState !== state) {
+    throw new Error(`mcp_approval_state_mismatch:${returnedState}`);
+  }
+  const code = returned.searchParams.get("code");
+  if (code === null || code === "") {
+    throw new Error(`mcp_approval_code_missing:${returned.href}`);
   }
   await page.context().close();
-  return returned.searchParams.get("code");
+  return code;
 }
 
 async function exchangeCode(request, origin, { clientId, code, verifier }) {
@@ -185,7 +190,7 @@ try {
       );
 
       const clientId = await registerClient(request, harness.origin);
-      const code = await approveOnConsentPage(harness, {
+      const code = await approveOnConsentScreen(harness, {
         clientId,
         challenge,
         state: base64Url(randomBytes(16)),
@@ -211,7 +216,7 @@ try {
         }),
         "foundry.site.get",
       );
-      if (site.siteId !== "site_foundry_reference") {
+      if (site.siteId !== siteId) {
         throw new Error(`mcp_site_get_site:${site.siteId}`);
       }
       const content = toolResult(

@@ -1446,6 +1446,51 @@ describe("precompiled MCP tool input validators (#290)", () => {
     );
   });
 
+  it("decides every tool's probe inputs as a run-time compile with the same options would", () => {
+    // The options the runtime used when it compiled at call time, before #290.
+    const runTime = new Ajv2020({
+      strict: false,
+      formats: {
+        uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu,
+        "date-time": true,
+        uri: true,
+        "uri-reference": true,
+      },
+    });
+    const installed = {
+      installedSectionTypes: installedPageComponentRegistry.allowedComponents,
+    };
+    const probes: ReadonlyArray<unknown> = [
+      {},
+      null,
+      "text",
+      [],
+      { unknownField: true },
+      { kind: "page", limit: 5, cursor: null },
+      { kind: "page", contentId: "home" },
+      { workspaceId: "workspace_a", expectedRevision: 0 },
+      {
+        workspaceId: "workspace_a",
+        expectedRevision: 0,
+        idempotencyKey: "11111111-1111-4111-8111-111111111111",
+      },
+      {
+        workspaceId: "workspace_a",
+        expectedRevision: 0,
+        idempotencyKey: "not-a-uuid",
+      },
+    ];
+    for (const [toolName, schema] of Object.entries(mcpToolInputSchemas)) {
+      const expected = runTime.compile(schema);
+      const precompiled = mcpToolInputValidators[toolName]!;
+      for (const probe of probes) {
+        expect(
+          { toolName, probe, valid: precompiled.call(installed, probe) },
+        ).toEqual({ toolName, probe, valid: expected(probe) });
+      }
+    }
+  });
+
   it("reads the section types from the installation, not from the file", () => {
     const validate = mcpToolInputValidators["foundry.page.restructure"]!;
     const installed = { installedSectionTypes: ["installation_banner"] };
