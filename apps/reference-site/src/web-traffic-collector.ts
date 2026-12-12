@@ -210,10 +210,14 @@ async function readShortBody(request: Request): Promise<string | null> {
   return text + decoder.decode();
 }
 
-function noContent(): Response {
+/** An answer with no body that no cache keeps. */
+function emptyAnswer(
+  status: 204 | 405,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(null, {
-    status: 204,
-    headers: { "cache-control": "no-store" },
+    status,
+    headers: { "cache-control": "no-store", ...headers },
   });
 }
 
@@ -238,19 +242,16 @@ export async function receivePageViewBeacon({
   routes?: ReadonlyMap<string, string>;
 }): Promise<Response> {
   if (request.method !== "POST") {
-    return new Response(null, {
-      status: 405,
-      headers: { allow: "POST", "cache-control": "no-store" },
-    });
+    return emptyAnswer(405, { allow: "POST" });
   }
   try {
     const site = new URL(request.url);
     if (dataset === undefined || sentFromAnotherSite(request, site)) {
       await request.body?.cancel();
-      return noContent();
+      return emptyAnswer(204);
     }
     const body = await readShortBody(request);
-    if (body === null) return noContent();
+    if (body === null) return emptyAnswer(204);
     const point = webTrafficPointFromBeacon({
       payload: JSON.parse(body),
       siteHost: site.hostname,
@@ -260,5 +261,5 @@ export async function receivePageViewBeacon({
   } catch {
     // Best effort by design.
   }
-  return noContent();
+  return emptyAnswer(204);
 }

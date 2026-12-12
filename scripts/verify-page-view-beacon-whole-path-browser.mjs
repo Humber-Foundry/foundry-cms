@@ -103,7 +103,9 @@ async function pageWorksWhenBeaconFails(harness) {
       { failBeacon },
     );
     if (response?.status() !== 200) {
-      throw new Error(`failed_beacon_page_status:${failBeacon}`);
+      throw new Error(
+        `failed_beacon_page_status:${failBeacon}:${response?.status()}`,
+      );
     }
     if (beacons.length !== 1) {
       throw new Error(`failed_beacon_count:${failBeacon}:${beacons.length}`);
@@ -115,9 +117,11 @@ async function pageWorksWhenBeaconFails(harness) {
     // another public page.
     await page.locator("main, .site-canvas").first().waitFor();
     const blogLink = page.locator('a[href="/blog"]').first();
-    if ((await blogLink.count()) > 0) {
-      await Promise.all([page.waitForURL("**/blog"), blogLink.click()]);
+    const links = await blogLink.count();
+    if (links === 0) {
+      throw new Error(`failed_beacon_blog_link_count:${failBeacon}:${links}`);
     }
+    await Promise.all([page.waitForURL("**/blog"), blogLink.click()]);
     await page.context().close();
   }
 }

@@ -15,18 +15,20 @@ function runScript({
 }: {
   pathname?: string;
   referrer?: string;
-  sendBeacon?: (url: string, body: string) => boolean;
+  sendBeacon?: ((url: string, body: string) => boolean) | "missing";
 }) {
   const sent: SentBeacon[] = [];
   const navigator =
-    sendBeacon === undefined
-      ? {
-          sendBeacon(url: string, body: string) {
-            sent.push({ url, body: JSON.parse(body) });
-            return true;
-          },
-        }
-      : { sendBeacon };
+    sendBeacon === "missing"
+      ? {}
+      : {
+          sendBeacon:
+            sendBeacon ??
+            ((url: string, body: string) => {
+              sent.push({ url, body: JSON.parse(body) });
+              return true;
+            }),
+        };
   const run = new Function(
     "navigator",
     "location",
@@ -67,13 +69,7 @@ describe("the page-view beacon script", () => {
   });
 
   it("does nothing, and throws nothing, in a browser with no beacon", () => {
-    expect(() =>
-      new Function("navigator", "location", "document", pageViewBeaconScript)(
-        {},
-        { pathname: "/about" },
-        { referrer: "" },
-      ),
-    ).not.toThrow();
+    expect(() => runScript({ sendBeacon: "missing" })).not.toThrow();
   });
 
   it("throws nothing when the browser refuses the beacon", () => {
