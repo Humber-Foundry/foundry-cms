@@ -84,8 +84,11 @@ export async function migrateTestDatabase(
       new URL(`../../migrations/${migrationName}`, import.meta.url),
       "utf8",
     );
-    for (const statement of migrationStatements(migration)) {
-      await database.exec(statement);
+    const statements = migrationStatements(migration);
+    if (statements.length > 0) {
+      await database.batch(
+        statements.map((statement) => database.prepare(statement)),
+      );
     }
   }
 }
@@ -123,7 +126,7 @@ function orderTablesByDependencies(
 async function captureDatabaseSnapshot(
   database: TestD1Database,
 ): Promise<DatabaseSnapshot> {
-  const { results: tableRows } = await database
+  const { results: tableRows }: { results: { name: string }[] } = await database
     .prepare(
       `SELECT name
        FROM sqlite_master
@@ -134,18 +137,26 @@ async function captureDatabaseSnapshot(
     )
     .all<{ name: string }>();
 
-  const tables: TableSnapshot[] = [];
-  for (const { name } of tableRows) {
+  const tableStatements = tableRows.flatMap(({ name }) => {
     const quotedName = quoteIdentifier(name);
-    const [columnResult, rowResult, foreignKeyResult] = await Promise.all([
-      database
-        .prepare(`PRAGMA table_info(${quotedName})`)
-        .all<{ name: string }>(),
-      database.prepare(`SELECT * FROM ${quotedName}`).all(),
-      database
-        .prepare(`PRAGMA foreign_key_list(${quotedName})`)
-        .all<{ table: string }>(),
-    ]);
+    return [
+      database.prepare(`PRAGMA table_info(${quotedName})`),
+      database.prepare(`SELECT * FROM ${quotedName}`),
+      database.prepare(`PRAGMA foreign_key_list(${quotedName})`),
+    ];
+  });
+  const tableResults =
+    tableStatements.length > 0 ? await database.batch(tableStatements) : [];
+  const tables: TableSnapshot[] = [];
+  for (const [index, { name }] of tableRows.entries()) {
+    const quotedName = quoteIdentifier(name);
+    const [columnResult, rowResult, foreignKeyResult] = tableResults.slice(
+      index * 3,
+      index * 3 + 3,
+    );
+    if (!columnResult || !rowResult || !foreignKeyResult) {
+      throw new Error(`Missing snapshot results for ${quotedName}`);
+    }
     const columnRows = columnResult.results as { name: string }[];
     const foreignKeys = foreignKeyResult.results as { table: string }[];
     tables.push({
@@ -175,7 +186,7 @@ async function resetDatabase(
   database: TestD1Database,
   snapshot: DatabaseSnapshot,
 ): Promise<void> {
-  const { results: currentTriggers } = await database
+  const { results: currentTriggers }: { results: { name: string }[] } = await database
     .prepare(
       `SELECT name
        FROM sqlite_master
@@ -184,14 +195,10 @@ async function resetDatabase(
     )
     .all<{ name: string }>();
 
-  for (const { name } of currentTriggers) {
-    await database.exec(`DROP TRIGGER ${quoteIdentifier(name)}`);
-  }
-
   const baselineNames = new Set(
     snapshot.tablesInDependencyOrder.map((table) => table.name),
   );
-  const { results: currentTableRows } = await database
+  const { results: currentTableRows }: { results: { name: string }[] } = await database
     .prepare(
       `SELECT name
        FROM sqlite_master
@@ -201,35 +208,46 @@ async function resetDatabase(
        ORDER BY name`,
     )
     .all<{ name: string }>();
-  const extraTables: TableSnapshot[] = [];
-  let hasExtraSequenceTable = false;
-  for (const { name } of currentTableRows) {
-    if (baselineNames.has(name)) continue;
-    if (name === "sqlite_sequence") {
-      hasExtraSequenceTable = true;
-      continue;
+  const extraTableNames = currentTableRows
+    .map(({ name }) => name)
+    .filter((name) => !baselineNames.has(name) && name !== "sqlite_sequence");
+  const extraForeignKeyStatements = extraTableNames.map((name) =>
+    database.prepare(`PRAGMA foreign_key_list(${quoteIdentifier(name)})`),
+  );
+  const extraForeignKeys =
+    extraForeignKeyStatements.length > 0
+      ? await database.batch(extraForeignKeyStatements)
+      : [];
+  const extraTables: TableSnapshot[] = extraTableNames.map((name, index) => {
+    const foreignKeyResult = extraForeignKeys[index];
+    if (!foreignKeyResult) {
+      throw new Error(`Missing foreign keys for ${quoteIdentifier(name)}`);
     }
-    const { results: foreignKeys } = await database
-      .prepare(`PRAGMA foreign_key_list(${quoteIdentifier(name)})`)
-      .all<{ table: string }>();
-    extraTables.push({
+    const foreignKeys = foreignKeyResult.results;
+    return {
       name,
       columns: [],
       rows: [],
       dependencies: (foreignKeys as { table: string }[]).map(
         (key) => key.table,
       ),
-    });
-  }
+    };
+  });
+  const statements = currentTriggers.map(({ name }) =>
+    database.prepare(`DROP TRIGGER ${quoteIdentifier(name)}`),
+  );
   for (const table of [...orderTablesByDependencies(extraTables)].reverse()) {
-    await database.exec(`DROP TABLE ${quoteIdentifier(table.name)}`);
+    statements.push(database.prepare(`DROP TABLE ${quoteIdentifier(table.name)}`));
   }
-  if (hasExtraSequenceTable) {
-    await database.exec("DELETE FROM sqlite_sequence");
+  if (
+    !baselineNames.has("sqlite_sequence") &&
+    currentTableRows.some(({ name }) => name === "sqlite_sequence")
+  ) {
+    statements.push(database.prepare("DELETE FROM sqlite_sequence"));
   }
 
   for (const table of [...snapshot.tablesInDependencyOrder].reverse()) {
-    await database.exec(`DELETE FROM ${quoteIdentifier(table.name)}`);
+    statements.push(database.prepare(`DELETE FROM ${quoteIdentifier(table.name)}`));
   }
 
   for (const table of snapshot.tablesInDependencyOrder) {
@@ -240,8 +258,8 @@ async function resetDatabase(
         .map(quoteIdentifier)
         .join(", ")}) VALUES (${placeholders.join(", ")})`,
     );
-    await database.batch(
-      table.rows.map((row) =>
+    statements.push(
+      ...table.rows.map((row) =>
         statement.bind(
           ...table.columns.map(
             (column) => row[column] as string | number | null | ArrayBuffer,
@@ -252,7 +270,10 @@ async function resetDatabase(
   }
 
   for (const trigger of snapshot.triggers) {
-    await database.exec(trigger.sql);
+    statements.push(database.prepare(trigger.sql));
+  }
+  if (statements.length > 0) {
+    await database.batch(statements);
   }
 }
 
