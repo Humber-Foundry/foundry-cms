@@ -120,6 +120,32 @@ describe("static public output", () => {
     );
   });
 
+  it("copies each language home page to /<lang>/index.html in prefixed mode", async () => {
+    const root = await fixture({
+      files: [...builtFiles, "en.html", "fr.html"],
+    });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+
+    await expect(copyStaticPublicPages(root, prefixed)).resolves.toEqual([
+      "index.html",
+      "blog.html",
+      "en/index.html",
+      "fr/index.html",
+      "blog/first-post.html",
+      "404.html",
+    ]);
+    expect(await asset(root, "en/index.html")).toBe("<html>en.html</html>");
+    expect(await asset(root, "fr/index.html")).toBe("<html>fr.html</html>");
+    await expect(asset(root, "about.html")).rejects.toThrow();
+  });
+
+  it("fails and writes nothing when a language home page has no HTML file", async () => {
+    const root = await fixture({ files: [...builtFiles, "en.html"] });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow("fr.html");
+    await expect(asset(root, "en/index.html")).rejects.toThrow();
+  });
+
   it("allows an unpublished post with the slug index", async () => {
     const root = await fixture({
       posts: [{ slug: "index", targetVisibility: "unpublished" }],

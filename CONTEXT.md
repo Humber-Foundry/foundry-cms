@@ -181,6 +181,25 @@ path. It is not `FOUNDRY_CANONICAL_ORIGIN`, which is the dashboard's
 request-integrity origin. An empty canonical origin means the installation has
 not set one, and the renderer then emits no address rather than a wrong one.
 
+## Languages
+
+**Site language** — A language the site serves, as a BCP 47 tag such as `en`,
+`fr` or `fr-CA`. ADR-0052 decides how a site with more than one language
+stores its text.
+
+**Default language** — The site language whose text is stored in the existing
+fields. Every site has the default language `en` until schema 1.8.0 lets the
+owner set it.
+
+**Translation** — The text of one field in one site language that is not the
+default language. It is stored on the thing that owns the field, with a copy
+of the default-language text it was written against (ADR-0052).
+
+**Address mode** — How the addresses of a site name a language. `single` is
+today's addresses, with no language in them. `prefixed` puts the language
+first: `/<lang>/` and `/<lang>/<slug>`. The language of the address sets
+`<html lang>` (ADR-0053).
+
 ## Blog
 
 **Post** — A stable blog-content identity with zero or more immutable post
