@@ -3,6 +3,7 @@
  * a Next.js server component. The Worker entry reaches this module through
  * `public-worker-routes.ts` and `public-form-intake.ts`.
  *
+ * Importers: `public-form-intake.ts`.
  * No browser code imports it.
  */
 

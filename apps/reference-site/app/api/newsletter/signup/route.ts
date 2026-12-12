@@ -18,7 +18,6 @@ const dependencies: NewsletterSignupEndpointDependencies = {
   loadApplication: loadNewsletterSignupApplication,
 };
 
-/** Tells the public form whether signup works, and nothing else. */
 export async function GET() {
   return newsletterSignupStatusResponse(dependencies);
 }

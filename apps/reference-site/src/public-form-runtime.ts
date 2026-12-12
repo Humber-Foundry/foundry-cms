@@ -1,5 +1,10 @@
 import "server-only";
 
+/**
+ * Public form intake inside Next.js. It reads the Cloudflare bindings through
+ * OpenNext and hands them to `public-form-intake.ts`.
+ */
+
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { AcceptPublicFormCommand } from "@humber-foundry/application";
 
@@ -12,11 +17,6 @@ import {
   publicFormPublicStatus,
   type PublicFormPublicStatus,
 } from "./public-form-public-status";
-
-/**
- * Public form intake inside Next.js. It reads the Cloudflare bindings through
- * OpenNext and hands them to `public-form-intake.ts`.
- */
 
 async function loadEnvironment(): Promise<PublicFormEnvironment> {
   const { env } = await getCloudflareContext({ async: true });
