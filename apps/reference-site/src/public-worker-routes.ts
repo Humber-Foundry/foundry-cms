@@ -47,14 +47,26 @@ export type PublicWorkerRouteEnvironment = PublicFormEnvironment &
   NewsletterSignupRuntimeEnvironment &
   HumanAccessEnvironment;
 
+/**
+ * One route's code. `pathValue` is the decoded form id on the form route, and
+ * an empty string on the other routes.
+ */
 type Route = (
   request: Request,
   environment: PublicWorkerRouteEnvironment,
+  pathValue: string,
 ) => Promise<Response> | Response;
 
+type RouteEntry = Readonly<{
+  /** The route in Next.js route syntax. Only the log line uses it. */
+  name: string;
+  /** The path value when the path is this route, or `null` when it is not. */
+  match(pathname: string): string | null;
+  GET: Route;
+  POST: Route;
+}>;
+
 const formSubmissionsPath = /^\/api\/forms\/([^/]+)\/submissions$/u;
-/** The name the log line gives the form route, in Next.js route syntax. */
-const formSubmissionsRouteName = "/api/forms/[formId]/submissions";
 
 function formIdFrom(pathname: string): string | null {
   const encoded = formSubmissionsPath.exec(pathname)?.[1];
@@ -66,14 +78,18 @@ function formIdFrom(pathname: string): string | null {
   }
 }
 
+function exactPath(path: string) {
+  return (pathname: string) => (pathname === path ? "" : null);
+}
+
 function formDependencies(
   environment: PublicWorkerRouteEnvironment,
 ): PublicFormEndpointDependencies {
   return {
-    async readStatus(formId) {
-      return publicFormStatusFromBindings(environment, formId);
-    },
-    accept: (command) => acceptPublicFormSubmissionFromBindings(environment, command),
+    readStatus: async (formId) =>
+      publicFormStatusFromBindings(environment, formId),
+    accept: (command) =>
+      acceptPublicFormSubmissionFromBindings(environment, command),
   };
 }
 
@@ -81,12 +97,9 @@ function signupDependencies(
   environment: PublicWorkerRouteEnvironment,
 ): NewsletterSignupEndpointDependencies {
   return {
-    async loadEnvironment() {
-      return environment;
-    },
-    async loadApplication() {
-      return newsletterSignupApplicationFromBindings(environment);
-    },
+    loadEnvironment: async () => environment,
+    loadApplication: async () =>
+      newsletterSignupApplicationFromBindings(environment),
   };
 }
 
@@ -94,75 +107,77 @@ function unsubscribeDependencies(
   environment: PublicWorkerRouteEnvironment,
 ): NewsletterUnsubscribePageDependencies {
   return {
-    async loadEnvironment() {
-      return environment;
-    },
-    async loadApplication() {
-      return subscriberLedgerIntegrationApplicationFromBindings(environment);
-    },
+    loadEnvironment: async () => environment,
+    loadApplication: async () =>
+      subscriberLedgerIntegrationApplicationFromBindings(environment),
   };
 }
 
-const fixedRoutes: ReadonlyMap<string, Readonly<{ GET: Route; POST: Route }>> =
-  new Map([
-    [
-      "/api/newsletter/signup",
-      {
-        GET: (_request, environment) =>
-          newsletterSignupStatusResponse(signupDependencies(environment)),
-        POST: (request, environment) =>
-          newsletterSignupResponse(request, signupDependencies(environment)),
-      },
-    ],
-    [
-      "/newsletter/confirm",
-      {
-        GET: (request) => newsletterConfirmPage(request),
-        POST: (request, environment) =>
-          newsletterConfirmAction(request, signupDependencies(environment)),
-      },
-    ],
-    [
-      "/newsletter/unsubscribe",
-      {
-        GET: (request, environment) =>
-          newsletterUnsubscribePage(
-            request,
-            unsubscribeDependencies(environment),
-          ),
-        POST: (request, environment) =>
-          newsletterUnsubscribeAction(
-            request,
-            unsubscribeDependencies(environment),
-          ),
-      },
-    ],
-  ]);
+const routes: ReadonlyArray<RouteEntry> = [
+  {
+    name: "/api/forms/[formId]/submissions",
+    match: formIdFrom,
+    GET: (_request, environment, formId) =>
+      publicFormStatusResponse(formId, formDependencies(environment)),
+    POST: (request, environment, formId) =>
+      publicFormSubmissionResponse(
+        request,
+        formId,
+        formDependencies(environment),
+      ),
+  },
+  {
+    name: "/api/newsletter/signup",
+    match: exactPath("/api/newsletter/signup"),
+    GET: (_request, environment) =>
+      newsletterSignupStatusResponse(signupDependencies(environment)),
+    POST: (request, environment) =>
+      newsletterSignupResponse(request, signupDependencies(environment)),
+  },
+  {
+    name: "/newsletter/confirm",
+    match: exactPath("/newsletter/confirm"),
+    GET: (request) => newsletterConfirmPage(request),
+    POST: (request, environment) =>
+      newsletterConfirmAction(request, signupDependencies(environment)),
+  },
+  {
+    name: "/newsletter/unsubscribe",
+    match: exactPath("/newsletter/unsubscribe"),
+    GET: (request, environment) =>
+      newsletterUnsubscribePage(request, unsubscribeDependencies(environment)),
+    POST: (request, environment) =>
+      newsletterUnsubscribeAction(
+        request,
+        unsubscribeDependencies(environment),
+      ),
+  },
+];
+
+type MatchedRoute = Readonly<{
+  name: string;
+  run(
+    request: Request,
+    environment: PublicWorkerRouteEnvironment,
+  ): Promise<Response> | Response;
+}>;
 
 function routeFor(
   method: string,
   pathname: string,
-): Readonly<{ name: string; route: Route }> | null {
+): MatchedRoute | null {
   if (method !== "GET" && method !== "POST") return null;
-  const fixed = fixedRoutes.get(pathname);
-  if (fixed !== undefined) {
-    return { name: pathname, route: fixed[method] };
+  for (const entry of routes) {
+    const pathValue = entry.match(pathname);
+    if (pathValue !== null) {
+      return {
+        name: entry.name,
+        run: (request, environment) =>
+          entry[method](request, environment, pathValue),
+      };
+    }
   }
-  const formId = formIdFrom(pathname);
-  if (formId === null) return null;
-  return {
-    name: formSubmissionsRouteName,
-    route:
-      method === "GET"
-        ? (_request, environment) =>
-            publicFormStatusResponse(formId, formDependencies(environment))
-        : (request, environment) =>
-            publicFormSubmissionResponse(
-              request,
-              formId,
-              formDependencies(environment),
-            ),
-  };
+  return null;
 }
 
 /**
@@ -193,7 +208,7 @@ export function servePublicWorkerRoute(
   if (matched === null) return null;
   return (async () => {
     try {
-      return await matched.route(request, environment);
+      return await matched.run(request, environment);
     } catch {
       console.error(
         "public_worker_route_failed",

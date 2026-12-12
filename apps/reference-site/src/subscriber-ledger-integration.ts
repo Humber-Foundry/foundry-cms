@@ -15,16 +15,18 @@ import {
 } from "./human-access-configuration";
 
 /**
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it.
+ */
+
+/**
  * The subscriber ledger for callers with no person signed in: the public
  * unsubscribe page and provider callbacks. Every human capability is refused,
  * so only the provider commands work.
  *
  * The site id comes from `foundry/site-definition.ts`, which has no
  * `server-only` marker.
- *
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it.
  */
 export function createSubscriberLedgerIntegrationApplication({
   store,
