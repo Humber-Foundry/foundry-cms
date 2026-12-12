@@ -20,13 +20,15 @@ async function fixture() {
       { slug: "" },
       { slug: "about" },
       { slug: "contact" },
+      { slug: "index" },
     ],
     blog: { posts: [
       { slug: "first-post", targetVisibility: "public" },
       { slug: "draft-post", targetVisibility: "unpublished" },
     ] },
   }));
-  for (const path of ["index.html", "about.html", "contact.html", "blog.html", "blog/first-post.html"]) {
+  await mkdir(join(root, ".next/server/app/index"));
+  for (const path of ["index.html", "about.html", "contact.html", "index/index.html", "blog.html", "blog/first-post.html"]) {
     await writeFile(join(root, ".next/server/app", path), "<html></html>");
   }
   return root;
@@ -34,7 +36,7 @@ async function fixture() {
 
 describe("published public HTML", () => {
   it("accepts every published page and post", async () => {
-    await expect(verifyPrerenderedPublicPages(await fixture())).resolves.toBe(5);
+    await expect(verifyPrerenderedPublicPages(await fixture())).resolves.toBe(6);
   });
 
   it("fails when a published page has no HTML file", async () => {
@@ -47,5 +49,11 @@ describe("published public HTML", () => {
     const root = await fixture();
     await rm(join(root, ".next/server/app/blog/first-post.html"));
     await expect(verifyPrerenderedPublicPages(root)).rejects.toThrow("blog/first-post.html");
+  });
+
+  it("fails when the page at /index has no HTML file", async () => {
+    const root = await fixture();
+    await rm(join(root, ".next/server/app/index/index.html"));
+    await expect(verifyPrerenderedPublicPages(root)).rejects.toThrow("index/index.html");
   });
 });

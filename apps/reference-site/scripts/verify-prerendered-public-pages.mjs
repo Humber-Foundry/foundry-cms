@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Node runs this file without the TypeScript loader. Match ADR-0016's root slug.
+const homePageSlug = "";
 
 export async function verifyPrerenderedPublicPages(root) {
   const definition = JSON.parse(
@@ -10,8 +12,8 @@ export async function verifyPrerenderedPublicPages(root) {
   );
   const paths = ["index.html", "blog.html"];
   for (const page of definition.pages ?? []) {
-    if (page.slug !== "") {
-      paths.push(`${page.slug}.html`);
+    if (page.slug !== homePageSlug) {
+      paths.push(page.slug === "index" ? "index/index.html" : `${page.slug}.html`);
     }
   }
   for (const post of definition.blog?.posts ?? []) {

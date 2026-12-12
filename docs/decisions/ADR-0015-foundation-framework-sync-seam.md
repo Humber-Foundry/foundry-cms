@@ -3,6 +3,10 @@
 - **Status:** Accepted, amended 2026-11-07
 - **Date:** 2026-08-17
 
+> **Amended 2026-12-12 for issue #282.** The public HTML build verifier is
+> framework source at `scripts/verify-prerendered-public-pages.mjs`. The
+> derived installation build script runs it after `next build`.
+
 > **Amended 2026-11-07 for issue #139.** `tsconfig.json` is now one of the
 > named root config files, so it is framework source and the three-way rule
 > below applies to it. Before this, the scaffold and the sync generated it and
@@ -58,7 +62,8 @@ different owners.
   `migrations/`, `public/` and `foundry/`, plus the named root config files
   (`custom-worker.ts`, `cloudflare-email.d.ts`, `next-env.d.ts`,
   `next.config.ts`, `open-next.config.ts`, `tsconfig.json`, `wrangler.jsonc`,
-  `wrangler.recovery.jsonc`).
+  `wrangler.recovery.jsonc`), and the public HTML build verifier at
+  `scripts/verify-prerendered-public-pages.mjs`.
 - **Installation-owned work** is the client's. Sync must never write, remove or
   report a conflict on it. It is three things (the derived files in section 3
   are the one exception to the third):
