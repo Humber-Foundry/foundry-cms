@@ -74,8 +74,8 @@ Both `app/[slug]/page.tsx` and `app/blog/[slug]/page.tsx` now list their public
 slugs with `generateStaticParams`. The page route excludes the home page, which
 has its own route. The post route excludes unpublished posts. Next.js writes
 HTML for each listed route at build time. The build checks that every published
-page and public post has an HTML file. Static asset delivery is separate work
-in #283.
+page and public post has an HTML file. ADR-0051 (#283) serves these files as
+static assets.
 
 ### 5. No sitemap or other metadata route exists yet
 

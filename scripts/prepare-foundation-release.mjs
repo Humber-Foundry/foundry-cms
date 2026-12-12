@@ -103,6 +103,7 @@ async function stageReferenceSite(version) {
     "scaffold-foundation-release.mjs",
     "sync-foundation-release.mjs",
     "verify-prerendered-public-pages.mjs",
+    "copy-static-public-pages.mjs",
   ]) {
     await cp(
       join(root, "apps/reference-site/scripts", scriptName),

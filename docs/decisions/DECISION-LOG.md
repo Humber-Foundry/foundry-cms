@@ -8,7 +8,7 @@
 | [ADR-0001](ADR-0001-default-form-handling-adapter.md) | Default Cloudflare form-handling adapter | Accepted | 2026-07-25 |
 | [ADR-0002](ADR-0002-default-newsletter-delivery-adapter.md) | Default newsletter-delivery adapter | Accepted | 2026-07-26 |
 | [ADR-0003](ADR-0003-unified-privacy-first-analytics.md) | Unified privacy-first analytics architecture | Accepted | 2026-07-26 |
-| [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md) | Draft, preview and publish pipeline | Accepted | 2026-07-26 |
+| [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md) | Draft, preview and publish pipeline | Accepted, amended 2026-12-12 | 2026-07-26 |
 | [ADR-0005](ADR-0005-human-authentication-authorization-boundary.md) | Human authentication and authorization boundary | Accepted, amended 2026-09-18 | 2026-07-26 |
 | [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md) | Bulk campaign execution boundary | Accepted | 2026-07-30 |
 | [ADR-0007](ADR-0007-mcp-publication-scope-derivation-boundary.md) | MCP publication scope derivation and enforcement boundary | Accepted | 2026-07-30 |
@@ -53,3 +53,4 @@
 | [ADR-0048](ADR-0048-sender-details-are-a-stored-site-setting.md) | The sender details are a stored site setting an Owner edits in Settings, with the environment variables as the per-value fallback | Accepted | 2026-09-22 |
 | [ADR-0049](ADR-0049-dashboard-documents-carry-a-content-security-policy.md) | Every dashboard document carries a Content Security Policy that admits the site's own origin only | Accepted | 2026-09-22 |
 | [ADR-0050](ADR-0050-whole-path-checks-sign-in-through-a-per-run-access-team.md) | Whole-path browser checks run against the built Worker and sign in through an Access team that exists for one run | Accepted | 2026-11-07 |
+| [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) | Public visitors are served static files; the Worker serves only the dashboard, preview, forms, MCP, the beacon and cron | Accepted | 2026-12-12 |

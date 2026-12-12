@@ -3,6 +3,11 @@
 - **Status:** Accepted, amended 2026-11-07
 - **Date:** 2026-08-17
 
+> **Amended 2026-12-12 for issue #283.** The static copy step is
+> framework source at `scripts/copy-static-public-pages.mjs`. The derived
+> installation `build:worker` script runs it after `opennextjs-cloudflare
+> build`. See ADR-0051.
+
 > **Amended 2026-12-12 for issue #282.** The public HTML build verifier is
 > framework source at `scripts/verify-prerendered-public-pages.mjs`. The
 > derived installation build script runs it after `next build`.
@@ -62,8 +67,9 @@ different owners.
   `migrations/`, `public/` and `foundry/`, plus the named root config files
   (`custom-worker.ts`, `cloudflare-email.d.ts`, `next-env.d.ts`,
   `next.config.ts`, `open-next.config.ts`, `tsconfig.json`, `wrangler.jsonc`,
-  `wrangler.recovery.jsonc`), and the public HTML build verifier at
-  `scripts/verify-prerendered-public-pages.mjs`.
+  `wrangler.recovery.jsonc`), the public HTML build verifier at
+  `scripts/verify-prerendered-public-pages.mjs`, and the static copy step
+  at `scripts/copy-static-public-pages.mjs`.
 - **Installation-owned work** is the client's. Sync must never write, remove or
   report a conflict on it. It is three things (the derived files in section 3
   are the one exception to the third):

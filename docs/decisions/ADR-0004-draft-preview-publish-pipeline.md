@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-07-26
 - **Amended:** 2026-07-27 by issue #39
+- **Amended:** 2026-12-12 by issue #283 (static public output adapter)
 
 ## Context
 
@@ -226,6 +227,18 @@ details. A successful check only means the build succeeded; Foundry says
 **Live** only after the site's release endpoint returns the expected commit SHA
 and content hash on repeated uncached reads. A timeout remains `Verifying` or
 `Failed` and never claims success.
+
+### Static public output adapter
+
+Amended 2026-12-12 by issue #283. See ADR-0051.
+
+The deployment adapter writes the public site as static files. The same
+rebuild that a publish starts copies each published page and public post,
+prerendered by Next.js, into the Worker's static assets. Cloudflare serves
+those files without running the Worker. The draft workspace, preview, approval
+and Git commit do not change. The release marker
+`/.well-known/foundry-release.json` stays a Worker route, so the "Live" check
+above reads it in the same way.
 
 The default blocks another production publish while one is committing or
 building. After failure, an Owner or Editor may retry the same Git commit's
