@@ -45,7 +45,11 @@ async function registerClient(request, origin) {
     },
   });
   await expectStatus(response, 201, "mcp_register");
-  return (await response.json()).client_id;
+  const registration = await response.json();
+  if (typeof registration.client_id !== "string") {
+    throw new Error(`mcp_register_client_id:${JSON.stringify(registration)}`);
+  }
+  return registration.client_id;
 }
 
 async function approveOnConsentScreen(harness, { clientId, challenge, state }) {
@@ -138,7 +142,12 @@ async function exchangeCode(request, origin, { clientId, code, verifier }) {
     },
   });
   await expectStatus(response, 200, "mcp_token");
-  return (await response.json()).access_token;
+  const token = await response.json();
+  if (typeof token.access_token !== "string") {
+    // The token answer is not printed: it would hold a token.
+    throw new Error(`mcp_token_access_token:${Object.keys(token).join(",")}`);
+  }
+  return token.access_token;
 }
 
 function mcpClient(request, origin, accessToken) {
@@ -172,10 +181,11 @@ function mcpClient(request, origin, accessToken) {
 
 /** The tool's structured result, or an error that says what came back. */
 function toolResult(answer, toolName) {
-  if (answer?.result?.isError !== false) {
+  const result = answer?.result?.structuredContent?.result;
+  if (answer?.result?.isError !== false || result === undefined) {
     throw new Error(`mcp_tool_call_failed:${toolName}:${JSON.stringify(answer)}`);
   }
-  return answer.result.structuredContent.result;
+  return result;
 }
 
 try {

@@ -45,6 +45,9 @@ It:
   Turnstile siteverify. Fail the check if this list is not empty, unless the
   check expects a refusal.
 
+The module also exports `siteId`, the reference site's id. The local
+database's Owner belongs to that site.
+
 `options.turnstileAction` is the Turnstile action of the form the check sends,
 for example `contact`. Cloudflare's test answer carries no action, so the
 harness adds this one. Use the action the form's status request reports.
