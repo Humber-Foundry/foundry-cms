@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { publishStaticPublicPages } from "./publish-static-public-pages.mjs";
+import { copyStaticPublicPages } from "./copy-static-public-pages.mjs";
 
 const roots = [];
 afterEach(async () => {
@@ -51,7 +51,7 @@ describe("static public output", () => {
   it("copies every published page and public post to its public path", async () => {
     const root = await fixture();
 
-    await expect(publishStaticPublicPages(root)).resolves.toEqual([
+    await expect(copyStaticPublicPages(root)).resolves.toEqual([
       "index.html",
       "blog.html",
       "about.html",
@@ -71,7 +71,7 @@ describe("static public output", () => {
 
   it("writes the site's not-found page as 404.html", async () => {
     const root = await fixture();
-    await publishStaticPublicPages(root);
+    await copyStaticPublicPages(root);
     expect(await asset(root, "404.html")).toBe("<html>_not-found.html</html>");
   });
 
@@ -79,7 +79,7 @@ describe("static public output", () => {
     const root = await fixture({
       files: builtFiles.filter((path) => path !== "contact.html"),
     });
-    await expect(publishStaticPublicPages(root)).rejects.toThrow("contact.html");
+    await expect(copyStaticPublicPages(root)).rejects.toThrow("contact.html");
     await expect(asset(root, "index.html")).rejects.toThrow();
   });
 
@@ -87,7 +87,7 @@ describe("static public output", () => {
     const root = await fixture({
       files: builtFiles.filter((path) => path !== "_not-found.html"),
     });
-    await expect(publishStaticPublicPages(root)).rejects.toThrow("_not-found.html");
+    await expect(copyStaticPublicPages(root)).rejects.toThrow("_not-found.html");
   });
 
   it("fails and names the page when a page uses the slug index", async () => {
@@ -95,7 +95,7 @@ describe("static public output", () => {
       pages: [{ slug: "" }, { slug: "index" }],
       files: [...builtFiles, "index/index.html"],
     });
-    await expect(publishStaticPublicPages(root)).rejects.toThrow(
+    await expect(copyStaticPublicPages(root)).rejects.toThrow(
       /page "index".*redirects \/index to \//su,
     );
   });
@@ -105,7 +105,7 @@ describe("static public output", () => {
       pages: [{ slug: "" }, { slug: "404" }],
       files: [...builtFiles, "404.html"],
     });
-    await expect(publishStaticPublicPages(root)).rejects.toThrow(
+    await expect(copyStaticPublicPages(root)).rejects.toThrow(
       /page "404".*not-found page/su,
     );
   });
@@ -115,7 +115,7 @@ describe("static public output", () => {
       posts: [{ slug: "index", targetVisibility: "public" }],
       files: [...builtFiles, "blog/index.html"],
     });
-    await expect(publishStaticPublicPages(root)).rejects.toThrow(
+    await expect(copyStaticPublicPages(root)).rejects.toThrow(
       /post "index".*redirects \/blog\/index to \/blog\//su,
     );
   });
@@ -125,15 +125,15 @@ describe("static public output", () => {
       posts: [{ slug: "index", targetVisibility: "unpublished" }],
       files: builtFiles.filter((path) => path !== "blog/first-post.html"),
     });
-    await expect(publishStaticPublicPages(root)).resolves.toContain("404.html");
+    await expect(copyStaticPublicPages(root)).resolves.toContain("404.html");
   });
 });
 
 describe("build scripts", () => {
   const workerBuild =
-    "opennextjs-cloudflare build && node scripts/publish-static-public-pages.mjs";
+    "opennextjs-cloudflare build && node scripts/copy-static-public-pages.mjs";
 
-  it("runs the static publish step right after every Worker build", async () => {
+  it("runs the static copy step right after every Worker build", async () => {
     const packageJson = JSON.parse(
       await readFile(new URL("../package.json", import.meta.url), "utf8"),
     );

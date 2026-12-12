@@ -64,12 +64,12 @@ describe("the static not-found answer", () => {
       assets,
     );
 
-    expect(response.status).toBe(404);
-    expect(response.headers.get("content-type")).toBe(
+    expect(response?.status).toBe(404);
+    expect(response?.headers.get("content-type")).toBe(
       "text/html; charset=utf-8",
     );
-    expect(response.headers.get("etag")).toBeNull();
-    expect(await response.text()).toBe("<h1>This page is not available.</h1>");
+    expect(response?.headers.get("etag")).toBeNull();
+    expect(await response?.text()).toBe("<h1>This page is not available.</h1>");
     const asked = new URL(String(assets.fetch.mock.calls[0]?.[0]));
     expect(asked.pathname).toBe("/404");
     expect(asked.search).toBe("");
@@ -87,22 +87,17 @@ describe("the static not-found answer", () => {
       assets,
     );
 
-    expect(response.status).toBe(404);
-    expect(response.body).toBeNull();
+    expect(response?.status).toBe(404);
+    expect(response?.body).toBeNull();
   });
 
-  it("still answers 404 when the not-found file is missing", async () => {
+  it("hands the request back when the not-found file is missing", async () => {
+    // No 404.html means the static copy step did not run, so the build has no
+    // static public pages either. The Worker must serve the page itself.
     const assets = assetsServing(new Response(null, { status: 404 }));
 
-    const response = await staticNotFoundResponse(
-      new Request("https://site.test/missing"),
-      assets,
-    );
-
-    expect(response.status).toBe(404);
-    expect(response.headers.get("content-type")).toBe(
-      "text/plain; charset=utf-8",
-    );
-    expect(await response.text()).toBe("Not found");
+    await expect(
+      staticNotFoundResponse(new Request("https://site.test/about"), assets),
+    ).resolves.toBeNull();
   });
 });

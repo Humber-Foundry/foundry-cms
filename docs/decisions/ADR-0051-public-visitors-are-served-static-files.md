@@ -31,9 +31,12 @@ request limit.
 **Public visitors are served static files. The Worker serves only the
 dashboard, preview, forms, MCP, the page-view beacon and cron.**
 
-### 1. The static publish step
+The page-view beacon does not exist yet. Issue #286 adds it as a route below
+`/api/`, so this decision already sends it to the Worker.
 
-`scripts/publish-static-public-pages.mjs` runs right after
+### 1. The static copy step
+
+`scripts/copy-static-public-pages.mjs` runs right after
 `opennextjs-cloudflare build` in every script that builds the Worker
 (`cloudflare:build`, `preview`, `deploy`, `provision:deployment-baseline`, and
 the installation `build:worker`). It copies each prerendered HTML file from
@@ -47,6 +50,10 @@ the installation `build:worker`). It copies each prerendered HTML file from
 | `/blog/<slug>` | `blog/<slug>.html` |
 
 It also copies the site's not-found page (`_not-found.html`) to `404.html`.
+
+Spec #280 calls this step "the static publish step". This record calls it the
+static copy step, because a **Publication** in `CONTEXT.md` is the Git commit
+and verified deployment, not this file copy.
 
 The default `html_handling` (`auto-trailing-slash`) serves `/about` from
 `about.html` and redirects `/about/` to `/about`. No setting changes in
@@ -72,9 +79,10 @@ We tested Cloudflare's static file handling (Wrangler 4.114.0, default
 - `GET /404.html` returns a 307 redirect to `/404`. So the Worker reads the
   not-found page as `/404`.
 
-The Site Definition schema allows these slugs today. The publish step fails
-the build with a message that names the page or post and the reason. Reserving
-these slugs in the schema is a separate decision for the product owner.
+The Site Definition schema allows these slugs today. The static copy step
+fails the build with a message that names the page or post and the reason.
+Reserving these slugs in the schema is a separate decision for the product
+owner, tracked in issue #314.
 
 ### 4. The Worker answers unknown paths with the static not-found page
 
@@ -91,9 +99,14 @@ before OpenNext loads Next.js. The Worker routes are listed in
 - every path below `/api/`, `/__foundry/`, `/.well-known/` and
   `/newsletter/`.
 
+If `404.html` is not in the static assets, the static copy step did not run.
+For example, an installation's own deploy script ran `opennextjs-cloudflare
+build` without it. Then the Worker sends the request to OpenNext, as it did
+before this decision, so public pages still load.
+
 MCP and its OAuth metadata are below `/api/` and `/.well-known/`. The release
-marker `/.well-known/foundry-release.json` stays a Worker route, so the publish
-"verified live" step still reads it.
+marker `/.well-known/foundry-release.json` stays a Worker route, so the
+publication's "Live" check (ADR-0004) still reads it.
 
 ### 5. No `run_worker_first` for public paths
 

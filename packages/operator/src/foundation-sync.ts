@@ -37,7 +37,7 @@ const sha256Pattern = /^[0-9a-f]{64}$/u;
  * re-states the migration path shape.
  */
 const frameworkPathPattern =
-  /^(?:(?:app|components|foundry|migrations|public|src)\/.+|scripts\/verify-prerendered-public-pages\.mjs|scripts\/publish-static-public-pages\.mjs|custom-worker\.ts|cloudflare-email\.d\.ts|next-env\.d\.ts|next\.config\.ts|open-next\.config\.ts|tsconfig\.json|wrangler\.jsonc|wrangler\.recovery\.jsonc)$/u;
+  /^(?:(?:app|components|foundry|migrations|public|src)\/.+|scripts\/verify-prerendered-public-pages\.mjs|scripts\/copy-static-public-pages\.mjs|custom-worker\.ts|cloudflare-email\.d\.ts|next-env\.d\.ts|next\.config\.ts|open-next\.config\.ts|tsconfig\.json|wrangler\.jsonc|wrangler\.recovery\.jsonc)$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

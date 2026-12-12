@@ -2,7 +2,7 @@
  * The public site is served as static files. See ADR-0051.
  *
  * The build writes every published page and post into the Worker's static
- * assets (`scripts/publish-static-public-pages.mjs`). Cloudflare serves a
+ * assets (`scripts/copy-static-public-pages.mjs`). Cloudflare serves a
  * request that matches a file without running the Worker. So the Worker sees
  * only two kinds of request: a Worker route, and a path with no file.
  *
@@ -46,22 +46,25 @@ export function isWorkerRoute(pathname: string): boolean {
 }
 
 /**
- * The static not-found page with status 404.
+ * The static not-found page with status 404, or `null` when the build has no
+ * static not-found page.
  *
  * The page is read as `/404`, because Cloudflare redirects a request for
  * `/404.html` to `/404`. The entity tag is dropped: it names the file, not
  * this 404 answer.
+ *
+ * With no `404.html`, the static copy step did not run, so the build has no
+ * static public pages either. `null` tells the caller to serve the request
+ * through OpenNext, as before ADR-0051, so public pages still load.
  */
 export async function staticNotFoundResponse(
   request: Request,
   assets: StaticAssets,
-): Promise<Response> {
+): Promise<Response | null> {
   const page = await assets.fetch(new URL("/404", request.url));
   if (page.status !== 200) {
-    return new Response(request.method === "HEAD" ? null : "Not found", {
-      status: 404,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+    await page.body?.cancel();
+    return null;
   }
   const headers = new Headers(page.headers);
   headers.delete("etag");

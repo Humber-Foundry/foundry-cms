@@ -9,7 +9,7 @@ import {
 } from "./verify-prerendered-public-pages.mjs";
 
 /**
- * The static publish step. See ADR-0051.
+ * The static copy step. See ADR-0051.
  *
  * It runs after `opennextjs-cloudflare build`. It copies the HTML that Next.js
  * prerendered for each published page and public post into the Worker's
@@ -81,7 +81,7 @@ async function copyToAssets(root, source, target) {
  * static assets. Returns the asset paths it wrote. It checks every file before
  * it writes any, so a failed build leaves no partial public site.
  */
-export async function publishStaticPublicPages(root) {
+export async function copyStaticPublicPages(root) {
   const definition = await readPublishedDefinition(root);
   const conflicts = staticPathConflicts(definition);
   if (conflicts.length > 0) {
@@ -101,6 +101,6 @@ export async function publishStaticPublicPages(root) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const written = await publishStaticPublicPages(appRoot);
+  const written = await copyStaticPublicPages(appRoot);
   console.log(`Published ${written.length} static public HTML files.`);
 }

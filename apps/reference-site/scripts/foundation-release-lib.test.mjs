@@ -26,7 +26,7 @@ function readJson(path) {
 describe("public build verification in installations", () => {
   it("ships the HTML verifier as framework source", () => {
     expect(isTemplatePath("scripts/verify-prerendered-public-pages.mjs")).toBe(true);
-    expect(isTemplatePath("scripts/publish-static-public-pages.mjs")).toBe(true);
+    expect(isTemplatePath("scripts/copy-static-public-pages.mjs")).toBe(true);
     expect(isTemplatePath("scripts/scaffold-foundation-release.mjs")).toBe(false);
   });
 
@@ -44,7 +44,7 @@ describe("public build verification in installations", () => {
         "next build && node scripts/verify-prerendered-public-pages.mjs",
       );
       expect(installation.scripts["build:worker"]).toBe(
-        "opennextjs-cloudflare build && node scripts/publish-static-public-pages.mjs",
+        "opennextjs-cloudflare build && node scripts/copy-static-public-pages.mjs",
       );
       expect(installation.scripts.custom).toBe("echo keep");
     } finally {

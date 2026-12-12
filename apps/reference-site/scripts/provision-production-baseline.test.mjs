@@ -490,7 +490,7 @@ describe("production deployment baseline provisioning", () => {
     const preflight =
       "node scripts/assert-exact-production-head.mjs";
     const build =
-      "opennextjs-cloudflare build && node scripts/publish-static-public-pages.mjs";
+      "opennextjs-cloudflare build && node scripts/copy-static-public-pages.mjs";
     const provision =
       "node scripts/provision-production-baseline.mjs";
 
