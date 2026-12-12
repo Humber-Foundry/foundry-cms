@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-18
+- **Amended:** 2026-12-12 by issue #282
 
 ## Context
 
@@ -62,17 +63,19 @@ one criterion the ticket does state — the home page's output is unchanged —
 because leaving the list unconditional would have started repeating it under
 every page's sections instead, which is a visible change no ticket asked for.
 
-### 4. No `generateStaticParams`, matching the existing blog post route
+### 4. Prerender published pages and posts
 
-The ticket's "What to build" section says a page renders "statically where
-possible." `app/blog/[slug]/page.tsx` is the one dynamic route this
-installation already has, and it declares no `generateStaticParams`: a
-published site's content changes without a rebuild, so which slugs exist is
-not know at build time, and the route reads `installedSite.application
-.queries.getPublishedSite()` on every request instead. `app/[slug]/page.tsx`
-follows the same shape for the same reason. Adding `generateStaticParams`
-here, without adding it to the blog post route too, would make one dynamic
-route behave differently from its sibling for no stated reason.
+The original decision left out `generateStaticParams` because it said content
+could change without a rebuild. That reason was wrong. Published content is
+bundled into the installation. Each publish makes a Git commit and a full
+rebuild, as described in ADR-0004 and spec #280.
+
+Both `app/[slug]/page.tsx` and `app/blog/[slug]/page.tsx` now list their public
+slugs with `generateStaticParams`. The page route excludes the home page, which
+has its own route. The post route excludes unpublished posts. Next.js writes
+HTML for each listed route at build time. The build checks that every published
+page and public post has an HTML file. Static asset delivery is separate work
+in #283.
 
 ### 5. No sitemap or other metadata route exists yet
 
