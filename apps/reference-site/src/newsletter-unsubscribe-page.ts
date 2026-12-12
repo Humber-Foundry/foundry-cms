@@ -20,14 +20,17 @@ import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-
  * `GET` checks the link and shows a button. `POST` records the unsubscribe in
  * the subscriber ledger.
  *
- * The Worker entry answers this route before OpenNext, so the page does not
- * load Next.js (#285). The Next.js route file answers it under `next dev`, with
- * this same code. Each caller passes in how to read its Cloudflare bindings and
- * how to build the subscriber ledger application.
+ * The Worker entry and the Next.js route file both run this code. See
+ * `public-worker-routes.ts`. Each caller passes in how it reads its Cloudflare
+ * bindings and how it builds the subscriber ledger application.
+ *
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it: only the Worker entry and the Next.js route files do.
  */
 export type NewsletterUnsubscribePageDependencies = Readonly<{
   loadEnvironment(): Promise<HumanAccessEnvironment>;
-  loadLedgerApplication(): Promise<SubscriberLedgerApplication>;
+  loadApplication(): Promise<SubscriberLedgerApplication>;
 }>;
 
 const html = (body: string, status = 200) =>
@@ -84,7 +87,7 @@ export async function newsletterUnsubscribeAction(
     const environment = await dependencies.loadEnvironment();
     const verified =
       await deliveryAdapter(environment).consumeUnsubscribeToken(token);
-    const application = await dependencies.loadLedgerApplication();
+    const application = await dependencies.loadApplication();
     await application.provider.ingestSuppressionByIdentityKey({
       provider: "foundry_unsubscribe",
       providerEventId: verified.providerEventId,

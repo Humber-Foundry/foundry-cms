@@ -2,7 +2,6 @@
 
 - **Status:** Accepted, amended 2026-12-12
 - **Date:** 2026-07-25
-- **Amended:** 2026-12-12 by issue #285
 
 > **Amended 2026-12-12 by issue #285.** The Worker entry
 > (`apps/reference-site/custom-worker.ts`) answers `GET` and `POST` on

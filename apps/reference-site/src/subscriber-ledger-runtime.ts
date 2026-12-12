@@ -82,10 +82,7 @@ async function loadDependencies(): Promise<{
 }
 
 export async function loadSubscriberLedgerIntegrationApplication() {
-  return createSubscriberLedgerIntegrationApplication({
-    siteId: installedSite.application.siteId,
-    ...(await loadDependencies()),
-  });
+  return createSubscriberLedgerIntegrationApplication(await loadDependencies());
 }
 
 export async function authorizeSubscriberLedgerIdentity(

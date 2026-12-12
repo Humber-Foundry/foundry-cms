@@ -19,9 +19,13 @@ import {
  *
  * No address appears in this page, in its URL, or in any error it returns.
  *
- * The Worker entry answers this route before OpenNext, so the page does not
- * load Next.js (#285). The Next.js route file answers it under `next dev`, with
- * this same code. Each caller passes in how to build the signup application.
+ * The Worker entry and the Next.js route file both run this code. See
+ * `public-worker-routes.ts`. Each caller passes in how it builds the signup
+ * application.
+ *
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it: only the Worker entry and the Next.js route files do.
  */
 export type NewsletterConfirmPageDependencies = Readonly<{
   loadApplication(): Promise<NewsletterSignupApplication>;

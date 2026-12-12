@@ -13,7 +13,7 @@ import { loadSubscriberLedgerIntegrationApplication } from "../../../src/subscri
  */
 const dependencies: NewsletterUnsubscribePageDependencies = {
   loadEnvironment: loadHumanAccessEnvironment,
-  loadLedgerApplication: loadSubscriberLedgerIntegrationApplication,
+  loadApplication: loadSubscriberLedgerIntegrationApplication,
 };
 
 export async function GET(request: Request) {

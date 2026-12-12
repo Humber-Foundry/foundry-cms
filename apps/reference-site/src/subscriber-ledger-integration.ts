@@ -5,8 +5,6 @@ import {
   type SubscriberLedgerStore,
 } from "@humber-foundry/application";
 
-import type { SiteId } from "@humber-foundry/site-definition";
-
 import { installedSiteDefinition } from "../foundry/site-definition";
 
 import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
@@ -21,22 +19,22 @@ import {
  * unsubscribe page and provider callbacks. Every human capability is refused,
  * so only the provider commands work.
  *
- * This module carries no `server-only` marker. The Worker entry records an
- * unsubscribe through it before OpenNext runs (#285), and that marker throws
- * outside a Next.js server component. The site id comes from
- * `foundry/site-definition.ts` for the same reason.
+ * The site id comes from `foundry/site-definition.ts`, which has no
+ * `server-only` marker.
+ *
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it.
  */
 export function createSubscriberLedgerIntegrationApplication({
-  siteId,
   store,
   identityKeySecret,
 }: {
-  siteId: SiteId;
   store: SubscriberLedgerStore;
   identityKeySecret: string;
 }): SubscriberLedgerApplication {
   return createSubscriberLedgerApplication({
-    siteId,
+    siteId: installedSiteDefinition.site.id,
     store,
     identityKeySecret,
     authorize: async () => {
@@ -62,8 +60,7 @@ export function subscriberLedgerDependenciesFromBindings(
 export function subscriberLedgerIntegrationApplicationFromBindings(
   environment: HumanAccessEnvironment,
 ): SubscriberLedgerApplication {
-  return createSubscriberLedgerIntegrationApplication({
-    siteId: installedSiteDefinition.site.id,
-    ...subscriberLedgerDependenciesFromBindings(environment),
-  });
+  return createSubscriberLedgerIntegrationApplication(
+    subscriberLedgerDependenciesFromBindings(environment),
+  );
 }

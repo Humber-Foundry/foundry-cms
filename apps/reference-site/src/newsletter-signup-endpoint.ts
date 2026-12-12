@@ -31,10 +31,13 @@ import { publicNewsletterSignupStatus as publicStatus } from "./newsletter-signu
  * the same body, so nobody can use this route to find out who is subscribed.
  * No response, log line or error message contains the submitted address.
  *
- * The Worker entry answers this route before OpenNext, so a signup does not
- * load Next.js (#285). The Next.js route file answers it under `next dev`, with
- * this same code. Each caller passes in how to read its Cloudflare bindings and
- * how to build the signup application.
+ * The Worker entry and the Next.js route file both run this code. See
+ * `public-worker-routes.ts`. Each caller passes in how it reads its Cloudflare
+ * bindings and how it builds the signup application.
+ *
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it: only the Worker entry and the Next.js route files do.
  */
 export type NewsletterSignupEndpointDependencies = Readonly<{
   loadEnvironment(): Promise<NewsletterSignupRuntimeEnvironment>;

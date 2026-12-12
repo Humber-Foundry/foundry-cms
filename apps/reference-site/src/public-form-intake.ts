@@ -18,14 +18,12 @@ import {
 /**
  * Public form intake for one set of Cloudflare bindings.
  *
- * The caller passes the bindings in. The Worker entry passes its own `env`, so
- * a submission does not load Next.js (#285). `public-form-runtime.ts` reads the
- * bindings through OpenNext and passes them here under `next dev`.
+ * The Worker entry passes its own `env` (see `public-worker-routes.ts`).
+ * `public-form-runtime.ts` passes the bindings it reads through OpenNext.
  *
- * This module carries no `server-only` marker, because the Worker entry is not
- * a Next.js server component and that marker throws there at start-up. Nothing
- * here is reachable from the browser: the contact form imports only its
- * envelope builder.
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it: only the Worker entry and the Next.js route files do.
  */
 
 type RateLimitBinding = Readonly<{

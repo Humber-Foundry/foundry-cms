@@ -11,14 +11,13 @@ import type { PublicFormPublicStatus } from "./public-form-public-status";
 /**
  * The public form route, `/api/forms/<formId>/submissions`.
  *
- * The Worker entry answers this route before OpenNext, so a submission does not
- * load Next.js (#285). The Next.js route file answers the same route with this
- * same code under `next dev`. Each caller passes in how to read the form status
- * and how to accept a submission, because the two callers read their Cloudflare
- * bindings in different ways.
+ * The Worker entry and the Next.js route file both run this code. See
+ * `public-worker-routes.ts`. Each caller passes in how it reads the form status
+ * and how it accepts a submission.
  *
- * This module carries no `server-only` marker, because the Worker entry is not
- * a Next.js server component.
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it: only the Worker entry and the Next.js route files do.
  */
 export type PublicFormEndpointDependencies = Readonly<{
   readStatus(formId: string): Promise<PublicFormPublicStatus>;

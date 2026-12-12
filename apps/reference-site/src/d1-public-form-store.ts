@@ -1,6 +1,8 @@
-// This store carries no `server-only` marker. The Worker entry stores a
-// submission through it before OpenNext runs (#285), and that marker throws
-// outside a Next.js server component.
+/**
+ * This module has no `server-only` marker. The Worker entry imports it, and
+ * that marker throws outside a Next.js server component. No browser code
+ * imports it.
+ */
 
 import type {
   PublicFormAcceptance,

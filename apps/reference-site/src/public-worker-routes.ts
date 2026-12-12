@@ -53,6 +53,8 @@ type Route = (
 ) => Promise<Response> | Response;
 
 const formSubmissionsPath = /^\/api\/forms\/([^/]+)\/submissions$/u;
+/** The name the log line gives the form route, in Next.js route syntax. */
+const formSubmissionsRouteName = "/api/forms/[formId]/submissions";
 
 function formIdFrom(pathname: string): string | null {
   const encoded = formSubmissionsPath.exec(pathname)?.[1];
@@ -95,7 +97,7 @@ function unsubscribeDependencies(
     async loadEnvironment() {
       return environment;
     },
-    async loadLedgerApplication() {
+    async loadApplication() {
       return subscriberLedgerIntegrationApplicationFromBindings(environment);
     },
   };
@@ -149,7 +151,7 @@ function routeFor(
   const formId = formIdFrom(pathname);
   if (formId === null) return null;
   return {
-    name: "/api/forms/[formId]/submissions",
+    name: formSubmissionsRouteName,
     route:
       method === "GET"
         ? (_request, environment) =>
