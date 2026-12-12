@@ -29,6 +29,14 @@ export async function generateMetadata(
   return pageRouteMetadata(definition, page);
 }
 
+export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
+  const definition =
+    await installedSite.application.queries.getPublishedSite();
+  return definition.pages
+    .filter((page) => page.slug !== "")
+    .map((page) => ({ slug: page.slug }));
+}
+
 export default async function SitePageRoute(props: SitePageRouteProps) {
   const { definition, page } = await loadSitePage(props);
   return <SiteRenderer definition={definition} page={page} />;

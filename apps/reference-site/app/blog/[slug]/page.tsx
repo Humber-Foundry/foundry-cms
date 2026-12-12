@@ -32,6 +32,14 @@ export async function generateMetadata(
   return blogPostMetadata(definition, post);
 }
 
+export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
+  const definition =
+    await installedSite.application.queries.getPublishedSite();
+  return definition.blog.posts
+    .filter((post) => post.targetVisibility === "public")
+    .map((post) => ({ slug: post.slug }));
+}
+
 export default async function BlogPostPage(props: BlogPostPageProps) {
   const { definition, post } = await loadPost(props);
   return <BlogPostRenderer definition={definition} post={post} />;

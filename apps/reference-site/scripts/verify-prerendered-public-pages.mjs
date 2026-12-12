@@ -1,0 +1,39 @@
+import { readFile, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+export async function verifyPrerenderedPublicPages(root) {
+  const definition = JSON.parse(
+    await readFile(join(root, "foundry/published-site.json"), "utf8"),
+  );
+  const paths = ["index.html", "blog.html"];
+  for (const page of definition.pages ?? []) {
+    if (page.slug !== "") {
+      paths.push(`${page.slug}.html`);
+    }
+  }
+  for (const post of definition.blog?.posts ?? []) {
+    if (post.targetVisibility === "public") {
+      paths.push(`blog/${post.slug}.html`);
+    }
+  }
+
+  for (const path of paths) {
+    try {
+      const html = await stat(join(root, ".next/server/app", path));
+      if (!html.isFile() || html.size === 0) {
+        throw new Error("empty or not a file");
+      }
+    } catch {
+      throw new Error(`Missing prerendered public HTML: ${path}`);
+    }
+  }
+  return paths.length;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const count = await verifyPrerenderedPublicPages(appRoot);
+  console.log(`Verified ${count} prerendered public HTML files.`);
+}
