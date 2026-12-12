@@ -269,10 +269,20 @@ async function main() {
 
     // The guard itself. A component that puts a third-party frame or script
     // into the preview must be refused by the browser, with no request sent.
+    // The page records each `securitypolicyviolation` event before the frame
+    // and the script are added. This reads the refusal from the browser's own
+    // event, not from console wording that changes between Chrome versions.
     await page.evaluate(
       ({ frameSrc, scriptSrc }) => {
         const preview = document.querySelector(".design-preview-page");
         if (preview === null) throw new Error("design_preview_page_missing");
+        window.designPreviewViolations = [];
+        document.addEventListener("securitypolicyviolation", (event) => {
+          window.designPreviewViolations.push({
+            blockedURI: event.blockedURI,
+            effectiveDirective: event.effectiveDirective,
+          });
+        });
         const frame = document.createElement("iframe");
         frame.src = frameSrc;
         preview.append(frame);
@@ -284,21 +294,22 @@ async function main() {
     );
     await page.waitForTimeout(1_000);
 
-    // Chrome's message names the refused frame by its origin and the refused
-    // script by its full address, so both are matched by host.
-    const refusals = record.consoleErrors.filter((entry) =>
-      /Content Security Policy/u.test(entry),
-    );
-    const refused = (url) =>
-      refusals.some(
-        (entry) =>
-          entry.includes(new URL(url).host) &&
-          (entry.startsWith("Refused to frame") ||
-            entry.startsWith("Refused to load the script")),
+    // The browser may report a refused frame by its origin only, so both
+    // refusals are matched by host.
+    const violations = await page.evaluate(() => window.designPreviewViolations);
+    const refused = (url, directive) =>
+      violations.some(
+        (violation) =>
+          violation.effectiveDirective.startsWith(directive) &&
+          URL.canParse(violation.blockedURI) &&
+          new URL(violation.blockedURI).host === new URL(url).host,
       );
-    if (!refused(thirdPartyFrame) || !refused(thirdPartyScript)) {
+    if (
+      !refused(thirdPartyFrame, "frame-src") ||
+      !refused(thirdPartyScript, "script-src")
+    ) {
       throw new Error(
-        `design_preview_guard_did_not_refuse:${JSON.stringify(record.consoleErrors)}`,
+        `design_preview_guard_did_not_refuse:${JSON.stringify(violations)}`,
       );
     }
     // A refused load may still surface as a request the browser itself
