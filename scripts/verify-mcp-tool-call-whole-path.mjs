@@ -117,7 +117,13 @@ async function approveOnConsentScreen(harness, { clientId, challenge, state }) {
   if (answer.status() !== 303) {
     throw new Error(`mcp_approval_status:${answer.status()}`);
   }
-  const returned = new URL(answer.headers().location);
+  const location = answer.headers().location;
+  if (typeof location !== "string") {
+    throw new Error(
+      `mcp_approval_location_missing:${JSON.stringify(answer.headers())}`,
+    );
+  }
+  const returned = new URL(location);
   const returnedState = returned.searchParams.get("state");
   if (returnedState !== state) {
     throw new Error(`mcp_approval_state_mismatch:${returnedState}`);
@@ -174,7 +180,14 @@ function mcpClient(request, origin, accessToken) {
       return null;
     }
     await expectStatus(response, 200, `mcp_${method}`);
-    sessionId ??= response.headers()["mcp-session-id"];
+    if (method === "initialize") {
+      sessionId = response.headers()["mcp-session-id"];
+      if (typeof sessionId !== "string" || sessionId === "") {
+        throw new Error(
+          `mcp_initialize_session_id:${JSON.stringify(response.headers())}`,
+        );
+      }
+    }
     return response.json();
   };
 }
