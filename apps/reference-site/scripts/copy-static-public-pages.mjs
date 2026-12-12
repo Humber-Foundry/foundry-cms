@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import {
+  mediaAssetIdFromPublishedPath,
+  siteDefinitionMediaAssetIds,
+} from "@humber-foundry/site-definition/media-references";
 
 import {
   prerenderedPublicPagePaths,
@@ -29,18 +33,11 @@ const builtNotFoundPage = "_not-found.html";
 export const staticNotFoundPage = "404.html";
 const maximumPhotoBytes = 25 * 1024 * 1024;
 const maximumStaticFiles = 20_000;
-const storedMediaPath = /^\/api\/media\/([^/?#]+)$/u;
 const assetIdPattern = /^asset_[a-z0-9_]+$/u;
 
 function assetIdFromPath(path) {
-  const match = storedMediaPath.exec(path);
-  if (!match) return null;
-  try {
-    const id = decodeURIComponent(match[1]);
-    return assetIdPattern.test(id) ? id : null;
-  } catch {
-    return null;
-  }
+  const id = mediaAssetIdFromPublishedPath(path);
+  return id !== null && assetIdPattern.test(id) ? id : null;
 }
 const extensionByContentType = new Map([
   ["image/jpeg", "jpg"],
@@ -48,36 +45,6 @@ const extensionByContentType = new Map([
   ["image/webp", "webp"],
   ["image/avif", "avif"],
 ]);
-
-function addPhotoReferences(value, ids) {
-  if (typeof value === "string") {
-    const id = assetIdFromPath(value);
-    if (id) ids.add(id);
-  } else if (Array.isArray(value)) {
-    for (const item of value) addPhotoReferences(item, ids);
-  } else if (value !== null && typeof value === "object") {
-    for (const item of Object.values(value)) addPhotoReferences(item, ids);
-  }
-}
-
-/** The public Site Definition scope, including references that do not render into HTML. */
-function publishedPhotoIds(definition) {
-  const ids = new Set();
-  for (const page of definition.pages ?? (definition.home ? [definition.home] : [])) {
-    for (const occurrence of page.media ?? []) {
-      const id = occurrence.asset?.assetId;
-      if (typeof id === "string" && assetIdPattern.test(id)) ids.add(id);
-    }
-    addPhotoReferences(page.sections, ids);
-  }
-  for (const post of definition.blog?.posts ?? []) {
-    if (post.targetVisibility !== "public") continue;
-    addPhotoReferences(post.mainImage, ids);
-    addPhotoReferences(post.seo?.shareImage, ids);
-    addPhotoReferences(post.body, ids);
-  }
-  return [...ids].sort();
-}
 
 function photoExtension(bytes) {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
@@ -166,24 +133,65 @@ function staticPhotoPath(id, extension) {
   return `/media/${id}.${extension}`;
 }
 
-function rewritePhotoReferences(html, photos) {
-  return html
-    .replace(/\/api\/media\/([a-zA-Z0-9_%]+)/gu, (original, encodedId) => {
-      const id = assetIdFromPath(`/api/media/${encodedId}`);
-      return id && photos.has(id) ? staticPhotoPath(id, photos.get(id)) : original;
-    },
-    )
-    .replace(/\\u002Fapi\\u002Fmedia\\u002F([a-zA-Z0-9_%]+)/giu, (original, encodedId) => {
-      const id = assetIdFromPath(`/api/media/${encodedId}`);
-      return id && photos.has(id) ? staticPhotoPath(id, photos.get(id)).replaceAll("/", "\\u002F") : original;
-    },
-    );
+function rewriteGalleryAddress(address, photos, canonicalOrigin) {
+  let path = address;
+  let origin = "";
+  if (address.startsWith("https://")) {
+    try {
+      const url = new URL(address);
+      const canonical = new URL(canonicalOrigin);
+      if (url.origin !== canonical.origin || url.search || url.hash) return address;
+      path = url.pathname;
+      origin = url.origin;
+    } catch {
+      return address;
+    }
+  }
+  const id = assetIdFromPath(path);
+  return id && photos.has(id) ? `${origin}${staticPhotoPath(id, photos.get(id))}` : address;
+}
+
+function rewriteSrcSet(value, photos, canonicalOrigin) {
+  return value.split(",").map((candidate) =>
+    candidate.replace(/^(\s*)(\S+)/u, (_, space, address) =>
+      `${space}${rewriteGalleryAddress(address, photos, canonicalOrigin)}`,
+    ),
+  ).join(",");
+}
+
+function rewriteHtmlImageAttributes(html, photos, canonicalOrigin) {
+  return html.replace(/<(img|source|meta|link)\b[^>]*>/giu, (tag, tagName) => {
+    const attributes = new Map();
+    for (const match of tag.matchAll(/\s([a-zA-Z][\w:-]*)=(['"])(.*?)\2/gu)) {
+      attributes.set(match[1].toLowerCase(), match[3]);
+    }
+    const kind = tagName.toLowerCase();
+    const imageMeta = kind === "meta" && /^(?:og:image(?::url)?|twitter:image(?::src)?)$/u.test(attributes.get("property") ?? attributes.get("name") ?? "");
+    const imageLink = kind === "link" && attributes.get("as") === "image";
+    return tag.replace(/(\s)([a-zA-Z][\w:-]*)=(['"])(.*?)\3/gu, (original, space, name, quote, value) => {
+      const key = name.toLowerCase();
+      const address = ((kind === "img" || kind === "source") && key === "src") || (imageMeta && key === "content") || (imageLink && key === "href");
+      const srcSet = ((kind === "img" || kind === "source") && key === "srcset") || (imageLink && key === "imagesrcset");
+      if (!address && !srcSet) return original;
+      const rewritten = srcSet ? rewriteSrcSet(value, photos, canonicalOrigin) : rewriteGalleryAddress(value, photos, canonicalOrigin);
+      return `${space}${name}=${quote}${rewritten}${quote}`;
+    });
+  });
+}
+
+function rewriteFlightImageValues(row, photos, canonicalOrigin) {
+  return row.replace(/"(src|imageSrc|content|srcSet)"(\s*:\s*)("(?:\\.|[^"\\])*")/gu, (original, key, colon, encoded) => {
+    let value;
+    try { value = JSON.parse(encoded); } catch { return original; }
+    const rewritten = key === "srcSet" ? rewriteSrcSet(value, photos, canonicalOrigin) : rewriteGalleryAddress(value, photos, canonicalOrigin);
+    return rewritten === value ? original : `"${key}"${colon}${JSON.stringify(rewritten)}`;
+  });
 }
 
 const lengthFramedFlightTags = new Set("TAOobUSsLlGgMmV");
 const inlineFlightScript = /<script([^>]*)>self\.__next_f\.push\((\[[\s\S]*?\])\)<\/script>/gu;
 
-function rewriteFlightStream(stream, photos) {
+function rewriteFlightStream(stream, photos, canonicalOrigin) {
   const chunks = [];
   let cursor = 0;
   while (cursor < stream.length) {
@@ -204,19 +212,19 @@ function rewriteFlightStream(stream, photos) {
       if (cursor + length > stream.length) throw new Error("Truncated embedded RSC payload while copying published photos");
       const payload = stream.subarray(cursor, cursor + length);
       cursor += length;
-      const rewritten = tag === "T" ? Buffer.from(rewritePhotoReferences(payload.toString("utf8"), photos)) : payload;
+      const rewritten = tag === "T" ? Buffer.from(rewriteGalleryAddress(payload.toString("utf8"), photos, canonicalOrigin)) : payload;
       chunks.push(prefix, Buffer.from(`${rewritten.length.toString(16)},`), rewritten);
     } else {
       const end = stream.indexOf(10, cursor);
       if (end < 0) throw new Error("Truncated embedded RSC row while copying published photos");
-      chunks.push(Buffer.from(rewritePhotoReferences(stream.toString("utf8", start, end + 1), photos)));
+      chunks.push(Buffer.from(rewriteFlightImageValues(stream.toString("utf8", start, end + 1), photos, canonicalOrigin)));
       cursor = end + 1;
     }
   }
   return Buffer.concat(chunks);
 }
 
-function rewriteEmbeddedFlight(html, photos) {
+function rewriteEmbeddedFlight(html, photos, canonicalOrigin) {
   const matches = [...html.matchAll(inlineFlightScript)];
   const payloads = [];
   for (const match of matches) {
@@ -226,8 +234,8 @@ function rewriteEmbeddedFlight(html, photos) {
     const bytes = instruction[0] === 1 ? Buffer.from(instruction[1], "utf8") : Buffer.from(instruction[1], "base64");
     payloads.push({ match, bytes });
   }
-  if (payloads.length === 0) return rewritePhotoReferences(html, photos);
-  const rewritten = rewriteFlightStream(Buffer.concat(payloads.map((entry) => entry.bytes)), photos);
+  if (payloads.length === 0) return rewriteHtmlImageAttributes(html, photos, canonicalOrigin);
+  const rewritten = rewriteFlightStream(Buffer.concat(payloads.map((entry) => entry.bytes)), photos, canonicalOrigin);
   for (let index = payloads.length - 1; index >= 0; index--) {
     const entry = payloads[index];
     const precedingBytes = payloads.slice(0, index).reduce((sum, item) => sum + item.bytes.length, 0);
@@ -237,7 +245,7 @@ function rewriteEmbeddedFlight(html, photos) {
     const start = entry.match.index;
     html = html.slice(0, start) + script + html.slice(start + entry.match[0].length);
   }
-  return rewritePhotoReferences(html, photos);
+  return rewriteHtmlImageAttributes(html, photos, canonicalOrigin);
 }
 
 /**
@@ -305,7 +313,13 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
   await verifyPrerenderedPublicPages(root);
   await assertBuiltFile(root, builtNotFoundPage);
 
-  const ids = publishedPhotoIds(definition);
+  const definitionForCollector = definition.pages
+    ? definition
+    : { ...definition, pages: definition.home ? [definition.home] : [] };
+  const ids = [...siteDefinitionMediaAssetIds(definitionForCollector)].sort();
+  for (const id of ids) {
+    if (!assetIdPattern.test(id)) throw new Error(`Published photo has an invalid asset ID: ${id}`);
+  }
   const staging = ids.length > 0 ? await mkdtemp(join(tmpdir(), "foundry-published-photos-")) : null;
   try {
     const photos = new Map();
@@ -333,10 +347,10 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
         const html = await readFile(join(root, builtPages, path), "utf8");
         const destination = join(staging, "pages", path);
         await mkdir(dirname(destination), { recursive: true });
-        await writeFile(destination, rewriteEmbeddedFlight(html, photos));
+        await writeFile(destination, rewriteEmbeddedFlight(html, photos, definition.site.canonicalOrigin));
       }
       const notFoundHtml = await readFile(join(root, builtPages, builtNotFoundPage), "utf8");
-      await writeFile(join(staging, "pages", staticNotFoundPage), rewriteEmbeddedFlight(notFoundHtml, photos));
+      await writeFile(join(staging, "pages", staticNotFoundPage), rewriteEmbeddedFlight(notFoundHtml, photos, definition.site.canonicalOrigin));
     }
 
     const written = [];

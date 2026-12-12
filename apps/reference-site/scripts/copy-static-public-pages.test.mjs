@@ -36,7 +36,7 @@ async function fixture({
   await mkdir(join(root, ".open-next/assets/_next"), { recursive: true });
   await writeFile(
     join(root, "foundry/published-site.json"),
-    JSON.stringify({ site: { id: "site_fixture" }, pages, blog: { posts } }),
+    JSON.stringify({ site: { id: "site_fixture", canonicalOrigin: "https://example.org" }, pages, blog: { posts } }),
   );
   for (const path of files) {
     await mkdir(join(root, ".next/server/app", path, ".."), { recursive: true });
@@ -66,7 +66,7 @@ describe("static public output", () => {
     const root = await fixture({
       pages: [{ slug: "" }, { slug: "about", sections: [{ imageSrc: "/api/media/asset_hero" }] }, { slug: "contact" }],
       html: {
-        "about.html": '<img src="/api/media/asset_hero"><meta content="https://example.org/api/media/asset_hero">' + flightScripts('0:["$","img",null,{"src":"/api/media/asset_hero"}]\n'),
+        "about.html": '<img src="/api/media/asset_hero"><meta property="og:image" content="https://example.org/api/media/asset_hero">' + flightScripts('0:["$","img",null,{"src":"/api/media/asset_hero"}]\n'),
       },
     });
     const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -75,9 +75,27 @@ describe("static public output", () => {
     await copyStaticPublicPages(root, { readPhoto: async (id) => { reads.push(id); return bytes; } });
 
     expect(reads).toEqual(["asset_hero"]);
-    expect(await asset(root, "about.html")).toContain('<img src="/media/asset_hero.jpg"><meta content="https://example.org/media/asset_hero.jpg">');
+    expect(await asset(root, "about.html")).toContain('<img src="/media/asset_hero.jpg"><meta property="og:image" content="https://example.org/media/asset_hero.jpg">');
     expect(embeddedFlight(await asset(root, "about.html"))).toContain('"src":"/media/asset_hero.jpg"');
     expect(await readFile(join(root, ".open-next/assets/media/asset_hero.jpg"))).toEqual(Buffer.from(bytes));
+  });
+
+  it("preserves external URLs, links, and prose containing a gallery path", async () => {
+    const root = await fixture({
+      pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
+      html: { "index.html": '<img src="/api/media/asset_hero"><img src="https://other.example/api/media/asset_hero"><a href="/api/media/asset_hero">photo link</a><p>See /api/media/asset_hero here.</p>' + flightScripts('0:["$","div",null,{"src":"/api/media/asset_hero","href":"/api/media/asset_hero","children":"See /api/media/asset_hero here.","external":{"src":"https://other.example/api/media/asset_hero"}}]\n') },
+    });
+    await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
+    const html = await asset(root, "index.html");
+    expect(html).toContain('<img src="/media/asset_hero.jpg">');
+    expect(html).toContain('<img src="https://other.example/api/media/asset_hero">');
+    expect(html).toContain('<a href="/api/media/asset_hero">');
+    expect(html).toContain('<p>See /api/media/asset_hero here.</p>');
+    const flight = embeddedFlight(html);
+    expect(flight).toContain('"src":"/media/asset_hero.jpg"');
+    expect(flight).toContain('"href":"/api/media/asset_hero"');
+    expect(flight).toContain('"children":"See /api/media/asset_hero here."');
+    expect(flight).toContain('"src":"https://other.example/api/media/asset_hero"');
   });
 
   it("requires no R2 credential when published HTML has no photos", async () => {
@@ -168,12 +186,12 @@ describe("static public output", () => {
   it("does not let a shorter asset id change a longer id, including embedded RSC", async () => {
     const root = await fixture({
       pages: [{ slug: "", sections: [{ first: "/api/media/asset_a", second: "/api/media/asset_ab" }] }],
-      html: { "index.html": '<img src="/api/media/asset_ab">' + flightScripts('0:["/api/me', 'dia/asset_a"]\n'),
+      html: { "index.html": '<img src="/api/media/asset_ab">' + flightScripts('0:["$","img",null,{"src":"/api/me', 'dia/asset_a"}]\n'),
         "_not-found.html": '<img src="/api/media/asset_a">' },
     });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
     expect(await asset(root, "index.html")).toContain('src="/media/asset_ab.jpg"');
-    expect(embeddedFlight(await asset(root, "index.html"))).toContain('0:["/media/asset_a.jpg"]');
+    expect(embeddedFlight(await asset(root, "index.html"))).toContain('"src":"/media/asset_a.jpg"');
     expect(await asset(root, "404.html")).toContain('src="/media/asset_a.jpg"');
   });
 
