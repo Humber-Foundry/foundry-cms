@@ -24,6 +24,7 @@ import { loadHumanAccessEnvironment } from "./human-access-environment";
 import {
   createSubscriberLedgerIntegrationApplication,
   subscriberLedgerDependenciesFromBindings,
+  type SubscriberLedgerDependencies,
 } from "./subscriber-ledger-integration";
 import { installedSite } from "../foundry/site-definition.server";
 
@@ -65,10 +66,7 @@ async function createContext({
   };
 }
 
-async function loadDependencies(): Promise<{
-  store: SubscriberLedgerStore;
-  identityKeySecret: string;
-}> {
+async function loadDependencies(): Promise<SubscriberLedgerDependencies> {
   if (process.env.NODE_ENV === "development") {
     return {
       store: localStore,

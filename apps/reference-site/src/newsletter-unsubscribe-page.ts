@@ -14,6 +14,15 @@ import {
 import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-token";
 
 /**
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts`.
+ *
+ * Importers: `public-worker-routes.ts` and the Next.js route file.
+ * No browser code imports it.
+ */
+
+/**
  * The page a person reaches from the unsubscribe link in a message,
  * `/newsletter/unsubscribe`.
  *
@@ -23,10 +32,6 @@ import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-
  * The Worker entry and the Next.js route file both run this code. See
  * `public-worker-routes.ts`. Each caller passes in how it reads its Cloudflare
  * bindings and how it builds the subscriber ledger application.
- *
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it: only the Worker entry and the Next.js route files do.
  */
 export type NewsletterUnsubscribePageDependencies = Readonly<{
   loadEnvironment(): Promise<HumanAccessEnvironment>;

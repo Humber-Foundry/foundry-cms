@@ -9,15 +9,20 @@ import {
 import type { PublicFormPublicStatus } from "./public-form-public-status";
 
 /**
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts`.
+ *
+ * Importers: `public-worker-routes.ts` and the Next.js route file.
+ * No browser code imports it.
+ */
+
+/**
  * The public form route, `/api/forms/<formId>/submissions`.
  *
  * The Worker entry and the Next.js route file both run this code. See
  * `public-worker-routes.ts`. Each caller passes in how it reads the form status
  * and how it accepts a submission.
- *
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it: only the Worker entry and the Next.js route files do.
  */
 export type PublicFormEndpointDependencies = Readonly<{
   readStatus(formId: string): Promise<PublicFormPublicStatus>;

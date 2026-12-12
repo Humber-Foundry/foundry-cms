@@ -10,6 +10,15 @@ import {
 } from "./newsletter-public-page";
 
 /**
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts`.
+ *
+ * Importers: `public-worker-routes.ts` and the Next.js route file.
+ * No browser code imports it.
+ */
+
+/**
  * The page a person reaches from the confirmation message,
  * `/newsletter/confirm`.
  *
@@ -22,10 +31,6 @@ import {
  * The Worker entry and the Next.js route file both run this code. See
  * `public-worker-routes.ts`. Each caller passes in how it builds the signup
  * application.
- *
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it: only the Worker entry and the Next.js route files do.
  */
 export type NewsletterConfirmPageDependencies = Readonly<{
   loadApplication(): Promise<NewsletterSignupApplication>;

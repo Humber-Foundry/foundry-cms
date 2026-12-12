@@ -16,14 +16,19 @@ import {
 } from "./public-form-public-status";
 
 /**
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts`.
+ *
+ * Importers: `public-worker-routes.ts` and `public-form-runtime.ts`.
+ * No browser code imports it.
+ */
+
+/**
  * Public form intake for one set of Cloudflare bindings.
  *
  * The Worker entry passes its own `env` (see `public-worker-routes.ts`).
  * `public-form-runtime.ts` passes the bindings it reads through OpenNext.
- *
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it: only the Worker entry and the Next.js route files do.
  */
 
 type RateLimitBinding = Readonly<{

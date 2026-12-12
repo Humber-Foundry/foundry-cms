@@ -15,10 +15,19 @@ import {
 } from "./human-access-configuration";
 
 /**
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it.
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts`.
+ *
+ * Importers: `public-worker-routes.ts` and `subscriber-ledger-runtime.ts`.
+ * No browser code imports it.
  */
+
+/** The ledger store and the secret that makes a subscriber identity key. */
+export type SubscriberLedgerDependencies = Readonly<{
+  store: SubscriberLedgerStore;
+  identityKeySecret: string;
+}>;
 
 /**
  * The subscriber ledger for callers with no person signed in: the public
@@ -31,10 +40,7 @@ import {
 export function createSubscriberLedgerIntegrationApplication({
   store,
   identityKeySecret,
-}: {
-  store: SubscriberLedgerStore;
-  identityKeySecret: string;
-}): SubscriberLedgerApplication {
+}: SubscriberLedgerDependencies): SubscriberLedgerApplication {
   return createSubscriberLedgerApplication({
     siteId: installedSiteDefinition.site.id,
     store,
@@ -48,7 +54,7 @@ export function createSubscriberLedgerIntegrationApplication({
 /** The ledger store and identity key secret from one set of bindings. */
 export function subscriberLedgerDependenciesFromBindings(
   environment: HumanAccessEnvironment,
-): { store: SubscriberLedgerStore; identityKeySecret: string } {
+): SubscriberLedgerDependencies {
   if (environment.FOUNDRY_DB === undefined) {
     throw new HumanAccessConfigurationError();
   }

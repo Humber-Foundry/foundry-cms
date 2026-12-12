@@ -1,7 +1,9 @@
 /**
- * This module has no `server-only` marker. The Worker entry imports it, and
- * that marker throws outside a Next.js server component. No browser code
- * imports it.
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts` and `public-form-intake.ts`.
+ *
+ * No browser code imports it.
  */
 
 import type {
