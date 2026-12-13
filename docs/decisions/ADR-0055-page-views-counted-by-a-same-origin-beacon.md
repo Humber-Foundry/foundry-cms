@@ -117,8 +117,14 @@ ADR-0047.
   a day on the Workers Free plan, and toward the 100,000 Analytics Engine
   points a day. If the daily request limit is reached, only the beacon fails.
   The static page still loads.
-- The route does not load Next.js, so it stays cheap on a new Worker instance
-  (issue #286 measured it).
+- The route does not load Next.js, so it stays cheap on a new Worker
+  instance. Issue #286 measured it on a test Worker with `wrangler tail`: the
+  first beacon after each of three new deploys used 0, 2 and 1 ms of CPU, and
+  24 beacons used at most 2 ms. The Workers Free plan allows 10 ms.
+- Analytics Engine samples points and stores a weight with each one. The
+  projector sums the weights, so a total is right but a split by page can be
+  off by one or two at small counts. The readings stay labelled as an
+  estimate.
 - Anyone can send a beacon by hand. A forged beacon can raise a count, as a
   request by hand could raise the ADR-0047 count. It cannot add a new label
   value: blob2 is a published id or empty, and the referrer passes the read
