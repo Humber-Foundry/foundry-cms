@@ -69,9 +69,20 @@ const fixedBaseRuntimeContentHash = canonicalHash({
     media: trackedPublishedDefinition.home.media ?? [],
   },
 });
-const trackedRuntimeDefinition = createReferenceSiteDefinition(
+const trackedRuntime180Definition = createReferenceSiteDefinition(
   trackedPublishedDefinition,
 );
+/**
+ * The runtime definition as the 1.7.0 reader built it: no language settings.
+ * The tracked file has no registered section with an array, so no item id is
+ * removed. Every older hash below starts from this shape.
+ */
+const { languages: _languages, ...trackedRuntime170Site } =
+  trackedRuntime180Definition.site;
+const trackedRuntimeDefinition = {
+  ...trackedRuntime180Definition,
+  site: trackedRuntime170Site,
+};
 const {
   typography: { body: _previousBody, ...previousTypography },
   colour: { neutral: _previousNeutral, ...previousColour },
@@ -114,7 +125,12 @@ const previousProjectedContentHash = canonicalHash({
     })),
   },
 });
-const runtimePublishedContentHash = canonicalHash(trackedRuntimeDefinition);
+const runtimePublishedContentHash = canonicalHash(trackedRuntime180Definition);
+const contentHashUnderSchema170 = canonicalHash({
+  ...trackedRuntimeDefinition,
+  definitionVersion: "1.7.0",
+  schemaVersion: "1.7.0",
+});
 const contentHashUnderSchema160 = canonicalHash({
   ...trackedRuntimeWithoutPages,
   definitionVersion: "1.6.0",
@@ -345,6 +361,27 @@ describe("exact production content authorization", () => {
       readLiveMarker: vi.fn().mockResolvedValue({
         commitSha: liveCommit,
         contentHash: contentHashUnderSchema160,
+      }),
+      readChangedPaths: vi
+        .fn()
+        .mockReturnValue("apps/reference-site/app/page.tsx\n"),
+      readPublishedContent: vi
+        .fn()
+        .mockReturnValue(trackedPublishedBytes),
+    });
+
+    await expect(
+      assertExactProductionContent(options),
+    ).resolves.toBeUndefined();
+    expect(options.readCommitParents).not.toHaveBeenCalled();
+  });
+
+  it("authorizes the 1.8 language upgrade against the 1.7 hash", async () => {
+    expect(contentHashUnderSchema170).not.toBe(runtimePublishedContentHash);
+    const options = inputs({
+      readLiveMarker: vi.fn().mockResolvedValue({
+        commitSha: liveCommit,
+        contentHash: contentHashUnderSchema170,
       }),
       readChangedPaths: vi
         .fn()

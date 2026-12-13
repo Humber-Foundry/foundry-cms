@@ -129,7 +129,9 @@ be stored on another.
 `siteDefinitionMediaAssetIds` (`packages/site-definition/src/
 media-references.ts`) collected occurrence assets and image-field assets
 from `homePage(definition)` only. It now walks every page in
-`definition.pages`. This function is the allow-list the public media route
+`definition.pages`. (From schema 1.8.0 it walks each language view of the
+pages. See [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md)
+section 9.) This function is the allow-list the public media route
 (`app/api/media/[assetId]/route.ts`) checks before it serves an asset, and
 the scope a draft's authenticated media access token is widened to
 (`app/api/foundry-cms/media/route.ts`), so a photo placed on any page is now

@@ -131,8 +131,8 @@ describe("controlled design tokens", () => {
       errors: {
         [path]:
           path === "design.typography.caption"
-            ? "This field is not in Site Definition 1.7.0."
-            : "Choose a value registered by Site Definition 1.7.0.",
+            ? "This field is not in Site Definition 1.8.0."
+            : "Choose a value registered by Site Definition 1.8.0.",
       },
     });
   });

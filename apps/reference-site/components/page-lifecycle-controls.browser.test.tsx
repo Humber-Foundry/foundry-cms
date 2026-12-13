@@ -74,7 +74,7 @@ function mount(pages: ReadonlyArray<PageActionSummary>) {
       createElement(PageLifecycleList, {
         pages,
         workspaceId: "workspace_lifecycle_test",
-        schemaVersion: "1.7.0",
+        schemaVersion: "1.8.0",
         baseRevision: 3,
         csrfToken: "csrf-lifecycle-test",
         workspaceUrl: "/dash/pages?workspace=workspace_lifecycle_test",

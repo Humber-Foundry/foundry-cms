@@ -4,6 +4,7 @@ import {
   applySiteDefinitionEdits,
   bindSiteMediaOccurrence,
   blogPostIdsForSiteDefinitionEdits,
+  DuplicateEditableSiteFieldPathError,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -515,6 +516,19 @@ export class ContentRevisionValidationError extends Error {
 }
 
 /**
+ * A draft that gives one field path twice has no language view, so it is
+ * never saved (ADR-0056 section 9). This turns that error into a validation
+ * failure that names the path, so the owner knows what to fix. Any other
+ * error is returned as it is.
+ */
+function fieldPathConflictAsValidationError(error: unknown): unknown {
+  if (!(error instanceof DuplicateEditableSiteFieldPathError)) return error;
+  return new ContentRevisionValidationError({
+    [error.path]: `Two parts of the site use the field ${error.path}. Give one of them another id.`,
+  });
+}
+
+/**
  * A page operation the draft refused.
  *
  * It is a validation failure like any other, so every caller that already
@@ -970,7 +984,7 @@ export function createContentRevisionApplication({
           blog: error.code,
         });
       }
-      throw error;
+      throw fieldPathConflictAsValidationError(error);
     }
     const nextRevision: ContentRevision = {
       workspaceId,
@@ -1188,6 +1202,16 @@ export function createContentRevisionApplication({
   }
 
   async function saveDefinitionMutation(command: SaveContentRevisionCommand) {
+    try {
+      return await saveDefinitionMutationUnmapped(command);
+    } catch (error) {
+      throw fieldPathConflictAsValidationError(error);
+    }
+  }
+
+  async function saveDefinitionMutationUnmapped(
+    command: SaveContentRevisionCommand,
+  ) {
     if (command.actorId !== actorId) {
       throw new ContentWorkspaceAccessError();
     }

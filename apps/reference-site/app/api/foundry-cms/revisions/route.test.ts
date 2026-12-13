@@ -65,6 +65,7 @@ vi.mock("../../../../src/preview-capability-runtime", () => ({
 }));
 
 import { GET, POST } from "./route";
+import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 const routePostId = "00000000-0000-4000-8000-00000000000a";
 
@@ -746,7 +747,7 @@ describe("content revision endpoint", () => {
       workspaceId: "workspace_home",
       revision: 3,
       bookmark: "fresh-d1-bookmark",
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -758,7 +759,7 @@ describe("content revision endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     const response = await GET(
       new Request(
@@ -792,7 +793,7 @@ describe("content revision endpoint", () => {
       workspaceId: "workspace_home",
       revision: 2,
       bookmark: "historical-bookmark",
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -804,7 +805,7 @@ describe("content revision endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -845,7 +846,7 @@ describe("content revision endpoint", () => {
       workspaceId: "workspace_home",
       revision: 2,
       bookmark: "historical-bookmark",
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -857,7 +858,7 @@ describe("content revision endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.verifyMediaAccessToken.mockRejectedValue(
       new HumanRequestIntegrityError(),
@@ -911,7 +912,7 @@ describe("content revision endpoint", () => {
       workspaceId: "workspace_home",
       revision: 2,
       bookmark: "historical-bookmark",
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.grantRevisionAccess.mockRejectedValue(
       new MediaValidationError("idempotencyKey"),

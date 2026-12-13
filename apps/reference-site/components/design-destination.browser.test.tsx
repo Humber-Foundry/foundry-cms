@@ -57,7 +57,7 @@ function designRevision(
     definition,
     inputs: {
       contentHash: "design-content-hash",
-      schemaVersion: "1.7.0",
+      schemaVersion: "1.8.0",
       rendererVersion: "renderer-design",
       productionBase: "published-design",
     },

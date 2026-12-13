@@ -38,7 +38,7 @@ function mount(selectedPageId: string) {
           definition: twoPages,
           inputs: {
             contentHash: "pages-content-hash",
-            schemaVersion: "1.7.0",
+            schemaVersion: "1.8.0",
             rendererVersion: "renderer-pages",
             productionBase: "published-pages",
           },

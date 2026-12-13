@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   loadContentApplication: vi.fn(),
   requireWorkspaceAccess: vi.fn(),
   contentWorkspaceIdForActor: vi.fn(),
+  latestContentWorkspaceIdForActor: vi.fn(),
   getCurrentContent: vi.fn(),
   getContentRevision: vi.fn(),
   isRevisionCurrent: vi.fn(),
@@ -56,9 +57,17 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
   loadContentRevisionApplication: mocks.loadContentApplication,
   requireExistingContentWorkspaceAccess: mocks.requireWorkspaceAccess,
   contentWorkspaceIdForActor: mocks.contentWorkspaceIdForActor,
+  latestContentWorkspaceIdForActor: mocks.latestContentWorkspaceIdForActor,
 }));
 
 import { GET, POST } from "./route";
+import {
+  homePage,
+  referenceSiteDefinition,
+  RICH_TEXT_VERSION,
+  setTranslation,
+} from "@humber-foundry/site-definition";
+import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 describe("media endpoint", () => {
   beforeEach(() => {
@@ -103,6 +112,9 @@ describe("media endpoint", () => {
       workspaceId: "workspace_editor",
       revision: 3,
     });
+    // No draft yet, unless a test opens one. A delete then checks only the
+    // published site.
+    mocks.latestContentWorkspaceIdForActor.mockResolvedValue(null);
     mocks.loadContentApplication.mockResolvedValue({
       commands: { saveMediaOccurrence: mocks.saveMediaOccurrence },
       queries: {
@@ -115,11 +127,11 @@ describe("media endpoint", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.isRevisionCurrent.mockResolvedValue(true);
     mocks.loadApplication.mockResolvedValue({
@@ -212,7 +224,7 @@ describe("media endpoint", () => {
     mocks.replace.mockResolvedValue(completedOccurrence);
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -231,7 +243,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -340,7 +352,7 @@ describe("media endpoint", () => {
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -359,7 +371,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -396,7 +408,7 @@ describe("media endpoint", () => {
     mocks.crop.mockResolvedValue(completedOccurrence);
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -415,7 +427,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -501,7 +513,7 @@ describe("media endpoint", () => {
       });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -520,11 +532,11 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -543,7 +555,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.crop.mockResolvedValue({
       occurrenceId: "occurrence_home_hero",
@@ -583,7 +595,7 @@ describe("media endpoint", () => {
     mocks.getOccurrence.mockResolvedValue(null);
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -602,11 +614,11 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -625,7 +637,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -666,7 +678,7 @@ describe("media endpoint", () => {
       });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -685,12 +697,12 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getCurrentContent
       .mockResolvedValueOnce({
         revision: 2,
-        definition: {
+        definition: siteWithPages({
           pages: [
             {
               slug: "",
@@ -709,11 +721,11 @@ describe("media endpoint", () => {
               ],
             },
           ],
-        },
+        }),
       })
       .mockResolvedValueOnce({
         revision: 3,
-        definition: {
+        definition: siteWithPages({
           pages: [
             {
               slug: "",
@@ -732,7 +744,7 @@ describe("media endpoint", () => {
               ],
             },
           ],
-        },
+        }),
       });
 
     const response = await POST(
@@ -898,6 +910,72 @@ describe("media endpoint", () => {
     );
   });
 
+  it("refuses to delete a photo that only a translation in the caller's draft uses", async () => {
+    // The media store counts only placed photos, so this route checks the
+    // referenced photo set of the published site and the caller's latest
+    // draft before it deletes (ADR-0056 section 9). #328 replaces this check.
+    const draft = setTranslation(
+      {
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        pages: [homePage(referenceSiteDefinition)],
+      },
+      "fr",
+      "section_contact.body",
+      {
+        version: RICH_TEXT_VERSION,
+        type: "document",
+        children: [{ type: "image", src: "/api/media/asset_french", alt: "Photo" }],
+      },
+    );
+    mocks.latestContentWorkspaceIdForActor.mockResolvedValue("workspace_home");
+    mocks.getCurrentContent.mockResolvedValue({ revision: 3, definition: draft });
+    mocks.loadContentApplication.mockResolvedValue({
+      queries: { getCurrent: mocks.getCurrentContent },
+    });
+
+    const response = await POST(
+      new Request("https://foundry.example/api/foundry-cms/media", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": "delete-translated-photo-0001",
+        },
+        body: JSON.stringify({ operation: "delete", assetId: "asset_french" }),
+      }),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "media_asset_referenced",
+      references: 0,
+    });
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it("deletes a photo that neither the published site nor the caller's draft uses", async () => {
+    mocks.delete.mockResolvedValue(undefined);
+
+    const response = await POST(
+      new Request("https://foundry.example/api/foundry-cms/media", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": "delete-unused-photo-0001",
+        },
+        body: JSON.stringify({ operation: "delete", assetId: "asset_unused" }),
+      }),
+    );
+
+    expect(response.status).toBe(204);
+    expect(mocks.delete).toHaveBeenCalledWith(
+      expect.objectContaining({ assetId: "asset_unused" }),
+    );
+  });
+
   it("returns a retry window while another media mutation owns the lease", async () => {
     mocks.delete.mockRejectedValue(new MediaMutationInProgressError());
 
@@ -1050,7 +1128,7 @@ describe("media endpoint", () => {
   it("limits media capabilities to assets used by current occurrences", async () => {
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -1064,7 +1142,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.grantAccess.mockResolvedValue({
       assets: Array.from({ length: 500 }, (_, index) => ({
@@ -1456,7 +1534,7 @@ describe("media capability scope", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.loadApplication.mockResolvedValue({
       commands: { grantAccess: mocks.grantAccess },
@@ -1514,11 +1592,11 @@ describe("media capability scope", () => {
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           { slug: "", media: [{ asset: { assetId: "asset_published" } }] },
         ],
-      },
+      }),
     });
 
     await POST(

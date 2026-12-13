@@ -26,13 +26,14 @@ const singleLanguageSite = Object.freeze({
 });
 
 /**
- * The language settings of the published site. The Site Definition has no
- * language settings before schema 1.8.0 (#293), so every site has one
- * language today.
+ * The language settings of the published site, from `site.languages`. A file
+ * stored before schema 1.8.0 has none. The 1.8.0 projection gives such a site
+ * one language, so this does too. This file reads the stored file, not the
+ * projected one, because an installation runs it with no access to the
+ * projection module (ADR-0053).
  */
 export function publishedSiteLanguages(definition) {
-  void definition;
-  return singleLanguageSite;
+  return definition?.site?.languages ?? singleLanguageSite;
 }
 
 /**

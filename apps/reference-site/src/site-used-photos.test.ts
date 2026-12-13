@@ -9,6 +9,7 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { photoUsage } from "../components/media-gallery-item";
 import {
   sitePhotoUsage,
   siteStaticImageTiles,
@@ -55,6 +56,36 @@ describe("siteUsedAssetIds", () => {
     const definition = withSecondPage();
     const ids = siteUsedAssetIds(definition);
     expect(ids.has(secondPageAssetId)).toBe(true);
+  });
+
+  it("keeps a photo that only a section hidden in every language holds, so it cannot be deleted", () => {
+    // The section can be shown again later, so its photo is still used, even
+    // though no visitor sees it now (ADR-0056 section 9).
+    const definition = withSecondPage({
+      sections: [
+        {
+          id: "section_about_photo",
+          type: "registered",
+          component: "photoBand",
+          hiddenIn: ["en"],
+          props: {
+            imageSrc: "/api/media/asset_hidden_band",
+            imageAlt: "Alt",
+            caption: "Caption",
+          },
+        },
+      ],
+    });
+
+    expect(siteUsedAssetIds(definition).has("asset_hidden_band")).toBe(true);
+    // The Photos page refuses to delete a photo whose use is not "unused".
+    expect(
+      photoUsage(
+        "asset_hidden_band",
+        sitePhotoUsage(definition),
+        siteUsedAssetIds(definition),
+      ).state,
+    ).not.toBe("unused");
   });
 });
 

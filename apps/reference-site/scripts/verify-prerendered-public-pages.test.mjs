@@ -69,6 +69,11 @@ describe("published public HTML", () => {
     expect(publishedSiteLanguages({ pages: [] })).toEqual(singleLanguageSite);
   });
 
+  it("reads the language settings a 1.8.0 file stores", () => {
+    const languages = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    expect(publishedSiteLanguages({ site: { languages }, pages: [] })).toEqual(languages);
+  });
+
   it("checks one home page per language in prefixed mode", async () => {
     const root = await fixture();
     await writeFile(join(root, ".next/server/app/en.html"), "<html></html>");

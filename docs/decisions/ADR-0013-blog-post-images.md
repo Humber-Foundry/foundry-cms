@@ -97,7 +97,10 @@ Site Definition, whose `const` version gates the whole shape.
 `siteDefinitionMediaAssetIds` walks every **published** blog post —
 `targetVisibility === "public"` — collecting its `mainImage`, its
 `seo.shareImage` and every inline image `src` that is a `/api/media/<assetId>`
-reference. The static copy step uses this published set when it prepares the
+reference. From schema 1.8.0 the set is built from each language view, and
+the copy step reads it from a prerendered route. See
+[ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md)
+section 9. The static copy step uses this published set when it prepares the
 photo files:
 
 - A published post's three kinds of photo are copied to static

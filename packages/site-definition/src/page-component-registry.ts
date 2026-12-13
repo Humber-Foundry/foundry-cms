@@ -8,6 +8,10 @@ import { isBaseSiteDefinition } from "./index";
 import { parseSiteHref } from "./site-href";
 import { designContract } from "./design-tokens";
 import {
+  assignRegisteredItemIds,
+  projectedItemIdPattern,
+} from "./site-definition-projection.mjs";
+import {
   RICH_TEXT_VERSION,
   richTextDocumentHasVisibleText,
   validateRichTextDocument,
@@ -174,11 +178,22 @@ function validateSafeImage(value: string): boolean {
   );
 }
 
+/**
+ * Whether the items of this array carry the stable `id` the Site Definition
+ * gives every item of an array in registered props (ADR-0052 section 2). An
+ * installation does not declare it. A field list that declares its own `id`,
+ * as the built-in sections do, keeps its own rule.
+ */
+function hasImplicitItemId(field: ArrayField): boolean {
+  return !Object.hasOwn(field.fields, "id");
+}
+
 function validateField(
   field: PageComponentField,
   value: unknown,
   path: string,
   errors: Record<string, string>,
+  registeredProp = false,
 ): void {
   if (field.control === "richText") {
     try {
@@ -202,7 +217,13 @@ function validateField(
       return;
     }
     Object.entries(field.fields).forEach(([key, nested]) =>
-      validateField(nested, value[key], `${path}.${key}`, errors),
+      validateField(
+        nested,
+        value[key],
+        `${path}.${key}`,
+        errors,
+        registeredProp,
+      ),
     );
     return;
   }
@@ -218,18 +239,31 @@ function validateField(
       errors[path] = "Use the registered number of items.";
       return;
     }
+    const itemId = registeredProp && hasImplicitItemId(field);
     value.forEach((item, index) => {
       const itemPath = `${path}.${index}`;
       if (
         !isRecord(item) ||
-        Object.keys(item).some((key) => !Object.hasOwn(field.fields, key)) ||
-        Object.keys(field.fields).some((key) => !Object.hasOwn(item, key))
+        Object.keys(item).some(
+          (key) =>
+            !Object.hasOwn(field.fields, key) && !(itemId && key === "id"),
+        ) ||
+        Object.keys(field.fields).some((key) => !Object.hasOwn(item, key)) ||
+        (itemId &&
+          (typeof item.id !== "string" ||
+            !projectedItemIdPattern.test(item.id)))
       ) {
         errors[itemPath] = "Use only fields registered for this item.";
         return;
       }
       Object.entries(field.fields).forEach(([key, itemField]) =>
-        validateField(itemField, item[key], `${itemPath}.${key}`, errors),
+        validateField(
+          itemField,
+          item[key],
+          `${itemPath}.${key}`,
+          errors,
+          registeredProp,
+        ),
       );
     });
     return;
@@ -300,7 +334,9 @@ export function createRegisteredPageComponent<
     ...input,
     editableFields,
     createDefault(id: string) {
-      return {
+      // Each default array item gets its stable id, by the same rule the
+      // 1.8.0 projection uses.
+      return assignRegisteredItemIds({
         id,
         type: "registered" as const,
         component: input.type,
@@ -310,7 +346,7 @@ export function createRegisteredPageComponent<
             structuredClone(field.defaultValue),
           ]),
         ) as RegisteredPageComponentProps<Fields>,
-      };
+      });
     },
     validate(section: unknown): PageComponentValidation {
       const errors = Object.create(null) as Record<string, string>;
@@ -341,7 +377,7 @@ export function createRegisteredPageComponent<
         errors[`${id}.props`] = "Use only fields registered by this component.";
       }
       Object.entries(input.fields).forEach(([key, field]) =>
-        validateField(field, props[key], `${id}.props.${key}`, errors),
+        validateField(field, props[key], `${id}.props.${key}`, errors, true),
       );
       return Object.keys(errors).length === 0
         ? { ok: true }
@@ -381,16 +417,26 @@ export function mergePageComponentFieldEdit(
       const protectedItem = isRecord(protectedItems[index])
         ? protectedItems[index]
         : {};
-      return Object.fromEntries(
-        Object.entries(field.fields).map(([key, nested]) => [
-          key,
-          mergePageComponentFieldEdit(
-            nested,
-            protectedItem[key] ?? nested.defaultValue,
-            item[key],
-          ),
-        ]),
-      );
+      // A registered item keeps the id it was submitted with, so the item
+      // keeps its identity when the owner reorders the list. An item with no
+      // id gets one from `assignRegisteredItemIds` before it is stored.
+      const itemId =
+        hasImplicitItemId(field) && typeof item.id === "string"
+          ? { id: item.id }
+          : {};
+      return {
+        ...itemId,
+        ...Object.fromEntries(
+          Object.entries(field.fields).map(([key, nested]) => [
+            key,
+            mergePageComponentFieldEdit(
+              nested,
+              protectedItem[key] ?? nested.defaultValue,
+              item[key],
+            ),
+          ]),
+        ),
+      };
     });
   }
   return structuredClone(submittedValue);
@@ -428,7 +474,9 @@ function foundationRegistration(
           errors: { [`${id}.type`]: "This component is not registered for the page slot." },
         };
       }
-      const actual = Object.keys(section);
+      // `hiddenIn` is optional and belongs to every section: the languages
+      // the section is hidden in (ADR-0052). `isBaseSiteDefinition` checks it.
+      const actual = Object.keys(section).filter((key) => key !== "hiddenIn");
       const expected = ["id", "type", ...Object.keys(fields)];
       if (
         actual.some((key) => !expected.includes(key)) ||

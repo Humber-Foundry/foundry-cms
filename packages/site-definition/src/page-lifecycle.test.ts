@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addPageToDefinition,
+  DuplicateEditableSiteFieldPathError,
   duplicatePageInDefinition,
   findPageById,
   findPageStartingLayout,
@@ -59,6 +60,32 @@ function refusal(run: () => unknown): PageLifecycleError {
   }
   throw new Error("expected_a_refusal");
 }
+
+describe("a definition that gives one field path twice", () => {
+  it("is refused by a page operation with an error that names the path", () => {
+    // No language view of it can be made (ADR-0056 section 9). The error
+    // names the path, so a save can tell the owner what to fix.
+    const home = homePage(referenceSiteDefinition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const twice = {
+      ...referenceSiteDefinition,
+      pages: [
+        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+      ],
+    } as SiteDefinition;
+
+    expect(() => create(twice)).toThrow(DuplicateEditableSiteFieldPathError);
+    try {
+      create(twice);
+    } catch (error) {
+      expect((error as DuplicateEditableSiteFieldPathError).path).toMatch(
+        new RegExp(`^${callToAction.id}\\.`, "u"),
+      );
+    }
+  });
+});
 
 describe("minted page ids", () => {
   it("builds an id from a digest and never the id home", () => {
@@ -127,6 +154,19 @@ describe("pageSlugRefusal", () => {
     expect(pageSlugRefusal(definition, "blog", null)).toBe(
       "The site already uses /blog for something else. Choose another web address.",
     );
+  });
+
+  it("refuses the addresses a static site serves itself: index and 404", () => {
+    // `/index` redirects to the home page, and `/404` is the not-found page
+    // (#314). The owner sees this in the editor, before a publish.
+    for (const slug of ["index", "404"]) {
+      expect(pageSlugRefusal(definition, slug, null)).toBe(
+        `The site already uses /${slug} for something else. Choose another web address.`,
+      );
+      expect(pageSlugRefusal(definition, slug, firstPageId)).toBe(
+        `The site already uses /${slug} for something else. Choose another web address.`,
+      );
+    }
   });
 
   it("refuses an address that is not lowercase words and hyphens", () => {
