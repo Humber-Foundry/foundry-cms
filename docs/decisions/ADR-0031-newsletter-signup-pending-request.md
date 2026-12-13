@@ -1,7 +1,22 @@
 # ADR-0031: A newsletter signup is a pending request, not a subscriber
 
-- **Status:** Accepted
+- **Status:** Accepted, amended 2026-12-12
 - **Date:** 2026-09-19
+
+> **Amended 2026-12-12 by issue #285.** The Worker entry
+> (`apps/reference-site/custom-worker.ts`) answers `GET` and `POST` on
+> `/api/newsletter/signup`, `/newsletter/confirm` and
+> `/newsletter/unsubscribe` before OpenNext. These routes therefore do not
+> load Next.js. On a new Worker instance, a route through Next.js used
+> 109–179 ms of CPU. The Workers Free plan allows 10 ms (spec #280, section
+> 3.3). The rules in this record do not change. The route code is in
+> `src/newsletter-signup-endpoint.ts`, `src/newsletter-confirm-page.ts` and
+> `src/newsletter-unsubscribe-page.ts`. The Next.js route files run the same
+> code under `next dev`. Every other method, and every other spelling of
+> these paths, still goes to OpenNext. The `GET` signup status moved too,
+> because it is the same path and every page with a signup form still asks for
+> it. Issue #284 writes that status into the page at build time, and decides
+> then whether the `GET` route stays.
 
 ## Context
 

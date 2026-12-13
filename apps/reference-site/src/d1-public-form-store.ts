@@ -1,4 +1,11 @@
-import "server-only";
+/**
+ * This module has no `server-only` marker, because that marker throws outside
+ * a Next.js server component. The Worker entry reaches this module through
+ * `public-worker-routes.ts` and `public-form-intake.ts`.
+ *
+ * Production importer: `public-form-intake.ts`. Tests import it too.
+ * No browser code imports it.
+ */
 
 import type {
   PublicFormAcceptance,
