@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { BlogPostRenderer } from "@/components/blog-post-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
 import {
   blogPostMetadata,
   findPublicBlogPost,
@@ -42,5 +43,10 @@ export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
 
 export default async function BlogPostPage(props: BlogPostPageProps) {
   const { definition, post } = await loadPost(props);
-  return <BlogPostRenderer definition={definition} post={post} />;
+  return (
+    <>
+      <BlogPostRenderer definition={definition} post={post} />
+      <PageViewBeacon />
+    </>
+  );
 }

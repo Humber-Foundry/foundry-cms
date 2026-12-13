@@ -381,7 +381,7 @@ export async function runScheduledAnalyticsProjection(
   // the history past Analytics Engine's own three-month retention.
   //
   // One run reads both kinds of point in the dataset: the page views the
-  // Worker request path counts, and the anonymous interactions a browser
+  // page-view beacon counts, and the anonymous interactions a browser
   // reports. They share one source state, because one platform serves both.
   const dataset = environment.FOUNDRY_ANALYTICS_ENGINE_DATASET?.trim() ?? "";
   await projectSource({

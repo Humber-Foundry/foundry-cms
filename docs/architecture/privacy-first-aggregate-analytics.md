@@ -28,15 +28,15 @@ dashboard.
 
 | Source | `source` | Reports | Quality |
 |---|---|---|---|
-| Cloudflare Web Analytics | `cloudflare_web` | Page views, referral-based visits, normalized referrer. Left in place and unconfigured; see ADR-0047 | `estimated` |
-| Workers Analytics Engine | `analytics_engine` | Page views, visits and referrers counted by the Worker request path; form impressions; CTA activations | `estimated`, `best_effort` |
+| Cloudflare Web Analytics | `cloudflare_web` | Page views, referral-based visits, normalized referrer. Left in place and unconfigured; see ADR-0055 | `estimated` |
+| Workers Analytics Engine | `analytics_engine` | Page views, visits and referrers counted by the page-view beacon; form impressions; CTA activations | `estimated`, `best_effort` |
 | D1 operational tables | `d1` | Accepted and blocked submissions, notification outcomes, consent and suppression changes, active subscribers | `exact`, `derived_exact` |
 | Newsletter provider | `provider` | Sent, delivered, bounces, complaints, unsubscribes, reported clicks and opens | `provider_reported`, `directional`, `unreliable` |
 
 A projector may only write metrics the registry allows its own source to
 measure. Most metrics have one allowed source. Page views, visits and per-page
-views have two, because the Worker request path and Cloudflare Web Analytics
-can both count them; see ADR-0047. Facts from two sources are never added
+views have two, because the page-view beacon and Cloudflare Web Analytics
+can both count them; see ADR-0055. Facts from two sources are never added
 together.
 
 The `analytics_metric_definitions` and `analytics_metric_sources` tables are
@@ -197,11 +197,16 @@ range reaching past them is marked as clamped with its readings
 
 ## Collection
 
-`custom-worker.ts` counts each public HTML page it serves. The point holds the
-event kind, the published page id, the referrer host or channel, and an
-arrival marker. The address, its query string, the reader's network address and
-every other header are dropped in `web-traffic-collector.ts`. No cookie is set
-and no browser script is involved. See ADR-0047.
+Public pages are static files, so the Worker does not see a page view
+(ADR-0051). Each public page carries a small inline script
+(`page-view-beacon.ts`). It sends one `navigator.sendBeacon` request to
+`/api/analytics/page-view` with two values: the page path and the referring
+host. `custom-worker.ts` answers that route before Next.js loads. The point
+holds the event kind, the published page id, the referrer host or channel, and
+an arrival marker. The reader's network address, the cookies and every other
+header are never read in `web-traffic-collector.ts`. No cookie is set and
+nothing is stored in the browser. The route always answers `204`. See
+ADR-0055.
 
 `/api/analytics/interactions` accepts one enumerated event kind and one public
 CMS object ID, and discards everything else about the request — headers, query

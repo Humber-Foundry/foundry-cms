@@ -33,8 +33,8 @@ request limit.
 **Public visitors are served static files. The Worker serves only the
 dashboard, preview, forms, MCP, the page-view beacon and cron.**
 
-The page-view beacon does not exist yet. Issue #286 adds it as a route below
-`/api/`, so this decision already sends it to the Worker.
+The page-view beacon is the route `/api/analytics/page-view` (ADR-0055). It is
+below `/api/`, so this decision sends it to the Worker.
 
 ### 1. The static copy step
 
@@ -125,7 +125,7 @@ and get a 429 answer after it. Public paths must never set it.
   Worker again (section 4). `scripts/verify-worker-runtime.mjs` fails in that
   case, because `/404` is not a static file.
 - The Worker no longer sees public page views. So the page-view count of
-  ADR-0047 stops counting them. Issue #286 replaces it with a same-origin
+  ADR-0047 stops counting them. ADR-0055 replaces it with a same-origin
   beacon.
 - The static pages are the HTML of the build. A page that changes without a
   rebuild cannot be static. Preview pages stay on the Worker.
