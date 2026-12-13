@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   newsletterSignupSchemaVersion,
   newsletterSignupTurnstileAction,
 } from "../foundry/newsletter-signup-contract";
 import { loadTurnstile } from "./turnstile";
+import { useFirstUse, useHydrated } from "./use-first-use";
 
 /**
  * The public newsletter signup form.
@@ -15,14 +16,20 @@ import { loadTurnstile } from "./turnstile";
  * added to the list until they open the link in the message, so this form never
  * says whether an address is already subscribed.
  *
- * The form asks the server whether signup works before it shows anything a
- * person can fill in. When a setting is missing the form says so plainly and
- * takes no address, because an address it cannot confirm is an address it must
- * not hold.
+ * The form asks the server whether signup works only when a visitor starts to
+ * use it: the first focus or input in the form, or the form scrolling into
+ * view. It asks at most one time per page view, and a page load alone asks
+ * nothing. The field takes input while the answer is on its way, and the
+ * button waits for the answer. When a setting is missing, or no answer comes,
+ * the form says plainly that signup is not available and takes no address,
+ * because an address it cannot confirm is an address it must not hold. See
+ * ADR-0031.
  */
 
 type Status =
-  | { state: "loading" }
+  // The server has not said yet whether signup works: the visitor has not
+  // started to use the form, or the answer is on its way.
+  | { state: "unknown" }
   | { state: "unavailable" }
   | { state: "ready"; siteKey: string }
   | { state: "sending"; siteKey: string }
@@ -51,7 +58,7 @@ export function NewsletterSignupForm({
   const fieldId = useId();
   const statusId = useId();
   const [status, setStatus] = useState<Status>(
-    previewOnly ? { state: "ready", siteKey: "" } : { state: "loading" },
+    previewOnly ? { state: "ready", siteKey: "" } : { state: "unknown" },
   );
   const [email, setEmail] = useState("");
   const startedAt = useRef(new Date().toISOString());
@@ -59,32 +66,28 @@ export function NewsletterSignupForm({
   const widgetId = useRef<string | undefined>(undefined);
   const token = useRef("");
 
-  useEffect(() => {
-    if (previewOnly) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch("/api/newsletter/signup", {
-          headers: { accept: "application/json" },
-        });
-        const value = (await response.json()) as {
-          available?: boolean;
-          turnstileSiteKey?: string | null;
-        };
-        if (cancelled) return;
-        if (value.available !== true || !value.turnstileSiteKey) {
-          setStatus({ state: "unavailable" });
-          return;
-        }
-        setStatus({ state: "ready", siteKey: value.turnstileSiteKey });
-      } catch {
-        if (!cancelled) setStatus({ state: "unavailable" });
+  const checkStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/newsletter/signup", {
+        headers: { accept: "application/json" },
+      });
+      const value = (await response.json()) as {
+        available?: boolean;
+        turnstileSiteKey?: string | null;
+      };
+      if (value.available !== true || !value.turnstileSiteKey) {
+        setStatus({ state: "unavailable" });
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [previewOnly]);
+      setStatus({ state: "ready", siteKey: value.turnstileSiteKey });
+    } catch {
+      setStatus({ state: "unavailable" });
+    }
+  }, []);
+
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, () => {
+    void checkStatus();
+  });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";
 
@@ -185,13 +188,20 @@ export function NewsletterSignupForm({
     }
   }
 
-  // Nothing can be typed until the server has said signup works. A field that
-  // looks ready but does nothing is worse than a field that waits.
-  const busy =
-    previewOnly || status.state === "loading" || status.state === "sending";
+  // Once the page has hydrated, the field takes input before the answer
+  // comes, so a visitor can start. An address is sent only after the server
+  // has said signup works.
+  const hydrated = useHydrated();
+  const busy = previewOnly || !hydrated || status.state === "sending";
+  const cannotSend = busy || status.state === "unknown";
 
   return (
-    <div className="newsletter-signup">
+    <div
+      className="newsletter-signup"
+      ref={firstUse.ref}
+      onFocus={firstUse.onFocus}
+      onInput={firstUse.onInput}
+    >
       <h2 className="newsletter-signup-title" id={titleId}>
         {title}
       </h2>
@@ -229,7 +239,7 @@ export function NewsletterSignupForm({
             <button
               className="newsletter-signup-button"
               type="submit"
-              disabled={busy}
+              disabled={cannotSend}
             >
               {status.state === "sending" ? "Sending…" : actionLabel}
             </button>

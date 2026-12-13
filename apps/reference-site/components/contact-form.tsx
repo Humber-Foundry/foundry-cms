@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { contactFormEnvelope } from "./contact-form-envelope";
 import { loadTurnstile } from "./turnstile";
+import { useFirstUse, useHydrated } from "./use-first-use";
 
 /**
  * The public contact form.
@@ -13,10 +14,13 @@ import { loadTurnstile } from "./turnstile";
  * automated traffic before it saves anything. The saved message then appears in
  * Messages in the dashboard.
  *
- * The form asks the server whether the form works before it shows anything a
- * person can fill in, the same way the newsletter signup form does. A field
- * that looks ready and then refuses every message is worse than a field that
- * waits.
+ * The form asks the server whether it works only when a visitor starts to use
+ * it: the first focus or input in the form, or the form scrolling into view.
+ * It asks at most one time per page view, and a page load alone asks nothing.
+ * The fields take input while the answer is on its way. The send button waits
+ * for the answer. When the answer says the form does not work, or no answer
+ * comes, the form says that it is not ready. The newsletter signup form does
+ * the same. See ADR-0001.
  *
  * On an editing surface — the page editor and the Design preview — the form
  * sends nothing at all. See ADR-0044.
@@ -35,7 +39,9 @@ type FormContract = Readonly<{
 }>;
 
 type Status =
-  | { state: "loading" }
+  // The server has not said yet whether the form works: the visitor has not
+  // started to use the form, or the answer is on its way.
+  | { state: "unknown" }
   | { state: "unavailable" }
   | ({ state: "ready" } & FormContract)
   | ({ state: "sending" } & FormContract)
@@ -69,7 +75,7 @@ export function ContactForm({
   const [status, setStatus] = useState<Status>(
     previewOnly
       ? { state: "ready", siteKey: "", turnstileAction: "", schemaVersion: "" }
-      : { state: "loading" },
+      : { state: "unknown" },
   );
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -80,44 +86,40 @@ export function ContactForm({
   const token = useRef("");
   const endpoint = `/api/forms/${encodeURIComponent(formId)}/submissions`;
 
-  useEffect(() => {
-    if (previewOnly) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch(endpoint, {
-          headers: { accept: "application/json" },
-        });
-        const value = (await response.json()) as {
-          available?: boolean;
-          schemaVersion?: string | null;
-          turnstileAction?: string | null;
-          turnstileSiteKey?: string | null;
-        };
-        if (cancelled) return;
-        if (
-          value.available !== true ||
-          !value.turnstileSiteKey ||
-          !value.turnstileAction ||
-          !value.schemaVersion
-        ) {
-          setStatus({ state: "unavailable" });
-          return;
-        }
-        setStatus({
-          state: "ready",
-          siteKey: value.turnstileSiteKey,
-          turnstileAction: value.turnstileAction,
-          schemaVersion: value.schemaVersion,
-        });
-      } catch {
-        if (!cancelled) setStatus({ state: "unavailable" });
+  const checkStatus = useCallback(async () => {
+    try {
+      const response = await fetch(endpoint, {
+        headers: { accept: "application/json" },
+      });
+      const value = (await response.json()) as {
+        available?: boolean;
+        schemaVersion?: string | null;
+        turnstileAction?: string | null;
+        turnstileSiteKey?: string | null;
+      };
+      if (
+        value.available !== true ||
+        !value.turnstileSiteKey ||
+        !value.turnstileAction ||
+        !value.schemaVersion
+      ) {
+        setStatus({ state: "unavailable" });
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [endpoint, previewOnly]);
+      setStatus({
+        state: "ready",
+        siteKey: value.turnstileSiteKey,
+        turnstileAction: value.turnstileAction,
+        schemaVersion: value.schemaVersion,
+      });
+    } catch {
+      setStatus({ state: "unavailable" });
+    }
+  }, [endpoint]);
+
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, () => {
+    void checkStatus();
+  });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";
   const turnstileAction =
@@ -217,12 +219,20 @@ export function ContactForm({
     }
   }
 
-  // Nothing can be typed until the server has said the form works.
-  const busy =
-    previewOnly || status.state === "loading" || status.state === "sending";
+  // Once the page has hydrated, the fields take input before the answer
+  // comes, so a visitor can start. A message is sent only after the server has
+  // said the form works.
+  const hydrated = useHydrated();
+  const busy = previewOnly || !hydrated || status.state === "sending";
+  const cannotSend = busy || status.state === "unknown";
 
   return (
-    <div className="contact-form">
+    <div
+      className="contact-form"
+      ref={firstUse.ref}
+      onFocus={firstUse.onFocus}
+      onInput={firstUse.onInput}
+    >
       <h2 className="contact-form-title" id={titleId}>
         {title}
       </h2>
@@ -293,7 +303,7 @@ export function ContactForm({
           <button
             className="contact-form-button"
             type="submit"
-            disabled={busy}
+            disabled={cannotSend}
           >
             {status.state === "sending" ? "Sending…" : actionLabel}
           </button>

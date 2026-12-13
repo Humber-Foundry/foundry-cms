@@ -30,13 +30,22 @@ async function waitFor<Value>(read: () => Value | undefined): Promise<Value> {
   }
 }
 
+/** Waits long enough for a request the form should not make to show up. */
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+}
+
 describe("the public newsletter signup form", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   let host: HTMLElement | undefined;
+  /** Every status request the form made. */
+  let asks: Request[] = [];
 
   beforeEach(() => {
     vi.restoreAllMocks();
     delete window.turnstile;
+    asks = [];
+    window.scrollTo(0, 0);
   });
 
   afterEach(() => {
@@ -47,7 +56,12 @@ describe("the public newsletter signup form", () => {
     delete window.turnstile;
   });
 
-  function render(extra: Record<string, unknown> = {}) {
+  function render(extra: Record<string, unknown> = {}, spaceAbove = 0) {
+    if (spaceAbove > 0) {
+      const space = document.createElement("div");
+      space.style.height = `${spaceAbove}px`;
+      document.body.append(space);
+    }
     host = document.createElement("div");
     host.className = "site-canvas";
     document.body.append(host);
@@ -58,12 +72,51 @@ describe("the public newsletter signup form", () => {
   }
 
   function answerStatus(value: unknown) {
-    vi.spyOn(globalThis, "fetch").mockImplementation(
-      async () =>
-        new Response(JSON.stringify(value), {
-          headers: { "content-type": "application/json" },
-        }),
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      asks.push(new Request(input as RequestInfo, init));
+      return new Response(JSON.stringify(value), {
+        headers: { "content-type": "application/json" },
+      });
+    });
+  }
+
+  function addressField() {
+    return document.querySelector<HTMLInputElement>("input");
+  }
+
+  function signUpButton() {
+    return document.querySelector<HTMLButtonElement>("button");
+  }
+
+  /** A stand-in for the automated-traffic widget, so no real one loads. */
+  function standInWidget() {
+    window.turnstile = {
+      render: vi.fn().mockReturnValue("widget-1"),
+      reset: vi.fn(),
+    };
+  }
+
+  /** The visitor starts to use the form: the first focus in it. */
+  function startUsing() {
+    addressField()!.focus();
+  }
+
+  /** Starts to use the form, then waits until the server says it works. */
+  async function readyForm() {
+    startUsing();
+    return waitFor(() =>
+      signUpButton()?.disabled === false ? addressField()! : undefined,
     );
+  }
+
+  function typeAddress(value: string) {
+    const element = addressField()!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   async function waitForUnavailable() {
@@ -78,33 +131,83 @@ describe("the public newsletter signup form", () => {
   it("says signup is not available, and shows no address field", async () => {
     answerStatus({ available: false, turnstileSiteKey: null });
     render();
+    startUsing();
     const note = await waitForUnavailable();
     expect(note.textContent).toContain("will not take your address");
     expect(document.querySelector("input")).toBeNull();
+    expect(asks).toHaveLength(1);
   });
 
-  it("lets nothing be typed before the server says signup works", () => {
-    // The status request is left unanswered, so the form stays in its waiting
-    // state. A field that looks ready but does nothing is worse than one that
-    // waits.
+  it("asks the server nothing when it first appears", async () => {
+    answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
+    render();
+    await settle();
+    expect(asks).toHaveLength(0);
+    // The field is there to be used. Only the send waits for the answer.
+    expect(addressField()!.disabled).toBe(false);
+    expect(signUpButton()!.disabled).toBe(true);
+  });
+
+  it("asks once, at the first focus in the form", async () => {
+    answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
+    standInWidget();
+    render();
+    startUsing();
+    await waitFor(() => asks[0]);
+    expect(new URL(asks[0]!.url).pathname).toBe("/api/newsletter/signup");
+    expect(asks[0]!.method).toBe("GET");
+    await readyForm();
+    addressField()!.blur();
+    startUsing();
+    typeAddress("ada@example.com");
+    await settle();
+    expect(asks).toHaveLength(1);
+  });
+
+  it("asks once, at the first input in the form", async () => {
+    answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
+    standInWidget();
+    render();
+    typeAddress("ada@");
+    await waitFor(() => asks[0]);
+    typeAddress("ada@example.com");
+    await settle();
+    expect(asks).toHaveLength(1);
+  });
+
+  it("asks once, when the visitor scrolls the form into view", async () => {
+    answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
+    standInWidget();
+    render({}, 3_000);
+    await settle();
+    expect(asks).toHaveLength(0);
+    host!.scrollIntoView();
+    await waitFor(() => asks[0]);
+    window.scrollTo(0, 0);
+    await settle();
+    host!.scrollIntoView();
+    startUsing();
+    await settle();
+    expect(asks).toHaveLength(1);
+  });
+
+  it("keeps what the visitor typed while the answer is on its way", async () => {
+    // The status request is left unanswered, so the form stays waiting.
     vi.spyOn(globalThis, "fetch").mockImplementation(
       () => new Promise(() => {}),
     );
     render();
-    expect(document.querySelector<HTMLInputElement>("input")!.disabled).toBe(
-      true,
-    );
-    expect(document.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
-      true,
-    );
+    typeAddress("ada@example.com");
+    await settle();
+    expect(addressField()!.disabled).toBe(false);
+    expect(addressField()!.value).toBe("ada@example.com");
+    expect(signUpButton()!.disabled).toBe(true);
   });
 
   it("shows the address field once the server says signup works", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    const input = await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    const input = await readyForm();
     expect(input.type).toBe("email");
     expect(document.querySelector("label")!.getAttribute("for")).toBe(
       input.id,
@@ -116,9 +219,7 @@ describe("the public newsletter signup form", () => {
     await page.viewport(390, 844);
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    const input = await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    const input = await readyForm();
     const button = document.querySelector<HTMLButtonElement>("button")!;
     expect(input.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
     expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
@@ -127,9 +228,7 @@ describe("the public newsletter signup form", () => {
   it("keeps its corner radius on the address field and the button", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    const input = await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    const input = await readyForm();
     const button = document.querySelector<HTMLButtonElement>("button")!;
     for (const element of [input, button]) {
       const radius = Number.parseFloat(
@@ -143,9 +242,7 @@ describe("the public newsletter signup form", () => {
     await page.viewport(390, 844);
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    const input = await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    const input = await readyForm();
     const button = document.querySelector<HTMLButtonElement>("button")!;
     const gap =
       button.getBoundingClientRect().top - input.getBoundingClientRect().bottom;
@@ -159,6 +256,7 @@ describe("the public newsletter signup form", () => {
     window.turnstile = { render: renderWidget, reset: vi.fn() };
 
     render();
+    startUsing();
     await waitFor(() =>
       renderWidget.mock.calls.length > 0 ? true : undefined,
     );
@@ -175,9 +273,7 @@ describe("the public newsletter signup form", () => {
     await page.viewport(1440, 900);
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    const input = await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    const input = await readyForm();
     const button = document.querySelector<HTMLButtonElement>("button")!;
     expect(input.getBoundingClientRect().top).toBeCloseTo(
       button.getBoundingClientRect().top,
@@ -191,9 +287,7 @@ describe("the public newsletter signup form", () => {
   it("carries the section's heading id so the section has a name", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    await readyForm();
     expect(document.querySelector("h2")!.id).toBe("section_newsletter_title");
   });
 
@@ -201,22 +295,22 @@ describe("the public newsletter signup form", () => {
     const fetcher = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}"));
-    render({ previewOnly: true });
+    render({ previewOnly: true }, 3_000);
+    host!.scrollIntoView();
     const input = document.querySelector<HTMLInputElement>("input")!;
     expect(input.disabled).toBe(true);
     expect(document.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
       true,
     );
+    input.focus();
+    await settle();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("can be tried again after a refused try", async () => {
     answerStatus({ available: true, turnstileSiteKey: "1x00000000000000000000AA" });
     render();
-    const input = await waitFor(() => {
-      const found = document.querySelector<HTMLInputElement>("input");
-      return found !== null && !found.disabled ? found : undefined;
-    });
+    const input = await readyForm();
     const button = document.querySelector<HTMLButtonElement>("button")!;
 
     // Sending before the automated-traffic check has finished is refused.
@@ -242,13 +336,24 @@ describe("the public newsletter signup form", () => {
     // file.
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    await waitFor(() => document.querySelector("noscript") ?? undefined);
+    await readyForm();
     expect(document.querySelector("noscript")).not.toBeNull();
   });
 
   it("says signup is not available when the status cannot be read", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     render();
+    startUsing();
+    await waitForUnavailable();
+    expect(document.querySelector("input")).toBeNull();
+  });
+
+  it("says signup is not available when the status answer is not JSON", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("<html>Server error</html>", { status: 500 }),
+    );
+    render();
+    startUsing();
     await waitForUnavailable();
     expect(document.querySelector("input")).toBeNull();
   });
@@ -256,9 +361,7 @@ describe("the public newsletter signup form", () => {
   it("uses only two type sizes in the block", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
-    await waitFor(
-      () => document.querySelector<HTMLInputElement>("input") ?? undefined,
-    );
+    await readyForm();
     const sizes = new Set(
       [
         ...document.querySelectorAll<HTMLElement>(

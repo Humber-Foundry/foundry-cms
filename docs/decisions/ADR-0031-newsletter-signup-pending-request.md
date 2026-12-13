@@ -1,6 +1,6 @@
 # ADR-0031: A newsletter signup is a pending request, not a subscriber
 
-- **Status:** Accepted, amended 2026-12-12
+- **Status:** Accepted, amended 2026-12-13
 - **Date:** 2026-09-19
 
 > **Amended 2026-12-12 by issue #285.** The Worker entry
@@ -14,9 +14,23 @@
 > `src/newsletter-unsubscribe-page.ts`. The Next.js route files run the same
 > code under `next dev`. Every other method, and every other spelling of
 > these paths, still goes to OpenNext. The `GET` signup status moved too,
-> because it is the same path and every page with a signup form still asks for
-> it. Issue #284 writes that status into the page at build time, and decides
-> then whether the `GET` route stays.
+> because it is the same path. Issue #284 changes when a page asks for that
+> status (see the next amendment).
+
+> **Amended 2026-12-13 by issue #284.** The `GET` signup status route stays.
+> The signup status is a live check, because only the Worker can read the
+> runtime secrets that `readNewsletterSignupReadiness` checks. The build cannot
+> read them. The signup form
+> (`apps/reference-site/components/newsletter-signup-form.tsx`) asks for its
+> status only when a visitor starts to use it: the first focus or input in the
+> form, or the form scrolling into view after the visitor scrolls. A page load
+> alone asks nothing, also when the form is already in view. The form asks at
+> most one time per page view. So a page view with no form use causes no
+> signup status request to the Worker. Until the answer comes, the address
+> field takes input and the button waits. When the answer says signup is
+> `not_configured`, or the request fails, the form says that signup is not
+> available and takes no address. The rule "No confirmation message means no
+> address taken" does not change.
 
 ## Context
 
