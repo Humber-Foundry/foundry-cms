@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-12
+- **Amended:** 2026-12-12 by [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md)
+  (a language home page is served from `<lang>/index.html`)
 - **Issue:** [#283](https://github.com/Humber-Foundry/foundry-cms/issues/283)
 - **Spec:** [#280](https://github.com/Humber-Foundry/foundry-cms/issues/280)
 - **Related:** [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md),
