@@ -145,6 +145,9 @@ because every site field is plain text.
 Only content that at least one site language shows adds photos to the set:
 
 - A translation counts only in a language that its page or post is shown in.
+- A post translation shows a photo only through the post body, the one
+  rich-text field a post has. A plain-text field, such as the title, is text
+  even when it holds a media address.
 - A page translation can show a photo only through a rich-text field. Today
   the only such field is a built-in section's own field, such as a call to
   action's `body`. A registered section has no translatable field until #294.

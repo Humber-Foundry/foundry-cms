@@ -116,9 +116,14 @@ export function siteDefinitionMediaAssetIds(definition) {
     collectMediaAssetIds(post.mainImage, ids);
     collectMediaAssetIds(post.seo?.shareImage, ids);
     collectMediaAssetIds(post.body, ids);
-    forEachShownTranslation(post.translations, postLanguages, (_language, _path, value) =>
-      collectMediaAssetIds(value, ids),
-    );
+    // A post translation shows a photo only through the post body, the one
+    // rich-text field a post has. A plain-text field such as the title is
+    // text, even when it holds a media address.
+    forEachShownTranslation(post.translations, postLanguages, (_language, path, value) => {
+      if (path === `${post.id}.body` && isRichTextDocumentValue(value)) {
+        collectMediaAssetIds(value, ids);
+      }
+    });
   }
   return ids;
 }
@@ -146,13 +151,17 @@ function recordsWithId(value, id, into = []) {
   return into;
 }
 
-/** Whether a value is a rich-text document. */
+/**
+ * Whether a value is a rich-text document. It is the same check as the one in
+ * `site-definition-projection.mjs`. Each module keeps its own copy, because
+ * neither may import the other.
+ */
 function isRichTextDocumentValue(value) {
   return (
     typeof value === "object" &&
     value !== null &&
     value.type === "document" &&
-    Array.isArray(value.children)
+    "version" in value
   );
 }
 

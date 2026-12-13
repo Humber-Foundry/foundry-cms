@@ -575,6 +575,28 @@ describe("siteDefinitionMediaAssetIds", () => {
         expect(collected.has("asset_contact_fr")).toBe(shown.has("asset_contact_fr"));
       });
     }
+
+    for (const postLanguages of [undefined, ["en"]]) {
+      it(`a post shown in ${postLanguages ? `[${postLanguages}]` : "every language"}`, () => {
+        const post = postWithImages();
+        let definition = {
+          ...site([], []),
+          blog: {
+            ...referenceSiteDefinition.blog,
+            posts: [{ ...post, ...(postLanguages ? { languages: postLanguages } : {}) }],
+          },
+        } as unknown as SiteDefinition;
+        definition = setTranslation(definition, "fr", `${post.id}.body`, photo("/api/media/asset_post_fr"));
+        // A plain-text field that holds a media address is text, not a photo.
+        definition = setTranslation(definition, "fr", `${post.id}.title`, "/api/media/asset_title_fr");
+        const collected = siteDefinitionMediaAssetIds(definition);
+        const shown = shownPhotos(definition);
+
+        for (const id of shown) expect(collected.has(id)).toBe(true);
+        expect(collected.has("asset_post_fr")).toBe(shown.has("asset_post_fr"));
+        expect(collected.has("asset_title_fr")).toBe(false);
+      });
+    }
   });
 
   it("collects no photo from a translation that no built-in rich-text field holds", () => {
