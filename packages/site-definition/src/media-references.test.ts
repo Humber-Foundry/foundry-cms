@@ -14,6 +14,7 @@ import {
   mediaImageSrc,
   resolveMediaImageSrc,
   siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
 } from "./media-references";
 
 function withSections(
@@ -352,6 +353,43 @@ describe("siteDefinitionMediaAssetIds", () => {
         "asset_inline",
         "asset_main",
         "asset_thumbnail",
+      ]);
+    });
+
+    it("keeps every stored photo reference in the referenced set, shown or not", () => {
+      const draft = postWithImages({
+        id: createBlogPostId("22222222-2222-4222-8222-222222222222"),
+        slug: "draft",
+        targetVisibility: "unpublished",
+        mainImage: { url: "/api/media/asset_draft", alt: "Draft" },
+      });
+      let definition = site([{ hiddenIn: ["en", "fr"] }], [postWithImages(), draft]);
+      definition = setTranslation(definition, "fr", "section_contact.body", photo("/api/media/asset_fr"));
+      const withBasisPhoto = structuredClone(definition) as unknown as Record<string, any>;
+      withBasisPhoto.pages[0].translations.fr["section_contact.body"].basis = photo(
+        "/api/media/asset_basis",
+      );
+      const stored = withBasisPhoto as SiteDefinition;
+
+      // No language shows the call to action, so the public sees none of its
+      // photos. The site still holds them, so they stay referenced.
+      expect(sorted(siteDefinitionMediaAssetIds(stored))).toStrictEqual([
+        "asset_inline",
+        "asset_main",
+        "asset_thumbnail",
+      ]);
+      expect(sorted(siteDefinitionReferencedMediaAssetIds(stored))).toStrictEqual([
+        "asset_en",
+        "asset_fr",
+        "asset_inline",
+        "asset_main",
+        "asset_thumbnail",
+      ]);
+    });
+
+    it("never makes a language view for the referenced set", () => {
+      expect(sorted(siteDefinitionReferencedMediaAssetIds(site([{}, {}])))).toStrictEqual([
+        "asset_en",
       ]);
     });
 

@@ -6,7 +6,7 @@ import {
 } from "@humber-foundry/site-definition";
 import {
   mediaAssetIdFromPublishedPath,
-  siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
 } from "@humber-foundry/site-definition";
 
 import { placeNameFor } from "@/components/media-places";
@@ -87,10 +87,11 @@ export function siteStaticImageTiles(
 }
 
 /**
- * Every gallery asset the passed definitions reference — occurrences, page
- * image fields, published blog images, in any language the site shows. A tile
- * for one of these says the site uses the photo even when no usage line names
- * the place.
+ * Every gallery asset the passed definitions reference: the referenced photo
+ * set of each (ADR-0056). It holds photos in hidden sections and in
+ * translations too, so a photo a language may show again is never offered for
+ * delete. A tile for one of these says the site uses the photo even when no
+ * usage line names the place.
  */
 export function siteUsedAssetIds(
   ...definitions: ReadonlyArray<SiteDefinition | undefined>
@@ -98,7 +99,9 @@ export function siteUsedAssetIds(
   const ids = new Set<string>();
   for (const definition of definitions) {
     if (definition === undefined) continue;
-    for (const id of siteDefinitionMediaAssetIds(definition)) ids.add(id);
+    for (const id of siteDefinitionReferencedMediaAssetIds(definition)) {
+      ids.add(id);
+    }
   }
   return ids;
 }
@@ -228,8 +231,9 @@ function collectPostUses(
   definition: SiteDefinition,
   into: Map<string, Set<string>>,
 ): void {
-  // Only a published post counts, the same rule `siteDefinitionMediaAssetIds`
-  // follows, so an unpublished post's photos are not called used. See ADR-0013.
+  // Only a published post counts, the same rule as
+  // `siteDefinitionReferencedMediaAssetIds`, so an unpublished post's photos
+  // are not called used. See ADR-0013.
   for (const post of definition.blog?.posts ?? []) {
     if (post.targetVisibility !== "public") continue;
     const ids = new Set<string>();

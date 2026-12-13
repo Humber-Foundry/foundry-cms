@@ -23,6 +23,10 @@ vi.mock("../../../../src/campaign-runtime", () => ({
 }));
 
 import { GET } from "./route";
+import {
+  homePage,
+  referenceSiteDefinition,
+} from "@humber-foundry/site-definition";
 import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 describe("published media delivery", () => {
@@ -116,5 +120,33 @@ describe("published media delivery", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.getPublishedSource).toHaveBeenCalledWith("asset_page_photo");
+  });
+
+  it("answers 503 with a reason, and logs it, when no language view of the published site can be made", async () => {
+    const home = homePage(referenceSiteDefinition);
+    const contact = home.sections.find(({ id }) => id === "section_contact")!;
+    // Two shown calls to action with one id give one field path twice.
+    const twice = siteWithPages({
+      pages: [{ ...home, sections: [...home.sections, contact] }],
+    });
+    mocks.published.mockResolvedValue({
+      ...twice,
+      site: {
+        ...twice.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await GET(
+      new Request("https://foundry.example/api/media/asset_published"),
+      { params: Promise.resolve({ assetId: "asset_published" }) },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toStrictEqual({ error: "published_site_invalid" });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("field path section_contact."));
+    expect(mocks.getPublishedSource).not.toHaveBeenCalled();
+    log.mockRestore();
   });
 });

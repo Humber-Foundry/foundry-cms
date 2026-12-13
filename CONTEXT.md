@@ -170,6 +170,14 @@ never rewrites the media asset's source object. A selected occurrence revision
 is bound into an immutable content revision before it appears in an exact
 preview; only the Git-published Site Definition is public.
 
+**Published photo set** — The gallery photos that some site language shows:
+the union of the photos in each language view. The static copy step copies
+only these, and the public media route serves only these (ADR-0056).
+
+**Referenced photo set** — Every gallery photo the stored Site Definition
+still refers to, shown or hidden, in any language. A photo in this set cannot
+be deleted. It is wider than the published photo set (ADR-0056).
+
 ## SEO and sharing
 
 **SEO metadata** — The owner-filled block that decides how one piece of content

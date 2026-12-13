@@ -153,7 +153,7 @@ approval whose fingerprint names another schema version with
 missing SEO title or description is blank, so the SEO fallback runs inside
 the language. Neither is reported as default-language text.
 
-### 9. The published photo set is the photos the language views show
+### 9. Two photo sets: the published set and the referenced set
 
 A translated rich-text field can hold a photo that no default-language field
 uses. A section can be hidden in one language and shown in another. So the
@@ -185,7 +185,11 @@ translatable, the set follows with no change here.
 
 If a language view cannot be made, for example because two shown sections
 give one field path, the function throws and names the reason. It never
-gives a smaller set.
+gives a smaller set. The validator already refuses a definition that gives
+one field path twice, in any language, so a saved draft or an approved
+revision never makes a view fail. A save on a draft that holds one anyway is
+refused with a validation error on that path: "Two parts of the site use the
+field <path>. Give one of them another id."
 
 The static copy step is plain Node and cannot run TypeScript. So the
 reference site has a route, `/__foundry/published-photos.json`, under the
@@ -201,9 +205,28 @@ is not a valid asset id, the copy step stops the build with a message that
 says so. It never takes an empty list, because an empty list would remove
 every published photo as stale.
 
-The public media route, the editor's "used on the site" check and the photo
-delete guard call the same function. So a photo is protected from delete
-while some language shows it.
+The public media route serves only the photos in the published set. If no
+language view of the published site can be made, it answers 503 with
+`published_site_invalid` and logs the field path, because it cannot know
+which photos are public.
+
+The referenced photo set, `siteDefinitionReferencedMediaAssetIds`, answers a
+different question. The published set asks "which photos can the public
+see?". The referenced set asks "which photos does the site still use?". It
+holds every photo reference in the stored definition: each placed
+occurrence, each photo in every section and page, shown or hidden, and each
+photo in the `value` of a translation in any language. It does not hold a
+`basis` photo, an unpublished post's photo, or the home page's share image,
+as before languages existed. It never makes a language view, so it cannot
+fail.
+
+- The Photos page uses the referenced set to refuse a delete. A section that
+  every language hides can be shown again, so its photo must stay.
+- An editor's photo access for a draft preview uses the referenced set too.
+  The editor may need any photo the draft holds.
+
+The two sets differ only by photos that no language shows now. This is not
+a second rule for the published set: each set has one function and one use.
 
 A photo that some language shows is served once, for every language. #291
 section 4.5 says "Layout and photos are shared by English and French", and

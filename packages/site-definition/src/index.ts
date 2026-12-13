@@ -49,6 +49,7 @@ export {
   mediaImageSrc,
   resolveMediaImageSrc,
   siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
   type MediaImageDelivery,
 } from "./media-references";
 

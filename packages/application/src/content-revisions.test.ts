@@ -811,6 +811,49 @@ describe("content revision application", () => {
     ).toEqual(["section_about_proof", "section_about_second"]);
   });
 
+  it("refuses a save on a draft that gives one field path twice, and names the path", async () => {
+    // Two calls to action with one id on one page give one field path twice.
+    // The validator refuses such a definition and no edit can make one, but a
+    // draft written by hand can hold it. A save then names the path, so the
+    // owner knows what to fix (ADR-0056 section 9).
+    const home = homePage(referenceSiteDefinition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const application = createContentRevisionApplication({
+      siteDefinition: {
+        ...referenceSiteDefinition,
+        pages: [
+          { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+        ],
+      } as typeof referenceSiteDefinition,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-path-twice-0001");
+
+    const error = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [
+          { path: "site.name", value: "Renamed site", format: "plainText" },
+        ],
+        idempotencyKey: "save-path-twice-0001",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    const [[path, message]] = Object.entries(
+      (error as ContentRevisionValidationError).fields,
+    );
+    expect(path.startsWith(`${callToAction.id}.`)).toBe(true);
+    expect(message).toBe(
+      `Two parts of the site use the field ${path}. Give one of them another id.`,
+    );
+  });
+
   it("rejects a structural change whose slot names no page of the site", async () => {
     const application = createContentRevisionApplication({
       siteDefinition: referenceSiteDefinition,

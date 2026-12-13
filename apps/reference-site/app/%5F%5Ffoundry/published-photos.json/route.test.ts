@@ -77,4 +77,17 @@ describe("/__foundry/published-photos.json", () => {
     expect(response.headers.get("content-type")).toMatch(/^application\/json/u);
     expect(await response.json()).toStrictEqual(["asset_en", "asset_fr"]);
   });
+
+  it("stops the build with the field path when a language view cannot be made", () => {
+    const site = publishedSite();
+    const home = site.pages[0]!;
+    const contact = home.sections.find(({ id }) => id === "section_contact")!;
+    // Two shown calls to action with one id give one field path twice.
+    installed.definition = {
+      ...site,
+      pages: [{ ...home, sections: [...home.sections, contact] }],
+    };
+
+    expect(() => GET()).toThrow(/field path section_contact\.[a-z]+ twice/u);
+  });
 });

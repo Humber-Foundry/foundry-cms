@@ -21,7 +21,7 @@ import {
 
 import {
   homePage,
-  siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
 } from "@humber-foundry/site-definition";
 
 import { installedSiteDefinition } from "@/foundry/site-definition";
@@ -515,7 +515,7 @@ export async function POST(request: Request) {
           await loadContentRevisionApplication(workspaceId, actorId)
         ).queries.getCurrent();
         draftReferencedAssetIds = [
-          ...siteDefinitionMediaAssetIds(currentContent.definition),
+          ...siteDefinitionReferencedMediaAssetIds(currentContent.definition),
         ];
       } catch (error) {
         if (!(error instanceof ContentWorkspaceAccessError)) throw error;
@@ -529,7 +529,7 @@ export async function POST(request: Request) {
           throw error;
         }
         draftReferencedAssetIds = [
-          ...siteDefinitionMediaAssetIds(installedSiteDefinition),
+          ...siteDefinitionReferencedMediaAssetIds(installedSiteDefinition),
         ];
       }
       const { accessGrantedAt, ...catalog } =

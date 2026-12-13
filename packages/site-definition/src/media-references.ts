@@ -1,4 +1,4 @@
-import type { SiteDefinition } from "./index";
+import type { SiteDefinition, Translations } from "./index";
 import { languageView } from "./languages";
 import { publishedMediaPath } from "./seo";
 import { mediaAssetIdFromPublishedPath } from "./media-references-core.mjs";
@@ -19,9 +19,9 @@ export { mediaAssetIdFromPublishedPath } from "./media-references-core.mjs";
  * (ADR-0013). A translation's `basis` never counts, because no view holds it.
  *
  * This is the only source of the set. The static copy step reads it from the
- * build, the public media route serves it, and preview capabilities cover it
- * for a draft. A view that cannot be made throws, so a build stops with the
- * reason.
+ * build, and the public media route serves only these photos. A view that
+ * cannot be made throws, so a build stops with the reason. The validator
+ * refuses such a definition, so a saved draft never makes one.
  */
 export function siteDefinitionMediaAssetIds(
   definition: SiteDefinition,
@@ -33,7 +33,57 @@ export function siteDefinitionMediaAssetIds(
   return ids;
 }
 
-/** The photos one plain, one-language view shows. */
+/**
+ * The referenced photo set: every gallery photo the stored definition still
+ * refers to, whether or not a language shows it now (ADR-0056).
+ *
+ * The published photo set answers "which photos can the public see?". This
+ * set answers "which photos does the site still use?". So it also holds a
+ * photo in a section or page that every language hides, and a photo in the
+ * `value` of any translation. A hidden section can be shown again later, so
+ * its photo must not be deleted.
+ *
+ * It holds every placed occurrence, every photo in a page's sections, and
+ * the main image, share image and body photos of each public post, as before
+ * languages existed. A translation's `basis` does not count: it is a copy of
+ * old default-language text, not a use. An unpublished post does not count
+ * (ADR-0013).
+ *
+ * The photo delete check and the editors' photo access use this set. It
+ * never makes a language view, so it cannot fail on a definition.
+ */
+export function siteDefinitionReferencedMediaAssetIds(
+  definition: SiteDefinition,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  collectViewPhotos(definition, ids);
+  collectTranslatedPhotos(definition.site.translations, ids);
+  for (const page of definition.pages) {
+    collectTranslatedPhotos(page.translations, ids);
+  }
+  for (const post of definition.blog.posts) {
+    if (post.targetVisibility !== "public") continue;
+    collectTranslatedPhotos(post.translations, ids);
+  }
+  return ids;
+}
+
+/** The photos in the `value` of each translation. Never the `basis`. */
+function collectTranslatedPhotos(
+  translations: Translations | undefined,
+  into: Set<string>,
+): void {
+  for (const entries of Object.values(translations ?? {})) {
+    for (const { value } of Object.values(entries)) {
+      collectMediaAssetIds(value, into);
+    }
+  }
+}
+
+/**
+ * The photos in the pages and public posts of a definition. For a language
+ * view, that is the photos the view shows.
+ */
 function collectViewPhotos(view: SiteDefinition, into: Set<string>): void {
   for (const page of view.pages) {
     for (const occurrence of page.media ?? []) {
