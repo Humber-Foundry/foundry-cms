@@ -12,6 +12,7 @@ import {
   HumanAccessConfigurationError,
   type HumanAccessEnvironment,
 } from "./human-access-configuration";
+import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
  * The MCP analytics view is the same bounded aggregate projection `/dash`
@@ -48,8 +49,13 @@ export function createMcpAnalyticsRuntime({
       const siteId = installedSiteDefinition.site.id;
       const application = createAnalyticsQueryApplication<McpAnalyticsActor>({
         siteId,
-        store: createD1AnalyticsStore(database, siteId),
+        store: createD1AnalyticsStore(
+          database,
+          siteId,
+          selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
+        ),
         reportingTimeZone,
+        trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
         cache,
         authorize: async () => {},
       });
