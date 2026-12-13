@@ -65,6 +65,16 @@ Production validates `Origin`, authenticates every request independently of the
 MCP session, never uses a session ID as authentication, and supports no public
 or unauthenticated tools.
 
+Before a tool runs, its arguments are checked against the input schema the tool
+advertises. A Cloudflare Worker refuses code made from strings, so these checks
+cannot be compiled when a tool is called (#290). They are compiled ahead of
+time into `apps/reference-site/src/mcp-tool-input-validators.mjs` by
+`npm run generate:mcp-validators`. Product CI runs
+`npm run verify:mcp-validators`, which fails when that file is out of date.
+The file does not hold the installation's section types. The validators read
+them from the installation's page-component registry when a tool is called, so
+one file serves every installation.
+
 ## Shared application boundary
 
 ```mermaid

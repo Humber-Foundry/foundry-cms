@@ -19,6 +19,7 @@
     "release:verify": "node scripts/verify-foundation-release.mjs",
     "provision:deployment-baseline": "npm run provision:deployment-baseline --workspace @humber-foundry/reference-site",
     "generate:site-validator": "npm run generate:validator --workspace @humber-foundry/site-definition",
+    "generate:mcp-validators": "node scripts/generate-mcp-tool-input-validators.mjs",
     "graphify:query": "node scripts/graphify-index.mjs query",
     "graphify:refresh": "node scripts/graphify-index.mjs refresh",
     "graphify:status": "node scripts/graphify-index.mjs status",
@@ -30,9 +31,10 @@
     "verify:mcp:conformance": "node scripts/run-mcp-conformance.mjs",
     "verify:mcp:inspector": "RUN_MCP_INSPECTOR=1 vitest run apps/reference-site/src/mcp-http-runtime.test.ts -t 'pinned official MCP Inspector'",
     "verify:site-validator": "npm run generate:validator --workspace @humber-foundry/site-definition -- --check",
+    "verify:mcp-validators": "node scripts/generate-mcp-tool-input-validators.mjs --check",
     "verify:bundle": "node scripts/verify-public-bundle.mjs",
     "verify:worker": "node scripts/verify-worker-runtime.mjs",
-    "verify:whole-path": "node scripts/verify-access-stand-in-refused.mjs && node scripts/verify-worker-harness-cleanup.mjs && node scripts/verify-contact-form-whole-path-browser.mjs --reuse-build && node scripts/verify-page-view-beacon-whole-path-browser.mjs --reuse-build"
+    "verify:whole-path": "node scripts/verify-access-stand-in-refused.mjs && node scripts/verify-worker-harness-cleanup.mjs && node scripts/verify-contact-form-whole-path-browser.mjs --reuse-build && node scripts/verify-page-view-beacon-whole-path-browser.mjs --reuse-build && node scripts/verify-mcp-tool-call-whole-path.mjs --reuse-build"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -54,6 +56,7 @@
     "jose": "6.2.4",
     "playwright": "1.61.1",
     "typescript": "6.0.3",
+    "vite": "8.1.5",
     "vitest": "4.1.10",
     "wrangler": "4.114.0"
   }
