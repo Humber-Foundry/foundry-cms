@@ -7,6 +7,13 @@ import {
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import type { D1DatabaseBinding } from "./d1-human-access-store";
+import type { WebTrafficSource } from "./web-traffic-source";
+
+const trafficMetrics = new Set([
+  "web.page_views",
+  "web.visits",
+  "content.page_views",
+]);
 
 type FactRow = {
   site_id: string;
@@ -138,6 +145,7 @@ function factParameters(fact: StoredAnalyticsFact) {
 export function createD1AnalyticsStore(
   database: D1DatabaseBinding,
   siteId: SiteId,
+  trafficSource?: WebTrafficSource,
 ): AnalyticsProjectionStore & AnalyticsReadStore {
   function upsertFactStatement(fact: StoredAnalyticsFact) {
     return database
@@ -367,7 +375,14 @@ export function createD1AnalyticsStore(
         )
         .bind(siteId, granularity, startUtc, endUtc, ...metricKeys)
         .all<FactRow>();
-      return results.map(toFact);
+      return results
+        .filter(
+          (row) =>
+            trafficSource === undefined ||
+            !trafficMetrics.has(row.metric_key) ||
+            row.source === trafficSource,
+        )
+        .map(toFact);
     },
 
     async listSourceStates() {

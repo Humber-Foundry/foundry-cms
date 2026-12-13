@@ -66,6 +66,12 @@ export type PageComponentRenderContext = Readonly<{
   currentPage?: SitePage;
   pageHref?: PageHrefBuilder;
   blogHref?: string;
+  /**
+   * How this section's photos load. `SiteRenderer` passes `"eager"` for the
+   * sections at the top of the page (see `photoLoadingFor`). The default is
+   * `"lazy"`.
+   */
+  photoLoading?: "lazy" | "eager";
 }>;
 
 export type PageComponentRenderer = (
@@ -81,6 +87,23 @@ function occurrenceFor(
   return media.find(
     (candidate) => candidate.occurrenceId === occurrenceId,
   ) ?? null;
+}
+
+/**
+ * The media occurrence a hero or services section draws, or null when it
+ * draws none. Only the home page's own hero and services sections have one.
+ */
+export function sectionOccurrence(
+  section: PageSection,
+  definition: SiteDefinition | undefined,
+) {
+  if (section.type === "hero" && section.id === "section_hero") {
+    return occurrenceFor(definition, "occurrence_home_hero");
+  }
+  if (section.type === "services" && section.id === "section_services") {
+    return occurrenceFor(definition, "occurrence_home_detail");
+  }
+  return null;
 }
 
 /**
@@ -130,18 +153,17 @@ export const renderHeroPageComponent: PageComponentRenderer = ({
   currentPage,
   pageHref,
   blogHref,
+  photoLoading,
 }) => {
   if (section.type !== "hero") throw new TypeError("hero_page_component_required");
   const t = inlineOr(inlineText);
-  const occurrence = section.id === "section_hero"
-    ? occurrenceFor(definition, "occurrence_home_hero")
-    : null;
+  const occurrence = sectionOccurrence(section, definition);
   return (
     <section className="hero" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p>
       <h1 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h1>
       <p className="hero-summary">{t("summary", section.summary, { multiline: true, label: "Summary" })}</p>
-      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} />}
+      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading={photoLoading} />}
       <div className="action-row">
         <a className="button button-primary" href={resolveActionHref(definition, section.primaryAction.href, currentPage, pageHref, blogHref)}>{section.primaryAction.label}</a>
         <a className="text-link" href={resolveActionHref(definition, section.secondaryAction.href, currentPage, pageHref, blogHref)}>{section.secondaryAction.label}<span aria-hidden="true"> ↘</span></a>
@@ -156,16 +178,15 @@ export const renderServicesPageComponent: PageComponentRenderer = ({
   mediaDelivery = "published",
   mediaAccessToken,
   inlineText,
+  photoLoading,
 }) => {
   if (section.type !== "services") throw new TypeError("services_page_component_required");
   const t = inlineOr(inlineText);
-  const occurrence = section.id === "section_services"
-    ? occurrenceFor(definition, "occurrence_home_detail")
-    : null;
+  const occurrence = sectionOccurrence(section, definition);
   return (
     <section className="services" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <div className="section-heading"><p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p><h2 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h2><p>{t("introduction", section.introduction, { multiline: true, label: "Introduction" })}</p></div>
-      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-detail" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} />}
+      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-detail" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading={photoLoading} />}
       <ol className="service-list">{section.items.map((item) => <li key={item.id}><span className="service-number" aria-hidden="true">{item.number}</span><div><h3>{item.title}</h3><p>{item.description}</p></div></li>)}</ol>
     </section>
   );
@@ -190,13 +211,14 @@ export const renderCallToActionPageComponent: PageComponentRenderer = ({
   currentPage,
   pageHref,
   blogHref,
+  photoLoading,
 }) => {
   if (section.type !== "callToAction") throw new TypeError("call_to_action_page_component_required");
   const t = inlineOr(inlineText);
   return (
     <section className="contact" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p><h2 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h2>
-      <div className="rich-text">{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} />}</div>
+      <div className="rich-text">{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} eagerPhotos={photoLoading === "eager" ? "all" : "none"} />}</div>
       <a className="button button-light" href={resolveActionHref(definition, section.action.href, currentPage, pageHref, blogHref)}>{section.action.label}</a>
     </section>
   );

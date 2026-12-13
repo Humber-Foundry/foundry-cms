@@ -63,9 +63,14 @@ function beacon(
   });
 }
 
-async function receive(request: Request) {
+async function receive(request: Request, trafficSource?: string) {
   const dataset = recordingDataset();
-  const response = await receivePageViewBeacon({ request, dataset, routes });
+  const response = await receivePageViewBeacon({
+    request,
+    dataset,
+    routes,
+    trafficSource,
+  });
   return { response, points: dataset.points };
 }
 
@@ -94,6 +99,16 @@ describe("which beacons count as a page view", () => {
       referrerValue: "direct",
       arrival: true,
     });
+  });
+
+  it("does not count an old same-origin beacon when Web Analytics is selected", async () => {
+    const { response, points } = await receive(
+      beacon({ path: "/about", referrerHost: "" }),
+      "cloudflare_web",
+    );
+
+    expect(response.status).toBe(204);
+    expect(points).toHaveLength(0);
   });
 
   it("counts a page the site does not own, without naming it", async () => {

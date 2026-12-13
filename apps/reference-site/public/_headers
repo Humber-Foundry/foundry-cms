@@ -1,2 +1,7 @@
 /_next/static/*
   Cache-Control: public,max-age=31536000,immutable
+
+# Responsive photo copies. Each address holds the hash of the copy's own
+# bytes, so a copy never changes (ADR-0057).
+/media/copies/*
+  Cache-Control: public,max-age=31536000,immutable

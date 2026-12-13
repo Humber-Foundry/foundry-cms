@@ -249,6 +249,7 @@ export type AnalyticsReadStore = Readonly<{
 type ReadingScope = Readonly<{
   facts: ReadonlyArray<StoredAnalyticsFact>;
   sourceStates: ReadonlyArray<AnalyticsSourceState>;
+  trafficSource?: "analytics_engine" | "cloudflare_web";
   outsideRetention: boolean;
   now: string;
 }>;
@@ -279,11 +280,23 @@ function latestInstant(instants: ReadonlyArray<string>): string {
 }
 
 /** The source state of a source allowed to measure this metric. */
+function isSelectableTrafficMetric(metricKey: AnalyticsMetricKey): boolean {
+  return (
+    metricKey === "web.page_views" ||
+    metricKey === "web.visits" ||
+    metricKey === "content.page_views"
+  );
+}
+
 function owningSourceState(
   definition: AnalyticsMetricDefinition,
   scope: ReadingScope,
 ): AnalyticsSourceState | undefined {
-  const owners = analyticsMetricSources(definition);
+  const owners =
+    scope.trafficSource !== undefined &&
+    isSelectableTrafficMetric(definition.metricKey)
+      ? [scope.trafficSource]
+      : analyticsMetricSources(definition);
   return (
     scope.sourceStates.find(
       (candidate) =>
@@ -292,6 +305,16 @@ function owningSourceState(
     ) ??
     scope.sourceStates.find((candidate) => owners.includes(candidate.source))
   );
+}
+
+function selectedTrafficSource(
+  definition: AnalyticsMetricDefinition,
+  scope: ReadingScope,
+): "analytics_engine" | "cloudflare_web" | undefined {
+  if (isSelectableTrafficMetric(definition.metricKey)) {
+    return scope.trafficSource;
+  }
+  return undefined;
 }
 
 function absentReason(
@@ -322,7 +345,7 @@ function unavailableReading(
     subjectType: subject.subjectType ?? definition.subjectTypes[0],
     subjectId: subject.subjectId,
     // The source named here is the one whose state explains the absence.
-    source: state?.source ?? definition.source,
+    source: state?.source ?? selectedTrafficSource(definition, scope) ?? definition.source,
     sourceName: state?.sourceName ?? null,
     sourceMetric: null,
     definitionVersion: null,
@@ -608,6 +631,7 @@ export function createAnalyticsQueryApplication<Actor>({
   siteId,
   store,
   reportingTimeZone,
+  trafficSource,
   now = () => new Date().toISOString(),
   authorize,
   cache = createAnalyticsQueryCache(),
@@ -615,6 +639,7 @@ export function createAnalyticsQueryApplication<Actor>({
   siteId: SiteId;
   store: AnalyticsReadStore;
   reportingTimeZone: string;
+  trafficSource?: "analytics_engine" | "cloudflare_web";
   now?: () => string;
   authorize(
     actor: Actor,
@@ -664,6 +689,7 @@ export function createAnalyticsQueryApplication<Actor>({
         registryDigest,
         queryName,
         reportingTimeZone,
+        trafficSource ?? "all_sources",
         resolved?.startUtc ?? "current",
         resolved?.endUtc ?? "current",
         resolved?.granularity ?? "current",
@@ -749,6 +775,7 @@ export function createAnalyticsQueryApplication<Actor>({
     const scope: ReadingScope = {
       facts,
       sourceStates,
+      trafficSource,
       outsideRetention,
       now: observedNow,
     };

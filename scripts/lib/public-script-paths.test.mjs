@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  publicBundleScriptPaths,
   publicScriptPaths,
   publicStylePaths,
 } from "./public-script-paths.mjs";
@@ -34,5 +35,20 @@ describe("publicScriptPaths", () => {
       "/_next/public.css",
       "/_next/route.css",
     ]);
+  });
+
+  it("checks local scripts while admitting only the selected Web Analytics script", () => {
+    const html = [
+      '<script src="/_next/public.js"></script>',
+      '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon="{}"></script>',
+    ].join("");
+
+    expect(publicBundleScriptPaths(html)).toEqual(["/_next/public.js"]);
+    expect(() => publicBundleScriptPaths(html + '<script src="https://other.example/track.js"></script>')).toThrow(
+      "unexpected script",
+    );
+    expect(() => publicBundleScriptPaths(html + "/api/analytics/page-view")).toThrow(
+      "invalid traffic beacon",
+    );
   });
 });

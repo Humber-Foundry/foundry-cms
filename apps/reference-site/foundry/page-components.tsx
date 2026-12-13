@@ -3,6 +3,7 @@ import {
   createPageComponentRegistryFromRegistrations,
   createRegisteredPageComponent,
   foundationPageComponentRegistry,
+  mediaAssetIdFromPublishedPath,
   resolveMediaImageSrc,
   type PageComponentField,
   type PageComponentRegistration,
@@ -10,19 +11,22 @@ import {
   type PageSection,
   type RegisteredPageComponentProps,
   type RegisteredPageSection,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   renderCallToActionPageComponent,
   renderHeroPageComponent,
   renderProofPageComponent,
   renderServicesPageComponent,
+  sectionOccurrence,
   type InlineImageRenderer,
   type InlineTextRenderer,
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
 import { AttentionNotes } from "../components/attention-notes";
+import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
 import { NewsletterSignupForm } from "../components/newsletter-signup-form";
 
@@ -200,6 +204,34 @@ export type InstalledPageComponentRegistry = Omit<
   components: Readonly<Record<string, InstalledPageComponentRegistration>>;
 }>;
 
+/**
+ * True when the section draws a photo on the page:
+ * - a hero or services section with its media occurrence;
+ * - a call to action whose body holds an image;
+ * - a registered section with a field that has the `image` control.
+ */
+export function sectionDrawsPhoto(
+  section: PageSection,
+  definition: SiteDefinition,
+): boolean {
+  switch (section.type) {
+    case "hero":
+    case "services":
+      return sectionOccurrence(section, definition) !== null;
+    case "callToAction":
+      return section.body.children.some((block) => block.type === "image");
+    case "registered": {
+      const registration =
+        installedPageComponentRegistry.components[section.component];
+      return Object.values(registration?.fields ?? {}).some(
+        (field) => field.control === "image",
+      );
+    }
+    case "proof":
+      return false;
+  }
+}
+
 function installPageComponent(
   registration: PageComponentRegistration,
   renderer: PageComponentRenderer,
@@ -260,14 +292,16 @@ function inlineTextFor(
 function imageFor(
   inlineImage: InlineImageRenderer | undefined,
   path: string,
-  displaySrc: string,
-  alt: string,
-  imgProps: Readonly<Record<string, string | number>> = {},
+  image: ComponentProps<typeof SitePhoto>,
 ): ReactNode {
   if (inlineImage !== undefined) {
-    return inlineImage(path, displaySrc, { alt });
+    return inlineImage(
+      path,
+      resolveMediaImageSrc(image.src, image.delivery, image.accessToken),
+      { alt: image.alt },
+    );
   }
-  return <img src={displaySrc} alt={alt} {...imgProps} />;
+  return <SitePhoto {...image} />;
 }
 
 /**
@@ -342,7 +376,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage }) => {
+  installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
     const props = registeredProps(imageCopyStoryComponent, section);
     return (
       <section
@@ -352,12 +386,14 @@ const installedRegistrations = Object.freeze([
         aria-labelledby={`${section.id}_title`}
       >
         <figure>
-          {imageFor(
-            inlineImage,
-            "imageSrc",
-            resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-            props.imageAlt,
-          )}
+          {imageFor(inlineImage, "imageSrc", {
+            src: props.imageSrc,
+            alt: props.imageAlt,
+            delivery: mediaDelivery,
+            accessToken: mediaAccessToken,
+            sizes: photoSizes.halfColumn,
+            loading: photoLoading,
+          })}
         </figure>
         <div className="story-copy">
           <p className="handwritten-label">{props.eyebrow}</p>
@@ -367,16 +403,18 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(photoBandComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage }) => {
+  installPageComponent(photoBandComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
     const props = registeredProps(photoBandComponent, section);
     return (
       <figure className="photo-band" id={section.id}>
-        {imageFor(
-          inlineImage,
-          "imageSrc",
-          resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-          props.imageAlt,
-        )}
+        {imageFor(inlineImage, "imageSrc", {
+          src: props.imageSrc,
+          alt: props.imageAlt,
+          delivery: mediaDelivery,
+          accessToken: mediaAccessToken,
+          sizes: "100vw",
+          loading: photoLoading,
+        })}
         <figcaption>{props.caption}</figcaption>
       </figure>
     );
@@ -436,7 +474,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(attentionStoryComponent, ({ section, inlineText, inlineImage, mediaDelivery = "published", mediaAccessToken }) => {
+  installPageComponent(attentionStoryComponent, ({ section, inlineText, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading }) => {
     const props = registeredProps(attentionStoryComponent, section);
     const t = inlineTextFor(inlineText, attentionStoryComponent);
     return (
@@ -453,13 +491,19 @@ const installedRegistrations = Object.freeze([
               <p>{t("body", props.body)}</p>
             </div>
             <figure className="lh-bare-photo">
-              {imageFor(
-                inlineImage,
-                "imageSrc",
-                resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-                props.imageAlt,
-                { width: "1067", height: "1600", loading: "lazy" },
-              )}
+              {imageFor(inlineImage, "imageSrc", {
+                src: props.imageSrc,
+                alt: props.imageAlt,
+                delivery: mediaDelivery,
+                accessToken: mediaAccessToken,
+                sizes: photoSizes.halfColumn,
+                loading: photoLoading,
+                // The size of the bundled default photo. A gallery photo gets
+                // its own size from the static copy step.
+                ...(mediaAssetIdFromPublishedPath(props.imageSrc) === null
+                  ? { width: 1067, height: 1600 }
+                  : {}),
+              })}
             </figure>
           </div>
           <AttentionNotes

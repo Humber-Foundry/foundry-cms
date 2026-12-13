@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-08-16
+- **Amended:** 2026-12-12 by [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md)
+  (a published post's photos also get responsive copies)
 
 ## Context
 
@@ -101,6 +103,8 @@ photo files:
 - A published post's three kinds of photo are copied to static
   `/media/<assetId>.<ext>` files, retaining the source content type. Draft-only
   and unpublished-post photos are not copied.
+- The same step writes each of those photos' responsive copies
+  ([ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md)). A draft-only or unpublished-post photo gets no copies.
 - The authenticated preview and dashboard media grants cover the same set, so an
   exact draft preview fetches each photo at full resolution.
 

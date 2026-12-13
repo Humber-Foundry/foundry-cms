@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { BlogPostRenderer } from "@/components/blog-post-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
 import {
   blogPostMetadata,
   findPublicBlogPost,
@@ -45,6 +46,7 @@ export default async function BlogPostPage(props: BlogPostPageProps) {
   const { definition, post } = await loadPost(props);
   return (
     <>
+      <PhotoFallback />
       <BlogPostRenderer definition={definition} post={post} />
       <PageViewBeacon />
     </>

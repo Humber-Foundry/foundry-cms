@@ -32,6 +32,7 @@ import {
 } from "@humber-foundry/site-definition";
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
 import SitePageRoute, { generateStaticParams } from "./page";
 
 const twoPageSite = {
@@ -125,5 +126,14 @@ describe("public page build", () => {
 
     const beacons = children.filter((child) => child.type === PageViewBeacon);
     expect(beacons).toHaveLength(1);
+  });
+
+  it("writes the photo fallback once, before the page content", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    const children = await routeChildren("about");
+
+    expect(children[0]?.type).toBe(PhotoFallback);
+    expect(children.filter((child) => child.type === PhotoFallback)).toHaveLength(1);
   });
 });

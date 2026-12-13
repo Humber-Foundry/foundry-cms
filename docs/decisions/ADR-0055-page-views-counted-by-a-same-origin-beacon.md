@@ -105,6 +105,19 @@ ADR-0047.
 
 ## Consequences
 
+- An installation can select Cloudflare Web Analytics instead. Its public
+  pages then load the Cloudflare beacon script, and the same-origin script is
+  absent. The Worker refuses any same-origin page-view beacons that still
+  arrive, and its projector does not read their traffic points. Dashboard and
+  MCP traffic reads select only Web Analytics facts, even if older same-origin
+  facts remain in D1. The default stays the same-origin beacon.
+- Web Analytics is a third-party script. A visitor who blocks that host,
+  scripts, or JavaScript is missed. Cloudflare bot filtering can also exclude
+  views. Its recent data is unsampled for seven days, then sampled. The
+  same-origin source can miss a blocked beacon, a visitor without JavaScript,
+  and a page restored from the browser's back-forward cache. Both sources
+  give estimates, not a count of people.
+
 - Page views from static pages are counted again, and the Visitors screen
   shows them.
 - A reader who blocks scripts, blocks the beacon or has no JavaScript is not

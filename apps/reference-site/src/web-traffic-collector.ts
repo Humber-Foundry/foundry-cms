@@ -8,6 +8,7 @@ import {
   type AnalyticsEngineDataset,
 } from "./analytics-engine-source";
 import { pageViewBeaconPath } from "./page-view-beacon";
+import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
  * Counts public page views from the same-origin page-view beacon.
@@ -163,6 +164,7 @@ export function writeWebTrafficPoint(
 
 export type WebTrafficEnvironment = Readonly<{
   FOUNDRY_INTERACTIONS?: AnalyticsEngineDataset;
+  FOUNDRY_WEB_TRAFFIC_SOURCE?: string;
 }>;
 
 /** True when the request is for the page-view beacon route. */
@@ -235,10 +237,12 @@ const defaultRoutes = publishedContentRoutes();
 export async function receivePageViewBeacon({
   request,
   dataset,
+  trafficSource,
   routes = defaultRoutes,
 }: {
   request: Request;
   dataset: AnalyticsEngineDataset | undefined;
+  trafficSource?: string;
   routes?: ReadonlyMap<string, string>;
 }): Promise<Response> {
   if (request.method !== "POST") {
@@ -246,7 +250,11 @@ export async function receivePageViewBeacon({
   }
   try {
     const site = new URL(request.url);
-    if (dataset === undefined || sentFromAnotherSite(request, site)) {
+    if (
+      selectedWebTrafficSource(trafficSource) === "cloudflare_web" ||
+      dataset === undefined ||
+      sentFromAnotherSite(request, site)
+    ) {
       await request.body?.cancel();
       return emptyAnswer(204);
     }

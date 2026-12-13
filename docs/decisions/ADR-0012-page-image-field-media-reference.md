@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-08-16
+- **Amended:** 2026-12-12 by [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md)
+  (a published photo also gets responsive copies)
 
 ## Context
 
@@ -75,6 +77,10 @@ it to `/media/<assetId>.<ext>` and serve the photo as a static file.**
   fails the build when a published photo cannot be read. It copies no draft-only
   photos. This keeps the public photo beside the static page and avoids a Worker
   request for each image.
+- The same step also writes the photo's responsive copies,
+  `/media/copies/<assetId>-<hash>-<width>-<copy hash>.webp`, and the published page offers
+  them in a `<picture>` with the photo's real width and height. See
+  [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md).
 - `/api/media/[assetId]` remains for campaign images and legacy links as
   specified by ADR-0014. It is not the URL emitted for a published page photo.
 - While editing or previewing a draft, the stored reference resolves to the

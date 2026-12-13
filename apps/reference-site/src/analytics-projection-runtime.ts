@@ -43,6 +43,7 @@ import {
   operationalAnalyticsSourceName,
 } from "./d1-operational-analytics-source";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
+import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
  * The scheduled projector. Each source runs on its own cadence and reports its
@@ -251,6 +252,9 @@ export async function runScheduledAnalyticsProjection(
   // claim completeness through the last closed UTC day.
   const lastClosedDay = utcDayStart(observedAt);
   const externalWindowStart = addUtcDays(lastClosedDay, -externalRefreshDays);
+  const trafficSource = selectedWebTrafficSource(
+    environment.FOUNDRY_WEB_TRAFFIC_SOURCE,
+  );
 
   async function projectSource({
     source,
@@ -354,7 +358,11 @@ export async function runScheduledAnalyticsProjection(
     definitionVersion: cloudflareWebAnalyticsDefinitionVersion,
     sourceMetric: "pageViews",
     completeThrough: lastClosedDay,
-    configured: accountId !== "" && analyticsToken !== "" && siteTag !== "",
+    configured:
+      trafficSource === "cloudflare_web" &&
+      accountId !== "" &&
+      analyticsToken !== "" &&
+      siteTag !== "",
     collect: async () =>
       normalizeCloudflareWebAnalytics({
         response: {
@@ -399,12 +407,17 @@ export async function runScheduledAnalyticsProjection(
         since: externalWindowStart,
         until: lastClosedDay,
       };
-      const [daily, hourly, dailyTraffic, hourlyTraffic] = await Promise.all([
+      const [daily, hourly] = await Promise.all([
         queryAnalyticsEngine({ ...engineQuery, granularity: "day" }),
         queryAnalyticsEngine({ ...engineQuery, granularity: "hour" }),
-        queryWebTraffic({ ...engineQuery, granularity: "day" }),
-        queryWebTraffic({ ...engineQuery, granularity: "hour" }),
       ]);
+      const [dailyTraffic, hourlyTraffic] =
+        trafficSource === "analytics_engine"
+          ? await Promise.all([
+              queryWebTraffic({ ...engineQuery, granularity: "day" }),
+              queryWebTraffic({ ...engineQuery, granularity: "hour" }),
+            ])
+          : [[], []];
       return [
         ...normalizeAnalyticsEngineRows(daily, "day"),
         ...normalizeAnalyticsEngineRows(hourly, "hour"),

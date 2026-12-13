@@ -139,6 +139,16 @@ the dashboard gallery and picker; it never replaces the source and is never
 published. An asset may have none, and a request for one it does not have is
 answered as missing; the source is never served in its place.
 
+**Responsive copy** — A smaller WebP copy of a published photo, made by the
+static copy step at build time at one of a few set widths, or at the photo's
+own width. Its address,
+`/media/copies/<assetId>-<hash>-<width>-<copy hash>.webp`, holds the first 16
+characters of the source's SHA-256 hash and the first 8 characters of the
+copy's own SHA-256 hash, so a copy never changes and browsers may keep it for a
+year. Only a photo on the published site gets copies. A photo the build
+cannot read has none, and its pages show the original. Unlike a thumbnail
+variant, a responsive copy is public and is not stored in R2. See ADR-0057.
+
 **Media occurrence** — One stable, draft-workspace-scoped placement of a media
 asset in editable content. Replacing an occurrence changes that placement
 without changing other occurrences or another workspace that uses the same

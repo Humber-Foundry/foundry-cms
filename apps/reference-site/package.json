@@ -58,7 +58,8 @@
     "next": "16.2.12",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "server-only": "0.0.1"
+    "server-only": "0.0.1",
+    "sharp": "0.35.2"
   },
   "devDependencies": {
     "@types/commonmark": "0.27.10",
