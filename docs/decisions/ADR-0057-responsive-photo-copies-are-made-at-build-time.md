@@ -116,9 +116,11 @@ public page offers them in a `<picture>`.**
 
 ### 4. When there is no copy
 
-- If `sharp` cannot read a photo, the step prints a warning and makes no copy.
-  The `<source>` then lists the original, and the `<img>` has no width and
-  height. The page shows the original, as before this decision.
+- If `sharp` cannot make a copy of a photo, the step prints a warning and
+  makes no copy. The `<source>` then lists the original, and the page shows
+  the original, as before this decision. If `sharp` can still read the
+  photo's size, the `<img>` gets its width and height, so the page does not
+  move. If it cannot, the `<img>` has none.
 - A build without the static copy step (ADR-0051, section 4) serves the
   `<picture>` with the original in both places. The page still works.
 - The copy list names only files the same step wrote. So a listed copy is

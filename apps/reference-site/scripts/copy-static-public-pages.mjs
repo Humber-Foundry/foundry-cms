@@ -207,8 +207,10 @@ export async function loadImageLibrary() {
  * A copy is named by the SHA-256 hash of the source bytes, so a new source
  * gives new addresses. A copy already in the build cache under the same hash
  * and width is reused. Returns the photo's displayed width and height and its
- * copies, or null when the image library cannot read the photo. Then the
- * pages use the original alone.
+ * copies. When a copy cannot be made, the photo has no copies but keeps its
+ * size, so its space on the page is still kept. Returns null when the image
+ * library cannot read even the size. In both cases the pages use the
+ * original alone.
  */
 async function makeResponsiveCopies(id, bytes, { root }) {
   const fullHash = sha256(bytes);
@@ -243,7 +245,7 @@ async function makeResponsiveCopies(id, bytes, { root }) {
           .toBuffer();
       } catch {
         console.warn(`Published photo ${id}: cannot make its copies, so its pages use the original only.`);
-        return null;
+        return { width: size.width, height: size.height, copies: [] };
       }
       await mkdir(cache, { recursive: true });
       await writeFile(cached, copy);

@@ -499,6 +499,22 @@ describe("responsive photo copies", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/asset_hero.*original/u));
   });
 
+  it("keeps the real size of a photo whose copies cannot be made", async () => {
+    const root = await heroFixture();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const whole = await photo(1000, 700, { format: "jpeg" });
+    const cut = whole.subarray(0, Math.floor(whole.length * 0.8));
+
+    await copyStaticPublicPages(root, { readPhoto: async () => cut });
+
+    expect(await mediaFiles(root)).toEqual([]);
+    const html = await asset(root, "index.html");
+    expect(html).toContain('<source srcSet="/media/asset_hero.jpg" sizes="100vw"/>');
+    expect(html).toContain('width="1000" height="700"');
+    expect(embeddedFlight(html)).toContain('"width":1000,"height":700');
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/asset_hero.*original/u));
+  });
+
   it("gives new addresses when the source changes and removes the old copies", async () => {
     const root = await heroFixture();
     const first = await photo(800, 400);
