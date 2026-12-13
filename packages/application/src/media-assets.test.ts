@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { createSiteId } from "@humber-foundry/site-definition";
+import {
+  createSiteId,
+  referenceSiteDefinition,
+  RICH_TEXT_VERSION,
+  siteDefinitionReferencedMediaAssetIds,
+  serializeRichTextDocument,
+} from "@humber-foundry/site-definition";
 
 import {
   MediaAssetReferencedError,
@@ -11,6 +17,8 @@ import {
   createContentWorkspaceId,
   createInMemoryMediaAssetStore,
   createInMemoryMediaContentCoordinator,
+  createInMemoryContentRevisionStore,
+  createContentRevisionApplication,
   createInMemoryMediaSourceStore,
   createMediaAssetApplication,
   createMediaAssetId,
@@ -46,6 +54,7 @@ function setup(siteId = siteA) {
       assets,
       sources,
       now: () => "2026-07-27T12:00:00.000Z",
+      findAssetUsages: async () => [],
     }),
   };
 }
@@ -68,6 +77,98 @@ async function upload(
 }
 
 describe("media asset application", () => {
+  it("does not accept both a local save and delete of the same photo", async () => {
+    for (const deleteFirst of [false, true]) {
+      const coordinator = createInMemoryMediaContentCoordinator();
+      const assets = createInMemoryMediaAssetStore({
+        mediaContentCoordinator: coordinator,
+      });
+      const sources = createInMemoryMediaSourceStore();
+      const content = createContentRevisionApplication({
+        siteDefinition: referenceSiteDefinition,
+        store: createInMemoryContentRevisionStore({
+          mediaContentCoordinator: coordinator,
+          isMediaAssetAvailable: async (id) =>
+            (await assets.getAsset(referenceSiteDefinition.site.id, createMediaAssetId(id))) !== null,
+        }),
+        workspaceId: workspaceA,
+        actorId: editor,
+        rendererVersion: "renderer-test",
+        productionBase: "published:site_foundry_reference@1.8.0",
+      });
+      const media = createMediaAssetApplication({
+        siteId: referenceSiteDefinition.site.id,
+        actorId: editor,
+        assets,
+        sources,
+        mediaContentCoordinator: coordinator,
+        findAssetUsages: async (assetId) =>
+          siteDefinitionReferencedMediaAssetIds((await content.queries.getCurrent()).definition).has(assetId)
+            ? [{ kind: "draft", workspaceId: workspaceA }] : [],
+      });
+      await content.commands.create({
+        actorId: editor,
+        workspaceId: workspaceA,
+        idempotencyKey: "create-local-photo-race",
+      });
+      await upload(media);
+      const save = () => content.commands.save({
+        actorId: editor,
+        workspaceId: workspaceA,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 0,
+        edits: [{
+          path: "section_contact.body",
+          format: "richText",
+          value: serializeRichTextDocument({
+            version: RICH_TEXT_VERSION,
+            type: "document",
+            children: [
+              { type: "paragraph", children: [{ type: "text", text: "Photo in draft", marks: [] }] },
+              { type: "image", src: "/api/media/asset_hero", alt: "Photo" },
+            ],
+          }),
+        }],
+        idempotencyKey: "save-local-photo-race",
+      });
+      const remove = () => media.commands.delete({
+        actorId: editor,
+        assetId: assetA,
+        idempotencyKey: "delete-local-photo-race",
+      });
+      const outcomes = await Promise.allSettled(
+        deleteFirst ? [remove(), save()] : [save(), remove()],
+      );
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      const rejected = outcomes.find((outcome) => outcome.status === "rejected");
+      expect(rejected?.status).toBe("rejected");
+      if (rejected?.status === "rejected") {
+        expect(["MediaAssetReferencedError", "ContentRevisionValidationError"])
+          .toContain(rejected.reason?.constructor?.name);
+      }
+    }
+  });
+  it("refuses a photo used by another open draft and names that draft", async () => {
+    const assets = createInMemoryMediaAssetStore();
+    const sources = createInMemoryMediaSourceStore();
+    const application = createMediaAssetApplication({
+      siteId: siteA,
+      actorId: editor,
+      assets,
+      sources,
+      findAssetUsages: async (assetId) =>
+        assetId === assetA ? [{ kind: "draft", workspaceId: workspaceB }] : [],
+    });
+    await upload(application);
+    await expect(application.commands.delete({
+      actorId: editor,
+      assetId: assetA,
+      idempotencyKey: "delete-other-draft-photo",
+    })).rejects.toEqual(new MediaAssetReferencedError(assetA, 1, [
+      { kind: "draft" },
+    ]));
+    await expect(application.queries.getAsset(assetA)).resolves.not.toBeNull();
+  });
   it("stores an uploaded source under a private site-owned identity and records metadata", async () => {
     const { application, sources } = setup();
 
@@ -414,6 +515,7 @@ describe("media asset application", () => {
       assets,
       sources: createInMemoryMediaSourceStore(),
       now: () => "2026-07-27T12:00:00.000Z",
+      findAssetUsages: async () => [],
     });
     await upload(application);
     const mutation = {
@@ -709,6 +811,7 @@ describe("media asset application", () => {
       assets,
       sources,
       now: () => "2026-07-27T12:00:00.000Z",
+      findAssetUsages: async () => [],
     });
     const uploaded = await upload(application, assetC);
     const command = {
@@ -794,6 +897,7 @@ describe("media asset application", () => {
       actorId: editor,
       assets,
       sources,
+      findAssetUsages: async () => [],
     });
     await upload(application, assetC);
     const command = {
@@ -836,6 +940,7 @@ describe("media asset application", () => {
       actorId: editor,
       assets,
       sources: createInMemoryMediaSourceStore(),
+      findAssetUsages: async () => [],
     });
 
     await expect(
@@ -856,12 +961,14 @@ describe("media asset application", () => {
       actorId: editor,
       assets,
       sources,
+      findAssetUsages: async () => [],
     });
     const beta = createMediaAssetApplication({
       siteId: siteB,
       actorId: editor,
       assets,
       sources,
+      findAssetUsages: async () => [],
     });
     await upload(alpha);
 

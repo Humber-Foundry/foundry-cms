@@ -45,6 +45,7 @@ describe("D1 MCP connection store", () => {
       "0030_mcp_page_operation_receipts.sql",
       "0031_mcp_page_restructure_receipts.sql",
       "0036_mcp_connection_scopes_complete.sql",
+      "0040_content_workspace_media_references.sql",
     ],
     { compatibilityDate: "2026-07-26" },
   );
@@ -2346,6 +2347,7 @@ it("upgrades the exact pre-blog schema without rewriting applied migrations", as
     await applyMigration("0021_campaign_test_delivery.sql");
     await applyMigration("0022_blog_post_scheduling_archive.sql");
     await applyMigration("0024_mcp_publication_scopes.sql");
+    await applyMigration("0040_content_workspace_media_references.sql");
 
     await expect(
       upgradeDatabase

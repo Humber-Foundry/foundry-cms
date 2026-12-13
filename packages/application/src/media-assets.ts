@@ -3,7 +3,7 @@ import {
   type SiteId,
 } from "@humber-foundry/site-definition";
 
-import type { ContentActorId, ContentWorkspaceId } from "./content-revisions";
+import type { ContentActorId, ContentWorkspaceId, InMemoryMediaContentCoordinator } from "./content-revisions";
 import { sha256CanonicalJson } from "./deterministic-hash";
 
 declare const mediaAssetIdBrand: unique symbol;
@@ -180,10 +180,28 @@ export class MediaAssetReferencedError extends Error {
   constructor(
     readonly assetId: MediaAssetId,
     readonly referenceCount: number,
+    readonly usages: ReadonlyArray<MediaAssetUsage> = [],
   ) {
     super("media_asset_referenced");
     this.name = "MediaAssetReferencedError";
   }
+}
+
+export type MediaAssetUsage = Readonly<
+  | { kind: "published" }
+  | { kind: "draft"; workspaceId?: ContentWorkspaceId; owner?: "you" | "another_member" }
+  | { kind: "occurrence"; workspaceId?: ContentWorkspaceId; occurrenceId?: MediaOccurrenceId }
+>;
+
+function publicMediaUsages(usages: ReadonlyArray<MediaAssetUsage>): ReadonlyArray<MediaAssetUsage> {
+  const categories = new Map<string, MediaAssetUsage>();
+  for (const usage of usages) {
+    const safe: MediaAssetUsage = usage.kind === "draft"
+      ? { kind: "draft", ...(usage.owner === undefined ? {} : { owner: usage.owner }) }
+      : { kind: usage.kind };
+    categories.set(JSON.stringify(safe), safe);
+  }
+  return [...categories.values()];
 }
 
 export class MediaSiteAccessError extends Error {
@@ -482,12 +500,16 @@ export function createMediaAssetApplication({
   actorId,
   assets,
   sources,
+  findAssetUsages,
+  mediaContentCoordinator,
   now = () => new Date().toISOString(),
 }: {
   siteId: SiteId;
   actorId: ContentActorId;
   assets: MediaAssetStore;
   sources: MediaSourceStore;
+  findAssetUsages: (assetId: MediaAssetId) => Promise<ReadonlyArray<MediaAssetUsage>>;
+  mediaContentCoordinator?: InMemoryMediaContentCoordinator;
   now?: () => string;
 }) {
   const mutationContext = (
@@ -801,11 +823,39 @@ export function createMediaAssetApplication({
         if (concurrent !== null) return;
         try {
           return await withMutationLease(context, async () => {
-            const asset = await assets.beginAssetDeletion(
-              siteId,
-              command.assetId,
-              context,
-            );
+            const beginDeletion = async (): Promise<MediaAsset> => {
+              const usages = await findAssetUsages(command.assetId);
+              if (usages.length > 0) {
+                throw new MediaAssetReferencedError(
+                  command.assetId,
+                  usages.length,
+                  publicMediaUsages(usages),
+                );
+              }
+              try {
+                return await assets.beginAssetDeletion(siteId, command.assetId, context);
+              } catch (error) {
+                if (error instanceof MediaAssetReferencedError) {
+                  const currentUsages = await findAssetUsages(command.assetId);
+                  if (currentUsages.length > 0) {
+                    throw new MediaAssetReferencedError(
+                      command.assetId,
+                      currentUsages.length,
+                      publicMediaUsages(currentUsages),
+                    );
+                  }
+                  throw new MediaAssetReferencedError(
+                    command.assetId,
+                    error.referenceCount,
+                    publicMediaUsages(error.usages),
+                  );
+                }
+                throw error;
+              }
+            };
+            const asset = mediaContentCoordinator === undefined
+              ? await beginDeletion()
+              : await mediaContentCoordinator.runExclusive(beginDeletion);
             const occurredAt = now();
             await assets.tombstoneAssetDeletion(
               siteId,

@@ -3,6 +3,7 @@ import {
   ContentRevisionConflictError,
   ContentWorkspaceAccessError,
   MediaMutationInProgressError,
+  MediaAssetReferencedError,
 } from "@humber-foundry/application";
 import { AccessIdentityUnavailableError } from "../../../../src/access-identity";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
@@ -61,12 +62,6 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
 }));
 
 import { GET, POST } from "./route";
-import {
-  homePage,
-  referenceSiteDefinition,
-  RICH_TEXT_VERSION,
-  setTranslation,
-} from "@humber-foundry/site-definition";
 import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 describe("media endpoint", () => {
@@ -910,32 +905,12 @@ describe("media endpoint", () => {
     );
   });
 
-  it("refuses to delete a photo that only a translation in the caller's draft uses", async () => {
-    // The media store counts only placed photos, so this route checks the
-    // referenced photo set of the published site and the caller's latest
-    // draft before it deletes (ADR-0056 section 9). #328 replaces this check.
-    const draft = setTranslation(
-      {
-        ...referenceSiteDefinition,
-        site: {
-          ...referenceSiteDefinition.site,
-          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
-        },
-        pages: [homePage(referenceSiteDefinition)],
-      },
-      "fr",
-      "section_contact.body",
-      {
-        version: RICH_TEXT_VERSION,
-        type: "document",
-        children: [{ type: "image", src: "/api/media/asset_french", alt: "Photo" }],
-      },
-    );
-    mocks.latestContentWorkspaceIdForActor.mockResolvedValue("workspace_home");
-    mocks.getCurrentContent.mockResolvedValue({ revision: 3, definition: draft });
-    mocks.loadContentApplication.mockResolvedValue({
-      queries: { getCurrent: mocks.getCurrentContent },
-    });
+  it("returns the application's named photo usages on a refused delete", async () => {
+    mocks.delete.mockRejectedValue(new MediaAssetReferencedError(
+      "asset_french" as never,
+      1,
+      [{ kind: "draft", workspaceId: "workspace_other" as never, owner: "another_member" }],
+    ));
 
     const response = await POST(
       new Request("https://foundry.example/api/foundry-cms/media", {
@@ -951,9 +926,10 @@ describe("media endpoint", () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
       error: "media_asset_referenced",
-      references: 0,
+      references: 1,
+      usages: ["another_members_draft"],
     });
-    expect(mocks.delete).not.toHaveBeenCalled();
+    expect(mocks.delete).toHaveBeenCalledOnce();
   });
 
   it("deletes a photo that neither the published site nor the caller's draft uses", async () => {
