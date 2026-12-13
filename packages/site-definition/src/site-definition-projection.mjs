@@ -192,28 +192,44 @@ function projectPageCollection(projected) {
 
 /**
  * The items of every array in a registered section's props, in one fixed
- * order: the props in sorted key order, then each array in its own order.
+ * order. The walk goes depth first: the keys of each object in sorted order,
+ * and each item before the arrays inside it.
  *
- * Only a top-level prop that is an array of objects has items. An array of
- * strings has nothing to name, and an object prop or a rich-text document is
- * not walked, because a rich-text document holds arrays of nodes that are not
- * items.
+ * An array has items only when every entry is an object. An array of strings
+ * has nothing to name. An object prop and an item are walked for more arrays.
+ * A rich-text document is not walked, because it holds arrays of nodes that
+ * are not items.
  *
  * The order sorts keys, so a D1 revision row (canonical JSON, keys sorted) and
  * a published file (keys as written) give the same items in the same order.
  */
 export function registeredArrayItems(props) {
-  if (!isRecord(props)) {
-    return [];
+  const items = [];
+  collectArrayItems(props, items);
+  return items;
+}
+
+function isRichTextDocumentValue(value) {
+  return isRecord(value) && value.type === "document" && "version" in value;
+}
+
+function collectArrayItems(record, items) {
+  if (!isRecord(record) || isRichTextDocumentValue(record)) {
+    return;
   }
-  return Object.keys(props)
-    .sort()
-    .flatMap((key) => {
-      const value = props[key];
-      return Array.isArray(value) && value.length > 0 && value.every(isRecord)
-        ? value
-        : [];
-    });
+  for (const key of Object.keys(record).sort()) {
+    const value = record[key];
+    if (Array.isArray(value)) {
+      if (value.length > 0 && value.every(isRecord)) {
+        for (const item of value) {
+          items.push(item);
+          collectArrayItems(item, items);
+        }
+      }
+    } else if (isRecord(value)) {
+      collectArrayItems(value, items);
+    }
+  }
 }
 
 /**
@@ -225,7 +241,8 @@ export function sectionItemId(sectionId, position) {
   return `${sectionId}_item_${position}`;
 }
 
-const projectedItemIdPattern = /^[a-z][a-z0-9_]*$/u;
+/** The shape of an item id. The validator and the registry use this one rule. */
+export const projectedItemIdPattern = /^[a-z][a-z0-9_]*$/u;
 
 /**
  * Give every item of an array in a registered section's props an `id`.

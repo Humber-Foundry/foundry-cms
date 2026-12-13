@@ -17,6 +17,7 @@ import publishedSite from "./published-site.json";
 import {
   projectPublishedSiteDefinition,
   projectSiteDefinitionSchema,
+  projectedItemIdPattern,
   registeredArrayItems,
 } from "./site-definition-projection.mjs";
 import { assertSiteLanguagesValid } from "./languages";
@@ -1245,7 +1246,7 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
           for (const item of registeredArrayItems(section.props)) {
             if (
               typeof item.id !== "string" ||
-              !/^[a-z][a-z0-9_]*$/u.test(item.id) ||
+              !projectedItemIdPattern.test(item.id) ||
               itemIds.has(item.id)
             ) {
               throw new TypeError("site_registered_item_id_invalid");

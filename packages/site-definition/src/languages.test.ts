@@ -378,6 +378,33 @@ describe("the validator", () => {
     expect(isBaseSiteDefinition(distinct)).toBe(true);
   });
 
+  it("refuses a duplicate post slug in one language", () => {
+    const post = (id: string, slug: string, frenchSlug: string) => ({
+      id,
+      revision: 1,
+      collectionState: "active",
+      targetVisibility: "public",
+      slug,
+      title: "A post",
+      excerpt: "A summary.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("Some text."),
+      translations: { fr: { [`${id}.slug`]: { value: frenchSlug, basis: slug } } },
+    });
+    const withPosts = (secondFrenchSlug: string) =>
+      edited((definition) => {
+        definition.blog.posts = [
+          post("11111111-1111-4111-8111-111111111111", "first", "premier"),
+          post("22222222-2222-4222-8222-222222222222", "second", secondFrenchSlug),
+        ];
+      });
+
+    expect(isBaseSiteDefinition(withPosts("deuxieme"))).toBe(true);
+    // Both posts would have the French address "premier".
+    expect(isBaseSiteDefinition(withPosts("premier"))).toBe(false);
+  });
+
   it("refuses a translated web address that breaks the slug rules", () => {
     for (const value of ["blog", "Not A Slug", ""]) {
       expect(

@@ -7,7 +7,10 @@ import type {
 import { isBaseSiteDefinition } from "./index";
 import { parseSiteHref } from "./site-href";
 import { designContract } from "./design-tokens";
-import { assignRegisteredItemIds } from "./site-definition-projection.mjs";
+import {
+  assignRegisteredItemIds,
+  projectedItemIdPattern,
+} from "./site-definition-projection.mjs";
 import {
   RICH_TEXT_VERSION,
   richTextDocumentHasVisibleText,
@@ -214,7 +217,13 @@ function validateField(
       return;
     }
     Object.entries(field.fields).forEach(([key, nested]) =>
-      validateField(nested, value[key], `${path}.${key}`, errors),
+      validateField(
+        nested,
+        value[key],
+        `${path}.${key}`,
+        errors,
+        registeredProp,
+      ),
     );
     return;
   }
@@ -242,13 +251,19 @@ function validateField(
         Object.keys(field.fields).some((key) => !Object.hasOwn(item, key)) ||
         (itemId &&
           (typeof item.id !== "string" ||
-            !/^[a-z][a-z0-9_]*$/u.test(item.id)))
+            !projectedItemIdPattern.test(item.id)))
       ) {
         errors[itemPath] = "Use only fields registered for this item.";
         return;
       }
       Object.entries(field.fields).forEach(([key, itemField]) =>
-        validateField(itemField, item[key], `${itemPath}.${key}`, errors),
+        validateField(
+          itemField,
+          item[key],
+          `${itemPath}.${key}`,
+          errors,
+          registeredProp,
+        ),
       );
     });
     return;

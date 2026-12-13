@@ -496,6 +496,56 @@ describe("item ids in registered arrays", () => {
     }
   });
 
+  it("gives and requires an id on the items of a nested array", () => {
+    const rows = createRegisteredPageComponent({
+      type: "rowList",
+      label: "Row list",
+      fields: {
+        panel: {
+          control: "object",
+          label: "Panel",
+          fields: {
+            links: {
+              control: "array",
+              label: "Links",
+              fields: {
+                label: { control: "text", label: "Label", defaultValue: "A" },
+              },
+              defaultValue: [{ label: "Panel link" }],
+            },
+          },
+          defaultValue: { links: [{ label: "Panel link" }] },
+        },
+        rows: {
+          control: "array",
+          label: "Rows",
+          fields: {
+            cells: {
+              control: "array",
+              label: "Cells",
+              fields: {
+                label: { control: "text", label: "Label", defaultValue: "A" },
+              },
+              defaultValue: [{ label: "Cell" }],
+            },
+          },
+          defaultValue: [{ cells: [{ label: "Cell" }] }],
+        },
+      },
+    });
+    const section = rows.createDefault("section_rows") as RegisteredPageSection;
+    const props = section.props as Record<string, any>;
+
+    expect(props.panel.links[0].id).toBe("section_rows_item_1");
+    expect(props.rows[0].id).toBe("section_rows_item_2");
+    expect(props.rows[0].cells[0].id).toBe("section_rows_item_3");
+    expect(rows.validate(section)).toStrictEqual({ ok: true });
+
+    const withoutCellId = structuredClone(section);
+    delete (withoutCellId.props as Record<string, any>).rows[0].cells[0].id;
+    expect(rows.validate(withoutCellId).ok).toBe(false);
+  });
+
   it("keeps a submitted item id through an editor merge", () => {
     const field = cards.fields.cards;
 

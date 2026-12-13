@@ -56,12 +56,14 @@ The id is `<sectionId>_item_<n>`, the rule the built-in sections already use
 for their nested items (`remapPageSectionNestedIds`). One function,
 `assignRegisteredItemIds`, mints every id:
 
-- The 1.8.0 projection walks the props of each registered section in sorted
-  key order, then each array in its own order. Sorted order means a D1
-  revision row (canonical JSON) and a published file (keys as written) give
-  the same ids.
-- Only a top-level prop that is an array of objects has items. An array of
-  strings, an object prop and a rich-text document are not walked.
+- The 1.8.0 projection walks the props of each registered section depth
+  first: the keys of each object in sorted order, and each item before the
+  arrays inside it. Sorted order means a D1 revision row (canonical JSON) and
+  a published file (keys as written) give the same ids.
+- An array has items only when every entry is an object. Arrays inside an
+  object prop and inside an item are walked too. An array of strings has
+  nothing to name. A rich-text document is not walked, because its arrays
+  hold nodes, not items.
 - An item with a well-formed id that no earlier item of its section uses keeps
   it. Every other item gets the first free `<sectionId>_item_<n>`, counted
   from its own position.

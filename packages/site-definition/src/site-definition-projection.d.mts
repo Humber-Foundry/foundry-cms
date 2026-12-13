@@ -12,6 +12,8 @@ export const projectedSingleLanguageSite: Readonly<{
   available: readonly ["en"];
   addressMode: "single";
 }>;
+export const projectedItemIdPattern: RegExp;
+
 export function registeredArrayItems(
   props: unknown,
 ): Array<Record<string, unknown>>;

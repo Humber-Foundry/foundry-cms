@@ -1259,6 +1259,35 @@ describe("the 1.7.0 to 1.8.0 projection", () => {
     expect(cards.props.tags).toStrictEqual(["kept", "as strings"]);
   });
 
+  it("mints an id for each item of a nested array, but not inside rich text", () => {
+    const stored = storedAt170();
+    stored.pages[0].sections.at(-1).props = {
+      // An array inside an object prop, and an array inside an item.
+      panel: { links: [{ label: "Panel link" }] },
+      rows: [{ label: "Row", cells: [{ label: "Cell" }] }],
+      story: createRichTextDocumentFromPlainText("Some text."),
+    };
+
+    const upgraded = upgradeSiteDefinition(stored);
+    const section = upgraded.pages[0]!.sections.at(-1) as RegisteredPageSection;
+    const props = section.props as Record<string, any>;
+
+    // Depth first, keys in sorted order: `panel`, then `rows` and its cells.
+    expect(props.panel.links).toStrictEqual([
+      { id: "section_cards_item_1", label: "Panel link" },
+    ]);
+    expect(props.rows).toStrictEqual([
+      {
+        id: "section_cards_item_2",
+        label: "Row",
+        cells: [{ id: "section_cards_item_3", label: "Cell" }],
+      },
+    ]);
+    expect(props.story).toStrictEqual(
+      createRichTextDocumentFromPlainText("Some text."),
+    );
+  });
+
   it("projects a D1 row and a published file to the same 1.8.0 definition", () => {
     const stored = storedAt170();
     // A D1 revision row holds canonical JSON: every key sorted. The published
