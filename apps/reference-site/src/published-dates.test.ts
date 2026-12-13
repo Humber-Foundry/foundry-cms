@@ -33,11 +33,16 @@ describe("published revision dates", () => {
         { pages: [oldPage, changedPage], blog: { posts: [oldPost] } },
         { version: 1, pages: { page_home: "2026-10-01", page_about: "2026-10-02" }, posts: { post_old: "2026-10-03" } },
       ),
+      contentRevisionHistory: async () => [
+        { createdAt: "2026-12-10T00:00:00.000Z", pages: [oldPage, changedPage] },
+        { createdAt: "2026-12-11T00:00:00.000Z", pages: [oldPage, { ...changedPage, slug: "about-us" }] },
+        { createdAt: "2026-12-13T12:00:00.000Z", pages: [oldPage, { ...changedPage, slug: "about-us" }] },
+      ],
       postRevisionCreatedAt: async (id) => id === "post_new" ? "2026-12-12T09:30:00.000Z" : null,
     });
     expect(dates).toEqual({
       version: 1,
-      pages: { page_home: "2026-10-01", page_about: "2026-12-13" },
+      pages: { page_home: "2026-10-01", page_about: "2026-12-11" },
       posts: { post_old: "2026-10-03", post_new: "2026-12-12" },
     });
   });
@@ -47,6 +52,9 @@ describe("published revision dates", () => {
       revision: revision([{ id: "page_home", slug: "" }], [{ id: "post_one", revision: 1, targetVisibility: "public" }]),
       reader: { readPublishedArtifact: async ({ path }) => path === "foundry/published-site.json"
         ? JSON.stringify({ pages: [{ id: "page_home", slug: "" }], blog: { posts: [] } }) : null },
+      contentRevisionHistory: async () => [
+        { createdAt: "2026-12-13T12:00:00.000Z", pages: [{ id: "page_home", slug: "" }] },
+      ],
       postRevisionCreatedAt: async () => "2026-11-20T00:00:00.000Z",
     });
     expect(result).toEqual({

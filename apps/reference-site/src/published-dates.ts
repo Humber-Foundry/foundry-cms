@@ -24,6 +24,7 @@ function previousDates(bytes: string | null): PublicationDates | null {
 export async function datesForPublication(input: {
   revision: ContentRevision;
   reader: ContentPublishedRevisionReader;
+  contentRevisionHistory(): Promise<ReadonlyArray<{ createdAt: string; pages: ReadonlyArray<{ id: string }> }>>;
   postRevisionCreatedAt(postId: string, revision: number): Promise<string | null>;
 }): Promise<PublicationDates> {
   const { revision, reader } = input;
@@ -37,12 +38,28 @@ export async function datesForPublication(input: {
   const oldDates = previousDates(datesBytes);
   const oldPages = new Map((oldDefinition?.pages ?? []).map((page) => [page.id, page]));
   const oldPosts = new Map((oldDefinition?.blog?.posts ?? []).map((post) => [post.id, post]));
+  const history = await input.contentRevisionHistory();
+  if (history.length === 0 ||
+      canonicalJson(history.at(-1)!.pages) !== canonicalJson(revision.definition.pages)) {
+    throw new Error("publication_page_revision_history_mismatch");
+  }
   const pages: Record<string, string> = {};
   const posts: Record<string, string> = {};
   for (const page of revision.definition.pages) {
-    pages[page.id] = oldDates?.pages[page.id] && oldPages.has(page.id) &&
-      canonicalJson(oldPages.get(page.id)) === canonicalJson(page)
-      ? oldDates.pages[page.id] : dateOf(revision.createdAt);
+    if (oldDates?.pages[page.id] && oldPages.has(page.id) &&
+        canonicalJson(oldPages.get(page.id)) === canonicalJson(page)) {
+      pages[page.id] = oldDates.pages[page.id];
+      continue;
+    }
+    let changedAt: string | null = null;
+    for (let index = 1; index < history.length; index += 1) {
+      const before = history[index - 1]?.pages.find(({ id }) => id === page.id);
+      const after = history[index]?.pages.find(({ id }) => id === page.id);
+      if (after && (!before || canonicalJson(before) !== canonicalJson(after))) {
+        changedAt = history[index]!.createdAt;
+      }
+    }
+    pages[page.id] = dateOf(changedAt ?? history[0]!.createdAt);
   }
   for (const post of revision.definition.blog.posts) {
     if (post.targetVisibility !== "public") continue;

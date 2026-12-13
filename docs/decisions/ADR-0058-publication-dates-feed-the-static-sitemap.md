@@ -29,11 +29,13 @@ in-flight publication or retry can finish. The dates file has this format:
 
 The keys are stable page and post IDs. Values are UTC calendar dates in
 `YYYY-MM-DD` format. The file lists every published page and public post. It
-lists no unpublished or archived post. A changed page gets the approved
-content revision's `createdAt` date. A changed post gets the selected blog
-post revision's `created_at` date in D1. An unchanged item keeps its date from
+lists no unpublished or archived post. A changed page gets the `createdAt`
+date of the last D1 content revision that changed that page, up to the
+approved revision. A changed post gets the selected blog post revision's
+`created_at` date in D1. An unchanged item keeps its date from
 the previous published dates file. When the base commit has no dates file,
-the first publication starts page dates from its approved content revision
+the first publication starts page dates from the last D1 revision that changed
+each page (or its workspace base revision if it has no later change)
 and post dates from their selected D1 revisions.
 
 The existing static copy step reads the dates file and writes `sitemap.xml`

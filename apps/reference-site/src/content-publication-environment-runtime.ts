@@ -47,6 +47,17 @@ export function createD1ContentPublicationApplication(input: {
       publicationDates: (revision) => datesForPublication({
         revision,
         reader: input.publishedRevisions!,
+        contentRevisionHistory: async () => {
+          const rows = await input.database.prepare(
+            `SELECT created_at, definition_json FROM content_revisions
+             WHERE workspace_id = ?1 AND revision <= ?2 ORDER BY revision`,
+          ).bind(revision.workspaceId, revision.revision)
+            .all<{ created_at: string; definition_json: string }>();
+          return rows.results.map((row) => ({
+            createdAt: row.created_at,
+            pages: (JSON.parse(row.definition_json) as { pages?: Array<{ id: string }> }).pages ?? [],
+          }));
+        },
         postRevisionCreatedAt: async (postId, postRevision) => {
           const row = await input.database.prepare(
             `SELECT selected.created_at

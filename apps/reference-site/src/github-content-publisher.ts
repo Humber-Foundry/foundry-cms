@@ -457,6 +457,8 @@ async function artifactsMatchSerialization(input: {
   }
   return (
     definitionArtifacts.length === 1 &&
+    (input.serializationVersion !== contentSerializationVersion ||
+      input.artifacts.filter(({ path }) => path === publishedDatesPath).length === 1) &&
     input.artifacts.every(
       ({ path }) =>
         path === descriptor.definitionPath ||

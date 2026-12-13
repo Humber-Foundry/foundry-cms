@@ -213,6 +213,13 @@ describe("content publication application", () => {
     ).rejects.toThrow("content_publication_artifacts_invalid");
   });
 
+  it("requires the dates artifact for v4 publications", () => {
+    expect(() => serializeContentPublicationArtifactsForVersion(
+      revisionApplication.saved.definition,
+      "foundry.site-publication-artifacts.v4",
+    )).toThrow("published_dates_required");
+  });
+
   it("hashes an empty managed Markdown artifact for valid empty rich text", async () => {
     await expect(
       hashContentPublicationArtifacts([
@@ -276,7 +283,7 @@ describe("content publication application", () => {
           productionBase,
           artifactHash: expect.stringMatching(/^[a-f0-9]{64}$/u),
           serializationVersion:
-            "foundry.site-publication-artifacts.v4",
+            "foundry.site-publication-artifacts.v3",
           postArtifacts: [],
         },
       }),
@@ -1548,7 +1555,7 @@ describe("content publication application", () => {
       path: "foundry/published-site.json",
     });
     expect(reader.readPublishedArtifact).toHaveBeenCalledTimes(
-      historicalArtifacts.length + 1,
+      historicalArtifacts.length,
     );
     expect(restorer.restore).toHaveBeenCalledWith(
       expect.objectContaining({

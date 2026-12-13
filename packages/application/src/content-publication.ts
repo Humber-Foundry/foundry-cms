@@ -595,6 +595,9 @@ export function serializeContentPublicationArtifactsForVersion(
   serializationVersion: ContentSerializationVersion,
   dates?: PublicationDates,
 ): ReadonlyArray<ContentPublicationArtifact> {
+  if (serializationVersion === contentSerializationVersion && dates === undefined) {
+    throw new TypeError("published_dates_required");
+  }
   const descriptor = contentSerializationDescriptor(serializationVersion);
   return !descriptor.includesRichText
     ? [
@@ -698,7 +701,7 @@ export async function createContentApprovalFingerprint(
   serializationVersion:
     | typeof artifactContentSerializationVersion
     | typeof previousContentSerializationVersion
-    | typeof contentSerializationVersion = contentSerializationVersion,
+    | typeof contentSerializationVersion = previousContentSerializationVersion,
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
   dates?: PublicationDates,
 ): Promise<ContentApprovalFingerprint> {
@@ -1874,9 +1877,15 @@ export function createContentPublicationApplication({
           revision: input.revision,
           fingerprint: await createContentApprovalFingerprint(
             revision,
-            await publisher.getChannelConfigurationHash(),
+            await publisher.getChannelConfigurationHash(
+              publicationDates === undefined
+                ? previousContentSerializationVersion
+                : contentSerializationVersion,
+            ),
             "site",
-            contentSerializationVersion,
+            publicationDates === undefined
+              ? previousContentSerializationVersion
+              : contentSerializationVersion,
             isDefinition,
             await publicationDates?.(revision),
           ),
