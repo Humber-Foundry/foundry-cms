@@ -5,8 +5,6 @@ import { mediaAssetIdFromPublishedPath } from "./media-references-core.mjs";
 
 export { mediaAssetIdFromPublishedPath } from "./media-references-core.mjs";
 
-const photoSets = new WeakMap<SiteDefinition, ReadonlySet<string>>();
-
 /**
  * The published photo set: every gallery photo that some site language shows.
  * It is the union, over every site language, of the photos in
@@ -28,13 +26,10 @@ const photoSets = new WeakMap<SiteDefinition, ReadonlySet<string>>();
 export function siteDefinitionMediaAssetIds(
   definition: SiteDefinition,
 ): ReadonlySet<string> {
-  const cached = photoSets.get(definition);
-  if (cached !== undefined) return cached;
   const ids = new Set<string>();
   for (const language of definition.site.languages.available) {
     collectViewPhotos(languageView(definition, language).definition, ids);
   }
-  photoSets.set(definition, ids);
   return ids;
 }
 

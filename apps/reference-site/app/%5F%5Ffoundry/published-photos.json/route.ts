@@ -5,7 +5,7 @@ import { installedSiteDefinition } from "@/foundry/site-definition";
 export const dynamic = "force-static";
 
 /**
- * The IDs of the photos the published site shows, in any language (ADR-0056).
+ * The ids of the photos the published site shows, in any language (ADR-0056).
  *
  * Next.js prerenders this list at build time. The static copy step reads it
  * from `.next` and copies these photos, and only these, into the static

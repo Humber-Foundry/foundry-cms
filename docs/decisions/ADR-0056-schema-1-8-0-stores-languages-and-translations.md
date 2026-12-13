@@ -4,8 +4,11 @@
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
-- **Related:** [ADR-0016](ADR-0016-site-definition-page-collection.md),
-  [ADR-0033](ADR-0033-page-lifecycle-operations.md),
+- **Amends:** [ADR-0016](ADR-0016-site-definition-page-collection.md)
+  (the reserved slugs), [ADR-0013](ADR-0013-blog-post-images.md) and
+  [ADR-0026](ADR-0026-analytics-and-media-occurrences-per-page.md) (the
+  published photo set)
+- **Related:** [ADR-0033](ADR-0033-page-lifecycle-operations.md),
   [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md),
   [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md),
   [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md),

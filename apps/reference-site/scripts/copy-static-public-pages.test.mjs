@@ -2,6 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  homePage,
+  referenceSiteDefinition,
+  RICH_TEXT_VERSION,
+  setTranslation,
+  siteDefinitionMediaAssetIds,
+} from "@humber-foundry/site-definition";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -653,6 +660,36 @@ describe("responsive photo copies", () => {
     await expect(asset(root, "index.html")).rejects.toThrow();
   });
 
+  it("removes the file of a translated photo once no language uses it", async () => {
+    // Each list here is what the route builds: siteDefinitionMediaAssetIds of
+    // the published site. media-references.test.ts checks that function
+    // against hand-written lists.
+    const document = (...children) => ({ version: RICH_TEXT_VERSION, type: "document", children });
+    const twoLanguages = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [homePage(referenceSiteDefinition)],
+    };
+    const withPhoto = setTranslation(twoLanguages, "fr", "section_contact.body", document(
+      { type: "image", src: "/api/media/asset_fr", alt: "Photo" },
+    ));
+    const withoutPhoto = setTranslation(withPhoto, "fr", "section_contact.body", document(
+      { type: "paragraph", children: [{ type: "text", text: "Bonjour", marks: [] }] },
+    ));
+    const readPhoto = async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+    const root = await fixture({ photos: [...siteDefinitionMediaAssetIds(withPhoto)].sort() });
+    await copyStaticPublicPages(root, { readPhoto });
+    expect(await readFile(join(root, ".open-next/assets/media/asset_fr.jpg"))).toHaveLength(4);
+
+    await publishPhotos(root, [...siteDefinitionMediaAssetIds(withoutPhoto)].sort());
+    await copyStaticPublicPages(root, { readPhoto });
+
+    await expect(asset(root, "media/asset_fr.jpg")).rejects.toThrow();
+  });
+
   it("stops the build when the published photo list is missing, and removes no photo", async () => {
     const root = await fixture({ photos: ["asset_kept"] });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
@@ -666,8 +703,8 @@ describe("responsive photo copies", () => {
 
   it.each([
     ["not JSON", "[", /not valid JSON/u],
-    ["not a list", '{"ids":[]}', /not a list of photo IDs/u],
-    ["holding a bad ID", '["asset_ok","../secret"]', /invalid asset ID: \.\.\/secret/u],
+    ["not a list", '{"ids":[]}', /not a list of photo ids/u],
+    ["holding a bad id", '["asset_ok","../secret"]', /published-photos\.json\.body has an invalid asset id: \.\.\/secret/u],
   ])("stops the build when the published photo list is %s, and removes no photo", async (_, body, message) => {
     const root = await fixture({ photos: ["asset_kept"] });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });

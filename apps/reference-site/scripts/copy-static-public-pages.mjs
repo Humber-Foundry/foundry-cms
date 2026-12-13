@@ -31,7 +31,7 @@ const staticAssets = ".open-next/assets";
 const builtNotFoundPage = "_not-found.html";
 export const staticNotFoundPage = "404.html";
 /**
- * The list of published photo IDs, prerendered by the route
+ * The list of published photo ids, prerendered by the route
  * `/__foundry/published-photos.json` (ADR-0056). The copy step reads it here
  * and never copies it into the static assets.
  */
@@ -520,7 +520,7 @@ async function assertBuiltFile(root, path) {
 }
 
 /**
- * Reads the published photo IDs from the prerendered route. The route builds
+ * Reads the published photo ids from the prerendered route. The route builds
  * them from every language view of the published site (ADR-0056). A missing
  * or broken list stops the build: an empty list would remove every photo.
  */
@@ -541,11 +541,11 @@ async function readPublishedPhotoIds(root) {
     throw new Error(`The prerendered published photo list ${path} is not valid JSON.`);
   }
   if (!Array.isArray(ids)) {
-    throw new Error(`The prerendered published photo list ${path} is not a list of photo IDs.`);
+    throw new Error(`The prerendered published photo list ${path} is not a list of photo ids.`);
   }
   for (const id of ids) {
     if (typeof id !== "string" || !assetIdPattern.test(id)) {
-      throw new Error(`Published photo has an invalid asset ID: ${String(id)}`);
+      throw new Error(`The prerendered published photo list ${path} has an invalid asset id: ${String(id)}`);
     }
   }
   return [...new Set(ids)].sort();
