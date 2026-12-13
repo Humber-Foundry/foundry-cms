@@ -31,6 +31,7 @@ import { dashboardTimeZone } from "./dashboard-time";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import type { HumanAccessRequestContext } from "./human-access-runtime";
 import { publishedContentRoutes } from "./web-traffic-collector";
+import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
  * `/dash` reads the aggregate projection through the application layer only.
@@ -120,7 +121,11 @@ export async function createAnalyticsDashboardContext(
   const siteId = installedSiteDefinition.site.id;
   return createAnalyticsQueryApplication<ExternalHumanIdentity>({
     siteId,
-    store: createD1AnalyticsStore(database, siteId),
+    store: createD1AnalyticsStore(
+      database,
+      siteId,
+      selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
+    ),
     reportingTimeZone: defaultReportingTimeZone,
     now,
     cache: queryCache,

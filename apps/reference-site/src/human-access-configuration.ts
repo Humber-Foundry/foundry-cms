@@ -46,6 +46,7 @@ export type HumanAccessEnvironment = Readonly<{
   FOUNDRY_CLOUDFLARE_SCRIPT_NAME?: string;
   FOUNDRY_CLOUDFLARE_BUILD_TRIGGER_ID?: string;
   FOUNDRY_CLOUDFLARE_API_TOKEN?: string;
+  FOUNDRY_WEB_TRAFFIC_SOURCE?: string;
   FOUNDRY_PUBLICATION_SIGNING_SECRET?: string;
   FOUNDRY_MEDIA?: PrivateMediaBucket;
 }>;

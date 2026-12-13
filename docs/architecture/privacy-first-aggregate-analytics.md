@@ -28,7 +28,7 @@ dashboard.
 
 | Source | `source` | Reports | Quality |
 |---|---|---|---|
-| Cloudflare Web Analytics | `cloudflare_web` | Page views, referral-based visits, normalized referrer. Left in place and unconfigured; see ADR-0055 | `estimated` |
+| Cloudflare Web Analytics | `cloudflare_web` | Optional page views, referral-based visits, normalized referrer; see ADR-0003 | `estimated` |
 | Workers Analytics Engine | `analytics_engine` | Page views, visits and referrers counted by the page-view beacon; form impressions; CTA activations | `estimated`, `best_effort` |
 | D1 operational tables | `d1` | Accepted and blocked submissions, notification outcomes, consent and suppression changes, active subscribers | `exact`, `derived_exact` |
 | Newsletter provider | `provider` | Sent, delivered, bounces, complaints, unsubscribes, reported clicks and opens | `provider_reported`, `directional`, `unreliable` |
@@ -37,7 +37,9 @@ A projector may only write metrics the registry allows its own source to
 measure. Most metrics have one allowed source. Page views, visits and per-page
 views have two, because the page-view beacon and Cloudflare Web Analytics
 can both count them; see ADR-0055. Facts from two sources are never added
-together.
+together. The installation's traffic source setting selects which source the
+dashboard and MCP read. It defaults to the same-origin counter. The public
+build and Worker must use the same setting.
 
 The `analytics_metric_definitions` and `analytics_metric_sources` tables are
 seeded from that same registry, and `d1-analytics-store.test.ts` fails if they
@@ -207,6 +209,19 @@ an arrival marker. The reader's network address, the cookies and every other
 header are never read in `web-traffic-collector.ts`. No cookie is set and
 nothing is stored in the browser. The route always answers `204`. See
 ADR-0055.
+
+Set `FOUNDRY_WEB_TRAFFIC_SOURCE=cloudflare_web` to use Web Analytics instead.
+The public build also needs the site's public
+`FOUNDRY_CLOUDFLARE_WEB_ANALYTICS_BEACON_TOKEN`. The Worker needs
+`FOUNDRY_CLOUDFLARE_WEB_ANALYTICS_SITE_TAG`,
+`FOUNDRY_CLOUDFLARE_ACCOUNT_ID`, and an Account Analytics read-only
+`FOUNDRY_ANALYTICS_API_TOKEN`. The public page then loads the Cloudflare
+script, while the same-origin route discards any old beacon requests. A
+blocked third-party script, disabled JavaScript, bot filtering, and sampling
+can make Web Analytics miss or estimate views. The default same-origin beacon
+can be blocked too, and does not count visitors without JavaScript or a
+back-forward cache restoration. Neither source sets a CMS analytics cookie
+or identifies a visitor.
 
 `/api/analytics/interactions` accepts one enumerated event kind and one public
 CMS object ID, and discards everything else about the request — headers, query
