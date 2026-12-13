@@ -207,10 +207,10 @@ export async function loadImageLibrary() {
  * A copy is named by the SHA-256 hashes of the source bytes and of its own
  * bytes, so a new source or a new encoding gives new addresses. A copy
  * already in the build cache under the same source hash, width, quality and
- * sharp version is reused. Returns the photo's displayed width and height
- * and its copies. When a copy cannot be made, the photo has no copies but keeps its
- * size, so its space on the page is still kept. Returns null when the image
- * library cannot read even the size. In both cases the pages use the
+ * sharp version is reused. Returns the photo's displayed width and height and
+ * its copies. When a copy cannot be made, the photo has no copies but keeps
+ * its size, so its space on the page is still kept. Returns null when the
+ * image library cannot read even the size. In both cases the pages use the
  * original alone.
  */
 async function makeResponsiveCopies(id, bytes, { root }) {

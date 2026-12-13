@@ -127,9 +127,9 @@ public page offers them in a `<picture>`.**
   page sections and the home page's post list. `sectionDrawsPhoto` in
   `foundry/page-components.tsx` says which sections draw a photo: a hero or
   services section with its media occurrence, a call to action whose body
-  holds an image, and a registered section with an `image` field. The editor canvas draws one section at a
-  time, so it does not know a section's place. This rule does not apply
-  there.
+  holds an image, and a registered section with an `image` field. The editor
+  canvas draws one section at a time, so it does not know a section's place.
+  This rule does not apply there.
 - A draft preview and the editor's private route draw a plain `<img>`, as
   before.
 
