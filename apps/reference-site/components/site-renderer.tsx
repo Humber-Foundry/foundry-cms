@@ -2,14 +2,19 @@ import {
   defaultPageHref,
   homePageSlug,
   type PageHrefBuilder,
+  type PageSection,
   type SiteDefinition,
   type SitePage,
 } from "@humber-foundry/site-definition";
 import { siteDesignAttributes } from "@humber-foundry/site-definition";
 import {
+  inlineEditedImageFields,
   installedPageComponentRegistry,
 } from "@/foundry/page-components";
-import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
+import {
+  heroOccurrence,
+  type PageComponentRenderContext,
+} from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
 import {
   PublicBlogPostList,
@@ -29,6 +34,39 @@ export function SiteSection(context: PageComponentRenderContext) {
     );
   }
   return registration.renderer(context);
+}
+
+/** True when the section draws a photo. */
+function sectionDrawsPhoto(
+  section: PageSection,
+  definition: SiteDefinition,
+): boolean {
+  if (section.type === "hero") {
+    return heroOccurrence(section, definition) !== null;
+  }
+  // Every registered section with a photo lets the editor change that photo
+  // in place, so this list names every such section.
+  return (
+    inlineEditedImageFields[installedPageComponentRegistry.keyFor(section)] !==
+    undefined
+  );
+}
+
+/**
+ * How each section's photos load, in page order. The first section is at the
+ * top of the page, so its photos load at once. When the first section has no
+ * photo, the first section that has one also loads at once, because it can
+ * still be in the first screen. Every later photo loads lazily (ADR-0057).
+ */
+export function photoLoadingFor(
+  sections: readonly PageSection[],
+  definition: SiteDefinition,
+): ("lazy" | "eager")[] {
+  const lastEager = Math.max(
+    0,
+    sections.findIndex((section) => sectionDrawsPhoto(section, definition)),
+  );
+  return sections.map((_, index) => (index <= lastEager ? "eager" : "lazy"));
 }
 
 export function SiteRenderer({
@@ -71,6 +109,7 @@ export function SiteRenderer({
   // `SiteHeader`'s navigation, and every hero or call-to-action button below.
   // Neither prints a raw stored href; both call `resolveSiteHref` with this.
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
+  const photoLoading = photoLoadingFor(page.sections, definition);
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader
@@ -81,7 +120,7 @@ export function SiteRenderer({
         pageHref={pageHref}
       />
       <Landmark id="main-content" tabIndex={-1}>
-        {page.sections.map((section) => (
+        {page.sections.map((section, index) => (
           <SiteSection
             key={section.id}
             section={section}
@@ -92,6 +131,7 @@ export function SiteRenderer({
             currentPage={page}
             pageHref={resolvePageHref}
             blogHref={blogHref}
+            photoLoading={photoLoading[index]}
           />
         ))}
         {posts.length === 0 ? null : (

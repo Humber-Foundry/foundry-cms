@@ -66,6 +66,12 @@ export type PageComponentRenderContext = Readonly<{
   currentPage?: SitePage;
   pageHref?: PageHrefBuilder;
   blogHref?: string;
+  /**
+   * How this section's photos load. `SiteRenderer` passes `"eager"` for the
+   * sections at the top of the page (see `photoLoadingFor`). The default is
+   * `"lazy"`.
+   */
+  photoLoading?: "lazy" | "eager";
 }>;
 
 export type PageComponentRenderer = (
@@ -81,6 +87,16 @@ function occurrenceFor(
   return media.find(
     (candidate) => candidate.occurrenceId === occurrenceId,
   ) ?? null;
+}
+
+/** The photo a hero section draws, or null when it draws none. */
+export function heroOccurrence(
+  section: PageSection,
+  definition: SiteDefinition | undefined,
+) {
+  return section.type === "hero" && section.id === "section_hero"
+    ? occurrenceFor(definition, "occurrence_home_hero")
+    : null;
 }
 
 /**
@@ -130,18 +146,17 @@ export const renderHeroPageComponent: PageComponentRenderer = ({
   currentPage,
   pageHref,
   blogHref,
+  photoLoading,
 }) => {
   if (section.type !== "hero") throw new TypeError("hero_page_component_required");
   const t = inlineOr(inlineText);
-  const occurrence = section.id === "section_hero"
-    ? occurrenceFor(definition, "occurrence_home_hero")
-    : null;
+  const occurrence = heroOccurrence(section, definition);
   return (
     <section className="hero" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p>
       <h1 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h1>
       <p className="hero-summary">{t("summary", section.summary, { multiline: true, label: "Summary" })}</p>
-      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading="eager" />}
+      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading={photoLoading} />}
       <div className="action-row">
         <a className="button button-primary" href={resolveActionHref(definition, section.primaryAction.href, currentPage, pageHref, blogHref)}>{section.primaryAction.label}</a>
         <a className="text-link" href={resolveActionHref(definition, section.secondaryAction.href, currentPage, pageHref, blogHref)}>{section.secondaryAction.label}<span aria-hidden="true"> ↘</span></a>

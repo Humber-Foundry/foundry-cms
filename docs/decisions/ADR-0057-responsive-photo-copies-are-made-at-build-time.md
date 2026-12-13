@@ -110,8 +110,16 @@ public page offers them in a `<picture>`.**
     the photo's space before it loads, so the page does not move.
   - The `src` of the `<img>` becomes the original, as before.
 - Each renderer gives `sizes`, from its own layout. A photo loads lazily,
-  except the hero photo, a blog post's main image and the first post card on
-  the blog page.
+  except a photo that can be in the first screen:
+  - every photo in the first section of a page;
+  - when the first section has no photo, the photos of the first section
+    that has one;
+  - a blog post's main image;
+  - the first post card on the blog page.
+
+  `photoLoadingFor` in `components/site-renderer.tsx` applies the rule for
+  page sections. The editor canvas draws one section at a time, so it does
+  not know a section's place, and its photos load lazily.
 - A draft preview and the editor's private route draw a plain `<img>`, as
   before.
 

@@ -443,3 +443,122 @@ describe("hero and call-to-action buttons render every SiteHref, not only #ancho
     expect(isBaseSiteDefinition(withDanglingLink)).toBe(false);
   });
 });
+
+describe("SiteRenderer photo loading", () => {
+  function photoBand(id: string): PageSection {
+    return {
+      id,
+      type: "registered",
+      component: "photoBand",
+      props: {
+        imageSrc: `/api/media/asset_${id}`,
+        imageAlt: "A photo",
+        caption: "Caption",
+      },
+    };
+  }
+
+  function photoStory(id: string): PageSection {
+    return {
+      id,
+      type: "registered",
+      component: "imageCopyStory",
+      props: {
+        eyebrow: "Eyebrow",
+        title: "Title",
+        body: "Body",
+        imageSrc: `/api/media/asset_${id}`,
+        imageAlt: "A photo",
+        imagePosition: "start",
+      },
+    };
+  }
+
+  function referenceSection(predicate: (section: PageSection) => boolean) {
+    const section = homePage(referenceSiteDefinition).sections.find(predicate);
+    if (section === undefined) throw new Error("expected_reference_section");
+    return section;
+  }
+
+  const heroPhoto = {
+    occurrenceId: "occurrence_home_hero",
+    revision: 1,
+    asset: {
+      assetId: "asset_hero",
+      width: 1600,
+      height: 900,
+      contentType: "image/png",
+    },
+    crop: null,
+  };
+
+  /** Each drawn photo's asset id, with how it loads. */
+  function loadingByAsset(
+    sections: PageSection[],
+    media: readonly unknown[] = [],
+  ): Record<string, string> {
+    const definition = {
+      ...referenceSiteDefinition,
+      blog: { ...referenceSiteDefinition.blog, posts: [] },
+      pages: [{ ...homePage(referenceSiteDefinition), sections, media }],
+    } as SiteDefinition;
+    const markup = renderToStaticMarkup(
+      <SiteRenderer definition={definition} page={homePage(definition)} />,
+    );
+    const result: Record<string, string> = {};
+    for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
+      const asset = /asset_[a-z_]+/u.exec(tag)?.[0] ?? tag;
+      result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
+    }
+    return result;
+  }
+
+  it("loads the photo of a first-section photo band at once, and later photos lazily", () => {
+    expect(
+      loadingByAsset([
+        photoBand("section_band_top"),
+        photoStory("section_story"),
+        photoBand("section_band_low"),
+      ]),
+    ).toEqual({
+      asset_section_band_top: "eager",
+      asset_section_story: "lazy",
+      asset_section_band_low: "lazy",
+    });
+  });
+
+  it("loads the first photo at once when the first section has no photo", () => {
+    expect(
+      loadingByAsset([
+        referenceSection((section) => section.type === "services"),
+        photoStory("section_story"),
+        photoBand("section_band_low"),
+      ]),
+    ).toEqual({ asset_section_story: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("loads a first-section hero photo at once, and the photo band below it lazily", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_hero"),
+          photoBand("section_band_low"),
+        ],
+        [heroPhoto],
+      ),
+    ).toEqual({ asset_hero: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("loads the band at once when the first section is a hero with no photo", () => {
+    expect(
+      loadingByAsset([
+        referenceSection((section) => section.id === "section_hero"),
+        photoBand("section_band_low"),
+        photoBand("section_band_lower"),
+      ]),
+    ).toEqual({
+      asset_section_band_low: "eager",
+      asset_section_band_lower: "lazy",
+    });
+  });
+});

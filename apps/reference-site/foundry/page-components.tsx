@@ -346,7 +346,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage }) => {
+  installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
     const props = registeredProps(imageCopyStoryComponent, section);
     return (
       <section
@@ -362,6 +362,7 @@ const installedRegistrations = Object.freeze([
             delivery: mediaDelivery,
             accessToken: mediaAccessToken,
             sizes: photoSizes.halfColumn,
+            loading: photoLoading,
           })}
         </figure>
         <div className="story-copy">
@@ -372,7 +373,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(photoBandComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage }) => {
+  installPageComponent(photoBandComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
     const props = registeredProps(photoBandComponent, section);
     return (
       <figure className="photo-band" id={section.id}>
@@ -382,6 +383,7 @@ const installedRegistrations = Object.freeze([
           delivery: mediaDelivery,
           accessToken: mediaAccessToken,
           sizes: "100vw",
+          loading: photoLoading,
         })}
         <figcaption>{props.caption}</figcaption>
       </figure>
@@ -442,7 +444,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(attentionStoryComponent, ({ section, inlineText, inlineImage, mediaDelivery = "published", mediaAccessToken }) => {
+  installPageComponent(attentionStoryComponent, ({ section, inlineText, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading }) => {
     const props = registeredProps(attentionStoryComponent, section);
     const t = inlineTextFor(inlineText, attentionStoryComponent);
     return (
@@ -465,6 +467,7 @@ const installedRegistrations = Object.freeze([
                 delivery: mediaDelivery,
                 accessToken: mediaAccessToken,
                 sizes: photoSizes.halfColumn,
+                loading: photoLoading,
                 // The size of the bundled default photo. A gallery photo gets
                 // its own size from the static copy step.
                 ...(mediaAssetIdFromPublishedPath(props.imageSrc) === null
