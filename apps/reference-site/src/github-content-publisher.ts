@@ -16,6 +16,7 @@ import {
   hashContentPublicationArtifacts,
   isValidGitBranchName,
   legacyContentSerializationVersion,
+  publishedDatesPath,
 } from "@humber-foundry/application";
 
 export type GitHubContentPublisherConfiguration = Readonly<{
@@ -454,6 +455,7 @@ async function artifactsMatchSerialization(input: {
     input.artifacts.every(
       ({ path }) =>
         path === descriptor.definitionPath ||
+        (input.serializationVersion === contentSerializationVersion && path === publishedDatesPath) ||
         path.startsWith("content/rich-text/"),
     ) &&
     (await hashContentPublicationArtifacts(input.artifacts)) ===

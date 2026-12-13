@@ -283,6 +283,35 @@ describe("content publication application", () => {
     );
   });
 
+  it("publishes the dates file in the same signed artifact set as the site definition", async () => {
+    const dates = { version: 1 as const, pages: { page_home: "2026-07-27" }, posts: {} };
+    const app = createContentPublicationApplication({
+      store: createInMemoryContentPublicationStore(),
+      revisions: repository,
+      publisher,
+      publicationDates: async () => dates,
+      now: () => "2026-07-27T10:01:00.000Z",
+    });
+    const approval = await app.commands.approve({
+      workspaceId,
+      revision: 1,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+    await app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-with-dates-1",
+    });
+    const artifacts = createCommit.mock.calls[0]?.[0].artifacts ?? [];
+    expect(artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "foundry/published-site.json" }),
+      { path: "foundry/published-dates.json", bytes: '{"pages":{"page_home":"2026-07-27"},"posts":{},"version":1}\n' },
+    ]));
+    expect(await hashContentPublicationArtifacts(artifacts)).toBe(approval.fingerprint.artifactHash);
+  });
+
   it("publishes a post through the exact site fingerprint and verified-live pipeline", async () => {
     const postId = createBlogPostId(
       "00000000-0000-4000-8000-000000000009",
@@ -1519,7 +1548,7 @@ describe("content publication application", () => {
       path: "foundry/published-site.json",
     });
     expect(reader.readPublishedArtifact).toHaveBeenCalledTimes(
-      historicalArtifacts.length,
+      historicalArtifacts.length + 1,
     );
     expect(restorer.restore).toHaveBeenCalledWith(
       expect.objectContaining({

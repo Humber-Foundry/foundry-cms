@@ -21,6 +21,12 @@ import type { McpLinkedPublicationAudit } from "./mcp-read";
 
 export const publishedSiteDefinitionPath =
   "foundry/published-site.json";
+export const publishedDatesPath = "foundry/published-dates.json";
+export type PublicationDates = Readonly<{
+  version: 1;
+  pages: Readonly<Record<string, string>>;
+  posts: Readonly<Record<string, string>>;
+}>;
 export const legacyPublishedSiteDefinitionPath =
   "packages/site-definition/src/published-site.json";
 export const legacyContentSerializationVersion =
@@ -109,6 +115,7 @@ export type ContentApprovalFingerprint = Readonly<{
 export type ContentPublicationArtifact = Readonly<{
   path:
     | typeof publishedSiteDefinitionPath
+    | typeof publishedDatesPath
     | typeof legacyPublishedSiteDefinitionPath
     | `content/rich-text/${string}.md`;
   bytes: string;
@@ -536,10 +543,12 @@ function publicSiteDefinition(definition: SiteDefinition): SiteDefinition {
 
 export function serializeContentPublicationArtifacts(
   definition: SiteDefinition,
+  dates?: PublicationDates,
 ): ReadonlyArray<ContentPublicationArtifact> {
   return serializeContentPublicationArtifactsAtPath(
     definition,
     publishedSiteDefinitionPath,
+    dates,
   );
 }
 
@@ -548,6 +557,7 @@ function serializeContentPublicationArtifactsAtPath(
   definitionPath:
     | typeof publishedSiteDefinitionPath
     | typeof legacyPublishedSiteDefinitionPath,
+  dates?: PublicationDates,
 ): ReadonlyArray<ContentPublicationArtifact> {
   const publicDefinition = publicSiteDefinition(definition);
   const richTextDefinition =
@@ -566,6 +576,7 @@ function serializeContentPublicationArtifactsAtPath(
       path: definitionPath,
       bytes: serializePublishedSiteDefinition(publicDefinition),
     },
+    ...(dates === undefined ? [] : [{ path: publishedDatesPath as typeof publishedDatesPath, bytes: `${canonicalJson(dates)}\n` }]),
     ...serializeSiteDefinitionRichTextForPublication(richTextDefinition).map(
       ({ filePath, markdown }) => ({
         path: filePath,
@@ -578,6 +589,7 @@ function serializeContentPublicationArtifactsAtPath(
 export function serializeContentPublicationArtifactsForVersion(
   definition: SiteDefinition,
   serializationVersion: ContentSerializationVersion,
+  dates?: PublicationDates,
 ): ReadonlyArray<ContentPublicationArtifact> {
   const descriptor = contentSerializationDescriptor(serializationVersion);
   return !descriptor.includesRichText
@@ -590,6 +602,7 @@ export function serializeContentPublicationArtifactsForVersion(
     : serializeContentPublicationArtifactsAtPath(
         definition,
         descriptor.definitionPath,
+        serializationVersion === contentSerializationVersion ? dates : undefined,
       );
 }
 
@@ -613,6 +626,7 @@ export async function hashContentPublicationArtifacts(
           artifact.bytes.length === 0) ||
         (artifact.path !== publishedSiteDefinitionPath &&
           artifact.path !== legacyPublishedSiteDefinitionPath &&
+          artifact.path !== publishedDatesPath &&
           !/^content\/rich-text\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.md$/u.test(
             artifact.path,
           )) ||
@@ -681,6 +695,7 @@ export async function createContentApprovalFingerprint(
     | typeof artifactContentSerializationVersion
     | typeof contentSerializationVersion = contentSerializationVersion,
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
+  dates?: PublicationDates,
 ): Promise<ContentApprovalFingerprint> {
   if (revision.inputs.schemaVersion !== revision.definition.schemaVersion) {
     throw new ContentApprovalInvalidError("revision_stale");
@@ -692,6 +707,7 @@ export async function createContentApprovalFingerprint(
     serializeContentPublicationArtifactsForVersion(
       revision.definition,
       serializationVersion,
+      dates,
     ),
   );
   const canonicalDefinitionHash = await sha256Text(
@@ -1088,6 +1104,7 @@ export function createContentPublicationApplication({
   draftRestorer,
   restoreSourcePublication,
   onVerifiedLive,
+  publicationDates,
   isDefinition = isSiteDefinition,
   now = () => new Date().toISOString(),
 }: {
@@ -1101,9 +1118,19 @@ export function createContentPublicationApplication({
     publication: ContentPublication,
     revision: ContentRevision,
   ) => Promise<void>;
+  publicationDates?: (revision: ContentRevision) => Promise<PublicationDates>;
   isDefinition?: (value: unknown) => value is SiteDefinition;
   now?: () => string;
 }) {
+  async function artifactsForRevision(
+    revision: ContentRevision,
+    version: ContentSerializationVersion,
+  ): Promise<ReadonlyArray<ContentPublicationArtifact>> {
+    const dates = version === contentSerializationVersion
+      ? await publicationDates?.(revision)
+      : undefined;
+    return serializeContentPublicationArtifactsForVersion(revision.definition, version, dates);
+  }
   async function reconcileVerifiedPublication(
     publication: ContentPublication,
   ) {
@@ -1254,6 +1281,7 @@ export function createContentPublicationApplication({
         approval.fingerprint.channel,
         approval.fingerprint.serializationVersion,
         isDefinition,
+        await publicationDates?.(revision),
       );
       if (fingerprint.value !== approval.fingerprint.value) {
         throw new ContentApprovalInvalidError("approval_stale");
@@ -1286,19 +1314,16 @@ export function createContentPublicationApplication({
     });
   }
 
-  function commitReconciliationInput(
+  async function commitReconciliationInput(
     publication: ContentPublication,
     approval: ContentApproval,
     revision: ContentRevision,
-  ): Parameters<ContentPublisher["reconcileCommit"]>[0] {
+  ): Promise<Parameters<ContentPublisher["reconcileCommit"]>[0]> {
     return {
       publishId: publication.id,
       expectedHead: publication.expectedHead,
       serializationVersion: approval.fingerprint.serializationVersion,
-      artifacts: serializeContentPublicationArtifactsForVersion(
-        revision.definition,
-        approval.fingerprint.serializationVersion,
-      ),
+      artifacts: await artifactsForRevision(revision, approval.fingerprint.serializationVersion),
       artifactHash: approval.fingerprint.artifactHash,
       contentHash: approval.fingerprint.contentHash,
       message: commitMessage({ publication, approval }),
@@ -1365,10 +1390,7 @@ export function createContentPublicationApplication({
         expectedHead: input.publication.expectedHead,
         serializationVersion:
           input.approval.fingerprint.serializationVersion,
-        artifacts: serializeContentPublicationArtifactsForVersion(
-          input.revision.definition,
-          input.approval.fingerprint.serializationVersion,
-        ),
+        artifacts: await artifactsForRevision(input.revision, input.approval.fingerprint.serializationVersion),
         artifactHash: input.approval.fingerprint.artifactHash,
         message: commitMessage({
           publication: input.publication,
@@ -1570,7 +1592,7 @@ export function createContentPublicationApplication({
         return publication;
       }
       const reconciled = await publisher.reconcileCommit({
-        ...commitReconciliationInput(
+        ...await commitReconciliationInput(
           publication,
           boundApproval,
           boundRevision,
@@ -1849,6 +1871,7 @@ export function createContentPublicationApplication({
             "site",
             contentSerializationVersion,
             isDefinition,
+            await publicationDates?.(revision),
           ),
           approvedBy: input.approvedBy,
           approvedAt,
@@ -2180,7 +2203,7 @@ export function createContentPublicationApplication({
           contentPublicationHasUnresolvedGitOutcome(publication)
         ) {
           const reconciled = await publisher.reconcileCommit(
-            commitReconciliationInput(publication, approval, revision),
+            await commitReconciliationInput(publication, approval, revision),
           );
           if (reconciled.state === "committed") {
             publication = await store.updatePublication(
@@ -2203,7 +2226,7 @@ export function createContentPublicationApplication({
             ]);
             if (currentHead !== publication.expectedHead) {
               const retryReconciliation = await publisher.reconcileCommit(
-                commitReconciliationInput(publication, approval, revision),
+                await commitReconciliationInput(publication, approval, revision),
               );
               if (retryReconciliation.state !== "committed") {
                 return publication;
@@ -2258,7 +2281,7 @@ export function createContentPublicationApplication({
                 result.detail === "production_head_moved"
               ) {
                 const afterCas = await publisher.reconcileCommit(
-                  commitReconciliationInput(
+                  await commitReconciliationInput(
                     retryPublication,
                     approval,
                     revision,
@@ -2311,7 +2334,7 @@ export function createContentPublicationApplication({
           candidateCommitSha !== undefined
         ) {
           const reconciled = await publisher.reconcileCommit({
-            ...commitReconciliationInput(
+            ...await commitReconciliationInput(
               publication,
               approval,
               revision,
@@ -2383,10 +2406,7 @@ export function createContentPublicationApplication({
             expectedHead: publication.expectedHead,
             serializationVersion:
               approval.fingerprint.serializationVersion,
-            artifacts: serializeContentPublicationArtifactsForVersion(
-              revision.definition,
-              approval.fingerprint.serializationVersion,
-            ),
+            artifacts: await artifactsForRevision(revision, approval.fingerprint.serializationVersion),
             artifactHash: approval.fingerprint.artifactHash,
             assertLease,
           });
@@ -2846,9 +2866,17 @@ export function createContentPublicationApplication({
         } else {
           let artifacts: ReadonlyArray<ContentPublicationArtifact>;
           try {
+            const datesBytes = approval.fingerprint.serializationVersion === contentSerializationVersion
+              ? await publishedRevisions.readPublishedArtifact({
+                  commitSha: publication.commitSha!,
+                  path: publishedDatesPath,
+                })
+              : null;
+            const dates = datesBytes === null ? undefined : JSON.parse(datesBytes) as PublicationDates;
             artifacts = serializeContentPublicationArtifactsForVersion(
               definition,
               approval.fingerprint.serializationVersion,
+              dates,
             );
           } catch {
             throw new ContentPublicationValidationError(

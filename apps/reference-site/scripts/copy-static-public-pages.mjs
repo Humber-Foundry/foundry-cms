@@ -34,6 +34,8 @@ const staticAssets = ".open-next/assets";
 const builtNotFoundPage = "_not-found.html";
 export const staticNotFoundPage = "404.html";
 const photoManifest = ".open-next/foundry-static-photo-paths.json";
+const publishedDatesFile = "foundry/published-dates.json";
+const searchAssets = ["sitemap.xml", "robots.txt"];
 const maximumPhotoBytes = 25 * 1024 * 1024;
 export const maximumStaticFiles = 20_000;
 const assetIdPattern = /^asset_[a-z0-9_]+$/u;
@@ -522,6 +524,56 @@ async function copyToAssets(root, source, target) {
   await copyFile(join(root, builtPages, source), destination);
 }
 
+function xml(value) {
+  return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;")
+    .replace(/"/gu, "&quot;").replace(/'/gu, "&apos;");
+}
+
+async function readPublishedDates(root) {
+  let bytes;
+  try {
+    bytes = await readFile(join(root, publishedDatesFile), "utf8");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    console.warn("Published dates file is missing; sitemap entries will omit lastmod.");
+    return null;
+  }
+  const dates = JSON.parse(bytes);
+  if (dates?.version !== 1 || !dates.pages || !dates.posts ||
+      typeof dates.pages !== "object" || typeof dates.posts !== "object") {
+    throw new Error("Invalid published dates file");
+  }
+  return dates;
+}
+
+function searchAssetContents(definition, dates) {
+  const origin = (definition.site.canonicalOrigin ?? "").replace(/\/+$/u, "");
+  const entries = [
+    ...(definition.pages ?? []).map((page) => ({
+      path: page.slug === "" ? "/" : `/${page.slug}`,
+      date: dates?.pages[page.id],
+      id: page.id,
+    })),
+    ...(definition.blog?.posts ?? [])
+      .filter((post) => post.targetVisibility === "public")
+      .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], id: post.id })),
+  ];
+  if (dates !== null) {
+    for (const entry of entries) {
+      if (typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(entry.date)) {
+        throw new Error(`Published date is missing or invalid for ${entry.id}`);
+      }
+    }
+  }
+  const urls = origin === "" ? [] : entries.map(({ path, date }) =>
+    `<url><loc>${xml(`${origin}${path}`)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`,
+  );
+  return {
+    "sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>\n`,
+    "robots.txt": `User-agent: *\nDisallow: /dash\nDisallow: /api\nDisallow: /__foundry\nSitemap: ${origin}/sitemap.xml\n`,
+  };
+}
+
 /**
  * Copies every published page and post, then the not-found page, into the
  * static assets. A `prefixed` site also gets one home page per language at
@@ -543,6 +595,8 @@ export async function copyStaticPublicPages(root, options = {}) {
   }
   await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
+  const dates = await readPublishedDates(root);
+  const searchFiles = searchAssetContents(definition, dates);
 
   const definitionForCollector = definition.pages
     ? definition
@@ -593,6 +647,7 @@ export async function copyStaticPublicPages(root, options = {}) {
     for (const path of stalePhotoPaths) allPaths.delete(path);
     for (const { target } of htmlFiles) allPaths.add(target);
     allPaths.add(staticNotFoundPage);
+    for (const path of searchAssets) allPaths.add(path);
     for (const path of publishedPhotoPaths) allPaths.add(path);
     if (allPaths.size > staticFileLimit) throw new Error(`Static asset count exceeds the ${staticFileLimit.toLocaleString("en-US")} files per Worker version limit`);
 
@@ -626,6 +681,10 @@ export async function copyStaticPublicPages(root, options = {}) {
       await copyFile(join(staging, "pages", staticNotFoundPage), join(assetRoot, staticNotFoundPage));
     }
     written.push(staticNotFoundPage);
+    for (const path of searchAssets) {
+      await writeFile(join(assetRoot, path), searchFiles[path]);
+      written.push(path);
+    }
     for (const [id, photo] of photos) {
       const path = `media/${id}.${photo.extension}`;
       await mkdir(join(assetRoot, "media"), { recursive: true });

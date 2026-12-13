@@ -64,15 +64,51 @@ function embeddedFlight(html) {
 }
 
 describe("static public output", () => {
+  it("writes a sitemap and robots file from published routes and revision dates", async () => {
+    const root = await fixture({
+      pages: [{ id: "page_home", slug: "" }, { id: "page_about", slug: "about" }],
+      posts: [
+        { id: "post_live", slug: "first-post", targetVisibility: "public" },
+        { id: "post_draft", slug: "draft-post", targetVisibility: "unpublished" },
+      ],
+    });
+    await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify({
+      version: 1,
+      pages: { page_home: "2026-12-01", page_about: "2026-12-02" },
+      posts: { post_live: "2026-12-03" },
+    }));
+    await copyStaticPublicPages(root);
+    const sitemap = await asset(root, "sitemap.xml");
+    expect(sitemap).toContain("<loc>https://example.org/</loc><lastmod>2026-12-01</lastmod>");
+    expect(sitemap).toContain("<loc>https://example.org/about</loc><lastmod>2026-12-02</lastmod>");
+    expect(sitemap).toContain("<loc>https://example.org/blog/first-post</loc><lastmod>2026-12-03</lastmod>");
+    expect(sitemap).not.toContain("draft-post");
+    expect(sitemap).not.toMatch(/\/(?:dash|api|__foundry)/u);
+    expect(await asset(root, "robots.txt")).toBe(
+      "User-agent: *\nDisallow: /dash\nDisallow: /api\nDisallow: /__foundry\nSitemap: https://example.org/sitemap.xml\n",
+    );
+  });
+
+  it("omits lastmod and warns once when an older installation has no dates file", async () => {
+    const root = await fixture();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await copyStaticPublicPages(root);
+    expect(await asset(root, "sitemap.xml")).toContain("<loc>https://example.org/about</loc>");
+    expect(await asset(root, "sitemap.xml")).not.toContain("<lastmod>");
+    expect(warning).toHaveBeenCalledExactlyOnceWith(
+      "Published dates file is missing; sitemap entries will omit lastmod.",
+    );
+  });
+
   it("accepts the final file count at the limit and rejects one over before writing", async () => {
     expect(maximumStaticFiles).toBe(20_000);
     const atLimit = await fixture({ pages: [{ slug: "" }], posts: [], files: ["index.html", "blog.html", "_not-found.html"] });
-    await expect(copyStaticPublicPages(atLimit, { staticFileLimit: 3 })).resolves.toEqual([
-      "index.html", "blog.html", "404.html",
+    await expect(copyStaticPublicPages(atLimit, { staticFileLimit: 5 })).resolves.toEqual([
+      "index.html", "blog.html", "404.html", "sitemap.xml", "robots.txt",
     ]);
     const overLimit = await fixture({ pages: [{ slug: "" }], posts: [], files: ["index.html", "blog.html", "_not-found.html"] });
     await writeFile(join(overLimit, ".open-next/assets/existing.txt"), "existing");
-    await expect(copyStaticPublicPages(overLimit, { staticFileLimit: 3 })).rejects.toThrow(/static asset count.*3 files/iu);
+    await expect(copyStaticPublicPages(overLimit, { staticFileLimit: 5 })).rejects.toThrow(/static asset count.*5 files/iu);
     expect(await asset(overLimit, "existing.txt")).toBe("existing");
     await expect(asset(overLimit, "index.html")).rejects.toThrow();
     await expect(asset(overLimit, "404.html")).rejects.toThrow();
@@ -96,8 +132,8 @@ describe("static public output", () => {
       blog: { posts: [] },
     }));
 
-    await expect(copyStaticPublicPages(root, { staticFileLimit: 5, environment: {} })).resolves.toEqual([
-      "index.html", "blog.html", "404.html",
+    await expect(copyStaticPublicPages(root, { staticFileLimit: 7, environment: {} })).resolves.toEqual([
+      "index.html", "blog.html", "404.html", "sitemap.xml", "robots.txt",
     ]);
     await expect(asset(root, "media/asset_old.jpg")).rejects.toThrow();
     expect(await asset(root, "media/client-photo.jpg")).toBe("client-owned");
@@ -272,6 +308,8 @@ describe("static public output", () => {
       "contact.html",
       "blog/first-post.html",
       "404.html",
+      "sitemap.xml",
+      "robots.txt",
     ]);
 
     expect(await asset(root, "index.html")).toBe("<html>index.html</html>");
@@ -347,6 +385,8 @@ describe("static public output", () => {
       "fr/index.html",
       "blog/first-post.html",
       "404.html",
+      "sitemap.xml",
+      "robots.txt",
     ]);
     expect(await asset(root, "en/index.html")).toBe("<html>en.html</html>");
     expect(await asset(root, "fr/index.html")).toBe("<html>fr.html</html>");
@@ -615,7 +655,7 @@ describe("responsive photo copies", () => {
       posts: [],
       files: ["index.html", "blog.html", "_not-found.html"],
     });
-    // 3 pages + the original + 2 copies = 6 files.
+    // 3 HTML files + 2 search files + the original + 2 copies = 8 files.
     await expect(copyStaticPublicPages(root, { staticFileLimit: 5, readPhoto: async () => photo(800, 400) }))
       .rejects.toThrow(/static asset count.*5 files/iu);
     await expect(asset(root, "index.html")).rejects.toThrow();

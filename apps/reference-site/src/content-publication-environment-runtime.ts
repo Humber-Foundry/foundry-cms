@@ -28,6 +28,7 @@ import {
 } from "./github-content-publisher";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 import { isInstalledSiteDefinition } from "../foundry/site-definition";
+import { datesForPublication } from "./published-dates";
 
 export function createD1ContentPublicationApplication(input: {
   database: NonNullable<HumanAccessEnvironment["FOUNDRY_DB"]>;
@@ -42,6 +43,19 @@ export function createD1ContentPublicationApplication(input: {
     store: createD1ContentPublicationStore(input.database),
     revisions: input.revisions,
     publisher: input.publisher,
+    ...(input.publishedRevisions === undefined ? {} : {
+      publicationDates: (revision) => datesForPublication({
+        revision,
+        reader: input.publishedRevisions!,
+        postRevisionCreatedAt: async (postId, postRevision) => {
+          const row = await input.database.prepare(
+            `SELECT created_at FROM blog_post_revisions
+             WHERE site_id = ?1 AND post_id = ?2 AND revision = ?3`,
+          ).bind(revision.definition.site.id, postId, postRevision).first<{ created_at: string }>();
+          return row?.created_at ?? null;
+        },
+      }),
+    }),
     ...(input.publishedRevisions === undefined
       ? {}
       : { publishedRevisions: input.publishedRevisions }),
@@ -156,6 +170,9 @@ export async function createContentPublicationApplicationForEnvironment(
       workspaceId,
       actorId,
     );
+  const publisher = createGitHubContentPublisher({
+    configuration: readGitHubContentPublisherConfiguration(environment),
+  });
   return createD1ContentPublicationApplication({
     database,
     revisions: {
@@ -171,9 +188,7 @@ export async function createContentPublicationApplicationForEnvironment(
           revision,
         ),
     },
-    publisher: createGitHubContentPublisher({
-      configuration:
-        readGitHubContentPublisherConfiguration(environment),
-    }),
+    publisher,
+    publishedRevisions: publisher,
   });
 }
