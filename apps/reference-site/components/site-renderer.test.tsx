@@ -496,10 +496,11 @@ describe("SiteRenderer photo loading", () => {
   function loadingByAsset(
     sections: PageSection[],
     media: readonly unknown[] = [],
+    posts: readonly unknown[] = [],
   ): Record<string, string> {
     const definition = {
       ...referenceSiteDefinition,
-      blog: { ...referenceSiteDefinition.blog, posts: [] },
+      blog: { ...referenceSiteDefinition.blog, posts },
       pages: [{ ...homePage(referenceSiteDefinition), sections, media }],
     } as SiteDefinition;
     const markup = renderToStaticMarkup(
@@ -507,7 +508,7 @@ describe("SiteRenderer photo loading", () => {
     );
     const result: Record<string, string> = {};
     for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
-      const asset = /asset_[a-z_]+/u.exec(tag)?.[0] ?? tag;
+      const asset = /asset_[a-z0-9_]+/u.exec(tag)?.[0] ?? tag;
       result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
     }
     return result;
@@ -600,6 +601,37 @@ describe("SiteRenderer photo loading", () => {
     ).toEqual({ asset_body: "eager", asset_section_band_low: "lazy" });
   });
 
+  function postWithPhoto(index: number) {
+    return {
+      id: createBlogPostId(`2750a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a${index.toString().padStart(2, "0")}`),
+      revision: 1,
+      collectionState: "active" as const,
+      targetVisibility: "public" as const,
+      slug: `photo-post-${index}`,
+      title: `Photo post ${index}`,
+      excerpt: "A public post.",
+      seo: { title: "Post", description: "A public post.", keywords: [], shareImage: null },
+      mainImage: { url: `/api/media/asset_card_${index}`, alt: "" },
+      body: createRichTextDocumentFromPlainText("Body."),
+    };
+  }
+
+  it("loads the first post card photo at once when no section draws a photo", () => {
+    expect(
+      loadingByAsset(
+        [referenceSection((section) => section.id === "section_hero")],
+        [],
+        [postWithPhoto(1), postWithPhoto(2)],
+      ),
+    ).toEqual({ asset_card_1: "eager", asset_card_2: "lazy" });
+  });
+
+  it("loads every post card lazily when a section draws a photo", () => {
+    expect(
+      loadingByAsset([photoBand("section_band_top")], [], [postWithPhoto(1), postWithPhoto(2)]),
+    ).toEqual({ asset_section_band_top: "eager", asset_card_1: "lazy", asset_card_2: "lazy" });
+  });
+
   it("loads the band at once when the first section is a hero with no photo", () => {
     expect(
       loadingByAsset([
@@ -611,5 +643,54 @@ describe("SiteRenderer photo loading", () => {
       asset_section_band_low: "eager",
       asset_section_band_lower: "lazy",
     });
+  });
+});
+
+describe("BlogPostRenderer photo loading", () => {
+  function articleLoading(mainImage: { url: string; alt: string } | null): Record<string, string> {
+    const post = {
+      id: createBlogPostId("2750a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a99"),
+      revision: 1,
+      collectionState: "active" as const,
+      targetVisibility: "public" as const,
+      slug: "body-photos",
+      title: "Body photos",
+      excerpt: "A public post.",
+      seo: { title: "Post", description: "A public post.", keywords: [], shareImage: null },
+      mainImage,
+      body: {
+        ...createRichTextDocumentFromPlainText("Body."),
+        children: [
+          ...createRichTextDocumentFromPlainText("Body.").children,
+          { type: "image" as const, src: "/api/media/asset_body_one", alt: "" },
+          { type: "image" as const, src: "/api/media/asset_body_two", alt: "" },
+        ],
+      },
+    };
+    const definition: SiteDefinition = {
+      ...referenceSiteDefinition,
+      blog: { id: "blog", posts: [post] },
+    };
+    const markup = renderToStaticMarkup(
+      <BlogPostRenderer definition={definition} post={definition.blog.posts[0]!} />,
+    );
+    const result: Record<string, string> = {};
+    for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
+      const asset = /asset_[a-z_]+/u.exec(tag)?.[0] ?? tag;
+      result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
+    }
+    return result;
+  }
+
+  it("loads the main image at once, and every body photo lazily", () => {
+    expect(articleLoading({ url: "/api/media/asset_main", alt: "" })).toEqual({
+      asset_main: "eager",
+      asset_body_one: "lazy",
+      asset_body_two: "lazy",
+    });
+  });
+
+  it("loads the first body photo at once when the post has no main image", () => {
+    expect(articleLoading(null)).toEqual({ asset_body_one: "eager", asset_body_two: "lazy" });
   });
 });

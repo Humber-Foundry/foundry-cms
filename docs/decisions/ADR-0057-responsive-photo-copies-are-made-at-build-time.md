@@ -117,11 +117,14 @@ public page offers them in a `<picture>`.**
   - every photo in the first section of a page;
   - when the first section has no photo, the photos of the first section
     that has one;
-  - a blog post's main image;
-  - the first post card on the blog page.
+  - when no section has a photo, the first card photo in the home page's
+    post list;
+  - on the blog page, the first card that has a photo;
+  - a blog post's main image, or, when the post has none, the first photo in
+    its text.
 
   `photoLoadingFor` in `components/site-renderer.tsx` applies the rule for
-  page sections. `sectionDrawsPhoto` in `foundry/page-components.tsx` says
+  page sections and the home page's post list. `sectionDrawsPhoto` in `foundry/page-components.tsx` says
   which sections draw a photo: a hero or services section with its media
   occurrence, a call to action whose body holds an image, and a registered
   section with an `image` field. The editor canvas draws one section at a

@@ -78,6 +78,9 @@ export function BlogPostRenderer({
               document={model.body}
               mediaDelivery={mediaDelivery}
               mediaAccessToken={mediaAccessToken}
+              // With no main image, the first photo in the text is the first
+              // photo on the page, so it loads at once.
+              eagerPhotos={mainImage === null ? "first" : "none"}
             />
           </div>
         </article>

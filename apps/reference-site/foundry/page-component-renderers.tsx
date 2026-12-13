@@ -218,7 +218,7 @@ export const renderCallToActionPageComponent: PageComponentRenderer = ({
   return (
     <section className="contact" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p><h2 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h2>
-      <div className="rich-text">{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} photoLoading={photoLoading} />}</div>
+      <div className="rich-text">{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} eagerPhotos={photoLoading === "eager" ? "all" : "none"} />}</div>
       <a className="button button-light" href={resolveActionHref(definition, section.action.href, currentPage, pageHref, blogHref)}>{section.action.label}</a>
     </section>
   );

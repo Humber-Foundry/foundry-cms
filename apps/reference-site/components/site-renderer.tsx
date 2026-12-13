@@ -34,22 +34,33 @@ export function SiteSection(context: PageComponentRenderContext) {
 }
 
 /**
- * How each section's photos load, in page order. The first section is at the
- * top of the page, so its photos load at once. When the first section has no
- * photo, the first section that has one also loads at once, because it can
- * still be in the first screen. Every later photo loads lazily (ADR-0057).
+ * How the photos of a page load (ADR-0057):
+ * - `sections` — one value for each section, in page order. The first
+ *   section is at the top of the page, so its photos load at once. When the
+ *   first section has no photo, the first section that has one also loads at
+ *   once, because it can still be in the first screen. Every later section's
+ *   photos load lazily.
+ * - `postListFirstPhoto` — the first photo of the home page's post list,
+ *   which comes after every section. It loads at once only when no section
+ *   draws a photo, because it is then the first photo on the page.
  */
 export function photoLoadingFor(
   sections: readonly PageSection[],
   definition: SiteDefinition,
-): ("lazy" | "eager")[] {
-  // With no photo on the page, the index is -1, and no photo is eager.
-  // Section 0 is then marked eager, which changes nothing.
-  const lastEager = Math.max(
-    0,
-    sections.findIndex((section) => sectionDrawsPhoto(section, definition)),
+): Readonly<{
+  sections: ("lazy" | "eager")[];
+  postListFirstPhoto: "lazy" | "eager";
+}> {
+  const firstWithPhoto = sections.findIndex((section) =>
+    sectionDrawsPhoto(section, definition),
   );
-  return sections.map((_, index) => (index <= lastEager ? "eager" : "lazy"));
+  // With no photo in any section, the index is -1. Section 0 is then marked
+  // eager, which changes nothing.
+  const lastEager = Math.max(0, firstWithPhoto);
+  return {
+    sections: sections.map((_, index) => (index <= lastEager ? "eager" : "lazy")),
+    postListFirstPhoto: firstWithPhoto === -1 ? "eager" : "lazy",
+  };
 }
 
 export function SiteRenderer({
@@ -114,7 +125,7 @@ export function SiteRenderer({
             currentPage={page}
             pageHref={resolvePageHref}
             blogHref={blogHref}
-            photoLoading={photoLoading[index]}
+            photoLoading={photoLoading.sections[index]}
           />
         ))}
         {posts.length === 0 ? null : (
@@ -127,7 +138,8 @@ export function SiteRenderer({
               headingTag="h3"
               mediaDelivery={mediaDelivery}
               mediaAccessToken={mediaAccessToken}
-              placement="homeSection"
+              layout="homeGrid"
+              firstPhotoLoading={photoLoading.postListFirstPhoto}
             />
           </section>
         )}

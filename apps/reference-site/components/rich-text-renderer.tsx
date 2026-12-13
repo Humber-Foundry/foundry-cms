@@ -39,15 +39,25 @@ export function RichTextRenderer({
   headingOffset = 0,
   mediaDelivery = "published",
   mediaAccessToken,
-  photoLoading = "lazy",
+  eagerPhotos = "none",
 }: {
   document: RichTextDocument;
   headingOffset?: number;
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
-  /** How the photos in the text load. `"eager"` only near the top of a page. */
-  photoLoading?: "lazy" | "eager";
+  /**
+   * Which photos in the text load at once. Every other photo loads lazily.
+   * - `none` — every photo is lazy.
+   * - `first` — the first photo, when it is the first photo on the page.
+   * - `all` — every photo, when the text is near the top of the page.
+   */
+  eagerPhotos?: "none" | "first" | "all";
 }) {
+  const firstPhotoIndex = document.children.findIndex((block) => block.type === "image");
+  const photoLoading = (blockIndex: number): "lazy" | "eager" =>
+    eagerPhotos === "all" || (eagerPhotos === "first" && blockIndex === firstPhotoIndex)
+      ? "eager"
+      : "lazy";
   return document.children.map((block, blockIndex) =>
     visitRichTextBlock(block, {
       paragraph: (paragraph) => (
@@ -97,7 +107,7 @@ export function RichTextRenderer({
             delivery={mediaDelivery}
             accessToken={mediaAccessToken}
             sizes={photoSizes.blogArticle}
-            loading={photoLoading}
+            loading={photoLoading(blockIndex)}
           />
         </figure>
       ),

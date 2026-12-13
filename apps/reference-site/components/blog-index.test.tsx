@@ -38,20 +38,41 @@ describe("post card photo sizes", () => {
   });
 });
 
+function withoutPhoto(index: number): BlogPost {
+  return { ...post(index), mainImage: null } as unknown as BlogPost;
+}
+
+/** Each card photo's asset id, with how it loads. */
+function cardLoading(markup: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
+    const asset = /asset_[a-z0-9_]+/u.exec(tag)?.[0] ?? tag;
+    result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
+  }
+  return result;
+}
+
 describe("PublicBlogPostList", () => {
-  it("loads the first card at once at the top of the blog page", () => {
+  it("loads the first card photo at once when the list holds the page's first photo", () => {
     const markup = renderToStaticMarkup(
-      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h2" placement="blogPage" />,
+      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" />,
     );
-    expect(markup.match(/loading="lazy"/gu)).toHaveLength(1);
+    expect(cardLoading(markup)).toEqual({ asset_post_1: "eager", asset_post_2: "lazy" });
     expect(markup.match(/sizes="100vw"/gu)).toHaveLength(2);
   });
 
-  it("loads every card lazily in the home page grid, sized by its columns", () => {
+  it("loads the first card that has a photo at once, when earlier cards have none", () => {
     const markup = renderToStaticMarkup(
-      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h3" placement="homeSection" />,
+      <PublicBlogPostList posts={[withoutPhoto(1), post(2), post(3)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" />,
     );
-    expect(markup.match(/loading="lazy"/gu)).toHaveLength(2);
+    expect(cardLoading(markup)).toEqual({ asset_post_2: "eager", asset_post_3: "lazy" });
+  });
+
+  it("loads every card lazily when a photo comes before the list, sized by the home grid", () => {
+    const markup = renderToStaticMarkup(
+      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h3" layout="homeGrid" firstPhotoLoading="lazy" />,
+    );
+    expect(cardLoading(markup)).toEqual({ asset_post_1: "lazy", asset_post_2: "lazy" });
     expect(markup).toContain('sizes="(min-width: 544px) 50vw, 100vw"');
   });
 });

@@ -34,14 +34,13 @@ export function postGridPhotoSizes(postCount: number): string {
 }
 
 /**
- * Where a post list is drawn:
- * - `blogPage` — at the top of `/blog`. No CSS sets the width of that list
- *   today, so a card is as wide as the window, and the first card loads at
- *   once.
- * - `homeSection` — in the home page's post grid, far down the page. Every
- *   card loads lazily.
+ * How wide a post list draws its cards:
+ * - `fullWidth` — the list on `/blog`. No CSS sets the width of that list
+ *   today, so a card is as wide as the window.
+ * - `homeGrid` — the home page's post grid (`.blog-index ul`). The card
+ *   sizes follow its columns (`postGridPhotoSizes`).
  */
-export type PostListPlacement = "blogPage" | "homeSection";
+export type PostListLayout = "fullWidth" | "homeGrid";
 
 export function PublicBlogPostList({
   posts,
@@ -49,16 +48,23 @@ export function PublicBlogPostList({
   headingTag: Heading,
   mediaDelivery = "published",
   mediaAccessToken,
-  placement,
+  layout,
+  firstPhotoLoading,
 }: {
   posts: ReadonlyArray<BlogPost>;
   postHref(post: BlogPost): string;
   headingTag: "h2" | "h3";
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
-  placement: PostListPlacement;
+  layout: PostListLayout;
+  /**
+   * How the first card photo loads. It is `"eager"` when that photo is the
+   * first photo on the page. Every other card photo loads lazily.
+   */
+  firstPhotoLoading: "lazy" | "eager";
 }) {
-  const sizes = placement === "blogPage" ? "100vw" : postGridPhotoSizes(posts.length);
+  const sizes = layout === "fullWidth" ? "100vw" : postGridPhotoSizes(posts.length);
+  const firstPhotoIndex = posts.findIndex((post) => blogPostThumbnail(post) !== null);
   return (
     <ul>
       {posts.map((post, index) => {
@@ -73,7 +79,7 @@ export function PublicBlogPostList({
                 delivery={mediaDelivery}
                 accessToken={mediaAccessToken}
                 sizes={sizes}
-                loading={index === 0 && placement === "blogPage" ? "eager" : "lazy"}
+                loading={index === firstPhotoIndex ? firstPhotoLoading : "lazy"}
               />
             )}
             <Heading><a href={postHref(post)}>{post.title}</a></Heading>
@@ -107,7 +113,8 @@ export function BlogIndex({ definition }: { definition: SiteDefinition }) {
           posts={posts}
           postHref={(post) => `/blog/${post.slug}`}
           headingTag="h2"
-          placement="blogPage"
+          layout="fullWidth"
+          firstPhotoLoading="eager"
         />
       )}
     </main>
