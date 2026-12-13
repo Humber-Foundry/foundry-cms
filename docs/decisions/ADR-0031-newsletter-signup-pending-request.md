@@ -31,8 +31,11 @@
 > status request to the Worker. Until the answer comes, the address field
 > takes input after the page hydrates, and the button waits. When the answer
 > says signup is `not_configured`, or the request fails, the form says that
-> signup is not available and takes no address. The rule "No confirmation
-> message means no address taken" does not change.
+> signup is not available and takes no address. The form keeps one status note
+> from its first render and changes only its text, so a screen reader
+> announces the change. If focus was in the removed field, focus moves to that
+> note. The rule "No confirmation message means no address taken" does not
+> change.
 
 ## Context
 

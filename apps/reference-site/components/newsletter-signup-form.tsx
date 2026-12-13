@@ -8,6 +8,7 @@ import {
 } from "../foundry/newsletter-signup-contract";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
+import { useStatusNote } from "./use-status-note";
 
 /**
  * The public newsletter signup form.
@@ -66,6 +67,16 @@ export function NewsletterSignupForm({
   const widgetId = useRef<string | undefined>(undefined);
   const token = useRef("");
 
+  // Every change to "unavailable" goes through here, because that change
+  // removes the field, and focus may be in it.
+  const { note, beforeFieldsRemoved } = useStatusNote(
+    status.state === "unavailable",
+  );
+  const becomeUnavailable = useCallback(() => {
+    beforeFieldsRemoved();
+    setStatus({ state: "unavailable" });
+  }, [beforeFieldsRemoved]);
+
   const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
       const response = await fetch("/api/newsletter/signup", {
@@ -78,14 +89,14 @@ export function NewsletterSignupForm({
       };
       if (signal.aborted) return;
       if (value.available !== true || !value.turnstileSiteKey) {
-        setStatus({ state: "unavailable" });
+        becomeUnavailable();
         return;
       }
       setStatus({ state: "ready", siteKey: value.turnstileSiteKey });
     } catch {
-      if (!signal.aborted) setStatus({ state: "unavailable" });
+      if (!signal.aborted) becomeUnavailable();
     }
-  }, []);
+  }, [becomeUnavailable]);
 
   const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
     void checkStatus(signal);
@@ -116,13 +127,13 @@ export function NewsletterSignupForm({
           },
         });
       } catch {
-        if (!cancelled) setStatus({ state: "unavailable" });
+        if (!cancelled) becomeUnavailable();
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [previewOnly, siteKey]);
+  }, [becomeUnavailable, previewOnly, siteKey]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -168,7 +179,7 @@ export function NewsletterSignupForm({
       window.turnstile?.reset(widgetId.current);
       token.current = "";
       if (response.status === 503) {
-        setStatus({ state: "unavailable" });
+        becomeUnavailable();
         return;
       }
       setStatus({
@@ -209,17 +220,7 @@ export function NewsletterSignupForm({
       </h2>
       <p className="newsletter-signup-body">{body}</p>
 
-      {status.state === "done" ? (
-        <p className="newsletter-signup-note" id={statusId} role="status">
-          Check your inbox. Open the link in the message to join the list.
-          Nothing is added until you do.
-        </p>
-      ) : status.state === "unavailable" ? (
-        <p className="newsletter-signup-note" id={statusId} role="status">
-          Signup is not available yet. This site cannot send the confirmation
-          message, so it will not take your address.
-        </p>
-      ) : (
+      {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="newsletter-signup-form" onSubmit={submit} noValidate>
           <label className="newsletter-signup-label" htmlFor={fieldId}>
             Email address
@@ -249,9 +250,6 @@ export function NewsletterSignupForm({
           {previewOnly ? null : (
             <div className="newsletter-signup-check" ref={challenge} />
           )}
-          <p className="newsletter-signup-note" id={statusId} aria-live="polite">
-            {status.state === "error" ? status.message : consentNote}
-          </p>
           <noscript>
             <p className="newsletter-signup-note">
               Signup needs JavaScript turned on, because every signup is checked
@@ -260,6 +258,21 @@ export function NewsletterSignupForm({
           </noscript>
         </form>
       )}
+      <p
+        className="newsletter-signup-note"
+        id={statusId}
+        ref={note}
+        role="status"
+        tabIndex={-1}
+      >
+        {status.state === "done"
+          ? "Check your inbox. Open the link in the message to join the list. Nothing is added until you do."
+          : status.state === "unavailable"
+            ? "Signup is not available yet. This site cannot send the confirmation message, so it will not take your address."
+            : status.state === "error"
+              ? status.message
+              : consentNote}
+      </p>
     </div>
   );
 }

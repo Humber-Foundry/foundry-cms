@@ -268,6 +268,89 @@ describe("the public contact form", () => {
     expect(document.querySelector("input")).toBeNull();
   });
 
+  /** The one note the form keeps from its first render. */
+  function statusNote() {
+    return document.querySelector<HTMLElement>('.contact-form-note[role="status"]');
+  }
+
+  for (const [answer, setUp] of [
+    [
+      "a not-available answer",
+      () =>
+        answerStatus({
+          available: false,
+          schemaVersion: null,
+          turnstileAction: null,
+          turnstileSiteKey: null,
+        }),
+    ],
+    [
+      "a failed status request",
+      () =>
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline")),
+    ],
+  ] as const) {
+    it(`keeps one status note and moves focus to it after ${answer}`, async () => {
+      setUp();
+      render();
+      const note = statusNote()!;
+      expect(note).not.toBeNull();
+      expect(note.textContent).toContain("only to reply to you");
+      startUsing();
+      expect(document.activeElement).toBe(field("name"));
+      await waitFor(() => noteContaining("not ready yet"));
+      // The same element changes its text, so a screen reader announces it.
+      expect(statusNote()).toBe(note);
+      expect(note.textContent).toContain("cannot take your message");
+      // The focused field is gone, so focus moves to the note that says why.
+      expect(document.activeElement).toBe(note);
+      expect(note.tabIndex).toBe(-1);
+    });
+  }
+
+  it("leaves focus alone when the form was not in use", async () => {
+    answerStatus({
+      available: false,
+      schemaVersion: null,
+      turnstileAction: null,
+      turnstileSiteKey: null,
+    });
+    render({}, 3_000);
+    const outside = document.createElement("button");
+    document.body.prepend(outside);
+    outside.focus();
+    visitorScrollsTo(host!);
+    await waitFor(() => noteContaining("not ready yet"));
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("asks once per form when two contact forms share a page", async () => {
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    host = document.createElement("div");
+    host.className = "site-canvas";
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => {
+      root!.render(
+        createElement("div", null, [
+          createElement(ContactForm, { ...props, key: "a", titleId: "a" }),
+          createElement(ContactForm, { ...props, key: "b", titleId: "b" }),
+        ]),
+      );
+    });
+    const names = document.querySelectorAll<HTMLInputElement>('[name="name"]');
+    expect(names).toHaveLength(2);
+    names[0]!.focus();
+    await waitFor(() => statusRequests[0]);
+    names[1]!.focus();
+    await waitFor(() => statusRequests[1]);
+    names[0]!.focus();
+    names[1]!.focus();
+    await settle();
+    expect(statusRequests).toHaveLength(2);
+  });
+
   it("says the form is not ready when the status answer is not JSON", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("<html>Server error</html>", { status: 500 }),

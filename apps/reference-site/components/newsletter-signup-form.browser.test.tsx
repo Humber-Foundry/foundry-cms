@@ -368,6 +368,80 @@ describe("the public newsletter signup form", () => {
     expect(document.querySelector("input")).toBeNull();
   });
 
+  /** The one note the form keeps from its first render. */
+  function statusNote() {
+    return document.querySelector<HTMLElement>(
+      '.newsletter-signup-note[role="status"]',
+    );
+  }
+
+  for (const [answer, setUp] of [
+    [
+      "a not-available answer",
+      () => answerStatus({ available: false, turnstileSiteKey: null }),
+    ],
+    [
+      "a failed status request",
+      () =>
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline")),
+    ],
+  ] as const) {
+    it(`keeps one status note and moves focus to it after ${answer}`, async () => {
+      setUp();
+      render();
+      const note = statusNote()!;
+      expect(note).not.toBeNull();
+      expect(note.textContent).toBe(props.consentNote);
+      startUsing();
+      expect(document.activeElement).toBe(addressField());
+      await waitForUnavailable();
+      // The same element changes its text, so a screen reader announces it.
+      expect(statusNote()).toBe(note);
+      expect(note.textContent).toContain("will not take your address");
+      // The focused field is gone, so focus moves to the note that says why.
+      expect(document.activeElement).toBe(note);
+      expect(note.tabIndex).toBe(-1);
+    });
+  }
+
+  it("leaves focus alone when the form was not in use", async () => {
+    answerStatus({ available: false, turnstileSiteKey: null });
+    render({}, 3_000);
+    const outside = document.createElement("button");
+    document.body.prepend(outside);
+    outside.focus();
+    visitorScrollsTo(host!);
+    await waitForUnavailable();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("asks once per form when two signup forms share a page", async () => {
+    answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
+    standInWidget();
+    host = document.createElement("div");
+    host.className = "site-canvas";
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => {
+      root!.render(
+        createElement("div", null, [
+          createElement(NewsletterSignupForm, { ...props, key: "a", titleId: "a" }),
+          createElement(NewsletterSignupForm, { ...props, key: "b", titleId: "b" }),
+        ]),
+      );
+    });
+    const fields = document.querySelectorAll<HTMLInputElement>("input");
+    expect(fields).toHaveLength(2);
+    fields[0]!.focus();
+    await waitFor(() => statusRequests[0]);
+    fields[1]!.focus();
+    await waitFor(() => statusRequests[1]);
+    fields[0]!.focus();
+    fields[1]!.focus();
+    await settle();
+    expect(statusRequests).toHaveLength(2);
+  });
+
   it("says signup is not available when the status answer is not JSON", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("<html>Server error</html>", { status: 500 }),

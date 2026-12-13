@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { contactFormEnvelope } from "./contact-form-envelope";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
+import { useStatusNote } from "./use-status-note";
 
 /**
  * The public contact form.
@@ -86,6 +87,16 @@ export function ContactForm({
   const token = useRef("");
   const endpoint = `/api/forms/${encodeURIComponent(formId)}/submissions`;
 
+  // Every change to "unavailable" goes through here, because that change
+  // removes the fields, and focus may be in one of them.
+  const { note, beforeFieldsRemoved } = useStatusNote(
+    status.state === "unavailable",
+  );
+  const becomeUnavailable = useCallback(() => {
+    beforeFieldsRemoved();
+    setStatus({ state: "unavailable" });
+  }, [beforeFieldsRemoved]);
+
   const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
       const response = await fetch(endpoint, {
@@ -105,7 +116,7 @@ export function ContactForm({
         !value.turnstileAction ||
         !value.schemaVersion
       ) {
-        setStatus({ state: "unavailable" });
+        becomeUnavailable();
         return;
       }
       setStatus({
@@ -115,9 +126,9 @@ export function ContactForm({
         schemaVersion: value.schemaVersion,
       });
     } catch {
-      if (!signal.aborted) setStatus({ state: "unavailable" });
+      if (!signal.aborted) becomeUnavailable();
     }
-  }, [endpoint]);
+  }, [becomeUnavailable, endpoint]);
 
   const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
     void checkStatus(signal);
@@ -149,13 +160,13 @@ export function ContactForm({
           },
         });
       } catch {
-        if (!cancelled) setStatus({ state: "unavailable" });
+        if (!cancelled) becomeUnavailable();
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [previewOnly, siteKey, turnstileAction]);
+  }, [becomeUnavailable, previewOnly, siteKey, turnstileAction]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -240,16 +251,7 @@ export function ContactForm({
       </h2>
       <p className="contact-form-body">{body}</p>
 
-      {status.state === "done" ? (
-        <p className="contact-form-note" id={statusId} role="status">
-          Thank you. Your message has been sent, and we will read it.
-        </p>
-      ) : status.state === "unavailable" ? (
-        <p className="contact-form-note" id={statusId} role="status">
-          This form is not ready yet, so it cannot take your message. Please try
-          again later.
-        </p>
-      ) : (
+      {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="contact-form-fields" onSubmit={submit} noValidate>
           <label className="contact-form-label" htmlFor={nameId}>
             Your name
@@ -309,11 +311,6 @@ export function ContactForm({
           >
             {status.state === "sending" ? "Sending…" : actionLabel}
           </button>
-          <p className="contact-form-note" id={statusId} aria-live="polite">
-            {status.state === "error"
-              ? status.message
-              : "We use your message and your address only to reply to you."}
-          </p>
           <noscript>
             <p className="contact-form-note">
               This form needs JavaScript turned on, because every message is
@@ -322,6 +319,21 @@ export function ContactForm({
           </noscript>
         </form>
       )}
+      <p
+        className="contact-form-note"
+        id={statusId}
+        ref={note}
+        role="status"
+        tabIndex={-1}
+      >
+        {status.state === "done"
+          ? "Thank you. Your message has been sent, and we will read it."
+          : status.state === "unavailable"
+            ? "This form is not ready yet, so it cannot take your message. Please try again later."
+            : status.state === "error"
+              ? status.message
+              : "We use your message and your address only to reply to you."}
+      </p>
     </div>
   );
 }

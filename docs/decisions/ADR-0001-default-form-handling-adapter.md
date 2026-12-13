@@ -28,8 +28,11 @@
 > status request to the Worker. Until the answer comes, the fields take input
 > after the page hydrates, and the send button waits. When the answer says the
 > form does not work, or the request fails, the form says that it is not
-> ready. The shared code is in
-> `apps/reference-site/components/use-first-use.ts`.
+> ready. The form keeps one status note from its first render and changes only
+> its text, so a screen reader announces the change. If focus was in the
+> removed fields, focus moves to that note. The shared code is in
+> `use-first-use.ts` and `use-status-note.ts`, in
+> `apps/reference-site/components/`.
 
 ## Context
 

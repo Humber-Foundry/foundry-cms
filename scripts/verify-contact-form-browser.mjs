@@ -320,13 +320,18 @@ async function expectSendEnabled(page, selector) {
 
 /**
  * Saves a screenshot of the whole page, with a panel added at the top that
- * says how many status requests each form made. The panel is for the reader
+ * says how many status requests each form made, and which element has focus. The panel is for the reader
  * of the screenshot only.
  */
 async function evidenceShot(page, statusRequests, shotDirectory, name, caption) {
   if (shotDirectory === null) return;
   await page.evaluate(
     ({ text }) => {
+      const focused = document.activeElement;
+      const focusLine =
+        focused === null || focused === document.body
+          ? "Focus: none"
+          : `Focus: <${focused.tagName.toLowerCase()} class="${focused.className}"${focused.getAttribute("role") === null ? "" : ` role="${focused.getAttribute("role")}"`}>`;
       let panel = document.getElementById("form-status-evidence");
       if (panel === null) {
         panel = document.createElement("div");
@@ -335,7 +340,7 @@ async function evidenceShot(page, statusRequests, shotDirectory, name, caption) 
           "position:absolute;top:0;left:0;right:0;z-index:9999;padding:8px 12px;font:14px/1.4 monospace;background:#111;color:#fff;white-space:pre-wrap;overflow-wrap:anywhere";
         document.body.append(panel);
       }
-      panel.textContent = text;
+      panel.textContent = `${text}\n${focusLine}`;
     },
     {
       text: `${caption}\nGET ${contactStatusPath}: ${statusRequests[contactStatusPath]}    GET ${signupStatusPath}: ${statusRequests[signupStatusPath]}`,
@@ -487,61 +492,87 @@ async function verifyStatusIsAskedOnFirstUse(browser, origin, shotDirectory) {
     await context.close();
   }
 
-  // Both forms say they are not available when the answer says so.
-  {
-    const { context, page, statusRequests, errors } = await countedHomePage(
-      browser,
-      origin,
-      desktop,
-      (path) =>
-        path === contactStatusPath
-          ? {
-              available: false,
-              schemaVersion: null,
-              turnstileAction: null,
-              turnstileSiteKey: null,
-            }
-          : { available: false, turnstileSiteKey: null },
-    );
-    await page.locator('.contact-form-section [name="name"]').focus();
-    await page.locator(".newsletter-signup input").focus();
-    await page.getByText("This form is not ready yet").waitFor();
-    await page.getByText("Signup is not available yet").waitFor();
-    expectStatusRequests(statusRequests, 1, 1, "not-available");
-    await evidenceShot(
-      page,
-      statusRequests,
-      shotDirectory,
-      "06-not-available",
-      "6. Status says the forms are not set up: both say they are not available.",
-    );
-    expectNoPageErrors(errors, "not-available");
-    await context.close();
-  }
-
-  // A failed status request: the form says it is not ready, and the rest of
-  // the page keeps working.
-  {
-    const { context, page, statusRequests, errors } = await countedHomePage(
-      browser,
-      origin,
-      desktop,
-      (path) => (path === contactStatusPath ? "fail" : workingSignup),
-    );
-    await page.locator('.contact-form-section [name="name"]').focus();
-    await page.getByText("This form is not ready yet").waitFor();
-    await page.locator(".newsletter-signup input").focus();
-    await expectSendEnabled(page, ".newsletter-signup-button");
-    expectStatusRequests(statusRequests, 1, 1, "failed-request");
-    await evidenceShot(
-      page,
-      statusRequests,
-      shotDirectory,
-      "07-failed-status-request",
-      "7. Contact status request failed: that form says it is not ready. Signup still works.",
-    );
-    expectNoPageErrors(errors, "failed-request");
-    await context.close();
+  // A form whose status says it is not set up, or whose status request fails,
+  // says so in the note it had from the start. The field that had focus is
+  // removed, so focus moves to that note. The other form keeps working.
+  const notSetUp = (path) =>
+    path === contactStatusPath
+      ? {
+          available: false,
+          schemaVersion: null,
+          turnstileAction: null,
+          turnstileSiteKey: null,
+        }
+      : { available: false, turnstileSiteKey: null };
+  const forms = [
+    {
+      key: "contact",
+      statusPath: contactStatusPath,
+      field: '.contact-form-section [name="name"]',
+      note: '.contact-form-note[role="status"]',
+      notice: "This form is not ready yet",
+      other: { field: ".newsletter-signup input", button: ".newsletter-signup-button" },
+      counts: (own) => [own, 1],
+    },
+    {
+      key: "signup",
+      statusPath: signupStatusPath,
+      field: ".newsletter-signup input",
+      note: '.newsletter-signup-note[role="status"]',
+      notice: "Signup is not available yet",
+      other: { field: '.contact-form-section [name="name"]', button: ".contact-form-button" },
+      counts: (own) => [1, own],
+    },
+  ];
+  const cases = [
+    { key: "not-available", number: "06", answer: notSetUp, words: "status says the form is not set up" },
+    { key: "failed", number: "07", answer: () => "fail", words: "status request failed" },
+  ];
+  for (const outcome of cases) {
+    for (const form of forms) {
+      const { context, page, statusRequests, errors } = await countedHomePage(
+        browser,
+        origin,
+        desktop,
+        (path) => (path === form.statusPath ? outcome.answer(path) : working(path)),
+      );
+      // The note is in the page from the start. The same element must carry
+      // the notice, so that a screen reader announces the new text.
+      await page.locator(form.note).evaluate((note) => {
+        window.__statusNote = note;
+      });
+      await page.locator(form.field).focus();
+      await page.getByText(form.notice).waitFor();
+      const focus = await page.locator(form.note).evaluate((note) => ({
+        same: note === window.__statusNote,
+        focused: document.activeElement === note,
+        text: note.textContent,
+      }));
+      if (!focus.same || !focus.focused || !focus.text.includes(form.notice)) {
+        throw new Error(
+          `status_note:${outcome.key}:${form.key}:${JSON.stringify(focus)}`,
+        );
+      }
+      // The rest of the page keeps working: the other form still gets ready.
+      const [contactCount, signupCount] = form.counts(1);
+      await evidenceShot(
+        page,
+        statusRequests,
+        shotDirectory,
+        `${outcome.number}-${outcome.key}-${form.key}-focus-on-note`,
+        `${Number(outcome.number)}. ${form.key === "contact" ? "Contact" : "Signup"} form: ${outcome.words}. Focus moves to its note.`,
+      );
+      await page.locator(form.other.field).focus();
+      await expectSendEnabled(page, form.other.button);
+      expectStatusRequests(
+        statusRequests,
+        contactCount,
+        signupCount,
+        `${outcome.key}-${form.key}`,
+      );
+      expectNoPageErrors(errors, `${outcome.key}-${form.key}`);
+      await context.close();
+    }
   }
 }
 
