@@ -129,8 +129,9 @@ the dashboard gallery and picker; it never replaces the source and is never
 published. An asset may have none, and a request for one it does not have is
 answered as missing; the source is never served in its place.
 
-**Responsive copy** — A smaller WebP copy of a published photo, made at one
-fixed width by the static copy step at build time. Its address,
+**Responsive copy** — A smaller WebP copy of a published photo, made by the
+static copy step at build time at one of a few set widths, or at the photo's
+own width. Its address,
 `/media/copies/<assetId>-<hash>-<width>.webp`, holds the first 16 characters
 of the source's SHA-256 hash, so a copy never changes and browsers may keep it
 for a year. Only a photo on the published site gets copies. A photo the build

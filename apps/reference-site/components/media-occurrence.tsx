@@ -38,8 +38,8 @@ export function MediaOccurrence({
           alt=""
           delivery={delivery}
           accessToken={accessToken}
-          // The photo fills the page's content width. A crop shows part of a
-          // wider image, so the browser needs a copy that much wider.
+          // The photo is at most as wide as the window. A crop shows part of
+          // a wider image, so the browser needs a copy that much wider.
           sizes={`${Math.ceil(100 / (occurrence.crop?.width ?? 1))}vw`}
           loading={loading}
           style={crop?.image}

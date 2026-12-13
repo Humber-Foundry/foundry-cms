@@ -557,16 +557,15 @@ export async function copyStaticPublicPages(root, options = {}) {
       }
       await writeFile(join(staging, id), bytes);
       const responsive = await makeResponsiveCopies(id, bytes, { root });
-      for (const copy of responsive?.copies ?? []) {
-        // Staged at the same relative path as in the static assets.
-        await mkdir(join(staging, responsiveCopyDirectory), { recursive: true });
-        await writeFile(join(staging, copy.path), copy.bytes);
-      }
+      const copies = responsive?.copies ?? [];
+      // Staged at the same relative path as in the static assets.
+      if (copies.length > 0) await mkdir(join(staging, responsiveCopyDirectory), { recursive: true });
+      for (const copy of copies) await writeFile(join(staging, copy.path), copy.bytes);
       photos.set(id, {
         extension,
         // The displayed size, or null when the build cannot read the photo.
         size: responsive === null ? null : { width: responsive.width, height: responsive.height },
-        copies: (responsive?.copies ?? []).map(({ width, path }) => ({ width, path })),
+        copies: copies.map(({ width, path }) => ({ width, path })),
       });
     }
     const assetRoot = join(root, staticAssets);
