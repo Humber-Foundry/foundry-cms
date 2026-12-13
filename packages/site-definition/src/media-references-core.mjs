@@ -37,9 +37,9 @@ function collectMediaAssetIds(value, into) {
  * occurrences, photos chosen for a page-component image field, and the main
  * image, thumbnail and inline images of every published blog post. It also
  * includes the photos in the translated text of every page and every
- * published post (ADR-0056). It is the
- * set copied into static public output and allowed by the public media route;
- * authenticated preview capabilities cover this set for a draft definition.
+ * published post (ADR-0056). It is the set copied into static public output
+ * and allowed by the public media route; authenticated preview capabilities
+ * cover this set for a draft definition.
  *
  * Every page contributes, not only the home page, so a photo placed on any
  * page keeps the asset servable and protected from deletion. See ADR-0026.

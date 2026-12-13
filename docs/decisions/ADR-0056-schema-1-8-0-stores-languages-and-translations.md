@@ -143,9 +143,10 @@ count, because no page shows a basis. Site-level translations are not read,
 because every site field is plain text.
 
 The set does not apply `hiddenIn` or a page's or post's `languages`. A photo
-in a section that one language hides is still served, as it was before 1.8.0.
-The set only grows to cover what a translation adds. Narrowing it to what
-each language shows is left to the per-language pages (#296).
+in a section that one language hides is still served, as every section's
+photos were before 1.8.0. The set only grows to cover what a translation adds.
+This keeps one photo set for every language, as #291 section 5 says: "One
+photo serves every language." No ticket plans to narrow the set.
 
 ## Size
 
