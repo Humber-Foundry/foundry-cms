@@ -280,15 +280,21 @@ function latestInstant(instants: ReadonlyArray<string>): string {
 }
 
 /** The source state of a source allowed to measure this metric. */
+function isSelectableTrafficMetric(metricKey: AnalyticsMetricKey): boolean {
+  return (
+    metricKey === "web.page_views" ||
+    metricKey === "web.visits" ||
+    metricKey === "content.page_views"
+  );
+}
+
 function owningSourceState(
   definition: AnalyticsMetricDefinition,
   scope: ReadingScope,
 ): AnalyticsSourceState | undefined {
   const owners =
     scope.trafficSource !== undefined &&
-    (definition.metricKey === "web.page_views" ||
-      definition.metricKey === "web.visits" ||
-      definition.metricKey === "content.page_views")
+    isSelectableTrafficMetric(definition.metricKey)
       ? [scope.trafficSource]
       : analyticsMetricSources(definition);
   return (
@@ -299,6 +305,16 @@ function owningSourceState(
     ) ??
     scope.sourceStates.find((candidate) => owners.includes(candidate.source))
   );
+}
+
+function selectedTrafficSource(
+  definition: AnalyticsMetricDefinition,
+  scope: ReadingScope,
+): "analytics_engine" | "cloudflare_web" | undefined {
+  if (isSelectableTrafficMetric(definition.metricKey)) {
+    return scope.trafficSource;
+  }
+  return undefined;
 }
 
 function absentReason(
@@ -329,7 +345,7 @@ function unavailableReading(
     subjectType: subject.subjectType ?? definition.subjectTypes[0],
     subjectId: subject.subjectId,
     // The source named here is the one whose state explains the absence.
-    source: state?.source ?? definition.source,
+    source: state?.source ?? selectedTrafficSource(definition, scope) ?? definition.source,
     sourceName: state?.sourceName ?? null,
     sourceMetric: null,
     definitionVersion: null,

@@ -1207,6 +1207,22 @@ describe("the daily traffic series behind the chart", () => {
     });
   });
 
+  it("names the selected traffic source before any source has projected", async () => {
+    sourceStates = [];
+
+    const overview = await application(undefined, "analytics_engine").queries.overview({
+      actor,
+      range: week,
+    });
+
+    expect(
+      overview.metrics.find((metric) => metric.metricKey === "web.page_views"),
+    ).toMatchObject({
+      source: "analytics_engine",
+      value: { state: "unavailable", reason: "not_measured" },
+    });
+  });
+
   it("leaves out a day that has not begun", async () => {
     const traffic = await application("2026-07-01T12:00:00.000Z").queries
       .traffic({ actor, range: week });
