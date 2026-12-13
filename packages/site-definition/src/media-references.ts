@@ -1,25 +1,10 @@
-import type { SiteDefinition } from "./index";
 import { publishedMediaPath } from "./seo";
+import { mediaAssetIdFromPublishedPath } from "./media-references-core.mjs";
 
-/**
- * A page-component image field holds either a static bundled path
- * (`/foundry-workshop.svg`), an external `https://` URL, or a reference to a
- * gallery media asset. A gallery reference is stored as that asset's public
- * media path, `/api/media/<assetId>`, so the same value serves the published
- * site directly and is recognised here everywhere the asset must be found.
- */
-const publishedMediaPattern = /^\/api\/media\/([^/?#]+)$/u;
-
-/** The asset id a published media path names, or null if it is not one. */
-export function mediaAssetIdFromPublishedPath(src: string): string | null {
-  const match = publishedMediaPattern.exec(src);
-  if (match === null) return null;
-  try {
-    return decodeURIComponent(match[1]!);
-  } catch {
-    return null;
-  }
-}
+export {
+  mediaAssetIdFromPublishedPath,
+  siteDefinitionMediaAssetIds,
+} from "./media-references-core.mjs";
 
 /** The value an image field stores when the owner picks a gallery photo. */
 export function mediaImageSrc(assetId: string): string {
@@ -42,55 +27,6 @@ export function mediaAssetIdFromImageAddress(address: string): string | null {
   } catch {
     return null;
   }
-}
-
-function collectMediaAssetIds(value: unknown, into: Set<string>): void {
-  if (typeof value === "string") {
-    const assetId = mediaAssetIdFromPublishedPath(value);
-    if (assetId !== null) into.add(assetId);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectMediaAssetIds(item, into);
-    return;
-  }
-  if (typeof value === "object" && value !== null) {
-    for (const item of Object.values(value)) collectMediaAssetIds(item, into);
-  }
-}
-
-/**
- * Every gallery media asset the site references: photos placed as media
- * occurrences, photos chosen for a page-component image field, and the main
- * image, thumbnail and inline images of every published blog post. It is the
- * set of assets the site is allowed to serve — the public route serves them
- * for the published site, and the authenticated preview capability covers them
- * for the draft.
- *
- * Every page contributes, not only the home page, so a photo placed on any
- * page keeps the asset servable and protected from deletion. See ADR-0026.
- *
- * Only published posts (`targetVisibility === "public"`) contribute, so an
- * unpublished post's photos are not made publicly serveable by its presence in
- * the stored definition. See ADR-0013.
- */
-export function siteDefinitionMediaAssetIds(
-  definition: SiteDefinition,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const page of definition.pages) {
-    for (const occurrence of page.media ?? []) {
-      ids.add(occurrence.asset.assetId);
-    }
-    collectMediaAssetIds(page.sections, ids);
-  }
-  for (const post of definition.blog?.posts ?? []) {
-    if (post.targetVisibility !== "public") continue;
-    collectMediaAssetIds(post.mainImage, ids);
-    collectMediaAssetIds(post.seo?.shareImage, ids);
-    collectMediaAssetIds(post.body, ids);
-  }
-  return ids;
 }
 
 export type MediaImageDelivery = "authenticated" | "published";
