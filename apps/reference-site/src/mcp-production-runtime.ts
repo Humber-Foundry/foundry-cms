@@ -373,7 +373,10 @@ export function createProductionMcpRuntime(
   const site = createSiteApplication({
     siteId: installedSiteDefinition.site.id,
     publishedSites: createInMemoryPublishedSiteRepository([
-      createPublishedSiteBundle(installedSiteDefinition),
+      createPublishedSiteBundle(
+        installedSiteDefinition,
+        installedPageComponentRegistry,
+      ),
     ]),
   });
   const readApplication = createMcpReadApplication({

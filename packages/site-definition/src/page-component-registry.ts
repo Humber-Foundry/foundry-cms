@@ -10,6 +10,7 @@ import { designContract } from "./design-tokens";
 import {
   assignRegisteredItemIds,
   projectedItemIdPattern,
+  registeredArrayItems,
 } from "./site-definition-projection.mjs";
 import {
   RICH_TEXT_VERSION,
@@ -188,6 +189,51 @@ function hasImplicitItemId(field: ArrayField): boolean {
   return !Object.hasOwn(field.fields, "id");
 }
 
+/**
+ * The shape of one field key: one segment of a field path. A key with a dot
+ * in it would make a path that also names a field inside an object, so
+ * `a.b` could be the prop `a.b` or the field `b` of the prop `a`.
+ */
+const fieldKeyPattern = /^[a-z][A-Za-z0-9_]*$/u;
+
+/**
+ * Throws when a field key, at any depth, is not one field path segment. The
+ * field list joins the keys with dots to make a field path, so each key must
+ * be one segment, or two fields could get the same path.
+ */
+function requireFieldPathSegmentKeys(
+  type: string,
+  fields: Readonly<Record<string, PageComponentField>>,
+  parent = type,
+): void {
+  for (const [key, field] of Object.entries(fields)) {
+    const name = `${parent}.${key}`;
+    if (!fieldKeyPattern.test(key)) {
+      throw new TypeError(
+        `page_component_field_key_invalid: ${name}. A field key starts with a lowercase letter and holds only letters, digits and "_".`,
+      );
+    }
+    if (field.control === "object" || field.control === "array") {
+      requireFieldPathSegmentKeys(type, field.fields, name);
+    }
+  }
+}
+
+/**
+ * The first item id that two items of one section share, or `null`. Each
+ * item id is part of a field path, so two items with one id would give two
+ * texts the same path.
+ */
+function repeatedItemId(props: Readonly<Record<string, unknown>>): string | null {
+  const seen = new Set<string>();
+  for (const item of registeredArrayItems(props)) {
+    if (typeof item.id !== "string") continue;
+    if (seen.has(item.id)) return item.id;
+    seen.add(item.id);
+  }
+  return null;
+}
+
 function validateField(
   field: PageComponentField,
   value: unknown,
@@ -325,6 +371,7 @@ export function createRegisteredPageComponent<
   if (!/^[a-z][A-Za-z0-9]*$/u.test(input.type)) {
     throw new TypeError("page_component_type_invalid");
   }
+  requireFieldPathSegmentKeys(input.type, input.fields);
   const editableFields = Object.freeze(
     Object.entries(input.fields)
       .filter(([, field]) => field.editable !== false)
@@ -379,6 +426,11 @@ export function createRegisteredPageComponent<
       Object.entries(input.fields).forEach(([key, field]) =>
         validateField(field, props[key], `${id}.props.${key}`, errors, true),
       );
+      const repeated = repeatedItemId(props);
+      if (repeated !== null && errors[`${id}.props`] === undefined) {
+        errors[`${id}.props`] =
+          `Give each item its own id: ${repeated} is used twice.`;
+      }
       return Object.keys(errors).length === 0
         ? { ok: true }
         : { ok: false, errors };
@@ -642,6 +694,11 @@ const foundationComponents = {
 function registryFromComponents(
   components: Readonly<Record<string, PageComponentRegistration>>,
 ): PageComponentRegistry {
+  // A registration made by hand does not pass through
+  // `createRegisteredPageComponent`, so its keys are checked here too.
+  for (const registration of Object.values(components)) {
+    requireFieldPathSegmentKeys(registration.type, registration.fields);
+  }
   const frozen = Object.freeze({ ...components });
   return Object.freeze({
     components: frozen,

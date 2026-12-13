@@ -1,5 +1,6 @@
 import {
   DuplicateEditableSiteFieldPathError,
+  foundationPageComponentRegistry,
   isSectionShownInLanguage,
   isShownInLanguage,
   isSiteDefinition,
@@ -7,6 +8,7 @@ import {
   serializeSiteDefinitionRichTextForPublication,
   serializeTranslatedRichTextForPublication,
   siteDefinitionSchema,
+  type PageComponentRegistry,
   type SiteDefinition,
   type SitePage,
   type SiteDefinitionSchemaVersion,
@@ -538,11 +540,15 @@ export class ContentPublicationValidationError extends Error {
  * Refuses a revision that gives one field path twice, and names the path. No
  * language view of it can be made, so it is never approved or published
  * (ADR-0056 section 9). The yes-or-no validator after this refuses it too,
- * but cannot say why.
+ * but cannot say why. With the installation's component registry, the
+ * check includes the text of registered sections (ADR-0059).
  */
-function requireUniqueFieldPathsToPublish(definition: SiteDefinition): void {
+function requireUniqueFieldPathsToPublish(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): void {
   try {
-    requireUniqueSiteFieldPaths(definition);
+    requireUniqueSiteFieldPaths(definition, pageComponents);
   } catch (error) {
     if (!(error instanceof DuplicateEditableSiteFieldPathError)) throw error;
     throw new ContentPublicationValidationError(
@@ -583,14 +589,21 @@ function publicSiteDefinition(definition: SiteDefinition): SiteDefinition {
   };
 }
 
+/**
+ * The files of one publication. Give the installation's component registry
+ * to publish the rich text of registered sections as rich-text files too
+ * (ADR-0059). Without it, those files are not made.
+ */
 export function serializeContentPublicationArtifacts(
   definition: SiteDefinition,
   dates?: PublicationDates,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<ContentPublicationArtifact> {
   return serializeContentPublicationArtifactsAtPath(
     definition,
     publishedSiteDefinitionPath,
     dates,
+    pageComponents,
   );
 }
 
@@ -600,6 +613,7 @@ function serializeContentPublicationArtifactsAtPath(
     | typeof publishedSiteDefinitionPath
     | typeof legacyPublishedSiteDefinitionPath,
   dates?: PublicationDates,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<ContentPublicationArtifact> {
   const publicDefinition = publicSiteDefinition(definition);
   const richTextDefinition =
@@ -620,7 +634,10 @@ function serializeContentPublicationArtifactsAtPath(
     },
     ...(dates === undefined ? [] : [{ path: publishedDatesPath as typeof publishedDatesPath, bytes: `${canonicalJson(dates)}\n` }]),
     ...[
-      ...serializeSiteDefinitionRichTextForPublication(richTextDefinition),
+      ...serializeSiteDefinitionRichTextForPublication(
+        richTextDefinition,
+        pageComponents,
+      ),
       // A translated rich-text field is published under
       // `content/rich-text/_<lang>/`, value only (ADR-0056).
       ...serializeTranslatedRichTextForPublication(richTextDefinition),
@@ -635,6 +652,7 @@ export function serializeContentPublicationArtifactsForVersion(
   definition: SiteDefinition,
   serializationVersion: ContentSerializationVersion,
   dates?: PublicationDates,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<ContentPublicationArtifact> {
   if (serializationVersion === contentSerializationVersion && dates === undefined) {
     throw new TypeError("published_dates_required");
@@ -651,6 +669,7 @@ export function serializeContentPublicationArtifactsForVersion(
         definition,
         descriptor.definitionPath,
         serializationVersion === contentSerializationVersion ? dates : undefined,
+        pageComponents,
       );
 }
 
@@ -781,11 +800,12 @@ export async function createContentApprovalFingerprint(
     | typeof contentSerializationVersion = previousContentSerializationVersion,
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
   dates?: PublicationDates,
+  pageComponents?: PageComponentRegistry,
 ): Promise<ContentApprovalFingerprint> {
   if (revision.inputs.schemaVersion !== revision.definition.schemaVersion) {
     throw new ContentApprovalInvalidError("revision_stale");
   }
-  requireUniqueFieldPathsToPublish(revision.definition);
+  requireUniqueFieldPathsToPublish(revision.definition, pageComponents);
   if (!isDefinition(revision.definition)) {
     throw new ContentApprovalInvalidError("revision_stale");
   }
@@ -794,6 +814,7 @@ export async function createContentApprovalFingerprint(
       revision.definition,
       serializationVersion,
       dates,
+      pageComponents,
     ),
   );
   const canonicalDefinitionHash = await sha256Text(
@@ -1192,6 +1213,7 @@ export function createContentPublicationApplication({
   onVerifiedLive,
   publicationDates,
   isDefinition = isSiteDefinition,
+  pageComponents = foundationPageComponentRegistry,
   now = () => new Date().toISOString(),
 }: {
   store: ContentPublicationStore;
@@ -1206,6 +1228,12 @@ export function createContentPublicationApplication({
   ) => Promise<void>;
   publicationDates?: (revision: ContentRevision) => Promise<PublicationDates>;
   isDefinition?: (value: unknown) => value is SiteDefinition;
+  /**
+   * The installation's component registry. It gives the field paths of
+   * registered section text, and those sections' rich text is published as
+   * rich-text files (ADR-0059).
+   */
+  pageComponents?: PageComponentRegistry;
   now?: () => string;
 }) {
   async function artifactsForRevision(
@@ -1215,7 +1243,12 @@ export function createContentPublicationApplication({
     const dates = version === contentSerializationVersion
       ? await publicationDates?.(revision)
       : undefined;
-    return serializeContentPublicationArtifactsForVersion(revision.definition, version, dates);
+    return serializeContentPublicationArtifactsForVersion(
+      revision.definition,
+      version,
+      dates,
+      pageComponents,
+    );
   }
   async function reconcileVerifiedPublication(
     publication: ContentPublication,
@@ -1277,7 +1310,7 @@ export function createContentPublicationApplication({
       workspaceId,
       revisionNumber,
     );
-    requireUniqueFieldPathsToPublish(selected.definition);
+    requireUniqueFieldPathsToPublish(selected.definition, pageComponents);
     if (!isDefinition(selected.definition)) {
       throw new ContentApprovalInvalidError("revision_stale");
     }
@@ -1384,6 +1417,7 @@ export function createContentPublicationApplication({
         approval.fingerprint.serializationVersion === contentSerializationVersion
           ? await publicationDates?.(revision)
           : undefined,
+        pageComponents,
       );
       if (fingerprint.value !== approval.fingerprint.value) {
         throw new ContentApprovalInvalidError("approval_stale");
@@ -1980,6 +2014,7 @@ export function createContentPublicationApplication({
               : contentSerializationVersion,
             isDefinition,
             await publicationDates?.(revision),
+            pageComponents,
           ),
           approvedBy: input.approvedBy,
           approvedAt,
@@ -2985,6 +3020,7 @@ export function createContentPublicationApplication({
               definition,
               approval.fingerprint.serializationVersion,
               dates,
+              pageComponents,
             );
           } catch {
             throw new ContentPublicationValidationError(

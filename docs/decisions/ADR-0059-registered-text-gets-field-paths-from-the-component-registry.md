@@ -52,6 +52,20 @@ and `richText` prop that is not protected:
 
 Without the registry, a registered section has no fields, as before.
 
+A field path joins keys with ".", so a key that holds a "." could give two
+fields one path: a text prop `a.b` and the field `b` of an object prop `a`.
+To prevent this:
+
+- `createRegisteredPageComponent` and the registry builder refuse a field key
+  that does not start with a lowercase letter or holds a character other than
+  a letter, a digit or "_" (`page_component_field_key_invalid`). This applies
+  at the top level, in an object and in a list item.
+- The registry's validation refuses a registered section that uses one item
+  id twice.
+- `requireUniqueSiteFieldPaths` takes the registry, so the duplicate-path
+  check includes registered text. `applySiteDefinitionEdits`, page add and
+  page copy, approval and publication all pass it.
+
 ### 2. Who passes the registry
 
 - `foundry.content.patch`, through `createMcpDraftApplication`.
@@ -61,14 +75,16 @@ Without the registry, a registered section has no fields, as before.
   registered section by its label ("Card grid removed"), not as "Section".
 - The MCP draft scope check, `mcpRevisionScopes`, so a changed registered text
   needs `content.draft`.
+- Approval and publication, through `createContentPublicationApplication`,
+  and the published site bundle, `createPublishedSiteBundle` (section 4).
 - `foundry.section.list`. It reads `sectionTypeTextFields`, which walks a
   registration by the same rule. Each field it lists has a `path` template
   (`<sectionId>.props.cards.<itemId>.body`), and it lists only text. So every
   path it lists is a path `foundry.content.patch` accepts.
 
 The application factories (`createContentRevisionApplication`,
-`createMcpReadApplication`, `createMcpDraftApplication` and
-`createMcpPublicationApplication`) take the registry as `pageComponents`. Each
+`createMcpReadApplication`, `createMcpDraftApplication`,
+`createMcpPublicationApplication` and `createContentPublicationApplication`) take the registry as `pageComponents`. Each
 uses the foundation registry when none is given, the convention these
 factories already follow. The reference installation passes
 `installedPageComponentRegistry` to each of them.
@@ -79,15 +95,31 @@ factories already follow. The reference installation passes
   registered text in place and saves it through the page composition
   (ADR-0032). Each piece of text has one editing surface, so the side panel
   does not list it a second time.
-- **The translatable field list, the language view, the validator and the
-  published rich-text files.** No translation of a registered text can be
-  stored yet, and a registered `richText` prop is not yet written as a
-  published rich-text file. The tickets that write translations (#298, #299)
-  must pass the registry to `listTranslatableSiteFields`, `languageView` and
-  the translation check. `isBaseSiteDefinition` has no registry, so that check
-  belongs in `isSiteDefinitionWithPageComponents`. Spec #291 section 7 also
-  expects registered rich-text props to become published rich-text files.
-  That is still open, and no ticket in the #291 list owns it yet.
+- **The translatable field list, the language view and the validator.** No
+  translation of a registered text can be stored yet. The tickets that write
+  translations (#298, #299) must pass the registry to
+  `listTranslatableSiteFields`, `languageView` and the translation check.
+  `isBaseSiteDefinition` has no registry, so that check belongs in
+  `isSiteDefinitionWithPageComponents`. For the same reason, a translated
+  registered `richText` prop has no published file under
+  `content/rich-text/_<lang>/` yet.
+
+### 4. A registered rich-text prop is a published rich-text file
+
+Spec #291 section 7 says registered rich-text props become published
+rich-text files. `serializeSiteDefinitionRichTextForPublication` takes the
+registry. With it, each registered `richText` field is written as Markdown on
+the same rule as other rich text: the field path with "/" for ".", under
+`content/rich-text/`. For example,
+`content/rich-text/section_story/props/story.md`, and inside a list
+`content/rich-text/<sectionId>/props/<key>/<itemId>/<field>.md`.
+
+The publication application passes the registry in all three places that
+make the files: the files of the commit, the approval fingerprint
+(`artifactHash`), and the check that a restore reads back the same files
+(`restore_artifact_mismatch`). The serialization version does not change.
+These files fit the `content/rich-text/` rule that the current version
+already has (ADR-0056 section 1).
 
 ## Consequences
 
@@ -98,6 +130,10 @@ factories already follow. The reference installation passes
 - A caller that does not pass the registry sees fewer fields. Section 2 lists
   every caller that must pass it. A new caller that reads or writes registered
   text must pass it too.
+- A site with a registered `richText` prop gets new published files, so its
+  artifact hash changes once. An approval made before this change no longer
+  matches and must be made again. The reference installation has no
+  registered `richText` prop, so its published files do not change.
 - No stored shape changes, so there is no schema step. The MCP output schema
   of `foundry.section.list` gains the required `path` on each field.
 

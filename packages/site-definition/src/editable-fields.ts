@@ -1264,9 +1264,12 @@ export function listTranslatableSiteFields(
  * 9). The validator only answers yes or no, so a save, a page operation and
  * a publish call this first, to tell the owner which path to fix.
  */
-export function requireUniqueSiteFieldPaths(definition: SiteDefinition): void {
+export function requireUniqueSiteFieldPaths(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): void {
   try {
-    translatableBindings(definition);
+    editableFieldBindings(definition, pageComponents);
   } catch (error) {
     if (error instanceof DuplicateEditableSiteFieldPathError) throw error;
     // Any other fault is a shape fault. The validator reports it.
@@ -1305,15 +1308,21 @@ export type PublishedRichTextArtifact = Readonly<{
   markdown: string;
 }>;
 
+/**
+ * One Markdown file for each rich-text field, named after its field path.
+ * Give `pageComponents` to publish the rich-text props of
+ * installation-registered sections too (ADR-0059).
+ */
 export function serializeSiteDefinitionRichTextForPublication(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<PublishedRichTextArtifact> {
   const publicPostIds = new Set(
     definition.blog.posts
       .filter(({ targetVisibility }) => targetVisibility === "public")
       .map(({ id }) => id),
   );
-  return editableFieldBindings(definition)
+  return editableFieldBindings(definition, pageComponents)
     .filter(
       (
         binding,
@@ -1494,7 +1503,10 @@ export function applySiteDefinitionEdits(
   if (Object.keys(duplicateSlugErrors).length > 0) {
     return { ok: false, errors: duplicateSlugErrors };
   }
-  requireUniqueSiteFieldPaths(draft as unknown as SiteDefinition);
+  requireUniqueSiteFieldPaths(
+    draft as unknown as SiteDefinition,
+    pageComponents,
+  );
   if (!isDefinition(draft)) {
     return {
       ok: false,

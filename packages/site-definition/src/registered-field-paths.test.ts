@@ -12,8 +12,10 @@ import {
   parseSerializedRichTextDocument,
   referenceSiteDefinition,
   RICH_TEXT_VERSION,
+  requireUniqueSiteFieldPaths,
   sectionTypeTextFields,
   serializeRichTextDocument,
+  serializeSiteDefinitionRichTextForPublication,
   updateEditableSiteField,
   type RegisteredPageSection,
   type RichTextDocument,
@@ -453,5 +455,290 @@ describe("the text fields a section type offers", () => {
         }
       }
     }
+  });
+});
+
+describe("a field key that would make an unclear path", () => {
+  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
+
+  it("is refused when a component is registered, at any depth", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "dottedTop",
+        label: "Dotted",
+        fields: { "a.b": text },
+      }),
+    ).toThrow(/page_component_field_key_invalid: dottedTop\.a\.b/u);
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "dottedObject",
+        label: "Dotted",
+        fields: {
+          a: {
+            control: "object",
+            label: "A",
+            defaultValue: { "b.c": "Text" },
+            fields: { "b.c": text },
+          },
+        },
+      }),
+    ).toThrow(/page_component_field_key_invalid: dottedObject\.a\.b\.c/u);
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "dottedItem",
+        label: "Dotted",
+        fields: {
+          cards: {
+            control: "array",
+            label: "Cards",
+            defaultValue: [{ "x.y": "Text" }],
+            fields: { "x.y": text },
+          },
+        },
+      }),
+    ).toThrow(/page_component_field_key_invalid: dottedItem\.cards\.x\.y/u);
+  });
+
+  it("is refused when a registry is built from a registration made by hand", () => {
+    const handMade = {
+      ...cardGridComponent,
+      type: "handMade",
+      fields: { ...cardGridComponent.fields, "title.extra": text },
+    };
+
+    expect(() =>
+      createPageComponentRegistry(foundationPageComponentRegistry, [handMade]),
+    ).toThrow(/page_component_field_key_invalid: handMade\.title\.extra/u);
+  });
+});
+
+describe("two items of one section with the same id", () => {
+  function withDuplicateItemIds(): SiteDefinition {
+    const definition = withCardGrids();
+    const home = homePage(definition);
+    return {
+      ...definition,
+      pages: definition.pages.map((page) =>
+        page.id !== home.id
+          ? page
+          : {
+              ...page,
+              sections: page.sections.map((section) => {
+                if (section.id !== "section_cards" || section.type !== "registered") {
+                  return section;
+                }
+                const cards = section.props.cards as Array<Record<string, unknown>>;
+                return {
+                  ...section,
+                  props: {
+                    ...section.props,
+                    cards: cards.map((card) => ({ ...card, id: "section_cards_item_1" })),
+                  },
+                };
+              }),
+            },
+      ),
+    };
+  }
+
+  it("is refused by the section's validation", () => {
+    const section = homePage(withDuplicateItemIds()).sections.find(
+      ({ id }) => id === "section_cards",
+    );
+
+    expect(cardGridComponent.validate(section)).toEqual({
+      ok: false,
+      errors: {
+        "section_cards.props": "Give each item its own id: section_cards_item_1 is used twice.",
+      },
+    });
+    expect(isSiteDefinitionWithPageComponents(withDuplicateItemIds(), registry)).toBe(
+      false,
+    );
+  });
+
+  it("is named by the duplicate field path guard when it gets the registry", () => {
+    expect(() => requireUniqueSiteFieldPaths(withDuplicateItemIds())).not.toThrow();
+    expect(() => requireUniqueSiteFieldPaths(withDuplicateItemIds(), registry)).toThrow(
+      expect.objectContaining({
+        name: "DuplicateEditableSiteFieldPathError",
+        path: "section_cards.props.cards.section_cards_item_1.title",
+      }),
+    );
+  });
+
+  it("refuses an edit batch with the path, before any write", () => {
+    expect(() =>
+      applySiteDefinitionEdits(
+        withDuplicateItemIds(),
+        [{ path: "section_cards.props.title", value: "Our new work" }],
+        (value): value is SiteDefinition => isSiteDefinitionWithPageComponents(value, registry),
+        registry,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        path: "section_cards.props.cards.section_cards_item_1.title",
+      }),
+    );
+  });
+});
+
+describe("text inside a list inside a list item", () => {
+  const linkGroupsComponent = createRegisteredPageComponent({
+    type: "linkGroups",
+    label: "Link groups",
+    fields: {
+      groups: {
+        control: "array",
+        label: "Groups",
+        fields: {
+          heading: { control: "text", label: "Heading", defaultValue: "A group" },
+          note: { control: "richText", label: "Note", defaultValue: paragraph("A note.") },
+          links: {
+            control: "array",
+            label: "Links",
+            fields: {
+              label: { control: "text", label: "Label", defaultValue: "A link" },
+              href: { control: "url", label: "Address", defaultValue: "mailto:hello@example.com" },
+            },
+            defaultValue: [{ label: "A link", href: "mailto:hello@example.com" }],
+          },
+        },
+        defaultValue: [
+          {
+            heading: "First group",
+            note: paragraph("First note."),
+            links: [
+              { label: "First link", href: "mailto:hello@example.com" },
+              { label: "Second link", href: "mailto:hello@example.com" },
+            ],
+          },
+          {
+            heading: "Second group",
+            note: paragraph("Second note."),
+            links: [{ label: "Third link", href: "mailto:hello@example.com" }],
+          },
+        ],
+      },
+    },
+  });
+  const nestedRegistry = createPageComponentRegistry(foundationPageComponentRegistry, [
+    linkGroupsComponent,
+  ]);
+  const home = homePage(referenceSiteDefinition);
+  const definition: SiteDefinition = {
+    ...referenceSiteDefinition,
+    pages: referenceSiteDefinition.pages.map((page) =>
+      page.id !== home.id
+        ? page
+        : {
+            ...page,
+            sections: [...page.sections, linkGroupsComponent.createDefault("section_links")],
+          },
+    ),
+  };
+
+  it("gives each nested item's text a path through both item ids", () => {
+    expect(isSiteDefinitionWithPageComponents(definition, nestedRegistry)).toBe(true);
+    const fields = listEditableSiteFields(definition, nestedRegistry).filter(({ path }) =>
+      path.startsWith("section_links."),
+    );
+
+    expect(fields.map(({ path, label }) => [path, label])).toEqual([
+      ["section_links.props.groups.section_links_item_1.heading", "Groups 1: Heading"],
+      ["section_links.props.groups.section_links_item_1.note", "Groups 1: Note"],
+      [
+        "section_links.props.groups.section_links_item_1.links.section_links_item_2.label",
+        "Groups 1: Links 1: Label",
+      ],
+      [
+        "section_links.props.groups.section_links_item_1.links.section_links_item_3.label",
+        "Groups 1: Links 2: Label",
+      ],
+      ["section_links.props.groups.section_links_item_4.heading", "Groups 2: Heading"],
+      ["section_links.props.groups.section_links_item_4.note", "Groups 2: Note"],
+      [
+        "section_links.props.groups.section_links_item_4.links.section_links_item_5.label",
+        "Groups 2: Links 1: Label",
+      ],
+    ]);
+    expect(sectionTypeTextFields(linkGroupsComponent).map(({ path }) => path)).toEqual([
+      "<sectionId>.props.groups.<itemId>.heading",
+      "<sectionId>.props.groups.<itemId>.note",
+      "<sectionId>.props.groups.<itemId>.links.<itemId>.label",
+    ]);
+  });
+
+  it("writes one nested link label by path", () => {
+    const result = applySiteDefinitionEdits(
+      definition,
+      [
+        {
+          path: "section_links.props.groups.section_links_item_4.links.section_links_item_5.label",
+          value: "Renamed link",
+        },
+      ],
+      (value): value is SiteDefinition => isSiteDefinitionWithPageComponents(value, nestedRegistry),
+      nestedRegistry,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const section = homePage(result.definition).sections.find(
+      ({ id }) => id === "section_links",
+    ) as RegisteredPageSection;
+    const groups = section.props.groups as Array<{ links: Array<{ label: string }> }>;
+    expect(groups.map(({ links }) => links.map(({ label }) => label))).toEqual([
+      ["First link", "Second link"],
+      ["Renamed link"],
+    ]);
+  });
+
+  it("publishes a nested rich-text prop as a file named by its path", () => {
+    const files = serializeSiteDefinitionRichTextForPublication(definition, nestedRegistry)
+      .filter(({ fieldPath }) => fieldPath.startsWith("section_links."))
+      .map(({ filePath, markdown }) => [filePath, markdown]);
+
+    expect(files).toEqual([
+      [
+        "content/rich-text/section_links/props/groups/section_links_item_1/note.md",
+        "First note\\.\n",
+      ],
+      [
+        "content/rich-text/section_links/props/groups/section_links_item_4/note.md",
+        "Second note\\.\n",
+      ],
+    ]);
+  });
+});
+
+describe("published rich-text files of a registered section", () => {
+  it("publishes a registered rich-text prop on the same path rule as other rich text", () => {
+    const files = serializeSiteDefinitionRichTextForPublication(withCardGrids(), registry).map(
+      ({ fieldPath, filePath, markdown }) => ({ fieldPath, filePath, markdown }),
+    );
+
+    expect(files).toEqual(
+      expect.arrayContaining([
+        {
+          fieldPath: "section_cards.props.story",
+          filePath: "content/rich-text/section_cards/props/story.md",
+          markdown: "A long story\\.\n",
+        },
+        {
+          fieldPath: "page_about.section_cards.props.story",
+          filePath: "content/rich-text/page_about/section_cards/props/story.md",
+          markdown: "A long story\\.\n",
+        },
+      ]),
+    );
+  });
+
+  it("keeps the file set of a site with no registry the same as before", () => {
+    expect(
+      serializeSiteDefinitionRichTextForPublication(withCardGrids()).some(({ fieldPath }) =>
+        fieldPath.includes(".props."),
+      ),
+    ).toBe(false);
   });
 });
