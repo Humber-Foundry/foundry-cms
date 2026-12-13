@@ -19,18 +19,20 @@
 
 > **Amended 2026-12-13 by issue #284.** The `GET` signup status route stays.
 > The signup status is a live check, because only the Worker can read the
-> runtime secrets that `readNewsletterSignupReadiness` checks. The build cannot
-> read them. The signup form
+> runtime secrets that `readNewsletterSignupReadiness` checks. The build
+> cannot read them. The signup form
 > (`apps/reference-site/components/newsletter-signup-form.tsx`) asks for its
 > status only when a visitor starts to use it: the first focus or input in the
 > form, or the form scrolling into view after the visitor scrolls. A page load
-> alone asks nothing, also when the form is already in view. The form asks at
-> most one time per page view. So a page view with no form use causes no
-> signup status request to the Worker. Until the answer comes, the address
-> field takes input and the button waits. When the answer says signup is
-> `not_configured`, or the request fails, the form says that signup is not
-> available and takes no address. The rule "No confirmation message means no
-> address taken" does not change.
+> alone asks nothing, also when the form is already in view. A scroll that the
+> browser makes with no visitor input (to a `#fragment` in the address, or
+> back to the old position on a reload) does not count. The form asks at most
+> one time per page view. So a page view with no form use causes no signup
+> status request to the Worker. Until the answer comes, the address field
+> takes input after the page hydrates, and the button waits. When the answer
+> says signup is `not_configured`, or the request fails, the form says that
+> signup is not available and takes no address. The rule "No confirmation
+> message means no address taken" does not change.
 
 ## Context
 

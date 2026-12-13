@@ -66,27 +66,29 @@ export function NewsletterSignupForm({
   const widgetId = useRef<string | undefined>(undefined);
   const token = useRef("");
 
-  const checkStatus = useCallback(async () => {
+  const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
       const response = await fetch("/api/newsletter/signup", {
         headers: { accept: "application/json" },
+        signal,
       });
       const value = (await response.json()) as {
         available?: boolean;
         turnstileSiteKey?: string | null;
       };
+      if (signal.aborted) return;
       if (value.available !== true || !value.turnstileSiteKey) {
         setStatus({ state: "unavailable" });
         return;
       }
       setStatus({ state: "ready", siteKey: value.turnstileSiteKey });
     } catch {
-      setStatus({ state: "unavailable" });
+      if (!signal.aborted) setStatus({ state: "unavailable" });
     }
   }, []);
 
-  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, () => {
-    void checkStatus();
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
+    void checkStatus(signal);
   });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";

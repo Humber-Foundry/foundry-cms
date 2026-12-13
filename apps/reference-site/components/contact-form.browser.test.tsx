@@ -62,6 +62,15 @@ function type(name: string, value: string) {
   element.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/**
+ * A visitor scroll: a wheel turn, then the scroll it causes. A scroll with no
+ * visitor input before it does not count as a use of the form.
+ */
+function visitorScrollsTo(target: HTMLElement) {
+  document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  target.scrollIntoView();
+}
+
 /** Waits long enough for a request the form should not make to show up. */
 async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -71,12 +80,12 @@ describe("the public contact form", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   let host: HTMLElement | undefined;
   /** Every status request the form made. */
-  let asks: Request[] = [];
+  let statusRequests: Request[] = [];
 
   beforeEach(() => {
     vi.restoreAllMocks();
     delete window.turnstile;
-    asks = [];
+    statusRequests = [];
     window.scrollTo(0, 0);
   });
 
@@ -116,7 +125,7 @@ describe("the public contact form", () => {
       async (input, init) => {
         const request = new Request(input as RequestInfo, init);
         if (request.method === "GET") {
-          asks.push(request);
+          statusRequests.push(request);
           return new Response(JSON.stringify(value), {
             headers: { "content-type": "application/json" },
           });
@@ -168,61 +177,72 @@ describe("the public contact form", () => {
     const note = await waitFor(() => noteContaining("not ready yet"));
     expect(note.textContent).toContain("cannot take your message");
     expect(document.querySelector("input")).toBeNull();
-    expect(asks).toHaveLength(1);
+    expect(statusRequests).toHaveLength(1);
   });
 
-  it("asks the server nothing when it first appears", async () => {
+  it("statusRequests the server nothing when it first appears", async () => {
     answerStatus(workingStatus);
     render();
     await settle();
-    expect(asks).toHaveLength(0);
+    expect(statusRequests).toHaveLength(0);
     // The fields are there to be used. Only the send waits for the answer.
     expect(field("name")!.disabled).toBe(false);
     expect(field("message")!.disabled).toBe(false);
     expect(sendButton()!.disabled).toBe(true);
   });
 
-  it("asks once, at the first focus in the form", async () => {
+  it("statusRequests once, at the first focus in the form", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render();
     startUsing();
-    await waitFor(() => asks[0]);
-    expect(new URL(asks[0]!.url).pathname).toBe(
+    await waitFor(() => statusRequests[0]);
+    expect(new URL(statusRequests[0]!.url).pathname).toBe(
       "/api/forms/contact/submissions",
     );
     await readyForm();
     field("email")!.focus();
     type("message", "Hello.");
     await settle();
-    expect(asks).toHaveLength(1);
+    expect(statusRequests).toHaveLength(1);
   });
 
-  it("asks once, at the first input in the form", async () => {
+  it("statusRequests once, at the first input in the form", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render();
     type("message", "Hello.");
-    await waitFor(() => asks[0]);
+    await waitFor(() => statusRequests[0]);
     type("message", "Hello again.");
     await settle();
-    expect(asks).toHaveLength(1);
+    expect(statusRequests).toHaveLength(1);
   });
 
-  it("asks once, when the visitor scrolls the form into view", async () => {
+  it("statusRequests nothing when the page scrolls with no visitor input", async () => {
+    // For example, the browser scrolls to a #fragment in the address, or back
+    // to the old position on a reload.
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    render({}, 3_000);
+    host!.scrollIntoView();
+    await settle();
+    expect(statusRequests).toHaveLength(0);
+  });
+
+  it("statusRequests once, when the visitor scrolls the form into view", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render({}, 3_000);
     await settle();
-    expect(asks).toHaveLength(0);
-    host!.scrollIntoView();
-    await waitFor(() => asks[0]);
+    expect(statusRequests).toHaveLength(0);
+    visitorScrollsTo(host!);
+    await waitFor(() => statusRequests[0]);
     window.scrollTo(0, 0);
     await settle();
-    host!.scrollIntoView();
+    visitorScrollsTo(host!);
     field("name")!.focus();
     await settle();
-    expect(asks).toHaveLength(1);
+    expect(statusRequests).toHaveLength(1);
   });
 
   it("keeps what the visitor typed while the answer is on its way", async () => {
@@ -275,7 +295,7 @@ describe("the public contact form", () => {
     expect(document.querySelector("h2")!.id).toBe("section_contact_form_title");
   });
 
-  it("asks the check to claim the action the server named", async () => {
+  it("statusRequests the check to claim the action the server named", async () => {
     // The server refuses a message whose check reports any other action, so
     // the block must not carry an action name of its own.
     const drawWidget = vi.fn().mockReturnValue("widget-1");
@@ -387,7 +407,7 @@ describe("the public contact form", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}"));
     render({ previewOnly: true }, 3_000);
-    host!.scrollIntoView();
+    visitorScrollsTo(host!);
     expect(field("name")!.disabled).toBe(true);
     expect(document.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
       true,

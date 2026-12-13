@@ -15,17 +15,20 @@
 > form status moved too, because it is the same path. Issue #284 changes when
 > a page asks for that status (see the next amendment).
 
-> **Amended 2026-12-13 by issue #284.** The `GET` form status route stays.
-> The form status is a live check, because only the Worker can read the
-> runtime secrets it depends on. The build cannot read them. The contact form
+> **Amended 2026-12-13 by issue #284.** The `GET` form status route stays. The
+> form status is a live check, because only the Worker can read the runtime
+> secrets it depends on. The build cannot read them. The contact form
 > (`apps/reference-site/components/contact-form.tsx`) asks for its status only
 > when a visitor starts to use it: the first focus or input in the form, or
 > the form scrolling into view after the visitor scrolls. A page load alone
-> asks nothing, also when the form is already in view. The form asks at most
+> asks nothing, also when the form is already in view. A scroll that the
+> browser makes with no visitor input (to a `#fragment` in the address, or
+> back to the old position on a reload) does not count. The form asks at most
 > one time per page view. So a page view with no form use causes no form
 > status request to the Worker. Until the answer comes, the fields take input
-> and the send button waits. When the answer says the form does not work, or
-> the request fails, the form says that it is not ready. The shared code is in
+> after the page hydrates, and the send button waits. When the answer says the
+> form does not work, or the request fails, the form says that it is not
+> ready. The shared code is in
 > `apps/reference-site/components/use-first-use.ts`.
 
 ## Context

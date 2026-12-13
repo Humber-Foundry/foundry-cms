@@ -12,28 +12,43 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
  * - the visitor scrolls, and the form is then in view.
  *
  * A page load alone is not a use. A form that is already in view when the
- * page loads waits for a focus, an input or a scroll. So a page view with no
+ * page loads waits for a focus, an input or a scroll. A scroll counts only
+ * after a visitor input that can scroll the page: a wheel turn, a touch, a
+ * pointer press or a key press. The browser also scrolls with no visitor
+ * input, for example to a `#fragment` in the address or back to the old
+ * position on a reload. That scroll does not count. So a page view with no
  * form use makes no status request to the Worker. See ADR-0001 and ADR-0031.
  *
  * Put `ref`, `onFocus` and `onInput` on the element that holds the whole form.
  * When `enabled` is false, nothing is called.
+ *
+ * `onFirstUse` gets a signal that is aborted when the form is removed from the
+ * page. Pass it to `fetch`, and set no state after it is aborted.
  */
-export function useFirstUse<Element extends HTMLElement>(
+export function useFirstUse<Target extends HTMLElement>(
   enabled: boolean,
-  onFirstUse: () => void,
+  onFirstUse: (signal: AbortSignal) => void,
 ) {
-  const element = useRef<Element | null>(null);
+  const element = useRef<Target | null>(null);
   const used = useRef(false);
   const callback = useRef(onFirstUse);
+  const removed = useRef<AbortController | null>(null);
 
   useEffect(() => {
     callback.current = onFirstUse;
   }, [onFirstUse]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    removed.current = controller;
+    return () => controller.abort();
+  }, []);
+
   const start = useCallback(() => {
-    if (!enabled || used.current) return;
+    const controller = removed.current;
+    if (!enabled || used.current || controller === null) return;
     used.current = true;
-    callback.current();
+    callback.current(controller.signal);
   }, [enabled]);
 
   useEffect(() => {
@@ -46,6 +61,15 @@ export function useFirstUse<Element extends HTMLElement>(
       return;
     }
     let observer: IntersectionObserver | undefined;
+    const visitorInputs = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const listening = { capture: true, passive: true };
+    // The scroll listener starts only after a visitor input.
+    const arm = () => {
+      for (const type of visitorInputs) {
+        document.removeEventListener(type, arm, true);
+      }
+      document.addEventListener("scroll", watch, listening);
+    };
     // The observer starts only after the first scroll. An observer reports at
     // once whether the form is in view, and a form in view at page load is
     // not yet in use.
@@ -62,8 +86,13 @@ export function useFirstUse<Element extends HTMLElement>(
     };
     // A capture listener on the document also hears the scroll of a box
     // inside the page, because a scroll event does not bubble.
-    document.addEventListener("scroll", watch, { capture: true, passive: true });
+    for (const type of visitorInputs) {
+      document.addEventListener(type, arm, listening);
+    }
     return () => {
+      for (const type of visitorInputs) {
+        document.removeEventListener(type, arm, true);
+      }
       document.removeEventListener("scroll", watch, true);
       observer?.disconnect();
     };

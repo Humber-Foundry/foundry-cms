@@ -86,10 +86,11 @@ export function ContactForm({
   const token = useRef("");
   const endpoint = `/api/forms/${encodeURIComponent(formId)}/submissions`;
 
-  const checkStatus = useCallback(async () => {
+  const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
       const response = await fetch(endpoint, {
         headers: { accept: "application/json" },
+        signal,
       });
       const value = (await response.json()) as {
         available?: boolean;
@@ -97,6 +98,7 @@ export function ContactForm({
         turnstileAction?: string | null;
         turnstileSiteKey?: string | null;
       };
+      if (signal.aborted) return;
       if (
         value.available !== true ||
         !value.turnstileSiteKey ||
@@ -113,12 +115,12 @@ export function ContactForm({
         schemaVersion: value.schemaVersion,
       });
     } catch {
-      setStatus({ state: "unavailable" });
+      if (!signal.aborted) setStatus({ state: "unavailable" });
     }
   }, [endpoint]);
 
-  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, () => {
-    void checkStatus();
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
+    void checkStatus(signal);
   });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";
