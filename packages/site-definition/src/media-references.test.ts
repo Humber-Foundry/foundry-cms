@@ -206,6 +206,58 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(ids.has("asset_thumbnail")).toBe(false);
     expect(ids.has("asset_inline")).toBe(false);
   });
+
+  it("collects a photo that only a translation uses, but not one only in a basis", () => {
+    const translatedBody = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    const translation = (value: string, basis: string) => ({
+      value: translatedBody(value),
+      basis: translatedBody(basis),
+    });
+    const post = postWithImages();
+    const unpublished = postWithImages({
+      id: createBlogPostId("22222222-2222-4222-8222-222222222222"),
+      slug: "draft",
+      targetVisibility: "unpublished",
+      translations: {
+        fr: { "x.body": translation("/api/media/asset_unpublished_fr", "/api/media/asset_inline") },
+      },
+    });
+    const definition = {
+      ...withPosts([
+        {
+          ...post,
+          translations: {
+            fr: { [`${post.id}.body`]: translation("/api/media/asset_post_fr", "/api/media/asset_old") },
+          },
+        },
+        unpublished,
+      ]),
+    } as SiteDefinition;
+    const home = homePage(definition);
+    const withPageTranslation = {
+      ...definition,
+      pages: [
+        {
+          ...home,
+          translations: {
+            fr: { "section_story.body": translation("/api/media/asset_page_fr", "/api/media/asset_old") },
+          },
+        },
+      ],
+    } as SiteDefinition;
+
+    const ids = siteDefinitionMediaAssetIds(withPageTranslation);
+
+    expect(ids.has("asset_page_fr")).toBe(true);
+    expect(ids.has("asset_post_fr")).toBe(true);
+    // A basis is the old default text. It is not shown, so its photo is not served.
+    expect(ids.has("asset_old")).toBe(false);
+    expect(ids.has("asset_unpublished_fr")).toBe(false);
+  });
 });
 
 describe("resolveMediaImageSrc", () => {
