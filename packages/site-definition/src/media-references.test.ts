@@ -343,6 +343,58 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(ids.has("asset_post_fr")).toBe(false);
     expect(ids.has("asset_basis")).toBe(false);
   });
+
+  it("finds the section of a translated field through an item id inside it", () => {
+    const body = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    const definition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [
+        homePage(referenceSiteDefinition),
+        {
+          id: "page_cards",
+          slug: "cards",
+          title: "Cards",
+          seo: { title: "", description: "", keywords: [], shareImage: null },
+          sections: [
+            {
+              id: "section_cards",
+              type: "registered",
+              component: "cardList",
+              hiddenIn: ["fr"],
+              props: { cards: [{ id: "section_cards_item_1", title: "One" }] },
+            },
+          ],
+          translations: {
+            fr: {
+              // The path names the section through the id of an item in it.
+              "page_cards.section_cards_item_1.body": {
+                value: body("/api/media/asset_item_fr"),
+                basis: body("/api/media/asset_basis"),
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as SiteDefinition;
+
+    expect(siteDefinitionMediaAssetIds(definition).has("asset_item_fr")).toBe(false);
+
+    const shown = structuredClone(definition) as unknown as {
+      pages: Array<{ sections: Array<{ hiddenIn?: string[] }> }>;
+    };
+    delete shown.pages[1]!.sections[0]!.hiddenIn;
+    expect(
+      siteDefinitionMediaAssetIds(shown as unknown as SiteDefinition).has("asset_item_fr"),
+    ).toBe(true);
+  });
 });
 
 describe("resolveMediaImageSrc", () => {

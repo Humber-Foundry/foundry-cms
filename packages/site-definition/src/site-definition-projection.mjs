@@ -404,7 +404,7 @@ export function projectSiteDefinitionSchema(value) {
   projectSiteLanguages(projected);
   // Every projected page gets an explicit media list. A D1 revision row and a
   // published file then upgrade to the same definition (ADR-0056).
-  for (const page of projected.pages) {
+  for (const page of projectedPages(projected)) {
     page.media ??= [];
   }
   return projected;
