@@ -1,9 +1,15 @@
 # ADR-0047: Web traffic is counted in the Worker request path
 
-- Status: Accepted
+- Status: Replaced by [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) on 2026-12-12
 - Date: 2026-09-21
 - Supersedes in part: [ADR-0003](ADR-0003-unified-privacy-first-analytics.md)
 - Issue: [#239](https://github.com/Humber-Foundry/foundry-cms/issues/239)
+
+> **Replaced, 2026-12-12 (issue #286).** Public pages and posts are now
+> static files that Cloudflare serves without the Worker (ADR-0051). So this
+> count no longer sees public page views. ADR-0055 replaces it with a
+> same-origin beacon that writes the same point. This record is kept as
+> history.
 
 ## Context
 

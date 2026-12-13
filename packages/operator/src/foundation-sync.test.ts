@@ -80,6 +80,8 @@ describe("foundation framework manifest", () => {
       "LICENSE",
       "README.md",
       "scripts/scaffold-foundation-release.mjs",
+      "scripts/verify-prerendered-public-pages.mjs",
+      "scripts/copy-static-public-pages.mjs",
       "docs/notes.md",
     ];
     for (const path of wellFormed) {

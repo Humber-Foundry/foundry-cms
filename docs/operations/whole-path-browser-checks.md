@@ -11,6 +11,11 @@ There the dashboard signs in a built-in local Owner and reads no database, so
 they cannot prove a whole path. Keep using them for layout and interaction
 checks; they are faster.
 
+A check may also stop at a Worker route when the next step has no local
+copy. For example, local Workers Analytics Engine keeps no points, so
+`scripts/verify-page-view-beacon-whole-path-browser.mjs` stops at the beacon
+route's answer. Say so in the check's header comment.
+
 ADR-0050 records how the harness works and why its sign-in cannot open a
 deployed Worker.
 

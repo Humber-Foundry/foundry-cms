@@ -264,6 +264,38 @@ describe("querying the GraphQL analytics API", () => {
     );
   });
 
+  it("accepts a successful GraphQL response with null errors", async () => {
+    const group = {
+      count: 1,
+      sum: { visits: 1 },
+      avg: { sampleInterval: 1 },
+      dimensions: {
+        date: "2026-08-01",
+        requestPath: "/example",
+        refererHost: "example.org",
+      },
+    };
+    const fetchImplementation = (async () =>
+      new Response(
+        JSON.stringify({
+          data: { viewer: { accounts: [{ pageloads: [group] }] } },
+          errors: null,
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+
+    await expect(
+      fetchCloudflareWebAnalytics({
+        accountTag: "account",
+        siteTag: "site",
+        apiToken: "token",
+        since: "2026-08-01T00:00:00.000Z",
+        until: "2026-08-02T00:00:00.000Z",
+        fetchImplementation,
+      }),
+    ).resolves.toEqual([group]);
+  });
+
   it("treats a GraphQL error as a failed query", async () => {
     const fetchImplementation = (async () =>
       new Response(JSON.stringify({ errors: [{ message: "denied" }] }), {

@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+// First, so the shared stylesheet comes before the dashboard's own rules.
+import { RootDocument, rootMetadata } from "@/components/root-document";
 import { roleDisplayLabel } from "@/components/access-display";
 import { DashboardNav } from "@/components/dashboard-nav";
 import { InvitationActivation } from "@/components/invitation-activation";
@@ -27,16 +30,30 @@ import "@puckeditor/core/no-external.css";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = rootMetadata;
+
 /**
- * The chrome every dashboard destination shares: who is signed in, a link back
- * to the public site, and the one navigation. Each destination supplies its own
- * `<main>` so there is exactly one per page.
+ * The dashboard is English only in v1 (spec #291, decision 10), so its
+ * document language is `en` on every site. This is a root layout (ADR-0053).
  */
 export default async function DashboardLayout({
   children,
 }: {
   children: ReactNode;
 }) {
+  return (
+    <RootDocument lang="en">
+      <DashboardChrome>{children}</DashboardChrome>
+    </RootDocument>
+  );
+}
+
+/**
+ * The chrome every dashboard destination shares: who is signed in, a link back
+ * to the public site, and the one navigation. Each destination supplies its own
+ * `<main>` so there is exactly one per page.
+ */
+async function DashboardChrome({ children }: { children: ReactNode }) {
   const access = await loadDashboardAccess();
 
   if (access.state === "invited") {

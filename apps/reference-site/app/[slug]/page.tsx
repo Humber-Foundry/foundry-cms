@@ -1,9 +1,17 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { homePage, homePageSlug } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
+import {
+  addressLanguage,
+  languageHomeSegments,
+  siteLanguages,
+} from "@/src/site-languages";
 
 import "../public.css";
 
@@ -15,7 +23,16 @@ async function loadSitePage(props: SitePageRouteProps) {
   const definition =
     await installedSite.application.queries.getPublishedSite();
   const { slug } = await props.params;
-  const page = findPublicPage(definition, slug);
+  const languages = siteLanguages(definition);
+  // In `prefixed` mode this segment is a language, and the route serves that
+  // language's home page (ADR-0053). The language view of #293 and the
+  // `/<lang>/<slug>` route of #296 are not built yet, so a language home page
+  // shows the home page's stored text, and other pages have no address.
+  if (addressLanguage(languages, slug) !== null) {
+    return { definition, page: homePage(definition) };
+  }
+  const page =
+    languages.addressMode === "single" ? findPublicPage(definition, slug) : null;
   if (page === null) {
     notFound();
   }
@@ -29,7 +46,25 @@ export async function generateMetadata(
   return pageRouteMetadata(definition, page);
 }
 
+export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
+  const definition =
+    await installedSite.application.queries.getPublishedSite();
+  const languages = siteLanguages(definition);
+  if (languages.addressMode === "prefixed") {
+    return languageHomeSegments(languages).map((slug) => ({ slug }));
+  }
+  return definition.pages
+    .filter((page) => page.slug !== homePageSlug)
+    .map((page) => ({ slug: page.slug }));
+}
+
 export default async function SitePageRoute(props: SitePageRouteProps) {
   const { definition, page } = await loadSitePage(props);
-  return <SiteRenderer definition={definition} page={page} />;
+  return (
+    <>
+      <PhotoFallback />
+      <SiteRenderer definition={definition} page={page} />
+      <PageViewBeacon />
+    </>
+  );
 }

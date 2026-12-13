@@ -19,6 +19,8 @@ import { isAbsolute, join, resolve } from "node:path";
 export function isTemplatePath(path) {
   return (
     /^(?:app|components|foundry|migrations|public|src)\//u.test(path) ||
+    path === "scripts/verify-prerendered-public-pages.mjs" ||
+    path === "scripts/copy-static-public-pages.mjs" ||
     [
       "custom-worker.ts",
       "cloudflare-email.d.ts",
@@ -343,10 +345,11 @@ export async function installationPackageText({
   targetPackage.overrides = alignedTiptapPins(releasePackage.dependencies);
   targetPackage.scripts = {
     ...(targetPackage.scripts ?? {}),
-    build: "next build",
+    build: "next build && node scripts/verify-prerendered-public-pages.mjs",
     "build:operator":
       "node -e \"import('@humber-foundry/operator').then(m=>{if(typeof m.parseFoundationReleaseDescriptor!=='function')process.exit(1)})\"",
-    "build:worker": "opennextjs-cloudflare build",
+    "build:worker":
+      "opennextjs-cloudflare build && node scripts/copy-static-public-pages.mjs",
     "smoke:deployment":
       "npm run build:worker && wrangler deploy --dry-run --outdir .foundry/deployment-smoke",
     typecheck: "tsc --noEmit",

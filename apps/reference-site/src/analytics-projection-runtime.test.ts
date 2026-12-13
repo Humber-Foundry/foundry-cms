@@ -178,6 +178,29 @@ describe("running the scheduled projection", () => {
     expect(results[0]?.total).toBe(0);
   });
 
+  it("does not query Web Analytics while the same-origin source is selected", async () => {
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new Error("unexpected_external_query");
+    }) as unknown as typeof fetch;
+    try {
+      await runScheduledAnalyticsProjection(
+        environment({
+          FOUNDRY_CLOUDFLARE_ACCOUNT_ID: "account",
+          FOUNDRY_ANALYTICS_API_TOKEN: "token",
+          FOUNDRY_CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: "site",
+        }),
+        () => "2026-08-03T00:30:00.000Z",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    expect(calls).toBe(0);
+  });
+
   it("does not re-poll an external source on the next scheduled run", async () => {
     const fetchCalls: string[] = [];
     const originalFetch = globalThis.fetch;
@@ -187,6 +210,7 @@ describe("running the scheduled projection", () => {
     }) as unknown as typeof fetch;
     try {
       const configured = environment({
+        FOUNDRY_WEB_TRAFFIC_SOURCE: "cloudflare_web",
         FOUNDRY_CLOUDFLARE_ACCOUNT_ID: "account",
         FOUNDRY_ANALYTICS_API_TOKEN: "token",
         FOUNDRY_CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: "site",
@@ -215,6 +239,7 @@ describe("running the scheduled projection", () => {
     try {
       await runScheduledAnalyticsProjection(
         environment({
+          FOUNDRY_WEB_TRAFFIC_SOURCE: "cloudflare_web",
           FOUNDRY_CLOUDFLARE_ACCOUNT_ID: "account",
           FOUNDRY_ANALYTICS_API_TOKEN: "token",
           FOUNDRY_CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: "site",

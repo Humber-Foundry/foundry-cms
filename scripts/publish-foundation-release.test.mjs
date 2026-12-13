@@ -48,7 +48,7 @@ describe("foundation release publication boundary", () => {
       ),
     );
     expect(Object.keys(descriptor.artifacts)).toHaveLength(4);
-    for (const { filename } of Object.values(descriptor.artifacts)) {
+    for (const [name, { filename }] of Object.entries(descriptor.artifacts)) {
       const archive = resolve(
         import.meta.dirname,
         "../foundation-release/artifacts",
@@ -65,7 +65,17 @@ describe("foundation release publication boundary", () => {
         { encoding: "utf8" },
       );
       expect(manifest.status).toBe(0);
-      expect(JSON.parse(manifest.stdout).license).toBe("MIT");
+      const packedManifest = JSON.parse(manifest.stdout);
+      expect(packedManifest.license).toBe("MIT");
+      if (name === "@humber-foundry/site-definition") {
+        expect(packedManifest.exports["./media-references"]).toEqual({
+          types: "./src/media-references-core.d.mts",
+          import: "./src/media-references-core.mjs",
+        });
+        expect(entries.stdout.split("\n")).toContain(
+          "package/src/media-references-core.mjs",
+        );
+      }
     }
   });
 

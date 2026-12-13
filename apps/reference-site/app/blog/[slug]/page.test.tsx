@@ -26,7 +26,7 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
-import BlogPostPage, { generateMetadata } from "./page";
+import BlogPostPage, { generateMetadata, generateStaticParams } from "./page";
 
 /**
  * The reference definition, plus a second page and a navigation link that
@@ -79,6 +79,22 @@ function definitionWithPublishedPost(): SiteDefinition {
 }
 
 describe("public blog post route", () => {
+  it("lists only published posts for prerendering", async () => {
+    const definition = definitionWithPublishedPost();
+    mocks.getPublishedSite.mockResolvedValue({
+      ...definition,
+      blog: {
+        ...definition.blog,
+        posts: [
+          ...definition.blog.posts,
+          { ...definition.blog.posts[0]!, slug: "draft-post", targetVisibility: "unpublished" },
+        ],
+      },
+    });
+
+    expect(await generateStaticParams()).toEqual([{ slug: "public-post" }]);
+  });
+
   it("renders a published post with the live public page path, unchanged", async () => {
     mocks.getPublishedSite.mockResolvedValue(definitionWithPublishedPost());
 

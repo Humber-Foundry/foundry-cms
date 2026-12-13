@@ -10,7 +10,9 @@ import { describe, expect, it } from "vitest";
 import {
   alignedTiptapPins,
   assertTiptapSetAligned,
+  installationPackageText,
   installationTsconfigText,
+  isTemplatePath,
   lockedTiptapPackages,
 } from "./foundation-release-lib.mjs";
 
@@ -20,6 +22,36 @@ const require = createRequire(import.meta.url);
 function readJson(path) {
   return JSON.parse(readFileSync(join(root, path), "utf8"));
 }
+
+describe("public build verification in installations", () => {
+  it("ships the HTML verifier as framework source", () => {
+    expect(isTemplatePath("scripts/verify-prerendered-public-pages.mjs")).toBe(true);
+    expect(isTemplatePath("scripts/copy-static-public-pages.mjs")).toBe(true);
+    expect(isTemplatePath("scripts/scaffold-foundation-release.mjs")).toBe(false);
+  });
+
+  it("runs the HTML verifier after an installation build", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "foundry-installation-build-"));
+    try {
+      await writeFile(join(directory, "package.json"), '{ "scripts": { "custom": "echo keep" } }');
+      const packageText = await installationPackageText({
+        target: directory,
+        descriptor: { compatibility: { node: ">=22.19.0" } },
+        packageRoot: join(root, "apps/reference-site"),
+      });
+      const installation = JSON.parse(packageText);
+      expect(installation.scripts.build).toBe(
+        "next build && node scripts/verify-prerendered-public-pages.mjs",
+      );
+      expect(installation.scripts["build:worker"]).toBe(
+        "opennextjs-cloudflare build && node scripts/copy-static-public-pages.mjs",
+      );
+      expect(installation.scripts.custom).toBe("echo keep");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("tiptap pins", () => {
   it("selects every @tiptap/* dependency and nothing else", () => {
