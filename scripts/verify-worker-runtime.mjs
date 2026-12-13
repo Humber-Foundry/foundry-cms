@@ -132,6 +132,28 @@ try {
         "site's not-found page; expected 404 with that page.",
     );
   }
+  // The sitemap and robots file are static files too (ADR-0058). They must
+  // not get the not-found page, and OpenNext must not answer them.
+  const searchFiles = [
+    { path: "/sitemap.xml", start: '<?xml version="1.0"' },
+    { path: "/robots.txt", start: "User-agent: *" },
+  ];
+  for (const file of searchFiles) {
+    const response = await fetch(`${origin}${file.path}`, {
+      redirect: "manual",
+    });
+    const text = await response.text();
+    if (
+      response.status !== 200 ||
+      !text.startsWith(file.start) ||
+      response.headers.get("x-opennext") !== null
+    ) {
+      throw new Error(
+        `${file.path} returned ${response.status} without the static file; ` +
+          "expected 200 with the file from the static copy step.",
+      );
+    }
+  }
   const releaseResponse = await fetch(
     `${origin}/.well-known/foundry-release.json`,
     { redirect: "manual" },
@@ -252,7 +274,8 @@ try {
   }
 
   console.log(
-    "Verified the public page, fail-closed dashboard with its " +
+    "Verified the public page, the sitemap and robots files, the " +
+      "fail-closed dashboard with its " +
       "Content-Security-Policy, bearer-guarded public integration " +
       "callback, and the public form and newsletter routes answered " +
       "before OpenNext, in workerd.",
