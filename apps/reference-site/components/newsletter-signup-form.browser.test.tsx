@@ -404,6 +404,37 @@ describe("the public newsletter signup form", () => {
     });
   }
 
+  it("moves focus to the note when a send finds signup not available", async () => {
+    // The send disables the field and the button, so focus leaves them before
+    // the answer comes. The form reads the focus before the send.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input as RequestInfo, init);
+      if (request.method === "GET") {
+        return new Response(
+          JSON.stringify({ available: true, turnstileSiteKey: "0xSITEKEY" }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "x" }), { status: 503 });
+    });
+    window.turnstile = {
+      render: (_element, options) => {
+        (options.callback as (token: string) => void)("browser-token");
+        return "widget-1";
+      },
+      reset: vi.fn(),
+    };
+    render();
+    const note = statusNote()!;
+    const input = await readyForm();
+    typeAddress("ada@example.com");
+    input.focus();
+    document.querySelector("form")!.requestSubmit();
+    await waitForUnavailable();
+    expect(statusNote()).toBe(note);
+    expect(document.activeElement).toBe(note);
+  });
+
   it("leaves focus alone when the form was not in use", async () => {
     answerStatus({ available: false, turnstileSiteKey: null });
     render({}, 3_000);

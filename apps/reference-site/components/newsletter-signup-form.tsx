@@ -37,6 +37,23 @@ type Status =
   | { state: "done" }
   | { state: "error"; siteKey: string; message: string };
 
+/**
+ * The text of the form's one status note in each state. Until something
+ * happens, the note is the consent sentence the owner wrote.
+ */
+function noteText(status: Status, consentNote: string): string {
+  switch (status.state) {
+    case "done":
+      return "Check your inbox. Open the link in the message to join the list. Nothing is added until you do.";
+    case "unavailable":
+      return "Signup is not available yet. This site cannot send the confirmation message, so it will not take your address.";
+    case "error":
+      return status.message;
+    default:
+      return consentNote;
+  }
+}
+
 export type NewsletterSignupFormProps = Readonly<{
   title: string;
   body: string;
@@ -67,15 +84,24 @@ export function NewsletterSignupForm({
   const widgetId = useRef<string | undefined>(undefined);
   const token = useRef("");
 
-  // Every change to "unavailable" goes through here, because that change
-  // removes the field, and focus may be in it.
-  const { note, beforeFieldsRemoved } = useStatusNote(
+  // The status check runs later, at the first use, so `checkStatus` exists
+  // by then.
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
+    void checkStatus(signal);
+  });
+
+  // A change to "unavailable" removes the field, and focus may be in it. So
+  // it goes through here, and the focus is read first. The one other change
+  // to "unavailable" is a send that the server refuses with 503. That path
+  // reads the focus at the start of the send (see `submit`).
+  const { note, readFocus } = useStatusNote(
     status.state === "unavailable",
+    firstUse.ref,
   );
   const becomeUnavailable = useCallback(() => {
-    beforeFieldsRemoved();
+    readFocus();
     setStatus({ state: "unavailable" });
-  }, [beforeFieldsRemoved]);
+  }, [readFocus]);
 
   const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
@@ -97,10 +123,6 @@ export function NewsletterSignupForm({
       if (!signal.aborted) becomeUnavailable();
     }
   }, [becomeUnavailable]);
-
-  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
-    void checkStatus(signal);
-  });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";
 
@@ -153,6 +175,9 @@ export function NewsletterSignupForm({
       });
       return;
     }
+    // The send disables the field and the button, and a disabled control
+    // loses focus. So the focus is read now, for a 503 answer below.
+    readFocus();
     setStatus({ state: "sending", siteKey });
     try {
       const response = await fetch("/api/newsletter/signup", {
@@ -179,7 +204,8 @@ export function NewsletterSignupForm({
       window.turnstile?.reset(widgetId.current);
       token.current = "";
       if (response.status === 503) {
-        becomeUnavailable();
+        // The focus was read at the start of the send.
+        setStatus({ state: "unavailable" });
         return;
       }
       setStatus({
@@ -265,13 +291,7 @@ export function NewsletterSignupForm({
         role="status"
         tabIndex={-1}
       >
-        {status.state === "done"
-          ? "Check your inbox. Open the link in the message to join the list. Nothing is added until you do."
-          : status.state === "unavailable"
-            ? "Signup is not available yet. This site cannot send the confirmation message, so it will not take your address."
-            : status.state === "error"
-              ? status.message
-              : consentNote}
+        {noteText(status, consentNote)}
       </p>
     </div>
   );

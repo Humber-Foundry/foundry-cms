@@ -49,6 +49,20 @@ type Status =
   | { state: "done" }
   | ({ state: "error"; message: string } & FormContract);
 
+/** The text of the form's one status note in each state. */
+function noteText(status: Status): string {
+  switch (status.state) {
+    case "done":
+      return "Thank you. Your message has been sent, and we will read it.";
+    case "unavailable":
+      return "This form is not ready yet, so it cannot take your message. Please try again later.";
+    case "error":
+      return status.message;
+    default:
+      return "We use your message and your address only to reply to you.";
+  }
+}
+
 export type ContactFormProps = Readonly<{
   /** The declared public form this block sends to. */
   formId: string;
@@ -87,15 +101,22 @@ export function ContactForm({
   const token = useRef("");
   const endpoint = `/api/forms/${encodeURIComponent(formId)}/submissions`;
 
-  // Every change to "unavailable" goes through here, because that change
-  // removes the fields, and focus may be in one of them.
-  const { note, beforeFieldsRemoved } = useStatusNote(
+  // The status check runs later, at the first use, so `checkStatus` exists
+  // by then.
+  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
+    void checkStatus(signal);
+  });
+
+  // A change to "unavailable" removes the fields, and focus may be in one of them. So
+  // it goes through here, and the focus is read first.
+  const { note, readFocus } = useStatusNote(
     status.state === "unavailable",
+    firstUse.ref,
   );
   const becomeUnavailable = useCallback(() => {
-    beforeFieldsRemoved();
+    readFocus();
     setStatus({ state: "unavailable" });
-  }, [beforeFieldsRemoved]);
+  }, [readFocus]);
 
   const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
@@ -129,10 +150,6 @@ export function ContactForm({
       if (!signal.aborted) becomeUnavailable();
     }
   }, [becomeUnavailable, endpoint]);
-
-  const firstUse = useFirstUse<HTMLDivElement>(!previewOnly, (signal) => {
-    void checkStatus(signal);
-  });
 
   const siteKey = "siteKey" in status ? status.siteKey : "";
   const turnstileAction =
@@ -326,13 +343,7 @@ export function ContactForm({
         role="status"
         tabIndex={-1}
       >
-        {status.state === "done"
-          ? "Thank you. Your message has been sent, and we will read it."
-          : status.state === "unavailable"
-            ? "This form is not ready yet, so it cannot take your message. Please try again later."
-            : status.state === "error"
-              ? status.message
-              : "We use your message and your address only to reply to you."}
+        {noteText(status)}
       </p>
     </div>
   );

@@ -268,7 +268,9 @@ async function pollUntil(page, read, code) {
 }
 
 function statusRequestCounts(statusRequests) {
-  return `contact=${statusRequests[contactStatusPath]},signup=${statusRequests[signupStatusPath]}`;
+  const contact = statusRequests[contactStatusPath];
+  const signup = statusRequests[signupStatusPath];
+  return `contact=${contact},signup=${signup}`;
 }
 
 /**
@@ -319,8 +321,9 @@ async function expectSendEnabled(page, selector) {
 }
 
 /**
- * Saves a screenshot of the whole page, with a panel added at the top that
- * says how many status requests each form made, and which element has focus. The panel is for the reader
+ * Saves a screenshot of the whole page, with a panel added at the top. The
+ * panel says how many status requests each form made, and which element has
+ * focus. The panel is for the reader
  * of the screenshot only.
  */
 async function evidenceShot(page, statusRequests, shotDirectory, name, caption) {
@@ -328,22 +331,33 @@ async function evidenceShot(page, statusRequests, shotDirectory, name, caption) 
   await page.evaluate(
     ({ text }) => {
       const focused = document.activeElement;
-      const focusLine =
-        focused === null || focused === document.body
-          ? "Focus: none"
-          : `Focus: <${focused.tagName.toLowerCase()} class="${focused.className}"${focused.getAttribute("role") === null ? "" : ` role="${focused.getAttribute("role")}"`}>`;
+      let focusLine = "Focus: none";
+      if (focused !== null && focused !== document.body) {
+        const role = focused.getAttribute("role");
+        const roleText = role === null ? "" : ` role="${role}"`;
+        const tag = focused.tagName.toLowerCase();
+        focusLine = `Focus: <${tag} class="${focused.className}"${roleText}>`;
+      }
       let panel = document.getElementById("form-status-evidence");
       if (panel === null) {
         panel = document.createElement("div");
         panel.id = "form-status-evidence";
-        panel.style.cssText =
-          "position:absolute;top:0;left:0;right:0;z-index:9999;padding:8px 12px;font:14px/1.4 monospace;background:#111;color:#fff;white-space:pre-wrap;overflow-wrap:anywhere";
+        panel.style.cssText = [
+          "position:absolute;top:0;left:0;right:0;z-index:9999",
+          "padding:8px 12px;font:14px/1.4 monospace",
+          "background:#111;color:#fff",
+          "white-space:pre-wrap;overflow-wrap:anywhere",
+        ].join(";");
         document.body.append(panel);
       }
       panel.textContent = `${text}\n${focusLine}`;
     },
     {
-      text: `${caption}\nGET ${contactStatusPath}: ${statusRequests[contactStatusPath]}    GET ${signupStatusPath}: ${statusRequests[signupStatusPath]}`,
+      text: [
+        caption,
+        `GET ${contactStatusPath}: ${statusRequests[contactStatusPath]}`,
+        `GET ${signupStatusPath}: ${statusRequests[signupStatusPath]}`,
+      ].join("\n"),
     },
   );
   await page.screenshot({ path: `${shotDirectory}/${name}.png`, fullPage: true });
@@ -507,26 +521,44 @@ async function verifyStatusIsAskedOnFirstUse(browser, origin, shotDirectory) {
   const forms = [
     {
       key: "contact",
+      name: "Contact",
       statusPath: contactStatusPath,
       field: '.contact-form-section [name="name"]',
       note: '.contact-form-note[role="status"]',
       notice: "This form is not ready yet",
-      other: { field: ".newsletter-signup input", button: ".newsletter-signup-button" },
+      other: {
+        field: ".newsletter-signup input",
+        button: ".newsletter-signup-button",
+      },
       counts: (own) => [own, 1],
     },
     {
       key: "signup",
+      name: "Signup",
       statusPath: signupStatusPath,
       field: ".newsletter-signup input",
       note: '.newsletter-signup-note[role="status"]',
       notice: "Signup is not available yet",
-      other: { field: '.contact-form-section [name="name"]', button: ".contact-form-button" },
+      other: {
+        field: '.contact-form-section [name="name"]',
+        button: ".contact-form-button",
+      },
       counts: (own) => [1, own],
     },
   ];
   const cases = [
-    { key: "not-available", number: "06", answer: notSetUp, words: "status says the form is not set up" },
-    { key: "failed", number: "07", answer: () => "fail", words: "status request failed" },
+    {
+      key: "not-available",
+      number: "06",
+      answer: notSetUp,
+      words: "status says the form is not set up",
+    },
+    {
+      key: "failed",
+      number: "07",
+      answer: () => "fail",
+      words: "status request failed",
+    },
   ];
   for (const outcome of cases) {
     for (const form of forms) {
@@ -534,7 +566,8 @@ async function verifyStatusIsAskedOnFirstUse(browser, origin, shotDirectory) {
         browser,
         origin,
         desktop,
-        (path) => (path === form.statusPath ? outcome.answer(path) : working(path)),
+        (path) =>
+          path === form.statusPath ? outcome.answer(path) : working(path),
       );
       // The note is in the page from the start. The same element must carry
       // the notice, so that a screen reader announces the new text.
@@ -560,7 +593,8 @@ async function verifyStatusIsAskedOnFirstUse(browser, origin, shotDirectory) {
         statusRequests,
         shotDirectory,
         `${outcome.number}-${outcome.key}-${form.key}-focus-on-note`,
-        `${Number(outcome.number)}. ${form.key === "contact" ? "Contact" : "Signup"} form: ${outcome.words}. Focus moves to its note.`,
+        `${Number(outcome.number)}. ${form.name} form: ${outcome.words}. ` +
+          "Focus moves to its note.",
       );
       await page.locator(form.other.field).focus();
       await expectSendEnabled(page, form.other.button);
