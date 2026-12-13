@@ -33,6 +33,7 @@ import {
   type PageComponentRegistry,
   type PageSectionOperation,
   type SiteDefinition,
+  siteDefinitionReferencedMediaAssetIds,
   type SiteDefinitionEdit,
   type SitePage,
   type StoredSiteDefinitionSchemaVersion,
@@ -662,11 +663,13 @@ export function createInMemoryMediaContentCoordinator(): InMemoryMediaContentCoo
 
 export function createInMemoryContentRevisionStore({
   isMediaOccurrenceCurrent = async () => true,
+  isMediaAssetAvailable = async () => true,
   mediaContentCoordinator,
 }: {
   isMediaOccurrenceCurrent?: (
     occurrence: NonNullable<PersistContentRevisionCommand["mediaOccurrence"]>,
   ) => Promise<boolean>;
+  isMediaAssetAvailable?: (assetId: string) => Promise<boolean>;
   mediaContentCoordinator?: InMemoryMediaContentCoordinator;
 } = {}): ContentRevisionStore {
   const revisions = new Map<number, ContentRevision>();
@@ -750,6 +753,17 @@ export function createInMemoryContentRevisionStore({
           return { revision: receipt.revision, replayed: true };
         }
         assertContentRevisionBase(command.baseRevision, currentRevision);
+        const previousPhotos = siteDefinitionReferencedMediaAssetIds(
+          revisions.get(currentRevision)!.definition,
+        );
+        for (const assetId of siteDefinitionReferencedMediaAssetIds(command.revision.definition)) {
+          if (previousPhotos.has(assetId)) continue;
+          if (!(await isMediaAssetAvailable(assetId))) {
+            throw new ContentRevisionValidationError({
+              media: "A photo in this draft was deleted. Choose another photo before saving.",
+            });
+          }
+        }
         if (
           command.mediaOccurrence !== undefined &&
           !(await isMediaOccurrenceCurrent(command.mediaOccurrence))

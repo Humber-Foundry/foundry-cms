@@ -9,11 +9,16 @@ import {
   type InMemoryMediaContentCoordinator,
   type MediaAssetStore,
   type MediaSourceStore,
+  type MediaAssetId,
+  type MediaAssetUsage,
+  createContentWorkspaceId,
 } from "@humber-foundry/application";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { siteDefinitionReferencedMediaAssetIds, type SiteDefinition } from "@humber-foundry/site-definition";
 
 import { createD1MediaAssetStore } from "./d1-media-asset-store";
+import { findOpenDraftPhotoUsages } from "./media-asset-usages";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import { createR2MediaSourceStore } from "./r2-media-source-store";
 
@@ -45,12 +50,28 @@ export function localMediaContentCoordinator(): InMemoryMediaContentCoordinator 
 }
 
 export async function loadMediaAssetApplication(actorId: ContentActorId) {
+  const publishedIds = siteDefinitionReferencedMediaAssetIds(installedSiteDefinition);
+  const publishedUsage = (assetId: MediaAssetId): MediaAssetUsage[] =>
+    publishedIds.has(assetId) ? [{ kind: "published" }] : [];
   if (process.env.NODE_ENV === "development") {
     return createMediaAssetApplication({
       siteId: installedSiteDefinition.site.id,
       actorId,
       assets: localRuntime.__foundryMediaAssets!,
       sources: localRuntime.__foundryMediaSources!,
+      mediaContentCoordinator: localRuntime.__foundryMediaContentCoordinator!,
+      findAssetUsages: async (assetId) => {
+        const usages = publishedUsage(assetId);
+        const contentRuntime = globalThis as typeof globalThis & {
+          __foundryContentRevisionStores?: Map<string, { getCurrent(): Promise<{ definition: SiteDefinition }> }>;
+        };
+        for (const [workspaceId, store] of contentRuntime.__foundryContentRevisionStores ?? []) {
+          if (siteDefinitionReferencedMediaAssetIds((await store.getCurrent()).definition).has(assetId)) {
+            usages.push({ kind: "draft", workspaceId: createContentWorkspaceId(workspaceId) });
+          }
+        }
+        return usages;
+      },
     });
   }
   const environment = await loadHumanAccessEnvironment();
@@ -65,5 +86,16 @@ export async function loadMediaAssetApplication(actorId: ContentActorId) {
     actorId,
     assets: createD1MediaAssetStore(environment.FOUNDRY_DB),
     sources: createR2MediaSourceStore(environment.FOUNDRY_MEDIA),
+    findAssetUsages: async (assetId) => {
+      return [
+        ...publishedUsage(assetId),
+        ...await findOpenDraftPhotoUsages(
+          environment.FOUNDRY_DB!,
+          installedSiteDefinition.site.id,
+          assetId,
+          actorId,
+        ),
+      ];
+    },
   });
 }

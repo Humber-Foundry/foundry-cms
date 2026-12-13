@@ -9,6 +9,7 @@ import {
   createContentWorkspaceId,
   createInMemoryContentRevisionStore,
   createMediaOccurrenceId,
+  createMediaAssetId,
   type ContentWorkspaceId,
 } from "@humber-foundry/application";
 
@@ -285,6 +286,16 @@ export async function loadContentRevisionApplication(
       const mediaAssets = localMediaAssetStore();
       store = createInMemoryContentRevisionStore({
         mediaContentCoordinator: localMediaContentCoordinator(),
+        isMediaAssetAvailable: async (assetId) => {
+          try {
+            return (await mediaAssets.getAsset(
+              installedSiteDefinition.site.id,
+              createMediaAssetId(assetId),
+            )) !== null;
+          } catch {
+            return false;
+          }
+        },
         isMediaOccurrenceCurrent: async (expected) => {
           const current = await mediaAssets.getOccurrence(
             installedSiteDefinition.site.id,

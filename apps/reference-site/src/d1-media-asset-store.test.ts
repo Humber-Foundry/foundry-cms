@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  MediaAssetReferencedError,
   MediaSiteAccessError,
   createContentActorId,
   createContentWorkspaceId,
@@ -10,10 +9,112 @@ import {
   createMediaAssetId,
   createMediaOccurrenceId,
 } from "@humber-foundry/application";
-import { createSiteId } from "@humber-foundry/site-definition";
+import {
+  createSiteId,
+  homePage,
+  referenceSiteDefinition,
+  RICH_TEXT_VERSION,
+} from "@humber-foundry/site-definition";
 
 import { createD1MediaAssetStore } from "./d1-media-asset-store";
-import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
+import { migrateTestDatabase, useMigratedTestDatabase } from "./test-support/migrated-test-database";
+
+describe("used-photo migration", () => {
+  const { database } = useMigratedTestDatabase([
+    "0005_content_revisions.sql",
+    "0008_media_assets.sql",
+  ]);
+
+  it("backfills another owner's translated photo while excluding basis, old revisions and archived drafts", async () => {
+    const siteId = referenceSiteDefinition.site.id;
+    const actorId = createContentActorId("membership-deleter");
+    const workspaceId = createContentWorkspaceId("workspace_legacy_owner");
+    const used = createMediaAssetId("asset_legacy_used");
+    const unused = createMediaAssetId("asset_legacy_basis");
+    const media = createMediaAssetApplication({
+      siteId,
+      actorId,
+      assets: createD1MediaAssetStore(database),
+      sources: createInMemoryMediaSourceStore(),
+      findAssetUsages: async () => [],
+    });
+    for (const assetId of [used, unused]) {
+      await media.commands.upload({
+        actorId,
+        assetId,
+        source: new Uint8Array([1, 2, 3]),
+        byteLength: 3,
+        contentType: "image/png",
+        fileName: `${assetId}.png`,
+        width: 100,
+        height: 100,
+        idempotencyKey: `upload-${assetId}`,
+      });
+    }
+    const photo = (assetId: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document",
+      children: [
+        { type: "paragraph", children: [{ type: "text", text: "A photo", marks: [] }] },
+        { type: "image", src: `/api/media/${assetId}`, alt: "Photo" },
+      ],
+    });
+    const definition = (assetId: string) => ({
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [{
+        ...homePage(referenceSiteDefinition),
+        translations: {
+          fr: { "section_contact.body": { value: photo(assetId), basis: photo(unused) } },
+        },
+      }],
+    });
+    for (const [id, lifecycle] of [[workspaceId, "open"], ["workspace_archived", "archived"]]) {
+      await database.prepare(
+        `INSERT INTO content_workspaces (
+           workspace_id, site_id, owner_actor_id, production_base,
+           schema_version, renderer_version, current_revision,
+           current_content_hash, lifecycle, created_at, updated_at
+         ) VALUES (?1, ?2, 'membership-another-owner', 'base', '1.8.0',
+           'test', 1, 'hash', ?3, '2026-12-13', '2026-12-13')`,
+      ).bind(id, siteId, lifecycle).run();
+      for (const revision of [0, 1]) {
+        await database.prepare(
+          `INSERT INTO content_revisions (
+             workspace_id, revision, definition_json, content_hash,
+             schema_version, renderer_version, production_base,
+             request_hash, created_at, created_by
+           ) VALUES (?1, ?2, ?3, 'hash', '1.8.0', 'test', 'base',
+             'request', '2026-12-13', 'membership-another-owner')`,
+        ).bind(id, revision, JSON.stringify(definition(
+          lifecycle === "open" && revision === 1 ? used : unused,
+        ))).run();
+      }
+    }
+
+    await migrateTestDatabase(database, ["0040_content_workspace_media_references.sql"]);
+
+    await expect(media.commands.delete({
+      actorId,
+      assetId: used,
+      idempotencyKey: "delete-backfilled-reference",
+    })).rejects.toEqual(expect.objectContaining({
+      message: "media_asset_referenced",
+      referenceCount: 1,
+      usages: [{ kind: "draft" }],
+    }));
+    await media.commands.delete({
+      actorId,
+      assetId: unused,
+      idempotencyKey: "delete-unreferenced-basis",
+    });
+    await expect(media.queries.getAsset(used)).resolves.not.toBeNull();
+    await expect(media.queries.getAsset(unused)).resolves.toBeNull();
+  });
+});
 
 describe("D1 media asset store", () => {
   const siteId = createSiteId("site_reference");
@@ -23,7 +124,7 @@ describe("D1 media asset store", () => {
   const replacementId = createMediaAssetId("asset_replacement");
   const occurrenceId = createMediaOccurrenceId("occurrence_home_hero");
   const { database } = useMigratedTestDatabase(
-    ["0008_media_assets.sql"],
+    ["0005_content_revisions.sql", "0008_media_assets.sql", "0040_content_workspace_media_references.sql"],
     { compatibilityDate: "2026-07-26" },
   );
 
@@ -33,6 +134,7 @@ describe("D1 media asset store", () => {
       actorId,
       assets: createD1MediaAssetStore(database),
       sources: createInMemoryMediaSourceStore(),
+      findAssetUsages: async () => [],
       now: () => "2026-07-27T12:00:00.000Z",
     });
   }
@@ -120,7 +222,11 @@ describe("D1 media asset store", () => {
         assetId,
         idempotencyKey: "delete-d1-referenced",
       }),
-    ).rejects.toEqual(new MediaAssetReferencedError(assetId, 1));
+    ).rejects.toEqual(expect.objectContaining({
+      message: "media_asset_referenced",
+      referenceCount: 1,
+      usages: [{ kind: "occurrence" }],
+    }));
   });
 
   it("replays an access grant with one durable original scope", async () => {
@@ -169,6 +275,7 @@ describe("D1 media asset store", () => {
       actorId,
       assets: createD1MediaAssetStore(database),
       sources: createInMemoryMediaSourceStore(),
+      findAssetUsages: async () => [],
     });
 
     await expect(other.queries.getAsset(assetId)).resolves.toBeNull();

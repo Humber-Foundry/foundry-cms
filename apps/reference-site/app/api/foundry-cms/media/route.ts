@@ -51,7 +51,6 @@ import {
 } from "../../../../src/media-asset-runtime";
 import {
   contentWorkspaceIdForActor,
-  latestContentWorkspaceIdForActor,
   loadContentRevisionApplication,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
@@ -661,9 +660,6 @@ export async function POST(request: Request) {
     }
     if (body.operation === "delete") {
       const assetId = createMediaAssetId(String(body.assetId ?? ""));
-      if (await siteStillReferences(actorId, assetId)) {
-        throw new MediaAssetReferencedError(assetId, 0);
-      }
       await application.commands.delete({
         actorId,
         assetId,
@@ -677,32 +673,6 @@ export async function POST(request: Request) {
   }
 }
 
-/**
- * Whether the published site or the caller's latest draft still refers to a
- * photo: its referenced photo set (ADR-0056 section 9). These are the two
- * definitions the Photos page reads. The media store counts only placed
- * photos, so without this check a direct delete request could remove a photo
- * that only an image field or a translation uses.
- *
- * This check is in the route only. It does not read other people's drafts,
- * and a save made at the same moment can pass it. #328 replaces it with a
- * check in the media application.
- */
-async function siteStillReferences(
-  actorId: ReturnType<typeof createContentActorId>,
-  assetId: string,
-): Promise<boolean> {
-  if (siteDefinitionReferencedMediaAssetIds(installedSiteDefinition).has(assetId)) {
-    return true;
-  }
-  const workspaceId = await latestContentWorkspaceIdForActor(actorId);
-  if (workspaceId === null) return false;
-  const draft = await (
-    await loadContentRevisionApplication(workspaceId, actorId)
-  ).queries.getCurrent();
-  return siteDefinitionReferencedMediaAssetIds(draft.definition).has(assetId);
-}
-
 function mediaError(error: unknown) {
   if (error instanceof MediaMutationInProgressError) {
     return Response.json(
@@ -711,8 +681,17 @@ function mediaError(error: unknown) {
     );
   }
   if (error instanceof MediaAssetReferencedError) {
+    // A draft can belong to another member. The HTTP response names the
+    // usage category without exposing private workspace or occurrence ids.
+    const usages = [...new Set(error.usages.map((usage) => {
+      if (usage.kind === "published") return "published_site";
+      if (usage.kind === "occurrence") return "draft_photo_placement";
+      if (usage.owner === "you") return "your_draft";
+      if (usage.owner === "another_member") return "another_members_draft";
+      return "open_draft";
+    }))];
     return Response.json(
-      { error: "media_asset_referenced", references: error.referenceCount },
+      { error: "media_asset_referenced", references: error.referenceCount, usages },
       { status: 409 },
     );
   }
