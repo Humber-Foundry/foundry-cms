@@ -28,6 +28,7 @@ import {
 } from "./github-content-publisher";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 import { isInstalledSiteDefinition } from "../foundry/site-definition";
+import { datesForPublication } from "./published-dates";
 
 export function createD1ContentPublicationApplication(input: {
   database: NonNullable<HumanAccessEnvironment["FOUNDRY_DB"]>;
@@ -42,6 +43,38 @@ export function createD1ContentPublicationApplication(input: {
     store: createD1ContentPublicationStore(input.database),
     revisions: input.revisions,
     publisher: input.publisher,
+    ...(input.publishedRevisions === undefined ? {} : {
+      publicationDates: (revision) => datesForPublication({
+        revision,
+        reader: input.publishedRevisions!,
+        contentRevisionHistory: async () => {
+          const rows = await input.database.prepare(
+            `SELECT created_at, definition_json FROM content_revisions
+             WHERE workspace_id = ?1 AND revision <= ?2 ORDER BY revision`,
+          ).bind(revision.workspaceId, revision.revision)
+            .all<{ created_at: string; definition_json: string }>();
+          return rows.results.map((row) => ({
+            createdAt: row.created_at,
+            pages: (JSON.parse(row.definition_json) as { pages?: Array<{ id: string }> }).pages ?? [],
+          }));
+        },
+        postRevisionCreatedAt: async (postId, postRevision) => {
+          const row = await input.database.prepare(
+            `SELECT selected.created_at
+             FROM blog_post_render_artifacts AS artifact
+             JOIN blog_post_revisions AS selected
+               ON selected.revision_id = artifact.post_revision_id
+             WHERE artifact.workspace_id = ?1
+               AND artifact.content_revision = ?2
+               AND artifact.post_id = ?3
+               AND artifact.post_revision = ?4
+               AND selected.site_id = ?5`,
+          ).bind(revision.workspaceId, revision.revision, postId, postRevision,
+            revision.definition.site.id).first<{ created_at: string }>();
+          return row?.created_at ?? null;
+        },
+      }),
+    }),
     ...(input.publishedRevisions === undefined
       ? {}
       : { publishedRevisions: input.publishedRevisions }),
@@ -156,6 +189,9 @@ export async function createContentPublicationApplicationForEnvironment(
       workspaceId,
       actorId,
     );
+  const publisher = createGitHubContentPublisher({
+    configuration: readGitHubContentPublisherConfiguration(environment),
+  });
   return createD1ContentPublicationApplication({
     database,
     revisions: {
@@ -171,9 +207,7 @@ export async function createContentPublicationApplicationForEnvironment(
           revision,
         ),
     },
-    publisher: createGitHubContentPublisher({
-      configuration:
-        readGitHubContentPublisherConfiguration(environment),
-    }),
+    publisher,
+    publishedRevisions: publisher,
   });
 }
