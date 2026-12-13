@@ -344,7 +344,7 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(ids.has("asset_basis")).toBe(false);
   });
 
-  it("does not let an item id in another section take over a section's translation", () => {
+  it("does not read an item id in another section as a section's id", () => {
     const body = (src: string) => ({
       version: RICH_TEXT_VERSION,
       type: "document" as const,
@@ -398,17 +398,71 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_cta_fr")).toBe(false);
   });
 
-  it("counts an item id that two sections share when either one is shown", () => {
+  it("does not read a second section with the same id as the owner of a field", () => {
     const body = (src: string) => ({
       version: RICH_TEXT_VERSION,
       type: "document" as const,
       children: [{ type: "image" as const, src, alt: "Photo" }],
     });
+    // A registered section with the same id as the call to action. It has no
+    // `body`, so it cannot hold the translated field `section_cta.body`.
+    const site = (ctaHiddenIn: string[], registeredHiddenIn: string[]) =>
+      ({
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        pages: [
+          {
+            ...homePage(referenceSiteDefinition),
+            sections: [
+              {
+                id: "section_cta",
+                type: "callToAction",
+                eyebrow: "Eyebrow",
+                title: "Title",
+                body: body("/api/media/asset_cta"),
+                action: { label: "Write", href: "#contact" },
+                hiddenIn: ctaHiddenIn,
+              },
+              {
+                id: "section_cta",
+                type: "registered",
+                component: "cardList",
+                props: { cards: [{ id: "section_cta_item_1", title: "Card" }] },
+                hiddenIn: registeredHiddenIn,
+              },
+            ],
+            translations: {
+              fr: {
+                "section_cta.body": {
+                  value: body("/api/media/asset_cta_fr"),
+                  basis: body("/api/media/asset_cta"),
+                },
+              },
+            },
+          },
+        ],
+      }) as unknown as SiteDefinition;
+
+    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_cta_fr")).toBe(true);
+    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_cta_fr")).toBe(false);
+  });
+
+  it("needs every possible holder shown when two records could hold a field", () => {
+    const body = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    // Two items with the same id, each with a `body`. The field
+    // `shared_item.body` could belong to either one.
     const cards = (id: string, hiddenIn: string[]) => ({
       id,
       type: "registered",
       component: "cardList",
-      props: { cards: [{ id: "shared_item", title: "Card" }] },
+      props: { cards: [{ id: "shared_item", body: body("/api/media/asset_card") }] },
       hiddenIn,
     });
     const site = (firstHiddenIn: string[], secondHiddenIn: string[]) =>
@@ -429,7 +483,7 @@ describe("siteDefinitionMediaAssetIds", () => {
               fr: {
                 "shared_item.body": {
                   value: body("/api/media/asset_shared_fr"),
-                  basis: body("/api/media/asset_basis"),
+                  basis: body("/api/media/asset_card"),
                 },
               },
             },
@@ -437,11 +491,10 @@ describe("siteDefinitionMediaAssetIds", () => {
         ],
       }) as unknown as SiteDefinition;
 
-    // The language view writes the translation into both sections, so French
-    // shows it when either section is shown in French.
-    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_shared_fr")).toBe(true);
-    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_shared_fr")).toBe(true);
-    expect(siteDefinitionMediaAssetIds(site(["fr"], ["fr"])).has("asset_shared_fr")).toBe(false);
+    // A photo that might be hidden is never published.
+    expect(siteDefinitionMediaAssetIds(site([], [])).has("asset_shared_fr")).toBe(true);
+    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_shared_fr")).toBe(false);
+    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_shared_fr")).toBe(false);
   });
 
   it("finds the section of a translated field through an item id inside it", () => {
@@ -469,7 +522,7 @@ describe("siteDefinitionMediaAssetIds", () => {
               type: "registered",
               component: "cardList",
               hiddenIn: ["fr"],
-              props: { cards: [{ id: "section_cards_item_1", title: "One" }] },
+              props: { cards: [{ id: "section_cards_item_1", body: body("/api/media/asset_card") }] },
             },
           ],
           translations: {

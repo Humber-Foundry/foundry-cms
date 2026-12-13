@@ -63,12 +63,7 @@ export function siteDefinitionMediaAssetIds(definition) {
     for (const occurrence of page.media ?? []) {
       ids.add(occurrence.asset.assetId);
     }
-    // The languages that show each section, found by the section's own id,
-    // and by the id of each item inside it. Section ids are unique on a page.
-    // An item id is unique only inside its section, so it can name more than
-    // one section.
-    const sectionLanguages = new Map();
-    const itemSectionLanguages = new Map();
+    const sections = [];
     for (const section of page.sections ?? []) {
       const languages =
         pageLanguages === null
@@ -76,13 +71,7 @@ export function siteDefinitionMediaAssetIds(definition) {
           : pageLanguages.filter(
               (language) => !(section.hiddenIn ?? []).includes(language),
             );
-      sectionLanguages.set(section.id, languages);
-      for (const id of recordIds(section)) {
-        if (id === section.id) continue;
-        const owners = itemSectionLanguages.get(id) ?? [];
-        owners.push(languages);
-        itemSectionLanguages.set(id, owners);
-      }
+      sections.push({ section, languages });
       if (languages === null || languages.length > 0) {
         collectMediaAssetIds(section, ids);
       }
@@ -93,18 +82,22 @@ export function siteDefinitionMediaAssetIds(definition) {
       const pathInPage = path.startsWith(`${page.id}.`)
         ? path.slice(page.id.length + 1)
         : path;
-      const owner = pathInPage.split(".")[0];
-      // A section id always names its own section, even when an item in
-      // another section has the same id. An item id names every section that
-      // holds it, because the language view writes the translation into each
-      // of them. A path that names no section belongs to the page.
-      const shown = sectionLanguages.has(owner)
-        ? shows(sectionLanguages.get(owner), language)
-        : itemSectionLanguages.has(owner)
-          ? itemSectionLanguages
-              .get(owner)
-              .some((languages) => shows(languages, language))
-          : shows(pageLanguages, language);
+      const [owner, ...property] = pathInPage.split(".");
+      // The sections that can hold this field: each one with a record (the
+      // section or an item in it) that has the owner's id and a value at the
+      // rest of the path. Ids alone can clash, because an item id is unique
+      // only inside its section. A path that no section holds belongs to the
+      // page. When more than one section can hold it, every one of them must
+      // be shown, so a photo that may be hidden is never published.
+      const holders = sections.filter(({ section }) =>
+        recordsWithId(section, owner).some(
+          (record) => valueAt(record, property) !== undefined,
+        ),
+      );
+      const shown =
+        holders.length === 0
+          ? shows(pageLanguages, language)
+          : holders.every(({ languages }) => shows(languages, language));
       if (shown) collectMediaAssetIds(value, ids);
     });
   }
@@ -134,15 +127,27 @@ function shownLanguages(languages, available) {
     : available;
 }
 
-/** The `id` of a section and of every record nested in it. */
-function recordIds(value, into = []) {
+/** The section and every record nested in it whose `id` is `id`. */
+function recordsWithId(value, id, into = []) {
   if (Array.isArray(value)) {
-    for (const item of value) recordIds(item, into);
+    for (const item of value) recordsWithId(item, id, into);
   } else if (typeof value === "object" && value !== null) {
-    if (typeof value.id === "string") into.push(value.id);
-    for (const item of Object.values(value)) recordIds(item, into);
+    if (value.id === id) into.push(value);
+    for (const item of Object.values(value)) recordsWithId(item, id, into);
   }
   return into;
+}
+
+/** The value at a property path inside a record, or `undefined`. */
+function valueAt(record, property) {
+  let value = record;
+  for (const key of property) {
+    if (typeof value !== "object" || value === null || !Object.hasOwn(value, key)) {
+      return undefined;
+    }
+    value = value[key];
+  }
+  return value;
 }
 
 /**

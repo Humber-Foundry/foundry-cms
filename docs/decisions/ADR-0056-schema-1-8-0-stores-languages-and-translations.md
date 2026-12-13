@@ -146,12 +146,14 @@ Only content that at least one site language shows adds photos to the set:
 
 - A translation counts only in a language that its page or post is shown in.
 - A translation of a section field counts only in a language that does not
-  hide the section (`hiddenIn`). The field path names the section by its id,
-  or by the id of an item inside it. A section id always names its own
-  section, even when an item in another section has the same id. An item id
-  is unique only inside its section. When several sections hold it, the
-  language view writes the translation into each of them, so the photo counts
-  when the language shows any of them.
+  hide the section (`hiddenIn`). A field path is an owner id and a property
+  path, for example `section_cta.body`. The section that holds the field has
+  a record (the section or an item in it) with that id and a value at that
+  property path. An id alone is not enough, because the validator does not
+  require section ids, or item ids in different sections, to be different.
+- When more than one section could hold a field, the photo counts only in a
+  language that shows every one of them. So a photo that may be hidden is
+  never published. A path that no section holds belongs to the page.
 - A section's own photos count when at least one of its page's languages
   shows it. A section hidden in every one of those languages adds nothing.
 
