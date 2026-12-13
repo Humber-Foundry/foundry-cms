@@ -218,6 +218,14 @@ async function main() {
         : {
             exports: {
               ".": { types: "./src/index.ts", import: "./dist/index.js" },
+              ...(name === "@humber-foundry/site-definition"
+                ? {
+                    "./media-references": {
+                      types: "./src/media-references-core.d.mts",
+                      import: "./src/media-references-core.mjs",
+                    },
+                  }
+                : {}),
             },
           }),
     };

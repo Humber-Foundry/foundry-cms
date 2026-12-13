@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./media-references": "./src/media-references-core.mjs"
   },
   "scripts": {
     "generate:validator": "node scripts/generate-validator.mjs"
