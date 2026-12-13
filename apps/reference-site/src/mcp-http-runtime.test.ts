@@ -2275,6 +2275,90 @@ describe("production MCP HTTP runtime", () => {
     expect(audit).toEqual([]);
   });
 
+  it("checks tool arguments without making code from strings, as a Worker requires", async () => {
+    // Cloudflare Workers refuse `new Function` and `eval`. A validator that
+    // is compiled when a tool is called fails there with `Error compiling
+    // schema`, and every tool call answers -32603 (#290). So this test refuses
+    // them too, for the length of the calls.
+    const { runtime } = fixture();
+    const { accessToken } = await authorizeAndExchange(runtime);
+    await initializeMcpSession(runtime, accessToken);
+    const refuseCodeFromStrings = () => {
+      throw new EvalError("Code generation from strings disallowed");
+    };
+    vi.stubGlobal(
+      "Function",
+      new Proxy(Function, {
+        apply: refuseCodeFromStrings,
+        construct: refuseCodeFromStrings,
+      }),
+    );
+    vi.stubGlobal("eval", refuseCodeFromStrings);
+    try {
+      const site = await runtime.fetch(
+        rpcRequest(accessToken, {
+          jsonrpc: "2.0",
+          id: "site-get",
+          method: "tools/call",
+          params: { name: "foundry.site.get", arguments: {} },
+        }),
+      );
+      await expect(site.json()).resolves.toEqual(
+        expect.objectContaining({
+          result: expect.objectContaining({
+            isError: false,
+            structuredContent: expect.objectContaining({
+              result: expect.objectContaining({
+                siteId: referenceSiteDefinition.site.id,
+              }),
+            }),
+          }),
+        }),
+      );
+
+      const list = await runtime.fetch(
+        rpcRequest(accessToken, {
+          jsonrpc: "2.0",
+          id: "content-list",
+          method: "tools/call",
+          params: {
+            name: "foundry.content.list",
+            arguments: { kind: "page", limit: 5, cursor: null },
+          },
+        }),
+      );
+      await expect(list.json()).resolves.toEqual(
+        expect.objectContaining({
+          result: expect.objectContaining({
+            isError: false,
+            structuredContent: expect.objectContaining({
+              result: expect.objectContaining({ items: expect.any(Array) }),
+            }),
+          }),
+        }),
+      );
+
+      const invalid = await runtime.fetch(
+        rpcRequest(accessToken, {
+          jsonrpc: "2.0",
+          id: "content-list-invalid",
+          method: "tools/call",
+          params: {
+            name: "foundry.content.list",
+            arguments: { kind: "page", limit: 0, cursor: null },
+          },
+        }),
+      );
+      await expect(invalid.json()).resolves.toEqual({
+        jsonrpc: "2.0",
+        id: "content-list-invalid",
+        error: { code: -32602, message: "Invalid tool arguments" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("authorizes a hidden draft tool before validating its arguments", async () => {
     const { runtime } = fixture({ draftResources: true });
     const initial = await authorizeAndExchange(runtime);

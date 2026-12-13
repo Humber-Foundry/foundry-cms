@@ -49,6 +49,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { hasExactKeys, isRecord } from "./mcp-http-support";
+import { mcpToolInputValidators } from "./mcp-tool-input-validators.mjs";
 
 export type McpReadApplication = ReturnType<
   typeof createMcpReadApplication
@@ -2840,6 +2841,55 @@ const descriptors = {
   },
 } as const;
 
+/**
+ * Every tool's input schema, by tool name, whatever this installation offers.
+ *
+ * `npm run generate:mcp-validators` compiles these into
+ * `mcp-tool-input-validators.mjs`. Run it after you change an input schema.
+ * Product CI fails when that file is out of date. A Worker cannot compile a
+ * schema when a tool is called, because Cloudflare Workers refuse code made
+ * from strings (#290).
+ */
+export const mcpToolInputSchemas: Readonly<
+  Record<keyof typeof descriptors, object>
+> = Object.freeze(
+  Object.fromEntries(
+    Object.entries(descriptors).map(([name, { inputSchema }]) => [
+      name,
+      inputSchema,
+    ]),
+  ) as Record<keyof typeof descriptors, object>,
+);
+
+/**
+ * The one input schema part that the installation decides: which section
+ * types exist. An installation adds its own page components, so the
+ * precompiled validators do not hold this list. The generator puts a keyword
+ * in its place, and that keyword reads the list from
+ * `mcpToolInputValidationContext` when a tool is called.
+ */
+export const mcpInstalledSectionTypeSchema: object = sectionTypeSchema;
+
+/** What the precompiled validators read from this installation. */
+const mcpToolInputValidationContext = Object.freeze({
+  installedSectionTypes: installedPageComponentRegistry.allowedComponents,
+});
+
+/**
+ * Whether `input` matches the input schema the tool advertises. It uses the
+ * precompiled validator and fails closed: a tool with no validator is an
+ * error, never an accepted input.
+ */
+function toolInputIsValid(name: string, input: unknown): boolean {
+  if (!Object.hasOwn(mcpToolInputValidators, name)) {
+    throw new Error(`mcp_tool_input_validator_missing:${name}`);
+  }
+  return mcpToolInputValidators[name]!.call(
+    mcpToolInputValidationContext,
+    input,
+  );
+}
+
 export function createMcpToolRegistry(application: McpReadApplication) {
   const handlers = {
     "foundry.site.get": async (
@@ -3686,6 +3736,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
       return {
         descriptor: descriptors[toolName],
         execute: handlers[toolName],
+        inputIsValid: (input: unknown) => toolInputIsValid(toolName, input),
       };
     },
   };
