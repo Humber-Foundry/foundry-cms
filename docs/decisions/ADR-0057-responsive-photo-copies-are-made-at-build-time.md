@@ -118,8 +118,11 @@ public page offers them in a `<picture>`.**
   - the first post card on the blog page.
 
   `photoLoadingFor` in `components/site-renderer.tsx` applies the rule for
-  page sections. The editor canvas draws one section at a time, so it does
-  not know a section's place, and its photos load lazily.
+  page sections. `sectionDrawsPhoto` in `foundry/page-components.tsx` says
+  which sections draw a photo: a hero or services section with its media
+  occurrence, a call to action whose body holds an image, and a registered
+  section with an `image` field. The editor canvas draws one section at a
+  time, so it does not know a section's place, and its photos load lazily.
 - A draft preview and the editor's private route draw a plain `<img>`, as
   before.
 

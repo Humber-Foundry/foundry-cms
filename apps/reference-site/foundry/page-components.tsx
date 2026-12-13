@@ -11,6 +11,7 @@ import {
   type PageSection,
   type RegisteredPageComponentProps,
   type RegisteredPageSection,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -18,6 +19,7 @@ import {
   renderHeroPageComponent,
   renderProofPageComponent,
   renderServicesPageComponent,
+  sectionOccurrence,
   type InlineImageRenderer,
   type InlineTextRenderer,
   type PageComponentRenderer,
@@ -201,6 +203,34 @@ export type InstalledPageComponentRegistry = Omit<
 > & Readonly<{
   components: Readonly<Record<string, InstalledPageComponentRegistration>>;
 }>;
+
+/**
+ * True when the section draws a photo on the page:
+ * - a hero or services section with its media occurrence;
+ * - a call to action whose body holds an image;
+ * - a registered section with a field that has the `image` control.
+ */
+export function sectionDrawsPhoto(
+  section: PageSection,
+  definition: SiteDefinition,
+): boolean {
+  switch (section.type) {
+    case "hero":
+    case "services":
+      return sectionOccurrence(section, definition) !== null;
+    case "callToAction":
+      return section.body.children.some((block) => block.type === "image");
+    case "registered": {
+      const registration =
+        installedPageComponentRegistry.components[section.component];
+      return Object.values(registration?.fields ?? {}).some(
+        (field) => field.control === "image",
+      );
+    }
+    case "proof":
+      return false;
+  }
+}
 
 function installPageComponent(
   registration: PageComponentRegistration,

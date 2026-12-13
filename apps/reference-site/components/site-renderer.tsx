@@ -8,13 +8,10 @@ import {
 } from "@humber-foundry/site-definition";
 import { siteDesignAttributes } from "@humber-foundry/site-definition";
 import {
-  inlineEditedImageFields,
   installedPageComponentRegistry,
+  sectionDrawsPhoto,
 } from "@/foundry/page-components";
-import {
-  heroOccurrence,
-  type PageComponentRenderContext,
-} from "@/foundry/page-component-renderers";
+import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
 import {
   PublicBlogPostList,
@@ -36,22 +33,6 @@ export function SiteSection(context: PageComponentRenderContext) {
   return registration.renderer(context);
 }
 
-/** True when the section draws a photo. */
-function sectionDrawsPhoto(
-  section: PageSection,
-  definition: SiteDefinition,
-): boolean {
-  if (section.type === "hero") {
-    return heroOccurrence(section, definition) !== null;
-  }
-  // Every registered section with a photo lets the editor change that photo
-  // in place, so this list names every such section.
-  return (
-    inlineEditedImageFields[installedPageComponentRegistry.keyFor(section)] !==
-    undefined
-  );
-}
-
 /**
  * How each section's photos load, in page order. The first section is at the
  * top of the page, so its photos load at once. When the first section has no
@@ -62,6 +43,8 @@ export function photoLoadingFor(
   sections: readonly PageSection[],
   definition: SiteDefinition,
 ): ("lazy" | "eager")[] {
+  // With no photo on the page, the index is -1, and no photo is eager.
+  // Section 0 is then marked eager, which changes nothing.
   const lastEager = Math.max(
     0,
     sections.findIndex((section) => sectionDrawsPhoto(section, definition)),

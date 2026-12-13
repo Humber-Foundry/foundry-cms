@@ -39,11 +39,14 @@ export function RichTextRenderer({
   headingOffset = 0,
   mediaDelivery = "published",
   mediaAccessToken,
+  photoLoading = "lazy",
 }: {
   document: RichTextDocument;
   headingOffset?: number;
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
+  /** How the photos in the text load. `"eager"` only near the top of a page. */
+  photoLoading?: "lazy" | "eager";
 }) {
   return document.children.map((block, blockIndex) =>
     visitRichTextBlock(block, {
@@ -94,6 +97,7 @@ export function RichTextRenderer({
             delivery={mediaDelivery}
             accessToken={mediaAccessToken}
             sizes={photoSizes.blogArticle}
+            loading={photoLoading}
           />
         </figure>
       ),

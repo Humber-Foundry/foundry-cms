@@ -549,6 +549,57 @@ describe("SiteRenderer photo loading", () => {
     ).toEqual({ asset_hero: "eager", asset_section_band_low: "lazy" });
   });
 
+  const servicesPhoto = {
+    ...heroPhoto,
+    occurrenceId: "occurrence_home_detail",
+    asset: { ...heroPhoto.asset, assetId: "asset_detail" },
+  };
+
+  it("loads a first-section services photo at once", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_services"),
+          photoBand("section_band_low"),
+        ],
+        [servicesPhoto],
+      ),
+    ).toEqual({ asset_detail: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("treats a services photo after a hero with no photo as the first photo", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_hero"),
+          referenceSection((section) => section.id === "section_services"),
+          photoBand("section_band_low"),
+        ],
+        [servicesPhoto],
+      ),
+    ).toEqual({ asset_detail: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("loads a photo in a first-section call to action at once", () => {
+    const callToAction = referenceSection(
+      (section) => section.type === "callToAction",
+    );
+    if (callToAction.type !== "callToAction") throw new Error("expected_call_to_action");
+    const withPhoto: PageSection = {
+      ...callToAction,
+      body: {
+        ...callToAction.body,
+        children: [
+          ...callToAction.body.children,
+          { type: "image" as const, src: "/api/media/asset_body", alt: "A photo" },
+        ],
+      },
+    };
+    expect(
+      loadingByAsset([withPhoto, photoBand("section_band_low")]),
+    ).toEqual({ asset_body: "eager", asset_section_band_low: "lazy" });
+  });
+
   it("loads the band at once when the first section is a hero with no photo", () => {
     expect(
       loadingByAsset([
