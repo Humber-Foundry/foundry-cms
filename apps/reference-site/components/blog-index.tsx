@@ -1,10 +1,11 @@
 import {
   blogPostThumbnail,
-  resolveMediaImageSrc,
   type BlogPost,
   type MediaImageDelivery,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import { SitePhoto } from "./site-photo";
 
 export function publicBlogPosts(
   definition: SiteDefinition,
@@ -14,34 +15,71 @@ export function publicBlogPosts(
   );
 }
 
+/** The most columns `postGridPhotoSizes` names. */
+const largestPostGrid = 6;
+
+/**
+ * The `sizes` of a card photo in the home page's post grid
+ * (`.blog-index ul` in `app/public.css`). The grid fills the window with
+ * columns of at least 16rem (256px) and a 2rem (32px) gap, so `n` columns fit
+ * from `288n - 32` pixels. A list of fewer posts than fit has fewer, wider
+ * cards.
+ */
+export function postGridPhotoSizes(postCount: number): string {
+  const conditions: string[] = [];
+  for (let columns = Math.min(postCount, largestPostGrid); columns >= 2; columns--) {
+    conditions.push(`(min-width: ${288 * columns - 32}px) ${Math.ceil(100 / columns)}vw`);
+  }
+  return [...conditions, "100vw"].join(", ");
+}
+
+/**
+ * How wide a post list draws its cards:
+ * - `fullWidth` — the list on `/blog`. No CSS sets the width of that list
+ *   today, so a card is as wide as the window.
+ * - `homeGrid` — the home page's post grid (`.blog-index ul`). The card
+ *   sizes follow its columns (`postGridPhotoSizes`).
+ */
+export type PostListLayout = "fullWidth" | "homeGrid";
+
 export function PublicBlogPostList({
   posts,
   postHref,
   headingTag: Heading,
   mediaDelivery = "published",
   mediaAccessToken,
+  layout,
+  firstPhotoLoading,
 }: {
   posts: ReadonlyArray<BlogPost>;
   postHref(post: BlogPost): string;
   headingTag: "h2" | "h3";
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
+  layout: PostListLayout;
+  /**
+   * How the first card photo loads. It is `"eager"` when that photo is the
+   * first photo on the page. Every other card photo loads lazily.
+   */
+  firstPhotoLoading: "lazy" | "eager";
 }) {
+  const sizes = layout === "fullWidth" ? "100vw" : postGridPhotoSizes(posts.length);
+  const firstPhotoIndex = posts.findIndex((post) => blogPostThumbnail(post) !== null);
   return (
     <ul>
-      {posts.map((post) => {
+      {posts.map((post, index) => {
         const thumbnail = blogPostThumbnail(post);
         return (
           <li key={post.id}>
             {thumbnail === null ? null : (
-              <img
+              <SitePhoto
                 className="post-card-thumbnail"
-                src={resolveMediaImageSrc(
-                  thumbnail.url,
-                  mediaDelivery,
-                  mediaAccessToken,
-                )}
+                src={thumbnail.url}
                 alt={thumbnail.alt}
+                delivery={mediaDelivery}
+                accessToken={mediaAccessToken}
+                sizes={sizes}
+                loading={index === firstPhotoIndex ? firstPhotoLoading : "lazy"}
               />
             )}
             <Heading><a href={postHref(post)}>{post.title}</a></Heading>
@@ -75,6 +113,8 @@ export function BlogIndex({ definition }: { definition: SiteDefinition }) {
           posts={posts}
           postHref={(post) => `/blog/${post.slug}`}
           headingTag="h2"
+          layout="fullWidth"
+          firstPhotoLoading="eager"
         />
       )}
     </main>

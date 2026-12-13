@@ -46,17 +46,24 @@ import {
   type AnalyticsProjectionEnvironment,
 } from "./src/analytics-projection-runtime";
 import {
-  withWebTrafficCounting,
+  isPageViewBeaconRequest,
+  receivePageViewBeacon,
   type WebTrafficEnvironment,
 } from "./src/web-traffic-collector";
 import {
   servePublicWorkerRoute,
   type PublicWorkerRouteEnvironment,
 } from "./src/public-worker-routes";
+import {
+  isWorkerRoute,
+  staticNotFoundResponse,
+  type StaticAssets,
+} from "./src/static-public-output";
 
 type WorkerEnvironment = McpProductionEnvironment &
   WebTrafficEnvironment &
-  PublicWorkerRouteEnvironment;
+  PublicWorkerRouteEnvironment &
+  Readonly<{ ASSETS: StaticAssets }>;
 
 type ExecutionContext = Readonly<{
   waitUntil(promise: Promise<unknown>): void;
@@ -142,21 +149,6 @@ const dashboardFetch = createDashboardIdentityBoundary<
     openNextWorker.fetch(request, environment, context),
 });
 
-/**
- * Serves the page, then counts it. A public page view is one anonymous point:
- * the page, the referring host and an arrival marker. No cookie is set, no
- * address is read, and the answer is never changed. See ADR-0047.
- *
- * The public form and newsletter routes are answered first, without loading
- * Next.js (#285). They stay inside the count, so a newsletter page that is
- * counted today is still counted.
- */
-const publicFetch = withWebTrafficCounting<WorkerEnvironment, ExecutionContext>(
-  (request, environment, context) =>
-    servePublicWorkerRoute(request, environment) ??
-    dashboardFetch(request, environment, context),
-);
-
 async function fetch(
   request: Request,
   environment: WorkerEnvironment,
@@ -181,7 +173,33 @@ async function fetch(
       );
     }
   }
-  return publicFetch(request, environment, context);
+  // A public page view is counted from the page's own beacon, before Next.js
+  // loads. One anonymous point: the page, the referring host and an arrival
+  // marker. No cookie is set and no address is read. See ADR-0055.
+  if (isPageViewBeaconRequest(request)) {
+    return receivePageViewBeacon({
+      request,
+      dataset: environment.FOUNDRY_INTERACTIONS,
+      trafficSource: environment.FOUNDRY_WEB_TRAFFIC_SOURCE,
+    });
+  }
+  // The public form and newsletter routes are answered here, without loading
+  // Next.js (#285). Any other method or path falls through.
+  const publicRouteResponse = servePublicWorkerRoute(request, environment);
+  if (publicRouteResponse !== null) {
+    return publicRouteResponse;
+  }
+  // Public pages and posts are static files that Cloudflare serves without
+  // the Worker (ADR-0051). Any other path that is not a Worker route has no
+  // page, so it gets the static not-found page before Next.js loads. A build
+  // with no static not-found page has no static pages, so OpenNext serves it.
+  if (!isWorkerRoute(new URL(request.url).pathname)) {
+    const notFound = await staticNotFoundResponse(request, environment.ASSETS);
+    if (notFound !== null) {
+      return notFound;
+    }
+  }
+  return dashboardFetch(request, environment, context);
 }
 
 export default {

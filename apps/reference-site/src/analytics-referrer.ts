@@ -2,9 +2,9 @@
  * Reduces a referrer to something an aggregate may hold.
  *
  * Only a bare host, or one of the channel words the read model allows, ever
- * leaves this module. The path, the query string and the fragment of a
- * referring address are dropped here, before any analytics code sees them, so
- * they cannot reach the read model. See ADR-0003 and ADR-0047.
+ * leaves this module. The page-view beacon sends only the referring host, so
+ * the path, the query string and the fragment of a referring address never
+ * reach the Worker. See ADR-0003 and ADR-0055.
  */
 
 import {
@@ -74,18 +74,5 @@ function readModelAccepts(dimension: ReferrerDimension): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-/**
- * The host of a `Referer` header, or `""` when there is none and when the
- * header cannot be read as an address. Nothing but the host is returned.
- */
-export function referrerHostOf(refererHeader: string | null): string {
-  if (refererHeader === null) return "";
-  try {
-    return new URL(refererHeader).hostname.toLowerCase();
-  } catch {
-    return "";
   }
 }

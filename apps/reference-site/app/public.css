@@ -735,6 +735,16 @@
   line-height: 1.75;
 }
 
+/* A photo in a post or on the post list fits its column. Its width and
+   height attributes then keep its space on the page before it loads. */
+.blog-post-main-image img,
+.rich-text-image img,
+.post-card-thumbnail {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 .blog-post .rich-text h2,
 .blog-post .rich-text h3,
 .blog-post .rich-text h4,

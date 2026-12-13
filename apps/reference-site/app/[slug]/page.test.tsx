@@ -1,0 +1,139 @@
+import { isValidElement, type ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getPublishedSite: vi.fn(),
+  languages: {
+    default: "en",
+    available: ["en"] as readonly string[],
+    addressMode: "single" as "single" | "prefixed",
+  },
+}));
+
+vi.mock("next/navigation", () => ({
+  notFound() {
+    throw new Error("not_found");
+  },
+}));
+vi.mock("@/foundry/site-definition.server", () => ({
+  installedSite: {
+    application: { queries: { getPublishedSite: mocks.getPublishedSite } },
+  },
+}));
+
+vi.mock("@/src/site-languages", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/src/site-languages")>()),
+  siteLanguages: () => mocks.languages,
+}));
+
+import {
+  homePage,
+  referenceSiteDefinition,
+} from "@humber-foundry/site-definition";
+import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
+import SitePageRoute, { generateStaticParams } from "./page";
+
+const twoPageSite = {
+  ...referenceSiteDefinition,
+  pages: [
+    homePage(referenceSiteDefinition),
+    { ...homePage(referenceSiteDefinition), id: "page_about", slug: "about" },
+  ],
+};
+
+const prefixed = {
+  default: "en",
+  available: ["en", "fr"] as readonly string[],
+  addressMode: "prefixed" as const,
+};
+
+type RouteChild = ReactElement<unknown>;
+
+/** The route's children: the page renderer and the page-view beacon. */
+async function routeChildren(slug: string): Promise<RouteChild[]> {
+  const element = await SitePageRoute({ params: Promise.resolve({ slug }) });
+  const children = (element.props as { children: unknown }).children;
+  return [children].flat().filter(isValidElement) as RouteChild[];
+}
+
+/** The page renderer the route draws for one slug. */
+async function route(
+  slug: string,
+): Promise<ReactElement<{ page: { id: string } }>> {
+  const renderer = (await routeChildren(slug)).find(
+    (child) => child.type === SiteRenderer,
+  );
+  if (renderer === undefined) throw new Error("no_site_renderer");
+  return renderer as ReactElement<{ page: { id: string } }>;
+}
+
+describe("public page build", () => {
+  beforeEach(() => {
+    mocks.languages = { default: "en", available: ["en"], addressMode: "single" };
+  });
+
+  it("lists every page below home for prerendering", async () => {
+    mocks.getPublishedSite.mockResolvedValue({
+      ...referenceSiteDefinition,
+      pages: [
+        homePage(referenceSiteDefinition),
+        { ...homePage(referenceSiteDefinition), id: "page_about", slug: "about" },
+        { ...homePage(referenceSiteDefinition), id: "page_contact", slug: "contact" },
+      ],
+    });
+
+    expect(await generateStaticParams()).toEqual([
+      { slug: "about" },
+      { slug: "contact" },
+    ]);
+  });
+
+  it("lists one home page per language, and no other page, on a prefixed site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.languages = prefixed;
+
+    expect(await generateStaticParams()).toEqual([{ slug: "en" }, { slug: "fr" }]);
+  });
+
+  it("serves the home page at /<lang> on a prefixed site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.languages = prefixed;
+
+    const element = await route("fr");
+    expect(element.props.page.id).toBe(homePage(referenceSiteDefinition).id);
+  });
+
+  it("serves no page without a language on a prefixed site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.languages = prefixed;
+
+    await expect(route("about")).rejects.toThrow("not_found");
+  });
+
+  it("reads no language from the address on a single-language site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    expect((await route("about")).props.page.id).toBe("page_about");
+    await expect(route("fr")).rejects.toThrow("not_found");
+  });
+
+  it("sends one page-view beacon from a public page", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    const children = await routeChildren("about");
+
+    const beacons = children.filter((child) => child.type === PageViewBeacon);
+    expect(beacons).toHaveLength(1);
+  });
+
+  it("writes the photo fallback once, before the page content", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    const children = await routeChildren("about");
+
+    expect(children[0]?.type).toBe(PhotoFallback);
+    expect(children.filter((child) => child.type === PhotoFallback)).toHaveLength(1);
+  });
+});

@@ -102,6 +102,8 @@ async function stageReferenceSite(version) {
     "foundation-release-lib.mjs",
     "scaffold-foundation-release.mjs",
     "sync-foundation-release.mjs",
+    "verify-prerendered-public-pages.mjs",
+    "copy-static-public-pages.mjs",
   ]) {
     await cp(
       join(root, "apps/reference-site/scripts", scriptName),
@@ -216,6 +218,14 @@ async function main() {
         : {
             exports: {
               ".": { types: "./src/index.ts", import: "./dist/index.js" },
+              ...(name === "@humber-foundry/site-definition"
+                ? {
+                    "./media-references": {
+                      types: "./src/media-references-core.d.mts",
+                      import: "./src/media-references-core.mjs",
+                    },
+                  }
+                : {}),
             },
           }),
     };

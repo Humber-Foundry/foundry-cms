@@ -34,7 +34,7 @@ export const allowedInteractionKinds = Object.freeze({
 export type InteractionKind = keyof typeof allowedInteractionKinds;
 
 /**
- * The event kind the Worker request path writes for one public page view.
+ * The event kind the page-view beacon route writes for one public page view.
  * It is deliberately outside `allowedInteractionKinds`: a browser may not
  * report it, and the interaction rollup never reads it.
  */
@@ -274,8 +274,8 @@ export function normalizeWebTrafficRows({
     subjectId,
     dimension,
     unit: "count" as const,
-    // Analytics Engine samples under load, and the request path counts every
-    // caller, so a machine that reads pages is counted as well as a person.
+    // Analytics Engine samples under load, a blocked or failed beacon is not
+    // counted, and a machine that runs scripts is counted as well as a person.
     quality: "estimated" as const,
     sampleInterval: total.sampleInterval,
     value: Math.round(total.value),
@@ -412,7 +412,7 @@ FORMAT JSON`;
 }
 
 /**
- * The rollup for the page views the Worker request path counts.
+ * The rollup for the page views the page-view beacon counts.
  *
  * blob1 is the event kind, blob2 the published page or post id, blob3 and
  * blob4 the referrer dimension, double1 the page view and double2 the
@@ -533,7 +533,7 @@ export function queryAnalyticsEngine(
   return queryRollup<AnalyticsEngineRow>(query, interactionRollupSql);
 }
 
-/** The page views the Worker request path counted. */
+/** The page views the page-view beacon counted. */
 export function queryWebTraffic(
   query: RollupQuery,
 ): Promise<ReadonlyArray<WebTrafficRow>> {

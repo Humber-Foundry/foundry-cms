@@ -1,5 +1,4 @@
 import {
-  resolveMediaImageSrc,
   visitRichTextBlock,
   type MediaImageDelivery,
   type RichTextDocument,
@@ -7,6 +6,8 @@ import {
   type RichTextParagraph,
   type RichTextText,
 } from "@humber-foundry/site-definition";
+
+import { photoSizes, SitePhoto } from "./site-photo";
 
 function Text({ node }: { node: RichTextText }) {
   let content = <>{node.text}</>;
@@ -38,12 +39,25 @@ export function RichTextRenderer({
   headingOffset = 0,
   mediaDelivery = "published",
   mediaAccessToken,
+  eagerPhotos = "none",
 }: {
   document: RichTextDocument;
   headingOffset?: number;
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
+  /**
+   * Which photos in the text load at once. Every other photo loads lazily.
+   * - `none` — every photo is lazy.
+   * - `first` — the first photo, when it is the first photo on the page.
+   * - `all` — every photo, when the text is near the top of the page.
+   */
+  eagerPhotos?: "none" | "first" | "all";
 }) {
+  const firstPhotoIndex = document.children.findIndex((block) => block.type === "image");
+  const photoLoading = (blockIndex: number): "lazy" | "eager" =>
+    eagerPhotos === "all" || (eagerPhotos === "first" && blockIndex === firstPhotoIndex)
+      ? "eager"
+      : "lazy";
   return document.children.map((block, blockIndex) =>
     visitRichTextBlock(block, {
       paragraph: (paragraph) => (
@@ -87,13 +101,13 @@ export function RichTextRenderer({
       ),
       image: (image) => (
         <figure key={blockIndex} className="rich-text-image">
-          <img
-            src={resolveMediaImageSrc(
-              image.src,
-              mediaDelivery,
-              mediaAccessToken,
-            )}
+          <SitePhoto
+            src={image.src}
             alt={image.alt}
+            delivery={mediaDelivery}
+            accessToken={mediaAccessToken}
+            sizes={photoSizes.blogArticle}
+            loading={photoLoading(blockIndex)}
           />
         </figure>
       ),

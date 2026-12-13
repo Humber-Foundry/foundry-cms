@@ -88,11 +88,15 @@ const store: AnalyticsReadStore = {
   },
 };
 
-function application(now = "2026-07-03T00:00:00.000Z") {
+function application(
+  now = "2026-07-03T00:00:00.000Z",
+  trafficSource?: "analytics_engine" | "cloudflare_web",
+) {
   return createAnalyticsQueryApplication({
     siteId,
     store,
     reportingTimeZone: timeZone,
+    trafficSource,
     now: () => now,
     authorize: async (_actor, capability) => {
       authorized.push(capability);
@@ -1173,6 +1177,49 @@ describe("the daily traffic series behind the chart", () => {
     expect(traffic.days[0].pageViews).toEqual({
       state: "unavailable",
       reason: "source_unavailable",
+    });
+  });
+
+  it("attributes a missing traffic reading to the selected source", async () => {
+    sourceStates = [
+      sourceState({ source: "cloudflare_web", status: "healthy" }),
+      sourceState({ source: "analytics_engine", status: "unavailable" }),
+    ];
+
+    const web = await application(undefined, "cloudflare_web").queries.overview({
+      actor,
+      range: week,
+    });
+    const engine = await application(undefined, "analytics_engine").queries.overview({
+      actor,
+      range: week,
+    });
+    const pageViews = (view: typeof web) =>
+      view.metrics.find((metric) => metric.metricKey === "web.page_views");
+
+    expect(pageViews(web)).toMatchObject({
+      source: "cloudflare_web",
+      value: { state: "unavailable", reason: "not_measured" },
+    });
+    expect(pageViews(engine)).toMatchObject({
+      source: "analytics_engine",
+      value: { state: "unavailable", reason: "source_unavailable" },
+    });
+  });
+
+  it("names the selected traffic source before any source has projected", async () => {
+    sourceStates = [];
+
+    const overview = await application(undefined, "analytics_engine").queries.overview({
+      actor,
+      range: week,
+    });
+
+    expect(
+      overview.metrics.find((metric) => metric.metricKey === "web.page_views"),
+    ).toMatchObject({
+      source: "analytics_engine",
+      value: { state: "unavailable", reason: "not_measured" },
     });
   });
 

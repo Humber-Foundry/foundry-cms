@@ -103,6 +103,53 @@ try {
 
   assertReferencePage(publicHtml);
 
+  // Public pages are static files (ADR-0051). A path with no file and no
+  // Worker route gets the site's not-found page with status 404.
+  const blogResponse = await fetch(`${origin}/blog`, { redirect: "manual" });
+  if (blogResponse.status !== 200) {
+    throw new Error(`The post list returned ${blogResponse.status}; expected 200.`);
+  }
+  // OpenNext answers 404 for `/404`. Only the static file answers 200, so
+  // this proves the static copy step ran and the Worker is not falling back.
+  const staticNotFound = await fetch(`${origin}/404`, { redirect: "manual" });
+  await staticNotFound.body?.cancel();
+  if (staticNotFound.status !== 200) {
+    throw new Error(
+      `The static not-found file returned ${staticNotFound.status}; expected ` +
+        "200. The static copy step did not run.",
+    );
+  }
+  const unknownResponse = await fetch(`${origin}/no-such-page`, {
+    redirect: "manual",
+  });
+  const unknownHtml = await unknownResponse.text();
+  if (
+    unknownResponse.status !== 404 ||
+    !unknownHtml.includes("This page is not available.")
+  ) {
+    throw new Error(
+      `An unknown path returned ${unknownResponse.status} without the ` +
+        "site's not-found page; expected 404 with that page.",
+    );
+  }
+  const releaseResponse = await fetch(
+    `${origin}/.well-known/foundry-release.json`,
+    { redirect: "manual" },
+  );
+  // A build with no commit SHA answers 503 `release_marker_unavailable`. Both
+  // answers are JSON from the Worker, which is what this check needs to see.
+  const releaseType = releaseResponse.headers.get("content-type") ?? "";
+  await releaseResponse.body?.cancel();
+  if (
+    ![200, 503].includes(releaseResponse.status) ||
+    !releaseType.startsWith("application/json")
+  ) {
+    throw new Error(
+      `The release marker returned ${releaseResponse.status} ` +
+        `(${releaseType}); expected JSON from the Worker.`,
+    );
+  }
+
   const dashboardResponse = await fetch(`${origin}/dash`, {
     redirect: "manual",
   });
@@ -160,12 +207,13 @@ try {
 
   // The public form and newsletter routes are answered by the Worker entry
   // before OpenNext, so they never load Next.js (#285). OpenNext marks each
-  // answer it gives with `x-opennext`. The public page must carry that mark,
-  // or the check below proves nothing.
-  if (publicResponse.headers.get("x-opennext") === null) {
+  // answer it gives with `x-opennext`. Public pages are static files now
+  // (ADR-0051), so `/dash/design` is the answer that must carry that mark.
+  // Without it, the check below proves nothing.
+  if (designResponse.headers.get("x-opennext") === null) {
     throw new Error(
-      "The public page carries no x-opennext header, so this check cannot " +
-        "tell which answers came from OpenNext.",
+      "The Worker served /dash/design with no x-opennext header, so this " +
+        "check cannot tell which answers came from OpenNext.",
     );
   }
   const workerRoutes = [

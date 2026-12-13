@@ -7,8 +7,8 @@
 |-----|-------|--------|------|
 | [ADR-0001](ADR-0001-default-form-handling-adapter.md) | Default Cloudflare form-handling adapter | Accepted, amended 2026-12-12 | 2026-07-25 |
 | [ADR-0002](ADR-0002-default-newsletter-delivery-adapter.md) | Default newsletter-delivery adapter | Accepted | 2026-07-26 |
-| [ADR-0003](ADR-0003-unified-privacy-first-analytics.md) | Unified privacy-first analytics architecture | Accepted | 2026-07-26 |
-| [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md) | Draft, preview and publish pipeline | Accepted | 2026-07-26 |
+| [ADR-0003](ADR-0003-unified-privacy-first-analytics.md) | Unified privacy-first analytics architecture | Accepted, amended 2026-12-12 | 2026-07-26 |
+| [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md) | Draft, preview and publish pipeline | Accepted, amended 2026-12-12 | 2026-07-26 |
 | [ADR-0005](ADR-0005-human-authentication-authorization-boundary.md) | Human authentication and authorization boundary | Accepted, amended 2026-09-18 | 2026-07-26 |
 | [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md) | Bulk campaign execution boundary | Accepted | 2026-07-30 |
 | [ADR-0007](ADR-0007-mcp-publication-scope-derivation-boundary.md) | MCP publication scope derivation and enforcement boundary | Accepted | 2026-07-30 |
@@ -16,18 +16,18 @@
 | [ADR-0009](ADR-0009-design-presets-and-token-vocabulary.md) | Preset looks are derived, and the token contract owns the palette | Accepted, amended | 2026-08-15 |
 | [ADR-0010](ADR-0010-messages-inbox-and-owner-notification-demotion.md) | Messages is an inbox, and the owner notification is demoted | Accepted | 2026-08-15 |
 | [ADR-0011](ADR-0011-media-thumbnail-variant.md) | Browser-made media thumbnail variant | Accepted | 2026-08-15 |
-| [ADR-0012](ADR-0012-page-image-field-media-reference.md) | Page-component image fields reference gallery photos | Accepted | 2026-08-16 |
-| [ADR-0013](ADR-0013-blog-post-images.md) | Blog post images — main image, thumbnail and inline images | Accepted | 2026-08-16 |
+| [ADR-0012](ADR-0012-page-image-field-media-reference.md) | Page-component image fields reference gallery photos | Accepted, amended 2026-12-12 | 2026-08-16 |
+| [ADR-0013](ADR-0013-blog-post-images.md) | Blog post images — main image, thumbnail and inline images | Accepted, amended 2026-12-12 | 2026-08-16 |
 | [ADR-0014](ADR-0014-campaign-images.md) | Campaign images — header, share and inline images, made absolute and served | Accepted | 2026-08-16 |
 | [ADR-0015](ADR-0015-foundation-framework-sync-seam.md) | The framework/installation-owned seam and three-way foundation sync | Accepted, amended 2026-11-07 | 2026-08-17 |
 | [ADR-0016](ADR-0016-site-definition-page-collection.md) | A page collection replaces the single home page | Accepted | 2026-09-18 |
 | [ADR-0017](ADR-0017-page-scoped-editable-field-paths.md) | A field path carries its page id, and the home page keeps its old paths | Accepted | 2026-09-18 |
-| [ADR-0018](ADR-0018-public-page-routes.md) | One route serves every page below the home page | Accepted | 2026-09-18 |
+| [ADR-0018](ADR-0018-public-page-routes.md) | One route serves every page below the home page | Accepted, amended 2026-12-12 | 2026-09-18 |
 | [ADR-0019](ADR-0019-mcp-dynamic-client-registration.md) | Dynamic client registration, and consent is the only grant | Accepted | 2026-09-18 |
 | [ADR-0020](ADR-0020-dashboard-help-tip-toggletip.md) | The dashboard help control is a keyboard- and touch-reachable toggletip, not a hover tooltip | Accepted | 2026-09-18 |
 | [ADR-0021](ADR-0021-connection-status-shared-component.md) | One shared component reports whether email and publishing are connected | Accepted, amended | 2026-09-18 |
 | [ADR-0022](ADR-0022-navigation-links-to-pages.md) | A link can target a page, by its id, and this widens `SiteHref` without a schema step | Accepted | 2026-09-18 |
-| [ADR-0023](ADR-0023-approval-fingerprint-and-review-summary-cover-every-page.md) | The approval fingerprint and the review summary cover every page | Accepted | 2026-09-18 |
+| [ADR-0023](ADR-0023-approval-fingerprint-and-review-summary-cover-every-page.md) | The approval fingerprint and the review summary cover every page | Accepted, amended 2026-12-12 | 2026-09-18 |
 | [ADR-0024](ADR-0024-editor-page-selection.md) | The address names the page being edited, and one module answers which page it is | Accepted | 2026-09-18 |
 | [ADR-0025](ADR-0025-preview-review-decision-record.md) | A person's decision about a preview is its own record | Accepted | 2026-09-18 |
 | [ADR-0026](ADR-0026-analytics-and-media-occurrences-per-page.md) | A view and a media occurrence belong to the page that has them | Accepted, amended 2026-09-21 | 2026-09-19 |
@@ -49,7 +49,13 @@
 | [ADR-0043](ADR-0043-photos-is-a-library-and-placement-belongs-to-the-editor.md) | Photos is a library, and a photo is placed where it is seen | Accepted | 2026-09-21 |
 | [ADR-0044](ADR-0044-contact-form-component-and-form-to-inbox-contract.md) | The contact form is a foundation page component, and a page block names the declared form it sends to | Accepted | 2026-09-21 |
 | [ADR-0046](ADR-0046-email-preview-draws-the-sent-bytes-and-a-review-precedes-a-send.md) | The email preview draws the bytes that will be sent, and a review is read before a send | Accepted | 2026-09-22 |
-| [ADR-0047](ADR-0047-web-traffic-counted-in-the-worker.md) | Web traffic is counted in the Worker request path, with no beacon and no cookie | Accepted | 2026-09-21 |
+| [ADR-0047](ADR-0047-web-traffic-counted-in-the-worker.md) | Web traffic is counted in the Worker request path, with no beacon and no cookie | Replaced by ADR-0055 | 2026-09-21 |
 | [ADR-0048](ADR-0048-sender-details-are-a-stored-site-setting.md) | The sender details are a stored site setting an Owner edits in Settings, with the environment variables as the per-value fallback | Accepted | 2026-09-22 |
 | [ADR-0049](ADR-0049-dashboard-documents-carry-a-content-security-policy.md) | Every dashboard document carries a Content Security Policy that admits the site's own origin only | Accepted | 2026-09-22 |
 | [ADR-0050](ADR-0050-whole-path-checks-sign-in-through-a-per-run-access-team.md) | Whole-path browser checks run against the built Worker and sign in through an Access team that exists for one run | Accepted | 2026-11-07 |
+| [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) | Public visitors are served static files; the Worker serves only the dashboard, preview, forms, MCP, the beacon and cron | Accepted, amended 2026-12-12 | 2026-12-12 |
+| [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md) | A multi-language site shares one layout, and only its text is translated | Accepted | 2026-12-12 |
+| [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted | 2026-12-12 |
+| [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) | The design projection covers the site languages and where each page and section is shown | Accepted | 2026-12-12 |
+| [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) | Page views are counted by a same-origin beacon that writes the same point as before, with no cookie and no identifier | Accepted | 2026-12-12 |
+| [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) | Responsive photo copies are made at build time by the static copy step | Accepted | 2026-12-12 |

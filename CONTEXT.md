@@ -129,6 +129,16 @@ the dashboard gallery and picker; it never replaces the source and is never
 published. An asset may have none, and a request for one it does not have is
 answered as missing; the source is never served in its place.
 
+**Responsive copy** — A smaller WebP copy of a published photo, made by the
+static copy step at build time at one of a few set widths, or at the photo's
+own width. Its address,
+`/media/copies/<assetId>-<hash>-<width>-<copy hash>.webp`, holds the first 16
+characters of the source's SHA-256 hash and the first 8 characters of the
+copy's own SHA-256 hash, so a copy never changes and browsers may keep it for a
+year. Only a photo on the published site gets copies. A photo the build
+cannot read has none, and its pages show the original. Unlike a thumbnail
+variant, a responsive copy is public and is not stored in R2. See ADR-0057.
+
 **Media occurrence** — One stable, draft-workspace-scoped placement of a media
 asset in editable content. Replacing an occurrence changes that placement
 without changing other occurrences or another workspace that uses the same
@@ -180,6 +190,42 @@ Definition. Every canonical and share URL is derived from it plus the route
 path. It is not `FOUNDRY_CANONICAL_ORIGIN`, which is the dashboard's
 request-integrity origin. An empty canonical origin means the installation has
 not set one, and the renderer then emits no address rather than a wrong one.
+
+## Languages
+
+**Site language** — A language the site serves, as a BCP 47 tag such as `en`,
+`fr` or `fr-CA`. ADR-0052 decides how a site with more than one language
+stores its text.
+
+**Default language** — The site language whose text is stored in the existing
+fields.
+
+**Translation** — The text of one field in one site language that is not the
+default language. It is stored on the thing that owns the field, with a copy
+of the default-language text it was written against (ADR-0052).
+
+**Translatable field** — An editable field that holds human-readable text,
+such as a page name, a section title or an SEO description. A link, a photo
+address or a design token is shared by every language and is not
+translatable.
+
+**Missing translation** — A translatable field with default-language text and
+no translation in a site language where it is shown.
+
+**Out-of-date translation** — A translation whose stored copy of the
+default-language text differs from the current default-language text.
+
+**Language view** — The Site Definition as one language sees it: the
+translations put into the fields, and the content hidden in that language
+taken out. It is built when the site is read and never stored.
+
+**Language settings** — The default language, the site languages and the
+address mode of a site, held together.
+
+**Address mode** — How the addresses of a site name a language. `single` is
+today's addresses, with no language in them. `prefixed` puts the language
+first: `/<lang>/` and `/<lang>/<slug>`. The language of the address sets
+`<html lang>` (ADR-0053).
 
 ## Blog
 
@@ -418,6 +464,11 @@ logged.
 
 **Retention floor** — The instant, 25 months back, before which aggregate facts
 and their revision audit rows are deleted on each scheduled run.
+
+**Page-view beacon** — The small inline script on each public page, and the
+same-origin route it sends to, `/api/analytics/page-view`. One page load sends
+one beacon, and the Worker writes one anonymous page view. The beacon carries
+only the page path and the referring host. It sets no cookie. See ADR-0055.
 
 **Poll band** — How far back a provider run asks for changed campaigns: 72
 hours on every run, 30 days once a day, 97 days once a week. The widest band

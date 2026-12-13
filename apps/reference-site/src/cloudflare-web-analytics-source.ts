@@ -394,7 +394,8 @@ export async function fetchCloudflareWebAnalytics({
       errors?: unknown;
     }
   )?.data?.viewer?.accounts;
-  if ((body as { errors?: unknown }).errors !== undefined) {
+  const errors = (body as { errors?: unknown }).errors;
+  if (errors !== undefined && errors !== null) {
     throw new CloudflareWebAnalyticsSourceError("query_failed");
   }
   if (!Array.isArray(accounts) || accounts.length === 0) {

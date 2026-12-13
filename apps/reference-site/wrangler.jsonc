@@ -75,6 +75,9 @@
     // is not available and takes no address.
     "FOUNDRY_TURNSTILE_SITE_KEY": "",
     "FOUNDRY_ANALYTICS_ENGINE_DATASET": "foundry_reference_interactions",
+    // Default traffic source. An installation may select cloudflare_web only
+    // with a Web Analytics site tag, read token, and build-time beacon token.
+    "FOUNDRY_WEB_TRAFFIC_SOURCE": "analytics_engine",
     // Set during guided provisioning. Until both this and the
     // FOUNDRY_ANALYTICS_API_TOKEN secret exist, the Cloudflare sources report
     // themselves as not configured, and no source reports zero traffic.

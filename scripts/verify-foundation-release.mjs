@@ -148,6 +148,22 @@ async function main() {
     command("npm", ["run", "typecheck"], target, env);
     command("npm", ["run", "build"], target, env);
     command("npm", ["run", "smoke:deployment"], target, env);
+    // The scaffolded site has no gallery photo, so the build above never
+    // loads the image library. Check that the installation's static copy
+    // step can load it and make a WebP copy (ADR-0057).
+    command(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        "const { loadImageLibrary } = await import('./scripts/copy-static-public-pages.mjs');" +
+          "const sharp = await loadImageLibrary();" +
+          "const copy = await sharp({ create: { width: 4, height: 2, channels: 3, background: '#808080' } }).webp().toBuffer();" +
+          "if ((await sharp(copy).metadata()).format !== 'webp') process.exit(1);",
+      ],
+      target,
+      env,
+    );
 
     // The shipped tsconfig.json must survive the Next.js build unchanged. If
     // the build rewrote it, the next sync would see a local change.

@@ -443,3 +443,254 @@ describe("hero and call-to-action buttons render every SiteHref, not only #ancho
     expect(isBaseSiteDefinition(withDanglingLink)).toBe(false);
   });
 });
+
+describe("SiteRenderer photo loading", () => {
+  function photoBand(id: string): PageSection {
+    return {
+      id,
+      type: "registered",
+      component: "photoBand",
+      props: {
+        imageSrc: `/api/media/asset_${id}`,
+        imageAlt: "A photo",
+        caption: "Caption",
+      },
+    };
+  }
+
+  function photoStory(id: string): PageSection {
+    return {
+      id,
+      type: "registered",
+      component: "imageCopyStory",
+      props: {
+        eyebrow: "Eyebrow",
+        title: "Title",
+        body: "Body",
+        imageSrc: `/api/media/asset_${id}`,
+        imageAlt: "A photo",
+        imagePosition: "start",
+      },
+    };
+  }
+
+  function referenceSection(predicate: (section: PageSection) => boolean) {
+    const section = homePage(referenceSiteDefinition).sections.find(predicate);
+    if (section === undefined) throw new Error("expected_reference_section");
+    return section;
+  }
+
+  const heroPhoto = {
+    occurrenceId: "occurrence_home_hero",
+    revision: 1,
+    asset: {
+      assetId: "asset_hero",
+      width: 1600,
+      height: 900,
+      contentType: "image/png",
+    },
+    crop: null,
+  };
+
+  /** Each drawn photo's asset id, with how it loads. */
+  function loadingByAsset(
+    sections: PageSection[],
+    media: readonly unknown[] = [],
+    posts: readonly unknown[] = [],
+  ): Record<string, string> {
+    const definition = {
+      ...referenceSiteDefinition,
+      blog: { ...referenceSiteDefinition.blog, posts },
+      pages: [{ ...homePage(referenceSiteDefinition), sections, media }],
+    } as SiteDefinition;
+    const markup = renderToStaticMarkup(
+      <SiteRenderer definition={definition} page={homePage(definition)} />,
+    );
+    const result: Record<string, string> = {};
+    for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
+      const asset = /asset_[a-z0-9_]+/u.exec(tag)?.[0] ?? tag;
+      result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
+    }
+    return result;
+  }
+
+  it("loads the photo of a first-section photo band at once, and later photos lazily", () => {
+    expect(
+      loadingByAsset([
+        photoBand("section_band_top"),
+        photoStory("section_story"),
+        photoBand("section_band_low"),
+      ]),
+    ).toEqual({
+      asset_section_band_top: "eager",
+      asset_section_story: "lazy",
+      asset_section_band_low: "lazy",
+    });
+  });
+
+  it("loads the first photo at once when the first section has no photo", () => {
+    expect(
+      loadingByAsset([
+        referenceSection((section) => section.type === "services"),
+        photoStory("section_story"),
+        photoBand("section_band_low"),
+      ]),
+    ).toEqual({ asset_section_story: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("loads a first-section hero photo at once, and the photo band below it lazily", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_hero"),
+          photoBand("section_band_low"),
+        ],
+        [heroPhoto],
+      ),
+    ).toEqual({ asset_hero: "eager", asset_section_band_low: "lazy" });
+  });
+
+  const servicesPhoto = {
+    ...heroPhoto,
+    occurrenceId: "occurrence_home_detail",
+    asset: { ...heroPhoto.asset, assetId: "asset_detail" },
+  };
+
+  it("loads a first-section services photo at once", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_services"),
+          photoBand("section_band_low"),
+        ],
+        [servicesPhoto],
+      ),
+    ).toEqual({ asset_detail: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("treats a services photo after a hero with no photo as the first photo", () => {
+    expect(
+      loadingByAsset(
+        [
+          referenceSection((section) => section.id === "section_hero"),
+          referenceSection((section) => section.id === "section_services"),
+          photoBand("section_band_low"),
+        ],
+        [servicesPhoto],
+      ),
+    ).toEqual({ asset_detail: "eager", asset_section_band_low: "lazy" });
+  });
+
+  it("loads a photo in a first-section call to action at once", () => {
+    const callToAction = referenceSection(
+      (section) => section.type === "callToAction",
+    );
+    if (callToAction.type !== "callToAction") throw new Error("expected_call_to_action");
+    const withPhoto: PageSection = {
+      ...callToAction,
+      body: {
+        ...callToAction.body,
+        children: [
+          ...callToAction.body.children,
+          { type: "image" as const, src: "/api/media/asset_body", alt: "A photo" },
+        ],
+      },
+    };
+    expect(
+      loadingByAsset([withPhoto, photoBand("section_band_low")]),
+    ).toEqual({ asset_body: "eager", asset_section_band_low: "lazy" });
+  });
+
+  function postWithPhoto(index: number) {
+    return {
+      id: createBlogPostId(`2750a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a${index.toString().padStart(2, "0")}`),
+      revision: 1,
+      collectionState: "active" as const,
+      targetVisibility: "public" as const,
+      slug: `photo-post-${index}`,
+      title: `Photo post ${index}`,
+      excerpt: "A public post.",
+      seo: { title: "Post", description: "A public post.", keywords: [], shareImage: null },
+      mainImage: { url: `/api/media/asset_card_${index}`, alt: "" },
+      body: createRichTextDocumentFromPlainText("Body."),
+    };
+  }
+
+  it("loads the first post card photo at once when no section draws a photo", () => {
+    expect(
+      loadingByAsset(
+        [referenceSection((section) => section.id === "section_hero")],
+        [],
+        [postWithPhoto(1), postWithPhoto(2)],
+      ),
+    ).toEqual({ asset_card_1: "eager", asset_card_2: "lazy" });
+  });
+
+  it("loads every post card lazily when a section draws a photo", () => {
+    expect(
+      loadingByAsset([photoBand("section_band_top")], [], [postWithPhoto(1), postWithPhoto(2)]),
+    ).toEqual({ asset_section_band_top: "eager", asset_card_1: "lazy", asset_card_2: "lazy" });
+  });
+
+  it("loads the band at once when the first section is a hero with no photo", () => {
+    expect(
+      loadingByAsset([
+        referenceSection((section) => section.id === "section_hero"),
+        photoBand("section_band_low"),
+        photoBand("section_band_lower"),
+      ]),
+    ).toEqual({
+      asset_section_band_low: "eager",
+      asset_section_band_lower: "lazy",
+    });
+  });
+});
+
+describe("BlogPostRenderer photo loading", () => {
+  function articleLoading(mainImage: { url: string; alt: string } | null): Record<string, string> {
+    const post = {
+      id: createBlogPostId("2750a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a99"),
+      revision: 1,
+      collectionState: "active" as const,
+      targetVisibility: "public" as const,
+      slug: "body-photos",
+      title: "Body photos",
+      excerpt: "A public post.",
+      seo: { title: "Post", description: "A public post.", keywords: [], shareImage: null },
+      mainImage,
+      body: {
+        ...createRichTextDocumentFromPlainText("Body."),
+        children: [
+          ...createRichTextDocumentFromPlainText("Body.").children,
+          { type: "image" as const, src: "/api/media/asset_body_one", alt: "" },
+          { type: "image" as const, src: "/api/media/asset_body_two", alt: "" },
+        ],
+      },
+    };
+    const definition: SiteDefinition = {
+      ...referenceSiteDefinition,
+      blog: { id: "blog", posts: [post] },
+    };
+    const markup = renderToStaticMarkup(
+      <BlogPostRenderer definition={definition} post={definition.blog.posts[0]!} />,
+    );
+    const result: Record<string, string> = {};
+    for (const [tag] of markup.matchAll(/<img [^>]*>/gu)) {
+      const asset = /asset_[a-z_]+/u.exec(tag)?.[0] ?? tag;
+      result[asset] = /loading="lazy"/u.test(tag) ? "lazy" : "eager";
+    }
+    return result;
+  }
+
+  it("loads the main image at once, and every body photo lazily", () => {
+    expect(articleLoading({ url: "/api/media/asset_main", alt: "" })).toEqual({
+      asset_main: "eager",
+      asset_body_one: "lazy",
+      asset_body_two: "lazy",
+    });
+  });
+
+  it("loads the first body photo at once when the post has no main image", () => {
+    expect(articleLoading(null)).toEqual({ asset_body_one: "eager", asset_body_two: "lazy" });
+  });
+});
