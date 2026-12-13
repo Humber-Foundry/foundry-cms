@@ -188,12 +188,29 @@ not set one, and the renderer then emits no address rather than a wrong one.
 stores its text.
 
 **Default language** — The site language whose text is stored in the existing
-fields. Every site has the default language `en` until schema 1.8.0 lets the
-owner set it.
+fields.
 
 **Translation** — The text of one field in one site language that is not the
 default language. It is stored on the thing that owns the field, with a copy
 of the default-language text it was written against (ADR-0052).
+
+**Translatable field** — An editable field that holds human-readable text,
+such as a page name, a section title or an SEO description. A link, a photo
+address or a design token is shared by every language and is not
+translatable.
+
+**Missing translation** — A translatable field with default-language text and
+no translation in a site language where it is shown.
+
+**Out-of-date translation** — A translation whose stored copy of the
+default-language text differs from the current default-language text.
+
+**Language view** — The Site Definition as one language sees it: the
+translations put into the fields, and the content hidden in that language
+taken out. It is built when the site is read and never stored.
+
+**Language settings** — The default language, the site languages and the
+address mode of a site, held together.
 
 **Address mode** — How the addresses of a site name a language. `single` is
 today's addresses, with no language in them. `prefixed` puts the language

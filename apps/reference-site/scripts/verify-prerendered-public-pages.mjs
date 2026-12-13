@@ -14,9 +14,10 @@ export async function readPublishedDefinition(root) {
 
 /**
  * The language settings of a site with one language. It matches
- * `singleLanguageSite` in `src/site-languages.ts`; Node runs this file without
- * the TypeScript loader, and `verify-prerendered-public-pages.test.mjs` checks that the two
- * agree. See ADR-0053.
+ * `singleLanguageSite` in `src/site-languages.ts`. Node runs this file
+ * without the TypeScript loader, so it holds its own copy.
+ * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
+ * See ADR-0053.
  */
 const singleLanguageSite = Object.freeze({
   default: "en",

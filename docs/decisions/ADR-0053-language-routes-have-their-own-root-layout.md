@@ -46,7 +46,7 @@ layout. The `app/[slug]` root layout reads its own segment and sets
 | `/<segment>` | `app/[slug]/layout.tsx` | the segment when it is a site language in `prefixed` mode, else the default language |
 | `/blog`, `/blog/<slug>` | `app/blog/layout.tsx` | default language |
 | `/dash/…` | `app/dash/layout.tsx` | `en` (the dashboard is English only in v1, decision 10) |
-| `/__foundry/…` | `app/%5F%5Ffoundry/layout.tsx` | default language |
+| `/__foundry/…` | `app/%5F%5Ffoundry/layout.tsx` | default language until #301 (section 3) |
 | no route matches | `app/global-not-found.tsx` | default language |
 
 - `components/root-document.tsx` draws `<html lang>` and `<body>` once.
@@ -67,10 +67,31 @@ The route `app/[slug]/[page]` for `/<lang>/<slug>` comes with issue #296.
 The language blog routes come with #302. Each sits below `app/[slug]`, so it
 gets the language from the same root layout.
 
+Until #296, a language home page shows the stored default-language text of
+the home page under the address language, and `/` still shows the home page.
+This is spike scaffolding. #296 replaces it: the page then shows the language
+view, default-language text is marked with its own `lang` (decision 6), and
+`/` becomes the language chooser (decision 3).
+
 Language tags become reserved first segments, beside `__foundry`, `api`,
 `blog`, `dash` and `newsletter`. Schema 1.8.0 (#293) enforces it.
 
-### 3. The not-found page
+### 3. The preview
+
+A preview must draw the same bytes as the public page (ADR-0029), so a French
+preview needs `<html lang="fr">`. Spec #291 section 5.1 gives the preview the
+address `/__foundry/preview/<workspaceId>/<revision>/<lang>/<slug>`.
+
+The same rule applies: the root layout sits at the segment that holds the
+language. Issue #301 moves the preview root layout from
+`app/%5F%5Ffoundry/layout.tsx` down to the `<lang>` segment below
+`[revision]`. That layout reads the language settings of the revision it
+shows, not of the published site, because a draft can change them. The
+preview is dynamic, so it reads them at request time. Until #301 the preview
+has no language segment, and it uses the default language of the published
+site.
+
+### 4. The not-found page
 
 With several root layouts, no single layout can draw the page for an address
 that no route matches. Next.js 16 draws it from `app/global-not-found.tsx`.
@@ -79,7 +100,7 @@ layout also has a `not-found.tsx` for a `notFound()` call inside it. All of
 them show `components/site-not-found.tsx`, the page `app/not-found.tsx` held
 before. The static copy step still writes it as `404.html` (ADR-0051).
 
-### 4. The static files of a language home page
+### 5. The static files of a language home page
 
 This amends the table in ADR-0051 section 1. Next.js writes `/<lang>` as
 `<lang>.html`. The static copy step copies it to `<lang>/index.html`. So a
@@ -93,7 +114,7 @@ visitor reads `/<lang>/`, and Cloudflare redirects `/<lang>` to `/<lang>/`
 The build check (ADR-0051 section 2) checks the language home pages too. It
 fails the build when a language has no HTML file.
 
-### 5. Language settings before schema 1.8.0
+### 6. Language settings before schema 1.8.0
 
 The Site Definition has no language settings before schema 1.8.0 (#293).
 Until then every site has `{ default: "en", available: ["en"],

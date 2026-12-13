@@ -49,7 +49,8 @@ on the thing that owns the text, keyed by the existing field path.**
 - Translated: site name, site description, footer, navigation labels, page
   name, web address, the text and rich-text fields of every built-in
   section, every `text`, `textarea` and `richText` prop of a registered
-  section, SEO fields and image descriptions, and the text fields of a post.
+  section, SEO fields and image descriptions, and the slug, title, summary, body, SEO
+  fields and main image description of a post.
 - A rich-text field is translated as one whole document. There is no
   paragraph-level sync (decision 17).
 

@@ -80,22 +80,24 @@ async function copyToAssets(root, source, target) {
 /**
  * Copies every published page and post, then the not-found page, into the
  * static assets. A `prefixed` site also gets one home page per language at
- * `/<lang>/` (ADR-0053). `languages` defaults to the published site's own
- * language settings. Returns the asset paths it wrote. It checks every file before
- * it writes any, so a failed build leaves no partial public site.
+ * `/<lang>/` (ADR-0053). `languages` defaults to the language settings of
+ * the published site. Returns the asset paths it wrote.
+ *
+ * It checks every file before it writes any, so a failed build leaves no
+ * partial public site.
  */
 export async function copyStaticPublicPages(root, languages) {
   const definition = await readPublishedDefinition(root);
-  const siteLanguages = languages ?? publishedSiteLanguages(definition);
+  const settings = languages ?? publishedSiteLanguages(definition);
   const conflicts = staticPathConflicts(definition);
   if (conflicts.length > 0) {
     throw new Error(conflicts.join("\n"));
   }
-  await verifyPrerenderedPublicPages(root, siteLanguages);
+  await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
 
   const written = [];
-  for (const { source, target } of publicHtmlFiles(definition, siteLanguages)) {
+  for (const { source, target } of publicHtmlFiles(definition, settings)) {
     await copyToAssets(root, source, target);
     written.push(target);
   }
