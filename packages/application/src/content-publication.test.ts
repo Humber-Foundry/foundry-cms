@@ -6,6 +6,7 @@ import {
   homePage,
   referenceSiteDefinition,
   serializeSiteDefinitionRichTextForPublication,
+  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -246,6 +247,37 @@ describe("content publication application", () => {
       revisionApplication.saved.definition,
       "foundry.site-publication-artifacts.v4",
     )).toThrow("published_dates_required");
+  });
+
+  it("puts the dates file and a translated rich-text file in one v4 artifact set", async () => {
+    const base = revisionApplication.saved.definition;
+    const definition = setTranslation(
+      {
+        ...base,
+        site: {
+          ...base.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+      },
+      "fr",
+      "section_contact.body",
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+    );
+    const dates = { version: 1 as const, pages: { page_home: "2026-07-27" }, posts: {} };
+    const artifacts = serializeContentPublicationArtifactsForVersion(
+      definition,
+      "foundry.site-publication-artifacts.v4",
+      dates,
+    );
+    const paths = artifacts.map(({ path }) => path);
+
+    expect(paths).toEqual(expect.arrayContaining([
+      "foundry/published-dates.json",
+      "content/rich-text/section_contact/body.md",
+      "content/rich-text/_fr/section_contact/body.md",
+    ]));
+    expect(new Set(paths).size).toBe(paths.length);
+    await expect(hashContentPublicationArtifacts(artifacts)).resolves.toMatch(/\S/u);
   });
 
   it("hashes an empty managed Markdown artifact for valid empty rich text", async () => {
