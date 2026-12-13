@@ -240,6 +240,10 @@ describe("siteDefinitionMediaAssetIds", () => {
     const home = homePage(definition);
     const withPageTranslation = {
       ...definition,
+      site: {
+        ...definition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
       pages: [
         {
           ...home,
@@ -257,6 +261,87 @@ describe("siteDefinitionMediaAssetIds", () => {
     // A basis is the old default text. It is not shown, so its photo is not served.
     expect(ids.has("asset_old")).toBe(false);
     expect(ids.has("asset_unpublished_fr")).toBe(false);
+  });
+
+  it("does not collect a photo that no language shows", () => {
+    const body = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    const callToAction = (id: string, src: string, hiddenIn?: string[]) => ({
+      id,
+      type: "callToAction" as const,
+      eyebrow: "Eyebrow",
+      title: "Title",
+      body: body(src),
+      action: { label: "Write", href: "#contact" },
+      ...(hiddenIn === undefined ? {} : { hiddenIn }),
+    });
+    const translated = (src: string) => ({ value: body(src), basis: body("/api/media/asset_basis") });
+    const home = homePage(referenceSiteDefinition);
+    const post = postWithImages();
+    const definition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [
+        {
+          ...home,
+          sections: [
+            callToAction("section_shown", "/api/media/asset_shown"),
+            callToAction("section_hidden_fr", "/api/media/asset_hidden_fr_en", ["fr"]),
+            callToAction("section_hidden_all", "/api/media/asset_hidden_all", ["en", "fr"]),
+          ],
+          translations: {
+            fr: {
+              "section_shown.body": translated("/api/media/asset_shown_fr"),
+              // French text for a section that French hides: no page shows it.
+              "section_hidden_fr.body": translated("/api/media/asset_hidden_fr"),
+            },
+          },
+        },
+        {
+          id: "page_english",
+          slug: "english",
+          title: "English only",
+          seo: { title: "", description: "", keywords: [], shareImage: null },
+          languages: ["en"],
+          sections: [callToAction("section_english", "/api/media/asset_english")],
+          translations: {
+            // French text for a page that French does not show.
+            fr: { "page_english.section_english.body": translated("/api/media/asset_english_fr") },
+          },
+        },
+      ],
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            ...post,
+            languages: ["en"],
+            translations: { fr: { [`${post.id}.body`]: translated("/api/media/asset_post_fr") } },
+          },
+        ],
+      },
+    } as unknown as SiteDefinition;
+
+    const ids = siteDefinitionMediaAssetIds(definition);
+
+    expect(ids.has("asset_shown")).toBe(true);
+    expect(ids.has("asset_shown_fr")).toBe(true);
+    // English still shows the section that French hides.
+    expect(ids.has("asset_hidden_fr_en")).toBe(true);
+    expect(ids.has("asset_english")).toBe(true);
+    expect(ids.has("asset_inline")).toBe(true);
+
+    expect(ids.has("asset_hidden_fr")).toBe(false);
+    expect(ids.has("asset_hidden_all")).toBe(false);
+    expect(ids.has("asset_english_fr")).toBe(false);
+    expect(ids.has("asset_post_fr")).toBe(false);
+    expect(ids.has("asset_basis")).toBe(false);
   });
 });
 

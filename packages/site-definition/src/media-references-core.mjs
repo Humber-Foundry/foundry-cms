@@ -41,6 +41,12 @@ function collectMediaAssetIds(value, into) {
  * and allowed by the public media route; authenticated preview capabilities
  * cover this set for a draft definition.
  *
+ * Only content that at least one site language shows contributes (ADR-0056).
+ * A translation counts only in a language its page or post shows, and only
+ * when that language shows the section the translated field belongs to. A
+ * section's own photos count when at least one of its page's languages shows
+ * the section.
+ *
  * Every page contributes, not only the home page, so a photo placed on any
  * page keeps the asset servable and protected from deletion. See ADR-0026.
  *
@@ -50,37 +56,93 @@ function collectMediaAssetIds(value, into) {
  */
 export function siteDefinitionMediaAssetIds(definition) {
   const ids = new Set();
+  const available = definition.site?.languages?.available;
   for (const page of definition.pages) {
+    const pageLanguages = shownLanguages(page.languages, available);
+    if (pageLanguages !== null && pageLanguages.length === 0) continue;
     for (const occurrence of page.media ?? []) {
       ids.add(occurrence.asset.assetId);
     }
-    collectMediaAssetIds(page.sections, ids);
-    collectTranslatedMediaAssetIds(page.translations, ids);
+    const sectionLanguages = new Map();
+    const sectionOfId = new Map();
+    for (const section of page.sections ?? []) {
+      const languages =
+        pageLanguages === null
+          ? null
+          : pageLanguages.filter(
+              (language) => !(section.hiddenIn ?? []).includes(language),
+            );
+      sectionLanguages.set(section, languages);
+      for (const id of recordIds(section)) sectionOfId.set(id, section);
+      if (languages === null || languages.length > 0) {
+        collectMediaAssetIds(section, ids);
+      }
+    }
+    forEachShownTranslation(page.translations, pageLanguages, (language, path, value) => {
+      const pathInPage = path.startsWith(`${page.id}.`)
+        ? path.slice(page.id.length + 1)
+        : path;
+      const section = sectionOfId.get(pathInPage.split(".")[0]);
+      const languages =
+        section === undefined ? pageLanguages : sectionLanguages.get(section);
+      if (languages === null || languages.includes(language)) {
+        collectMediaAssetIds(value, ids);
+      }
+    });
   }
   for (const post of definition.blog?.posts ?? []) {
     if (post.targetVisibility !== "public") continue;
+    const postLanguages = shownLanguages(post.languages, available);
+    if (postLanguages !== null && postLanguages.length === 0) continue;
     collectMediaAssetIds(post.mainImage, ids);
     collectMediaAssetIds(post.seo?.shareImage, ids);
     collectMediaAssetIds(post.body, ids);
-    collectTranslatedMediaAssetIds(post.translations, ids);
+    forEachShownTranslation(post.translations, postLanguages, (_language, _path, value) =>
+      collectMediaAssetIds(value, ids),
+    );
   }
   return ids;
 }
 
 /**
- * The photos in the translated text of a page or post (ADR-0056). A
- * translated rich-text field can hold a photo that no default-language field
- * uses. Only the `value` counts: the `basis` is the default-language text the
- * translation was made from, and no page shows it. Site-level translations
- * are not read, because every site field is plain text and holds no photo.
+ * The site languages a page or post is shown in. An absent list means every
+ * site language. `null` means the definition has no language settings (it is
+ * older than schema 1.8.0), so nothing is filtered by language.
  */
-function collectTranslatedMediaAssetIds(translations, into) {
+function shownLanguages(languages, available) {
+  if (!Array.isArray(available)) return null;
+  return Array.isArray(languages)
+    ? available.filter((language) => languages.includes(language))
+    : available;
+}
+
+/** The `id` of a section and of every record nested in it. */
+function recordIds(value, into = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) recordIds(item, into);
+  } else if (typeof value === "object" && value !== null) {
+    if (typeof value.id === "string") into.push(value.id);
+    for (const item of Object.values(value)) recordIds(item, into);
+  }
+  return into;
+}
+
+/**
+ * Call `visit` with each translation `value` of a page or post in a language
+ * the page or post is shown in (ADR-0056). A translated rich-text field can
+ * hold a photo that no default-language field uses. Only the `value` counts:
+ * the `basis` is the default-language text the translation was made from, and
+ * no page shows it. Site-level translations are not read, because every site
+ * field is plain text and holds no photo.
+ */
+function forEachShownTranslation(translations, languages, visit) {
   if (typeof translations !== "object" || translations === null) return;
-  for (const entries of Object.values(translations)) {
+  for (const [language, entries] of Object.entries(translations)) {
+    if (languages !== null && !languages.includes(language)) continue;
     if (typeof entries !== "object" || entries === null) continue;
-    for (const entry of Object.values(entries)) {
+    for (const [path, entry] of Object.entries(entries)) {
       if (typeof entry === "object" && entry !== null) {
-        collectMediaAssetIds(entry.value, into);
+        visit(language, path, entry.value);
       }
     }
   }
