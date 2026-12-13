@@ -539,8 +539,16 @@ async function readPublishedDates(root) {
     return null;
   }
   const dates = JSON.parse(bytes);
+  const validDate = (value) => typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/u.test(value) &&
+    Number.isFinite(Date.parse(`${value}T00:00:00.000Z`)) &&
+    new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
+  const validMap = (value, idPattern) => value !== null &&
+    typeof value === "object" && !Array.isArray(value) &&
+    Object.entries(value).every(([id, date]) => idPattern.test(id) && validDate(date));
   if (dates?.version !== 1 || !dates.pages || !dates.posts ||
-      typeof dates.pages !== "object" || typeof dates.posts !== "object") {
+      !validMap(dates.pages, /^[a-z][a-z0-9_]*$/u) ||
+      !validMap(dates.posts, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u)) {
     throw new Error("Invalid published dates file");
   }
   return dates;
@@ -558,14 +566,6 @@ function searchAssetContents(definition, dates) {
       .filter((post) => post.targetVisibility === "public")
       .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], id: post.id })),
   ];
-  if (dates !== null) {
-    for (const entry of entries) {
-      if (entry.date !== undefined &&
-          (typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(entry.date))) {
-        throw new Error(`Published date is invalid for ${entry.id}`);
-      }
-    }
-  }
   const urls = origin === "" ? [] : entries.map(({ path, date }) =>
     `<url><loc>${escapeXml(`${origin}${path}`)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`,
   );

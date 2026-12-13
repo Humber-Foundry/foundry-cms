@@ -68,14 +68,14 @@ describe("static public output", () => {
     const root = await fixture({
       pages: [{ id: "page_home", slug: "" }, { id: "page_about", slug: "about" }],
       posts: [
-        { id: "post_live", slug: "first-post", targetVisibility: "public" },
-        { id: "post_draft", slug: "draft-post", targetVisibility: "unpublished" },
+        { id: "00000000-0000-4000-8000-000000000001", slug: "first-post", targetVisibility: "public" },
+        { id: "00000000-0000-4000-8000-000000000002", slug: "draft-post", targetVisibility: "unpublished" },
       ],
     });
     await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify({
       version: 1,
       pages: { page_home: "2026-12-01" },
-      posts: { post_live: "2026-12-03" },
+      posts: { "00000000-0000-4000-8000-000000000001": "2026-12-03" },
     }));
     await copyStaticPublicPages(root);
     const sitemap = await asset(root, "sitemap.xml");
@@ -98,6 +98,19 @@ describe("static public output", () => {
     expect(warning).toHaveBeenCalledExactlyOnceWith(
       "Published dates file is missing; sitemap entries will omit lastmod.",
     );
+  });
+
+  it("rejects a malformed present dates file before writing public assets", async () => {
+    for (const dates of [
+      { version: 1, pages: [], posts: {} },
+      { version: 1, pages: { page_unused: "2026-99-99" }, posts: {} },
+      { version: 1, pages: {}, posts: { invalid_id: "2026-12-01" } },
+    ]) {
+      const root = await fixture();
+      await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify(dates));
+      await expect(copyStaticPublicPages(root)).rejects.toThrow("Invalid published dates file");
+      await expect(asset(root, "sitemap.xml")).rejects.toThrow();
+    }
   });
 
   it("accepts the final file count at the limit and rejects one over before writing", async () => {
