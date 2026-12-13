@@ -1,3 +1,4 @@
+import { isValidElement, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +30,8 @@ import {
   homePage,
   referenceSiteDefinition,
 } from "@humber-foundry/site-definition";
+import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
 import SitePageRoute, { generateStaticParams } from "./page";
 
 const twoPageSite = {
@@ -45,8 +48,24 @@ const prefixed = {
   addressMode: "prefixed" as const,
 };
 
-function route(slug: string) {
-  return SitePageRoute({ params: Promise.resolve({ slug }) });
+type RouteChild = ReactElement<unknown>;
+
+/** The route's children: the page renderer and the page-view beacon. */
+async function routeChildren(slug: string): Promise<RouteChild[]> {
+  const element = await SitePageRoute({ params: Promise.resolve({ slug }) });
+  const children = (element.props as { children: unknown }).children;
+  return [children].flat().filter(isValidElement) as RouteChild[];
+}
+
+/** The page renderer the route draws for one slug. */
+async function route(
+  slug: string,
+): Promise<ReactElement<{ page: { id: string } }>> {
+  const renderer = (await routeChildren(slug)).find(
+    (child) => child.type === SiteRenderer,
+  );
+  if (renderer === undefined) throw new Error("no_site_renderer");
+  return renderer as ReactElement<{ page: { id: string } }>;
 }
 
 describe("public page build", () => {
@@ -97,5 +116,14 @@ describe("public page build", () => {
 
     expect((await route("about")).props.page.id).toBe("page_about");
     await expect(route("fr")).rejects.toThrow("not_found");
+  });
+
+  it("sends one page-view beacon from a public page", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    const children = await routeChildren("about");
+
+    const beacons = children.filter((child) => child.type === PageViewBeacon);
+    expect(beacons).toHaveLength(1);
   });
 });

@@ -2,24 +2,27 @@ import { pagePath } from "@humber-foundry/site-definition";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
 
-import { normalizeReferrer, referrerHostOf } from "./analytics-referrer";
+import { normalizeReferrer } from "./analytics-referrer";
 import {
   webTrafficEventKind,
   type AnalyticsEngineDataset,
 } from "./analytics-engine-source";
+import { pageViewBeaconPath } from "./page-view-beacon";
 
 /**
- * Counts public page views in the Worker request path.
+ * Counts public page views from the same-origin page-view beacon.
  *
- * The site counts its own traffic. There is no browser beacon, no cookie and
- * no stored identifier, so nothing here can describe a person. Four things
- * are recorded for one page view: that it was a page view, which published
- * page it was, where the reader came from as a bare host or a channel word,
- * and whether the request was an arrival rather than a move inside the site.
+ * Public pages are static files, so the Worker does not see a page view.
+ * Each public page sends one beacon to the Worker instead
+ * (`page-view-beacon.ts`). There is no cookie and no stored identifier, so
+ * nothing here can describe a person. Four things are recorded for one page
+ * view: that it was a page view, which published page it was, where the
+ * reader came from as a bare host or a channel word, and whether the view was
+ * an arrival rather than a move inside the site.
  *
- * The address itself, its query string, the reader's address, the browser
- * name and every request header apart from the referring host are dropped
- * here and never leave this module. See ADR-0047.
+ * The beacon carries only the page path and the referring host. The reader's
+ * address, the browser name, the cookies and every other request header are
+ * never read here, and never leave this module. See ADR-0055.
  *
  * `custom-worker.ts` imports this module, so it must not import
  * `server-only`.
@@ -90,41 +93,47 @@ function readablePath(pathname: string): string | null {
 }
 
 /**
- * Decides whether one served request is a public page view, and reduces it to
- * the four aggregate fields. It returns `null` for everything else: a
- * dashboard page, an API call, an asset, a redirect, an error page and any
- * method other than GET.
+ * The longest beacon body the route reads. A path and a host fit in far
+ * less; a longer body is not a beacon from a page on this site.
  */
-export function webTrafficPointFor({
-  request,
-  response,
+const maximumBeaconBodyLength = 512;
+
+/** The longest host name DNS allows. */
+const maximumHostLength = 253;
+
+/**
+ * Reduces one beacon to the four aggregate fields, or `null` when it is not a
+ * view of a public page: a dashboard or API path, a body of another shape, or
+ * a path that cannot be read.
+ *
+ * `siteHost` is the host the beacon was sent to. The beacon is same-origin,
+ * so it is also the host of the page that sent it.
+ */
+export function webTrafficPointFromBeacon({
+  payload,
+  siteHost,
   routes,
 }: {
-  request: Request;
-  response: Response;
+  payload: unknown;
+  siteHost: string;
   routes: ReadonlyMap<string, string>;
 }): WebTrafficPoint | null {
-  if (request.method !== "GET") return null;
-  if (response.status !== 200) return null;
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().startsWith("text/html")) return null;
+  if (typeof payload !== "object" || payload === null) return null;
+  // These two fields are read. Everything else in the body is dropped.
+  const { path: rawPath, referrerHost: rawHost } = payload as Record<
+    string,
+    unknown
+  >;
+  if (typeof rawPath !== "string" || typeof rawHost !== "string") return null;
+  if (rawHost.length > maximumHostLength) return null;
 
-  let url: URL;
-  try {
-    url = new URL(request.url);
-  } catch {
-    return null;
-  }
-  const path = readablePath(url.pathname);
+  const path = readablePath(rawPath);
   if (path === null || !isPublicPagePath(path)) return null;
 
-  // A reader who moved inside the site is not an arrival. Two signals say so,
-  // and either one is enough: the referring host is this host, or the browser
-  // says the request came from this same site. Neither names a person.
-  const referrerHost = referrerHostOf(request.headers.get("referer"));
-  const sameSite =
-    referrerHost === url.hostname ||
-    request.headers.get("sec-fetch-site") === "same-origin";
+  // A reader who moved inside the site is not an arrival: the page they came
+  // from is on this same host. The host names no person.
+  const referrerHost = rawHost.trim().toLowerCase();
+  const sameSite = referrerHost === siteHost.toLowerCase();
   const referrer = sameSite
     ? { key: "", value: "" }
     : normalizeReferrer(referrerHost);
@@ -156,60 +165,101 @@ export type WebTrafficEnvironment = Readonly<{
   FOUNDRY_INTERACTIONS?: AnalyticsEngineDataset;
 }>;
 
-/**
- * Wraps the Worker's request handler so every public page it serves is
- * counted. The answer is returned exactly as the handler made it, and the
- * count is taken from the finished response.
- */
-export function withWebTrafficCounting<
-  Environment extends WebTrafficEnvironment,
-  Context,
->(
-  next: (
-    request: Request,
-    environment: Environment,
-    context: Context,
-  ) => Promise<Response>,
-  routes: ReadonlyMap<string, string> = publishedContentRoutes(),
-) {
-  return async (
-    request: Request,
-    environment: Environment,
-    context: Context,
-  ): Promise<Response> => {
-    const response = await next(request, environment, context);
-    recordWebTraffic({
-      request,
-      response,
-      dataset: environment.FOUNDRY_INTERACTIONS,
-      routes,
-    });
-    return response;
-  };
+/** True when the request is for the page-view beacon route. */
+export function isPageViewBeaconRequest(request: Request): boolean {
+  return new URL(request.url).pathname === pageViewBeaconPath;
 }
 
 /**
- * Counts one served request, and never changes it. Collection is best effort:
- * a dropped point leaves a count low, and nothing else in the request depends
- * on it, so every failure here is swallowed.
+ * True when a browser says the beacon came from a page on another site.
+ * `navigator.sendBeacon` from a page on this site sends `Sec-Fetch-Site:
+ * same-origin` and this site's own `Origin`. A client that sends neither
+ * header is not refused, because neither header names a person and the count
+ * is an estimate either way.
  */
-export function recordWebTraffic({
+function sentFromAnotherSite(request: Request, site: URL): boolean {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite !== null && fetchSite !== "same-origin") return true;
+  const origin = request.headers.get("origin");
+  return origin !== null && origin !== site.origin;
+}
+
+/**
+ * Reads at most `maximumBeaconBodyLength` characters of the body, or `null`
+ * when the body is longer. A long body is cancelled, not read to its end.
+ */
+async function readShortBody(request: Request): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > maximumBeaconBodyLength) {
+    await request.body?.cancel();
+    return null;
+  }
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > maximumBeaconBodyLength) {
+      await reader.cancel();
+      return null;
+    }
+  }
+  return text + decoder.decode();
+}
+
+/** An answer with no body that no cache keeps. */
+function emptyAnswer(
+  status: 204 | 405,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(null, {
+    status,
+    headers: { "cache-control": "no-store", ...headers },
+  });
+}
+
+const defaultRoutes = publishedContentRoutes();
+
+/**
+ * Answers one page-view beacon, and writes one point for a view of a public
+ * page.
+ *
+ * The answer is always 204 with no body, so a refused beacon looks the same
+ * as a counted one. Only a method other than POST gets 405. Collection is
+ * best effort: a dropped point leaves a count low, and nothing on the page
+ * depends on it, so every failure here is swallowed.
+ */
+export async function receivePageViewBeacon({
   request,
-  response,
   dataset,
-  routes,
+  routes = defaultRoutes,
 }: {
   request: Request;
-  response: Response;
   dataset: AnalyticsEngineDataset | undefined;
-  routes: ReadonlyMap<string, string>;
-}): void {
-  if (dataset === undefined) return;
+  routes?: ReadonlyMap<string, string>;
+}): Promise<Response> {
+  if (request.method !== "POST") {
+    return emptyAnswer(405, { allow: "POST" });
+  }
   try {
-    const point = webTrafficPointFor({ request, response, routes });
-    if (point === null) return;
-    writeWebTrafficPoint(dataset, point);
+    const site = new URL(request.url);
+    if (dataset === undefined || sentFromAnotherSite(request, site)) {
+      await request.body?.cancel();
+      return emptyAnswer(204);
+    }
+    const body = await readShortBody(request);
+    if (body === null) return emptyAnswer(204);
+    const point = webTrafficPointFromBeacon({
+      payload: JSON.parse(body),
+      siteHost: site.hostname,
+      routes,
+    });
+    if (point !== null) writeWebTrafficPoint(dataset, point);
   } catch {
     // Best effort by design.
   }
+  return emptyAnswer(204);
 }

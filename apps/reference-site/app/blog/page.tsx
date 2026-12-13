@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { resolveBlogIndexSeo } from "@humber-foundry/site-definition";
 
 import { BlogIndex } from "@/components/blog-index";
+import { PageViewBeacon } from "@/components/page-view-beacon";
 import { installedSite } from "@/foundry/site-definition.server";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
 import { publicMetadata } from "@/src/public-metadata";
@@ -24,6 +25,7 @@ export default async function BlogPage() {
       <SiteHeader definition={definition} />
       <BlogIndex definition={definition} />
       <BlogFooter definition={definition} />
+      <PageViewBeacon />
     </div>
   );
 }
