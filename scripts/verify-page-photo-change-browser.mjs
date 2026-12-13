@@ -277,14 +277,20 @@ async function main() {
 
     // Open the exact draft preview and confirm it serves the chosen photo
     // through the authenticated media route.
+    // The photo band loads its photo lazily (ADR-0057), so the preview asks
+    // for the photo only when the band is scrolled into view.
     const previewMedia = context.waitForEvent("page").then(async (preview) => {
-      const response = await preview.waitForResponse(
+      const responseReceived = preview.waitForResponse(
         (candidate) =>
           new URL(candidate.url()).pathname === "/api/foundry-cms/media" &&
           new URL(candidate.url()).searchParams.get("assetId") ===
             asset.assetId,
       );
-      return { preview, response };
+      await preview
+        .locator(`img[src*="assetId=${asset.assetId}"]`)
+        .first()
+        .scrollIntoViewIfNeeded();
+      return { preview, response: await responseReceived };
     });
     await previewButton.click();
     const { preview, response } = await previewMedia;

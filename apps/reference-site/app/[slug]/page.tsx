@@ -4,6 +4,7 @@ import { homePage, homePageSlug } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
 import {
@@ -61,6 +62,7 @@ export default async function SitePageRoute(props: SitePageRouteProps) {
   const { definition, page } = await loadSitePage(props);
   return (
     <>
+      <PhotoFallback />
       <SiteRenderer definition={definition} page={page} />
       <PageViewBeacon />
     </>

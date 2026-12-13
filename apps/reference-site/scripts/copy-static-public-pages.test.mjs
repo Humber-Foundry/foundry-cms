@@ -1,6 +1,8 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { copyStaticPublicPages, maximumStaticFiles } from "./copy-static-public-pages.mjs";
@@ -385,6 +387,244 @@ describe("static public output", () => {
       files: builtFiles.filter((path) => path !== "blog/first-post.html"),
     });
     await expect(copyStaticPublicPages(root)).resolves.toContain("404.html");
+  });
+});
+
+describe("responsive photo copies", () => {
+  function photo(width, height, { format = "png", orientation } = {}) {
+    let image = sharp({ create: { width, height, channels: 3, background: { r: 30, g: 90, b: 160 } } });
+    image = format === "jpeg" ? image.jpeg() : image.png();
+    if (orientation !== undefined) image = image.withMetadata({ orientation });
+    return image.toBuffer().then((buffer) => new Uint8Array(buffer));
+  }
+
+  function sourceHash(bytes) {
+    return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+  }
+
+  /** The address of a copy: the source hash, the width and the copy's own hash. */
+  function copyName(id, source, width, copy) {
+    return `${id}-${sourceHash(source)}-${width}-${createHash("sha256").update(copy).digest("hex").slice(0, 8)}.webp`;
+  }
+
+  /** The copies written for one photo, as `{ width, name }`, in width order. */
+  async function writtenCopies(root, id, source) {
+    const prefix = `${id}-${sourceHash(source)}-`;
+    const copies = [];
+    for (const name of await mediaFiles(root)) {
+      if (!name.startsWith(prefix)) continue;
+      const width = Number(name.slice(prefix.length).split("-")[0]);
+      const copy = await readFile(join(root, ".open-next/assets/media/copies", name));
+      expect(name).toBe(copyName(id, source, width, copy));
+      copies.push({ width, name });
+    }
+    return copies.sort((a, b) => a.width - b.width);
+  }
+
+  const pictureHtml =
+    '<picture style="display:contents"><source srcSet="/api/media/asset_hero" sizes="100vw"/>' +
+    '<img src="/api/media/asset_hero" alt="" loading="lazy" decoding="async"/></picture>';
+  const pictureFlight =
+    '0:["$","picture",null,{"style":{"display":"contents"},"children":[["$","source",null,{"srcSet":"/api/media/asset_hero","sizes":"100vw"}],' +
+    '["$","img",null,{"src":"/api/media/asset_hero","alt":"","loading":"lazy","decoding":"async"}]]}]\n';
+
+  async function heroFixture() {
+    return fixture({
+      pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
+      html: { "index.html": pictureHtml + flightScripts(pictureFlight) },
+    });
+  }
+
+  async function mediaFiles(root, directory = "media/copies") {
+    try {
+      return (await readdir(join(root, ".open-next/assets", directory))).sort();
+    } catch (error) {
+      if (error?.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  it("writes WebP copies at fixed widths below the source width, named by the source and copy hashes", async () => {
+    const root = await heroFixture();
+    const bytes = await photo(2000, 1000);
+
+    const written = await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    const copies = await writtenCopies(root, "asset_hero", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 960, 1440, 1920]);
+    const names = copies.map((copy) => copy.name);
+    expect(await mediaFiles(root)).toEqual([...names].sort());
+    expect(written).toEqual(expect.arrayContaining(names.map((name) => `media/copies/${name}`)));
+    for (const [index, width] of [480, 960, 1440, 1920].entries()) {
+      const copy = await sharp(await readFile(join(root, ".open-next/assets/media/copies", names[index]))).metadata();
+      expect(copy).toMatchObject({ format: "webp", width, height: width / 2 });
+    }
+    expect(await readFile(join(root, ".open-next/assets/media/asset_hero.png"))).toEqual(Buffer.from(bytes));
+  });
+
+  it("lists the copies in the picture source and gives the photo its real width and height", async () => {
+    const root = await heroFixture();
+    const bytes = await photo(2000, 1000);
+
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    const srcset = (await writtenCopies(root, "asset_hero", bytes))
+      .map(({ width, name }) => `/media/copies/${name} ${width}w`)
+      .join(", ");
+
+    const html = await asset(root, "index.html");
+    expect(html).toContain(`<source srcSet="${srcset}" sizes="100vw" type="image/webp"/>`);
+    expect(html).toContain('<img src="/media/asset_hero.png" alt="" loading="lazy" decoding="async" width="2000" height="1000"/>');
+    const flight = embeddedFlight(html);
+    expect(flight).toContain(`{"srcSet":"${srcset}","sizes":"100vw","type":"image/webp"}`);
+    expect(flight).toContain('{"src":"/media/asset_hero.png","alt":"","loading":"lazy","decoding":"async","width":2000,"height":1000}');
+  });
+
+  it("makes one full-size copy of a photo narrower than the smallest width", async () => {
+    const root = await heroFixture();
+    const bytes = await photo(300, 200);
+
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    const copies = await writtenCopies(root, "asset_hero", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([300]);
+    expect(await mediaFiles(root)).toEqual([copies[0].name]);
+    expect(embeddedFlight(await asset(root, "index.html"))).toContain('"width":300,"height":200');
+  });
+
+  it("uses the displayed size of a photo the camera stored turned on its side", async () => {
+    const root = await heroFixture();
+    const bytes = await photo(600, 300, { format: "jpeg", orientation: 6 });
+
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    expect(await asset(root, "index.html")).toContain('width="300" height="600"');
+    const [copy] = await mediaFiles(root);
+    expect((await writtenCopies(root, "asset_hero", bytes)).map((written) => written.name)).toEqual([copy]);
+    expect(copy).toMatch(/-300-[0-9a-f]{8}\.webp$/u);
+    expect(await sharp(await readFile(join(root, ".open-next/assets/media/copies", copy))).metadata())
+      .toMatchObject({ width: 300, height: 600 });
+  });
+
+  it("falls back to the original when no copy can be made", async () => {
+    const root = await heroFixture();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
+
+    expect(await mediaFiles(root)).toEqual([]);
+    const html = await asset(root, "index.html");
+    expect(html).toContain('<source srcSet="/media/asset_hero.jpg" sizes="100vw"/>');
+    expect(html).toContain('<img src="/media/asset_hero.jpg" alt="" loading="lazy" decoding="async"/>');
+    const flight = embeddedFlight(html);
+    expect(flight).toContain('{"srcSet":"/media/asset_hero.jpg","sizes":"100vw"}');
+    expect(flight).not.toContain("image/webp");
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/asset_hero.*original/u));
+  });
+
+  it("keeps the real size of a photo whose copies cannot be made", async () => {
+    const root = await heroFixture();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const whole = await photo(1000, 700, { format: "jpeg" });
+    const cut = whole.subarray(0, Math.floor(whole.length * 0.8));
+
+    await copyStaticPublicPages(root, { readPhoto: async () => cut });
+
+    expect(await mediaFiles(root)).toEqual([]);
+    const html = await asset(root, "index.html");
+    expect(html).toContain('<source srcSet="/media/asset_hero.jpg" sizes="100vw"/>');
+    expect(html).toContain('width="1000" height="700"');
+    expect(embeddedFlight(html)).toContain('"width":1000,"height":700');
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/asset_hero.*original/u));
+  });
+
+  it("gives new addresses when the source changes and removes the old copies", async () => {
+    const root = await heroFixture();
+    const first = await photo(800, 400);
+    await copyStaticPublicPages(root, { readPhoto: async () => first });
+    const second = await photo(900, 400);
+    await writeFile(join(root, ".next/server/app/index.html"), pictureHtml + flightScripts(pictureFlight));
+
+    await copyStaticPublicPages(root, { readPhoto: async () => second });
+
+    expect(sourceHash(first)).not.toBe(sourceHash(second));
+    const copies = await writtenCopies(root, "asset_hero", second);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 900]);
+    expect(await mediaFiles(root)).toEqual(copies.map((copy) => copy.name).sort());
+    expect(await asset(root, "index.html")).not.toContain(sourceHash(first));
+  });
+
+  it("removes copies of a photo that is no longer published", async () => {
+    const root = await heroFixture();
+    await copyStaticPublicPages(root, { readPhoto: async () => photo(800, 400) });
+    expect(await mediaFiles(root)).toHaveLength(2);
+    await writeFile(join(root, "foundry/published-site.json"), JSON.stringify({
+      site: { id: "site_fixture", canonicalOrigin: "https://example.org" },
+      pages: [{ slug: "" }, { slug: "about" }, { slug: "contact" }],
+      blog: { posts: [] },
+    }));
+
+    await copyStaticPublicPages(root, { environment: {} });
+
+    expect(await mediaFiles(root)).toEqual([]);
+  });
+
+  it("makes no copy of a photo that is only on an unpublished post", async () => {
+    const root = await fixture({
+      posts: [
+        { slug: "first-post", targetVisibility: "public", mainImage: { url: "/api/media/asset_post" } },
+        { slug: "draft-post", targetVisibility: "unpublished", mainImage: { url: "/api/media/asset_draft" } },
+      ],
+    });
+    const reads = [];
+    const bytes = await photo(600, 300);
+
+    await copyStaticPublicPages(root, { readPhoto: async (id) => { reads.push(id); return bytes; } });
+
+    expect(reads).toEqual(["asset_post"]);
+    const copies = await writtenCopies(root, "asset_post", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 600]);
+    expect(await mediaFiles(root)).toEqual(copies.map((copy) => copy.name).sort());
+  });
+
+  it("reuses a copy from the build cache, and gives other copy bytes a new address", async () => {
+    const root = await heroFixture();
+    const bytes = await photo(300, 200);
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+    const [firstCopy] = await writtenCopies(root, "asset_hero", bytes);
+    const cache = join(root, ".next/cache/foundry-photo-copies");
+    const [cachedName] = await readdir(cache);
+    expect(cachedName).toMatch(new RegExp(`^${createHash("sha256").update(bytes).digest("hex")}-300-q80-sharp`, "u"));
+    const cachedWebp = await sharp(await photo(300, 200)).webp({ quality: 10 }).toBuffer();
+    await writeFile(join(cache, cachedName), cachedWebp);
+    await writeFile(join(root, ".next/server/app/index.html"), pictureHtml + flightScripts(pictureFlight));
+
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    // The same source with other copy bytes (as after a new quality or a new
+    // encoder) is published at a new address, never at the old one.
+    const secondName = copyName("asset_hero", bytes, 300, cachedWebp);
+    expect(secondName).not.toBe(firstCopy.name);
+    expect(await mediaFiles(root)).toEqual([secondName]);
+    expect(await readFile(join(root, `.open-next/assets/media/copies/${secondName}`))).toEqual(cachedWebp);
+  });
+
+  it("counts every copy toward the static file limit", async () => {
+    const root = await fixture({
+      pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
+      posts: [],
+      files: ["index.html", "blog.html", "_not-found.html"],
+    });
+    // 3 pages + the original + 2 copies = 6 files.
+    await expect(copyStaticPublicPages(root, { staticFileLimit: 5, readPhoto: async () => photo(800, 400) }))
+      .rejects.toThrow(/static asset count.*5 files/iu);
+    await expect(asset(root, "index.html")).rejects.toThrow();
+  });
+
+  it("serves copies with a long cache time and leaves the original on the default", async () => {
+    const headers = await readFile(new URL("../public/_headers", import.meta.url), "utf8");
+    expect(headers).toMatch(/^\/media\/copies\/\*\n {2}Cache-Control: public,max-age=31536000,immutable$/mu);
+    expect(headers).not.toMatch(/^\/media\/\*$/mu);
   });
 });
 

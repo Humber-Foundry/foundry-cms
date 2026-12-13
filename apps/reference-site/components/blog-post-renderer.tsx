@@ -1,6 +1,5 @@
 import {
   createBlogPostRenderModel,
-  resolveMediaImageSrc,
   type BlogPost,
   type MediaImageDelivery,
   type PageHrefBuilder,
@@ -8,6 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { RichTextRenderer } from "./rich-text-renderer";
+import { photoSizes, SitePhoto } from "./site-photo";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
 
 export function BlogPostRenderer({
@@ -58,13 +58,13 @@ export function BlogPostRenderer({
         <article>
           {mainImage === null ? null : (
             <figure className="blog-post-main-image">
-              <img
-                src={resolveMediaImageSrc(
-                  mainImage.url,
-                  mediaDelivery,
-                  mediaAccessToken,
-                )}
+              <SitePhoto
+                src={mainImage.url}
                 alt={mainImage.alt}
+                delivery={mediaDelivery}
+                accessToken={mediaAccessToken}
+                sizes={photoSizes.blogArticle}
+                loading="eager"
               />
             </figure>
           )}
@@ -78,6 +78,9 @@ export function BlogPostRenderer({
               document={model.body}
               mediaDelivery={mediaDelivery}
               mediaAccessToken={mediaAccessToken}
+              // With no main image, the first photo in the text is the first
+              // photo on the page, so it loads at once.
+              eagerPhotos={mainImage === null ? "first" : "none"}
             />
           </div>
         </article>
