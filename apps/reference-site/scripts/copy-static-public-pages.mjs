@@ -1,8 +1,9 @@
 import { createHash, createHmac } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import {
   mediaAssetIdFromPublishedPath,
@@ -36,7 +37,18 @@ const photoManifest = ".open-next/foundry-static-photo-paths.json";
 const maximumPhotoBytes = 25 * 1024 * 1024;
 export const maximumStaticFiles = 20_000;
 const assetIdPattern = /^asset_[a-z0-9_]+$/u;
-const generatedPhotoPathPattern = /^media\/asset_[a-z0-9_]+\.(?:jpg|png|webp|avif)$/u;
+const generatedPhotoPathPattern =
+  /^media\/(?:asset_[a-z0-9_]+\.(?:jpg|png|webp|avif)|copies\/asset_[a-z0-9_]+-[0-9a-f]{16}-[1-9][0-9]*\.webp)$/u;
+
+/**
+ * The widths of the responsive copies of a published photo (ADR-0057). A
+ * photo gets a copy at each width below its own width, and one more at its
+ * own width when that is not wider than the largest width here.
+ */
+export const responsiveCopyWidths = Object.freeze([480, 960, 1440, 1920]);
+const responsiveCopyDirectory = "media/copies";
+const responsiveCopyCache = ".next/cache/foundry-photo-copies";
+const responsiveCopyQuality = 80;
 
 function assetIdFromPath(path) {
   const id = mediaAssetIdFromPublishedPath(path);
@@ -156,6 +168,89 @@ function staticPhotoPath(id, extension) {
   return `/media/${id}.${extension}`;
 }
 
+/**
+ * The widths to copy a photo to. See `responsiveCopyWidths`.
+ */
+function copyWidthsFor(sourceWidth) {
+  const widths = responsiveCopyWidths.filter((width) => width < sourceWidth);
+  if (sourceWidth <= responsiveCopyWidths.at(-1)) widths.push(sourceWidth);
+  return widths;
+}
+
+let imageLibrary;
+
+/**
+ * The `sharp` image library. In an installation, npm may install it inside
+ * the foundation package rather than at the top of `node_modules`, so the
+ * step looks there too.
+ */
+export async function loadImageLibrary() {
+  imageLibrary ??= (async () => {
+    try {
+      return (await import("sharp")).default;
+    } catch (error) {
+      if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    }
+    try {
+      const foundation = createRequire(import.meta.url).resolve("@humber-foundry/reference-site/package.json");
+      return (await import(pathToFileURL(createRequire(foundation).resolve("sharp")).href)).default;
+    } catch {
+      throw new Error("Responsive photo copies need the sharp image library. Run npm install.");
+    }
+  })();
+  return imageLibrary;
+}
+
+/**
+ * Makes the responsive copies of one published photo, as WebP files.
+ *
+ * A copy is named by the SHA-256 hash of the source bytes, so a new source
+ * gives new addresses. A copy already in the build cache under the same hash
+ * and width is reused. Returns the photo's displayed width and height and its
+ * copies, or null when the image library cannot read the photo. Then the
+ * pages use the original alone.
+ */
+async function makeResponsiveCopies(id, bytes, { root }) {
+  const fullHash = sha256(bytes);
+  const sharp = await loadImageLibrary();
+  let size;
+  try {
+    const metadata = await sharp(bytes).metadata();
+    size = metadata.autoOrient ?? { width: metadata.width, height: metadata.height };
+    if (!Number.isInteger(size.width) || !Number.isInteger(size.height) || size.width < 1 || size.height < 1) {
+      throw new Error("no image size");
+    }
+  } catch {
+    console.warn(`Published photo ${id}: cannot read the image, so its pages use the original only.`);
+    return null;
+  }
+  const cache = join(root, responsiveCopyCache);
+  const copies = [];
+  for (const width of copyWidthsFor(size.width)) {
+    const cached = join(cache, `${fullHash}-${width}.webp`);
+    let copy;
+    try {
+      copy = await readFile(cached);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      try {
+        copy = await sharp(bytes)
+          .autoOrient()
+          .resize({ width })
+          .webp({ quality: responsiveCopyQuality })
+          .toBuffer();
+      } catch {
+        console.warn(`Published photo ${id}: cannot make its copies, so its pages use the original only.`);
+        return null;
+      }
+      await mkdir(cache, { recursive: true });
+      await writeFile(cached, copy);
+    }
+    copies.push({ width, bytes: copy, path: `${responsiveCopyDirectory}/${id}-${fullHash.slice(0, 16)}-${width}.webp` });
+  }
+  return { width: size.width, height: size.height, copies };
+}
+
 function rewriteGalleryAddress(address, photos, canonicalOrigin) {
   let path = address;
   let origin = "";
@@ -171,7 +266,7 @@ function rewriteGalleryAddress(address, photos, canonicalOrigin) {
     }
   }
   const id = assetIdFromPath(path);
-  return id && photos.has(id) ? `${origin}${staticPhotoPath(id, photos.get(id))}` : address;
+  return id && photos.has(id) ? `${origin}${staticPhotoPath(id, photos.get(id).extension)}` : address;
 }
 
 function rewriteSrcSet(value, photos, canonicalOrigin) {
@@ -182,13 +277,59 @@ function rewriteSrcSet(value, photos, canonicalOrigin) {
   ).join(",");
 }
 
+/** The published photo a site-absolute gallery address names, if any. */
+function galleryPhoto(address, photos) {
+  const id = typeof address === "string" ? assetIdFromPath(address) : null;
+  return id === null ? null : photos.get(id) ?? null;
+}
+
+/**
+ * The `srcset` of a picture `<source>` whose only candidate is a gallery
+ * reference, listing that photo's responsive copies. Null when the photo has
+ * no copies: then the source keeps the original, like the `<img>`.
+ */
+function responsiveSrcSet(srcSet, photos) {
+  const photo = galleryPhoto(srcSet, photos);
+  if (photo === null || photo.copies.length === 0) return null;
+  return photo.copies.map((copy) => `/${copy.path} ${copy.width}w`).join(", ");
+}
+
+/**
+ * Gives a picture source its copies and a photo its real width and height,
+ * as props of one element in the embedded RSC payload. See
+ * `rewriteHtmlResponsiveAttributes` for the same change in the HTML.
+ */
+function rewriteResponsiveProps(tagName, props, photos) {
+  if (tagName === "source") {
+    const srcSet = responsiveSrcSet(props.srcSet, photos);
+    return srcSet === null ? props : { ...props, srcSet, type: "image/webp" };
+  }
+  const photo = galleryPhoto(props.src, photos);
+  if (photo === null || photo.width === undefined) return props;
+  return { ...props, width: photo.width, height: photo.height };
+}
+
+function rewriteHtmlResponsiveAttributes(tag, tagName, attributes, photos) {
+  if (tagName === "source") {
+    const srcSet = responsiveSrcSet(attributes.get("srcset"), photos);
+    if (srcSet === null) return tag;
+    const withCopies = tag.replace(/(\s)(srcset)=(['"])(.*?)\3/iu, (_, space, name, quote) => `${space}${name}=${quote}${srcSet}${quote}`);
+    return attributes.has("type") ? withCopies : withCopies.replace(/\s*(\/?)>$/u, ' type="image/webp"$1>');
+  }
+  const photo = galleryPhoto(attributes.get("src"), photos);
+  if (photo === null || photo.width === undefined) return tag;
+  return tag
+    .replace(/\s(?:width|height)=(['"]).*?\1/giu, "")
+    .replace(/\s*(\/?)>$/u, ` width="${photo.width}" height="${photo.height}"$1>`);
+}
+
 function rewriteHtmlImageAttributes(html, photos, canonicalOrigin) {
-  return html.replace(/<(img|source|meta|link)\b[^>]*>/giu, (tag, tagName) => {
-    const attributes = new Map();
-    for (const match of tag.matchAll(/\s([a-zA-Z][\w:-]*)=(['"])(.*?)\2/gu)) {
-      attributes.set(match[1].toLowerCase(), match[3]);
-    }
+  return html.replace(/<(img|source|meta|link)\b[^>]*>/giu, (originalTag, tagName) => {
     const kind = tagName.toLowerCase();
+    const tag = kind === "img" || kind === "source"
+      ? rewriteHtmlResponsiveAttributes(originalTag, kind, htmlAttributes(originalTag), photos)
+      : originalTag;
+    const attributes = htmlAttributes(tag);
     const imageMeta = kind === "meta" && /^(?:og:image(?::url)?|twitter:image(?::src)?)$/u.test(attributes.get("property") ?? attributes.get("name") ?? "");
     const imageLink = kind === "link" && attributes.get("as") === "image";
     return tag.replace(/(\s)([a-zA-Z][\w:-]*)=(['"])(.*?)\3/gu, (original, space, name, quote, value) => {
@@ -202,8 +343,54 @@ function rewriteHtmlImageAttributes(html, photos, canonicalOrigin) {
   });
 }
 
+function htmlAttributes(tag) {
+  const attributes = new Map();
+  for (const match of tag.matchAll(/\s([a-zA-Z][\w:-]*)=(['"])(.*?)\2/gu)) {
+    attributes.set(match[1].toLowerCase(), match[3]);
+  }
+  return attributes;
+}
+
+/** The index just past the JSON object that starts at `start`. */
+function jsonObjectEnd(text, start) {
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index++) {
+    const character = text[index];
+    if (inString) {
+      if (character === "\\") index++;
+      else if (character === '"') inString = false;
+    } else if (character === '"') {
+      inString = true;
+    } else if (character === "{" || character === "[") {
+      depth++;
+    } else if (character === "}" || character === "]") {
+      depth--;
+      if (depth === 0) return index + 1;
+    }
+  }
+  throw new Error("Cannot parse embedded RSC element while copying published photos");
+}
+
+const flightResponsiveElement = /\["\$","(img|source)",(?:null|"(?:\\.|[^"\\])*"),\{/gu;
+
+function rewriteFlightResponsiveElements(row, photos) {
+  let result = "";
+  let cursor = 0;
+  for (const match of row.matchAll(flightResponsiveElement)) {
+    const start = match.index + match[0].length - 1;
+    if (start < cursor) continue;
+    const end = jsonObjectEnd(row, start);
+    const props = JSON.parse(row.slice(start, end));
+    const rewritten = rewriteResponsiveProps(match[1], props, photos);
+    result += row.slice(cursor, start) + (rewritten === props ? row.slice(start, end) : JSON.stringify(rewritten));
+    cursor = end;
+  }
+  return result + row.slice(cursor);
+}
+
 function rewriteFlightImageValues(row, photos, canonicalOrigin) {
-  return row.replace(/"(src|imageSrc|content|srcSet)"(\s*:\s*)("(?:\\.|[^"\\])*")/gu, (original, key, colon, encoded) => {
+  return rewriteFlightResponsiveElements(row, photos).replace(/"(src|imageSrc|content|srcSet)"(\s*:\s*)("(?:\\.|[^"\\])*")/gu, (original, key, colon, encoded) => {
     let value;
     try { value = JSON.parse(encoded); } catch { return original; }
     const rewritten = key === "srcSet" ? rewriteSrcSet(value, photos, canonicalOrigin) : rewriteGalleryAddress(value, photos, canonicalOrigin);
@@ -365,12 +552,25 @@ export async function copyStaticPublicPages(root, options = {}) {
         throw new Error(`Published photo ${id} has mismatched R2 content type`);
       }
       await writeFile(join(staging, id), bytes);
-      photos.set(id, extension);
+      const responsive = await makeResponsiveCopies(id, bytes, { root });
+      for (const copy of responsive?.copies ?? []) {
+        await mkdir(join(staging, "copies"), { recursive: true });
+        await writeFile(join(staging, "copies", copy.path.slice(responsiveCopyDirectory.length + 1)), copy.bytes);
+      }
+      photos.set(id, {
+        extension,
+        width: responsive?.width,
+        height: responsive?.height,
+        copies: (responsive?.copies ?? []).map(({ width, path }) => ({ width, path })),
+      });
     }
     const assetRoot = join(root, staticAssets);
     const allPaths = await existingAssetPaths(assetRoot);
     const publishedPhotoPaths = new Set(
-      [...photos].map(([id, extension]) => `media/${id}.${extension}`),
+      [...photos].flatMap(([id, photo]) => [
+        `media/${id}.${photo.extension}`,
+        ...photo.copies.map((copy) => copy.path),
+      ]),
     );
     // A repeat copy may reuse an existing output directory. Remove only files
     // recorded by the previous copy, leaving installation media untouched.
@@ -413,11 +613,16 @@ export async function copyStaticPublicPages(root, options = {}) {
       await copyFile(join(staging, "pages", staticNotFoundPage), join(assetRoot, staticNotFoundPage));
     }
     written.push(staticNotFoundPage);
-    for (const [id, extension] of photos) {
-      const path = `media/${id}.${extension}`;
+    for (const [id, photo] of photos) {
+      const path = `media/${id}.${photo.extension}`;
       await mkdir(join(assetRoot, "media"), { recursive: true });
       await copyFile(join(staging, id), join(assetRoot, path));
       written.push(path);
+      for (const copy of photo.copies) {
+        await mkdir(join(assetRoot, responsiveCopyDirectory), { recursive: true });
+        await copyFile(join(staging, "copies", copy.path.slice(responsiveCopyDirectory.length + 1)), join(assetRoot, copy.path));
+        written.push(copy.path);
+      }
     }
     await writeFile(join(root, photoManifest), JSON.stringify([...publishedPhotoPaths]));
     return written;

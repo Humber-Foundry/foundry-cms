@@ -1,6 +1,5 @@
 import {
   createBlogPostRenderModel,
-  resolveMediaImageSrc,
   type BlogPost,
   type MediaImageDelivery,
   type PageHrefBuilder,
@@ -8,6 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { RichTextRenderer } from "./rich-text-renderer";
+import { SitePhoto } from "./site-photo";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
 
 export function BlogPostRenderer({
@@ -58,13 +58,14 @@ export function BlogPostRenderer({
         <article>
           {mainImage === null ? null : (
             <figure className="blog-post-main-image">
-              <img
-                src={resolveMediaImageSrc(
-                  mainImage.url,
-                  mediaDelivery,
-                  mediaAccessToken,
-                )}
+              <SitePhoto
+                src={mainImage.url}
                 alt={mainImage.alt}
+                delivery={mediaDelivery}
+                accessToken={mediaAccessToken}
+                // The article is at most 48rem wide.
+                sizes="(max-width: 48rem) 100vw, 48rem"
+                loading="eager"
               />
             </figure>
           )}

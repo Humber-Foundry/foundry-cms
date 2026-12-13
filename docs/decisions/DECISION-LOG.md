@@ -16,8 +16,8 @@
 | [ADR-0009](ADR-0009-design-presets-and-token-vocabulary.md) | Preset looks are derived, and the token contract owns the palette | Accepted, amended | 2026-08-15 |
 | [ADR-0010](ADR-0010-messages-inbox-and-owner-notification-demotion.md) | Messages is an inbox, and the owner notification is demoted | Accepted | 2026-08-15 |
 | [ADR-0011](ADR-0011-media-thumbnail-variant.md) | Browser-made media thumbnail variant | Accepted | 2026-08-15 |
-| [ADR-0012](ADR-0012-page-image-field-media-reference.md) | Page-component image fields reference gallery photos | Accepted | 2026-08-16 |
-| [ADR-0013](ADR-0013-blog-post-images.md) | Blog post images — main image, thumbnail and inline images | Accepted | 2026-08-16 |
+| [ADR-0012](ADR-0012-page-image-field-media-reference.md) | Page-component image fields reference gallery photos | Accepted, amended 2026-12-12 | 2026-08-16 |
+| [ADR-0013](ADR-0013-blog-post-images.md) | Blog post images — main image, thumbnail and inline images | Accepted, amended 2026-12-12 | 2026-08-16 |
 | [ADR-0014](ADR-0014-campaign-images.md) | Campaign images — header, share and inline images, made absolute and served | Accepted | 2026-08-16 |
 | [ADR-0015](ADR-0015-foundation-framework-sync-seam.md) | The framework/installation-owned seam and three-way foundation sync | Accepted, amended 2026-11-07 | 2026-08-17 |
 | [ADR-0016](ADR-0016-site-definition-page-collection.md) | A page collection replaces the single home page | Accepted | 2026-09-18 |
@@ -57,3 +57,4 @@
 | [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md) | A multi-language site shares one layout, and only its text is translated | Accepted | 2026-12-12 |
 | [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted | 2026-12-12 |
 | [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) | The design projection covers the site languages and where each page and section is shown | Accepted | 2026-12-12 |
+| [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) | Responsive photo copies are made at build time by the static copy step | Accepted | 2026-12-12 |

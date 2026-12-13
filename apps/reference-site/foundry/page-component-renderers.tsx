@@ -141,7 +141,7 @@ export const renderHeroPageComponent: PageComponentRenderer = ({
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p>
       <h1 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h1>
       <p className="hero-summary">{t("summary", section.summary, { multiline: true, label: "Summary" })}</p>
-      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} />}
+      {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading="eager" />}
       <div className="action-row">
         <a className="button button-primary" href={resolveActionHref(definition, section.primaryAction.href, currentPage, pageHref, blogHref)}>{section.primaryAction.label}</a>
         <a className="text-link" href={resolveActionHref(definition, section.secondaryAction.href, currentPage, pageHref, blogHref)}>{section.secondaryAction.label}<span aria-hidden="true"> ↘</span></a>

@@ -1,5 +1,4 @@
 import {
-  resolveMediaImageSrc,
   visitRichTextBlock,
   type MediaImageDelivery,
   type RichTextDocument,
@@ -7,6 +6,8 @@ import {
   type RichTextParagraph,
   type RichTextText,
 } from "@humber-foundry/site-definition";
+
+import { SitePhoto } from "./site-photo";
 
 function Text({ node }: { node: RichTextText }) {
   let content = <>{node.text}</>;
@@ -87,13 +88,13 @@ export function RichTextRenderer({
       ),
       image: (image) => (
         <figure key={blockIndex} className="rich-text-image">
-          <img
-            src={resolveMediaImageSrc(
-              image.src,
-              mediaDelivery,
-              mediaAccessToken,
-            )}
+          <SitePhoto
+            src={image.src}
             alt={image.alt}
+            delivery={mediaDelivery}
+            accessToken={mediaAccessToken}
+            // A blog article is at most 48rem wide.
+            sizes="(max-width: 48rem) 100vw, 48rem"
           />
         </figure>
       ),

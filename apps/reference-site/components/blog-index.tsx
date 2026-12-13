@@ -1,10 +1,11 @@
 import {
   blogPostThumbnail,
-  resolveMediaImageSrc,
   type BlogPost,
   type MediaImageDelivery,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import { SitePhoto } from "./site-photo";
 
 export function publicBlogPosts(
   definition: SiteDefinition,
@@ -29,19 +30,21 @@ export function PublicBlogPostList({
 }) {
   return (
     <ul>
-      {posts.map((post) => {
+      {posts.map((post, index) => {
         const thumbnail = blogPostThumbnail(post);
         return (
           <li key={post.id}>
             {thumbnail === null ? null : (
-              <img
+              <SitePhoto
                 className="post-card-thumbnail"
-                src={resolveMediaImageSrc(
-                  thumbnail.url,
-                  mediaDelivery,
-                  mediaAccessToken,
-                )}
+                src={thumbnail.url}
                 alt={thumbnail.alt}
+                delivery={mediaDelivery}
+                accessToken={mediaAccessToken}
+                // The cards share the page width in columns of at least 16rem.
+                sizes="(max-width: 760px) 100vw, 33vw"
+                // Only the first card is sure to be at the top of the page.
+                loading={index === 0 ? "eager" : "lazy"}
               />
             )}
             <Heading><a href={postHref(post)}>{post.title}</a></Heading>

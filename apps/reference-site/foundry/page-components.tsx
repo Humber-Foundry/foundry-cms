@@ -3,7 +3,9 @@ import {
   createPageComponentRegistryFromRegistrations,
   createRegisteredPageComponent,
   foundationPageComponentRegistry,
+  mediaAssetIdFromPublishedPath,
   resolveMediaImageSrc,
+  type MediaImageDelivery,
   type PageComponentField,
   type PageComponentRegistration,
   type PageComponentRegistry,
@@ -23,6 +25,7 @@ import {
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
 import { AttentionNotes } from "../components/attention-notes";
+import { SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
 import { NewsletterSignupForm } from "../components/newsletter-signup-form";
 
@@ -260,14 +263,24 @@ function inlineTextFor(
 function imageFor(
   inlineImage: InlineImageRenderer | undefined,
   path: string,
-  displaySrc: string,
-  alt: string,
-  imgProps: Readonly<Record<string, string | number>> = {},
+  image: Readonly<{
+    src: string;
+    alt: string;
+    delivery: MediaImageDelivery;
+    accessToken: string | undefined;
+    sizes: string;
+    width?: number;
+    height?: number;
+  }>,
 ): ReactNode {
   if (inlineImage !== undefined) {
-    return inlineImage(path, displaySrc, { alt });
+    return inlineImage(
+      path,
+      resolveMediaImageSrc(image.src, image.delivery, image.accessToken),
+      { alt: image.alt },
+    );
   }
-  return <img src={displaySrc} alt={alt} {...imgProps} />;
+  return <SitePhoto {...image} />;
 }
 
 /**
@@ -352,12 +365,13 @@ const installedRegistrations = Object.freeze([
         aria-labelledby={`${section.id}_title`}
       >
         <figure>
-          {imageFor(
-            inlineImage,
-            "imageSrc",
-            resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-            props.imageAlt,
-          )}
+          {imageFor(inlineImage, "imageSrc", {
+            src: props.imageSrc,
+            alt: props.imageAlt,
+            delivery: mediaDelivery,
+            accessToken: mediaAccessToken,
+            sizes: "(max-width: 760px) 100vw, 50vw",
+          })}
         </figure>
         <div className="story-copy">
           <p className="handwritten-label">{props.eyebrow}</p>
@@ -371,12 +385,13 @@ const installedRegistrations = Object.freeze([
     const props = registeredProps(photoBandComponent, section);
     return (
       <figure className="photo-band" id={section.id}>
-        {imageFor(
-          inlineImage,
-          "imageSrc",
-          resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-          props.imageAlt,
-        )}
+        {imageFor(inlineImage, "imageSrc", {
+          src: props.imageSrc,
+          alt: props.imageAlt,
+          delivery: mediaDelivery,
+          accessToken: mediaAccessToken,
+          sizes: "100vw",
+        })}
         <figcaption>{props.caption}</figcaption>
       </figure>
     );
@@ -453,13 +468,18 @@ const installedRegistrations = Object.freeze([
               <p>{t("body", props.body)}</p>
             </div>
             <figure className="lh-bare-photo">
-              {imageFor(
-                inlineImage,
-                "imageSrc",
-                resolveMediaImageSrc(props.imageSrc, mediaDelivery, mediaAccessToken),
-                props.imageAlt,
-                { width: "1067", height: "1600", loading: "lazy" },
-              )}
+              {imageFor(inlineImage, "imageSrc", {
+                src: props.imageSrc,
+                alt: props.imageAlt,
+                delivery: mediaDelivery,
+                accessToken: mediaAccessToken,
+                sizes: "(max-width: 760px) 100vw, 50vw",
+                // The size of the bundled default photo. A gallery photo gets
+                // its own size from the static copy step.
+                ...(mediaAssetIdFromPublishedPath(props.imageSrc) === null
+                  ? { width: 1067, height: 1600 }
+                  : {}),
+              })}
             </figure>
           </div>
           <AttentionNotes
