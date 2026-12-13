@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { copyStaticPublicPages } from "./copy-static-public-pages.mjs";
+import { copyStaticPublicPages, maximumStaticFiles } from "./copy-static-public-pages.mjs";
 
 const roots = [];
 afterEach(async () => {
@@ -62,6 +62,46 @@ function embeddedFlight(html) {
 }
 
 describe("static public output", () => {
+  it("accepts the final file count at the limit and rejects one over before writing", async () => {
+    expect(maximumStaticFiles).toBe(20_000);
+    const atLimit = await fixture({ pages: [{ slug: "" }], posts: [], files: ["index.html", "blog.html", "_not-found.html"] });
+    await expect(copyStaticPublicPages(atLimit, { staticFileLimit: 3 })).resolves.toEqual([
+      "index.html", "blog.html", "404.html",
+    ]);
+    const overLimit = await fixture({ pages: [{ slug: "" }], posts: [], files: ["index.html", "blog.html", "_not-found.html"] });
+    await writeFile(join(overLimit, ".open-next/assets/existing.txt"), "existing");
+    await expect(copyStaticPublicPages(overLimit, { staticFileLimit: 3 })).rejects.toThrow(/static asset count.*3 files/iu);
+    expect(await asset(overLimit, "existing.txt")).toBe("existing");
+    await expect(asset(overLimit, "index.html")).rejects.toThrow();
+    await expect(asset(overLimit, "404.html")).rejects.toThrow();
+  });
+
+  it("removes a photo no longer published while preserving other media files", async () => {
+    const root = await fixture({
+      pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_old" }] }],
+      posts: [],
+      files: ["index.html", "blog.html", "_not-found.html"],
+    });
+    await copyStaticPublicPages(root, {
+      readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+    expect(await readFile(join(root, ".open-next/assets/media/asset_old.jpg"))).toHaveLength(4);
+    await writeFile(join(root, ".open-next/assets/media/client-photo.jpg"), "client-owned");
+    await writeFile(join(root, ".open-next/assets/media/asset_client.jpg"), "also client-owned");
+    await writeFile(join(root, "foundry/published-site.json"), JSON.stringify({
+      site: { id: "site_fixture", canonicalOrigin: "https://example.org" },
+      pages: [{ slug: "", sections: [] }],
+      blog: { posts: [] },
+    }));
+
+    await expect(copyStaticPublicPages(root, { staticFileLimit: 5, environment: {} })).resolves.toEqual([
+      "index.html", "blog.html", "404.html",
+    ]);
+    await expect(asset(root, "media/asset_old.jpg")).rejects.toThrow();
+    expect(await asset(root, "media/client-photo.jpg")).toBe("client-owned");
+    expect(await asset(root, "media/asset_client.jpg")).toBe("also client-owned");
+  });
+
   it("copies a published photo and rewrites both HTML and embedded RSC URLs", async () => {
     const root = await fixture({
       pages: [{ slug: "" }, { slug: "about", sections: [{ imageSrc: "/api/media/asset_hero" }] }, { slug: "contact" }],

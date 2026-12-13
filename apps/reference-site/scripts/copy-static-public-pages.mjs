@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,9 +31,11 @@ const builtPages = ".next/server/app";
 const staticAssets = ".open-next/assets";
 const builtNotFoundPage = "_not-found.html";
 export const staticNotFoundPage = "404.html";
+const photoManifest = ".open-next/foundry-static-photo-paths.json";
 const maximumPhotoBytes = 25 * 1024 * 1024;
-const maximumStaticFiles = 20_000;
+export const maximumStaticFiles = 20_000;
 const assetIdPattern = /^asset_[a-z0-9_]+$/u;
+const generatedPhotoPathPattern = /^media\/asset_[a-z0-9_]+\.(?:jpg|png|webp|avif)$/u;
 
 function assetIdFromPath(path) {
   const id = mediaAssetIdFromPublishedPath(path);
@@ -127,6 +129,26 @@ async function existingAssetPaths(directory, prefix = "") {
     }
   }
   return paths;
+}
+
+async function previousPhotoPaths(root) {
+  let contents;
+  try {
+    contents = await readFile(join(root, photoManifest), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return new Set();
+    throw error;
+  }
+  let paths;
+  try {
+    paths = JSON.parse(contents);
+  } catch {
+    throw new Error("Invalid previous static photo manifest");
+  }
+  if (!Array.isArray(paths) || !paths.every((path) => typeof path === "string" && generatedPhotoPathPattern.test(path))) {
+    throw new Error("Invalid previous static photo manifest");
+  }
+  return new Set(paths);
 }
 
 function staticPhotoPath(id, extension) {
@@ -304,7 +326,7 @@ async function copyToAssets(root, source, target) {
  * static assets. Returns the asset paths it wrote. It checks every file before
  * it writes any, so a failed build leaves no partial public site.
  */
-export async function copyStaticPublicPages(root, { readPhoto, environment = process.env } = {}) {
+export async function copyStaticPublicPages(root, { readPhoto, environment = process.env, staticFileLimit = maximumStaticFiles } = {}) {
   const definition = await readPublishedDefinition(root);
   const conflicts = staticPathConflicts(definition);
   if (conflicts.length > 0) {
@@ -337,10 +359,19 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
     }
     const assetRoot = join(root, staticAssets);
     const allPaths = await existingAssetPaths(assetRoot);
+    const publishedPhotoPaths = new Set(
+      [...photos].map(([id, extension]) => `media/${id}.${extension}`),
+    );
+    // A repeat copy may reuse an existing output directory. Remove only files
+    // recorded by the previous copy, leaving installation media untouched.
+    const stalePhotoPaths = [...await previousPhotoPaths(root)].filter(
+      (path) => allPaths.has(path) && !publishedPhotoPaths.has(path),
+    );
+    for (const path of stalePhotoPaths) allPaths.delete(path);
     for (const path of prerenderedPublicPagePaths(definition)) allPaths.add(path);
     allPaths.add(staticNotFoundPage);
-    for (const [id, extension] of photos) allPaths.add(`media/${id}.${extension}`);
-    if (allPaths.size > maximumStaticFiles) throw new Error(`Static asset count exceeds the ${maximumStaticFiles.toLocaleString("en-US")} files per Worker version limit`);
+    for (const path of publishedPhotoPaths) allPaths.add(path);
+    if (allPaths.size > staticFileLimit) throw new Error(`Static asset count exceeds the ${staticFileLimit.toLocaleString("en-US")} files per Worker version limit`);
 
     if (staging) {
       for (const path of prerenderedPublicPagePaths(definition)) {
@@ -352,6 +383,8 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
       const notFoundHtml = await readFile(join(root, builtPages, builtNotFoundPage), "utf8");
       await writeFile(join(staging, "pages", staticNotFoundPage), rewriteEmbeddedFlight(notFoundHtml, photos, definition.site.canonicalOrigin));
     }
+
+    for (const path of stalePhotoPaths) await unlink(join(assetRoot, path));
 
     const written = [];
     for (const path of prerenderedPublicPagePaths(definition)) {
@@ -376,6 +409,7 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
       await copyFile(join(staging, id), join(assetRoot, path));
       written.push(path);
     }
+    await writeFile(join(root, photoManifest), JSON.stringify([...publishedPhotoPaths]));
     return written;
   } finally {
     if (staging) await rm(staging, { recursive: true, force: true });
