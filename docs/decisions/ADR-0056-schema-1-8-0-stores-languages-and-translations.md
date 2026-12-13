@@ -145,8 +145,9 @@ because every site field is plain text.
 The set does not apply `hiddenIn` or a page's or post's `languages`. A photo
 in a section that one language hides is still served, as every section's
 photos were before 1.8.0. The set only grows to cover what a translation adds.
-This keeps one photo set for every language, as #291 section 5 says: "One
-photo serves every language." No ticket plans to narrow the set.
+This keeps one photo set for every language. #291 section 4.5 says "Layout
+and photos are shared by English and French", and section 6 says "One photo
+serves every language." No ticket plans to narrow the set.
 
 ## Size
 
