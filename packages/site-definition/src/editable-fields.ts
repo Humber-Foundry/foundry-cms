@@ -32,6 +32,11 @@ import {
   pageFieldPath,
 } from "./pages";
 import { pageSlugRefusal } from "./page-lifecycle";
+import type {
+  PageComponentField,
+  PageComponentRegistration,
+  PageComponentRegistry,
+} from "./page-component-registry";
 import { parseSiteHref } from "./site-href";
 
 export type SiteDefinitionEdit =
@@ -311,17 +316,206 @@ function siteHrefPageTargets(
 
 /**
  * The plain name the owner reads for one section, in the editor and in a
- * review summary. An installation-defined section has no owner-facing name of
- * its own, so it reads as "Section".
+ * review summary. An installation-defined section reads as the label its
+ * registration gives it. With no registry, or with a component the registry
+ * does not hold, it reads as "Section".
  */
-export function pageSectionLabel(section: PageSection): string {
+export function pageSectionLabel(
+  section: PageSection,
+  pageComponents?: PageComponentRegistry,
+): string {
   return section.type === "registered"
-    ? "Section"
+    ? pageComponents?.components[section.component]?.label ?? "Section"
     : contentSectionLabels[section.type] ?? section.type;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The fields of one installation-registered section: every `text`,
+ * `textarea` and `richText` prop the owner may edit (spec #291 section 1.1).
+ *
+ * The path of a prop is `<sectionId>.props.<key>`. A prop inside a list item
+ * adds the item's stable id: `<sectionId>.props.<key>.<itemId>.<field>`. A
+ * prop inside an object prop adds the object's key. The item id does not
+ * change when the list is reordered, so the text of an item keeps its path
+ * (ADR-0056 section 2). A photo, a link, a choice and a protected prop are
+ * shared structure, so they get no path.
+ *
+ * A write reaches the prop by position, as a built-in section's write does,
+ * because the draft is a copy of the definition this list was read from.
+ */
+function registeredSectionBindings(
+  page: SiteDefinition["pages"][number],
+  pageIndex: number,
+  section: Extract<PageSection, { type: "registered" }>,
+  sectionIndex: number,
+  pageComponents: PageComponentRegistry,
+): EditableFieldBinding[] {
+  const registration = pageComponents.components[section.component];
+  if (registration === undefined) return [];
+  const bindings: EditableFieldBinding[] = [];
+  const writeProp = (
+    draft: MutableSiteDefinition,
+    steps: ReadonlyArray<string | number>,
+    value: unknown,
+  ) => {
+    let target = draftPageSection(draft, pageIndex, sectionIndex).props;
+    for (const step of steps.slice(0, -1)) target = target[step];
+    target[steps[steps.length - 1]!] = value;
+  };
+  const walk = (
+    fields: Readonly<Record<string, PageComponentField>>,
+    values: Readonly<Record<string, unknown>>,
+    segments: ReadonlyArray<string>,
+    steps: ReadonlyArray<string | number>,
+    labelPrefix: string,
+  ) => {
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.editable === false) continue;
+      const value = values[key];
+      const fieldSegments = [...segments, key];
+      const fieldSteps = [...steps, key];
+      const path = pageFieldPath(
+        page,
+        [section.id, "props", ...fieldSegments].join("."),
+      );
+      const common = {
+        path,
+        label: `${labelPrefix}${field.label}`,
+        group: "Page" as const,
+        pageId: page.id,
+        section: registration.label,
+      };
+      if (field.control === "text" || field.control === "textarea") {
+        if (typeof value !== "string") continue;
+        bindings.push(
+          fieldBinding({
+            ...common,
+            value,
+            multiline: field.control === "textarea",
+            write: (draft, next) => writeProp(draft, fieldSteps, next),
+          }),
+        );
+      } else if (field.control === "richText") {
+        if (!isPlainRecord(value)) continue;
+        bindings.push(
+          fieldBinding({
+            ...common,
+            value: serializeRichTextDocument(value as RichTextDocument),
+            multiline: true,
+            format: "richText",
+            write: (draft, next) =>
+              writeProp(draft, fieldSteps, parseSerializedRichTextDocument(next)),
+          }),
+        );
+      } else if (field.control === "object") {
+        if (!isPlainRecord(value)) continue;
+        walk(
+          field.fields,
+          value,
+          fieldSegments,
+          fieldSteps,
+          `${labelPrefix}${field.label}: `,
+        );
+      } else if (field.control === "array") {
+        if (!Array.isArray(value)) continue;
+        // An item's own `id` names the item. It is not text, so it is left out.
+        const { id: _itemId, ...itemFields } = field.fields;
+        value.forEach((item: unknown, index) => {
+          if (!isPlainRecord(item) || typeof item.id !== "string") return;
+          walk(
+            itemFields,
+            item,
+            [...fieldSegments, item.id],
+            [...fieldSteps, index],
+            `${labelPrefix}${field.label} ${index + 1}: `,
+          );
+        });
+      }
+    }
+  };
+  walk(registration.fields, section.props, [], [], "");
+  return bindings;
+}
+
+/**
+ * One text field a section type offers, with the path `content.patch`
+ * accepts for it. `path` is a template: put the section id in place of
+ * `<sectionId>`, and the item's id in place of `<itemId>`. On a page below the
+ * home page, put the page id and a dot in front (ADR-0017).
+ */
+export type SectionTypeTextField = Readonly<{
+  name: string;
+  label: string;
+  format: EditableSiteField["format"];
+  path: string;
+}>;
+
+/**
+ * The text fields of one section type, by the same rule that gives a
+ * section's fields their paths.
+ *
+ * A built-in section keeps its text at `<sectionId>.<name>`. An
+ * installation-registered section keeps it at `<sectionId>.props.<key>`, and
+ * the text of a list item at `<sectionId>.props.<key>.<itemId>.<field>`. A
+ * photo, a link, a choice and a protected field are not text, so they are not
+ * listed. `foundry.section.list` uses this, so it lists only paths that
+ * `content.patch` accepts.
+ */
+export function sectionTypeTextFields(
+  registration: PageComponentRegistration,
+): ReadonlyArray<SectionTypeTextField> {
+  const registered =
+    registration.createDefault("section_probe").type === "registered";
+  const listed: SectionTypeTextField[] = [];
+  const walk = (
+    fields: Readonly<Record<string, PageComponentField>>,
+    names: ReadonlyArray<string>,
+    segments: ReadonlyArray<string>,
+    labelPrefix: string,
+  ) => {
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.editable === false) continue;
+      const fieldNames = [...names, key];
+      const fieldSegments = [...segments, key];
+      if (
+        field.control === "text" ||
+        field.control === "textarea" ||
+        field.control === "richText"
+      ) {
+        listed.push({
+          name: fieldNames.join("."),
+          label: `${labelPrefix}${field.label}`,
+          format: field.control === "richText" ? "richText" : "plainText",
+          path: ["<sectionId>", ...fieldSegments].join("."),
+        });
+      } else if (!registered) {
+        // A built-in section's nested items have paths of their own
+        // (`<itemId>.<field>`), and none of them is an editable field here.
+        continue;
+      } else if (field.control === "object") {
+        walk(field.fields, fieldNames, fieldSegments, `${labelPrefix}${field.label}: `);
+      } else if (field.control === "array") {
+        const { id: _itemId, ...itemFields } = field.fields;
+        walk(
+          itemFields,
+          fieldNames,
+          [...fieldSegments, "<itemId>"],
+          `${labelPrefix}${field.label}: `,
+        );
+      }
+    }
+  };
+  walk(registration.fields, [], registered ? ["props"] : [], "");
+  return listed;
 }
 
 function editableFieldBindings(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): EditableFieldBinding[] {
   /**
    * The one SEO and sharing field set, bound for whichever surface asks.
@@ -636,7 +830,23 @@ function editableFieldBindings(
   );
 
   pageSections.forEach(({ page, pageIndex, section, sectionIndex }) => {
-    if (section.type === "registered") return;
+    if (section.type === "registered") {
+      // The prop types of a registered section are in the installation's
+      // component registry, not in the definition. With no registry, the
+      // section has no fields.
+      if (pageComponents !== undefined) {
+        fields.push(
+          ...registeredSectionBindings(
+            page,
+            pageIndex,
+            section,
+            sectionIndex,
+            pageComponents,
+          ),
+        );
+      }
+      return;
+    }
     const variant = designContract.variants[section.type];
     // The card heading the editor shows for every field in this section, so
     // the owner reads "Hero" or "Services" instead of one long "Page" list.
@@ -888,10 +1098,21 @@ function editableFieldBindings(
   return fields;
 }
 
+/**
+ * Every editable field of a definition, in field-list order.
+ *
+ * Give `pageComponents`, the installation's component registry, to include
+ * the text of installation-registered sections. Without it, a registered
+ * section has no fields, because only the registry knows which of its props
+ * are text.
+ */
 export function listEditableSiteFields(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<EditableSiteField> {
-  return editableFieldBindings(definition).map(({ field }) => field);
+  return editableFieldBindings(definition, pageComponents).map(
+    ({ field }) => field,
+  );
 }
 
 /**
@@ -982,7 +1203,8 @@ function translatableBindings(
  * The path is the full editable field path, exactly as
  * `listEditableSiteFields` builds it, and it is the key of the field's
  * translation on its owner. Text inside an installation-registered section is
- * not here yet: it gets field paths with #294.
+ * not here. It has field paths when the caller gives the component registry
+ * (`listEditableSiteFields`), but no translation can be stored for it yet.
  */
 export function listTranslatableSiteFields(
   definition: SiteDefinition,
@@ -1090,8 +1312,9 @@ export function blogPostIdsForSiteDefinitionEdits(
 export function updateEditableSiteField(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition | null {
-  const binding = editableFieldBindings(definition).find(
+  const binding = editableFieldBindings(definition, pageComponents).find(
     ({ field }) => field.path === edit.path,
   );
   if (binding === undefined) {
@@ -1118,13 +1341,19 @@ export function updateEditableSiteField(
   return draft as unknown as SiteDefinition;
 }
 
+/**
+ * Apply a batch of field edits, or refuse the whole batch with one message
+ * per refused path. Give `pageComponents` to accept the text of
+ * installation-registered sections (`listEditableSiteFields`).
+ */
 export function applySiteDefinitionEdits(
   definition: SiteDefinition,
   edits: ReadonlyArray<SiteDefinitionEdit>,
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinitionEditResult {
   const bindings = new Map(
-    editableFieldBindings(definition).map((binding) => [
+    editableFieldBindings(definition, pageComponents).map((binding) => [
       binding.field.path,
       binding,
     ]),
