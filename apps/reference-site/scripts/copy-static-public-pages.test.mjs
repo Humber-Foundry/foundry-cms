@@ -5,7 +5,11 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { copyStaticPublicPages, maximumStaticFiles } from "./copy-static-public-pages.mjs";
+import {
+  builtPublishedPhotoList,
+  copyStaticPublicPages,
+  maximumStaticFiles,
+} from "./copy-static-public-pages.mjs";
 
 const roots = [];
 afterEach(async () => {
@@ -30,6 +34,7 @@ async function fixture({
   ],
   files = builtFiles,
   html = {},
+  photos = [],
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "foundry-static-"));
   roots.push(root);
@@ -44,7 +49,19 @@ async function fixture({
     await mkdir(join(root, ".next/server/app", path, ".."), { recursive: true });
     await writeFile(join(root, ".next/server/app", path), html[path] ?? `<html>${path}</html>`);
   }
+  await publishPhotos(root, photos);
   return root;
+}
+
+/**
+ * Writes the published photo list as the build prerenders it. The real list
+ * comes from `siteDefinitionMediaAssetIds`, which media-references.test.ts
+ * tests. Here each test gives the list by hand.
+ */
+async function publishPhotos(root, ids) {
+  const path = join(root, ".next/server/app", builtPublishedPhotoList);
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, JSON.stringify(ids));
 }
 
 function asset(root, path) {
@@ -83,6 +100,7 @@ describe("static public output", () => {
       pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_old" }] }],
       posts: [],
       files: ["index.html", "blog.html", "_not-found.html"],
+      photos: ["asset_old"],
     });
     await copyStaticPublicPages(root, {
       readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]),
@@ -95,6 +113,7 @@ describe("static public output", () => {
       pages: [{ slug: "", sections: [] }],
       blog: { posts: [] },
     }));
+    await publishPhotos(root, []);
 
     await expect(copyStaticPublicPages(root, { staticFileLimit: 5, environment: {} })).resolves.toEqual([
       "index.html", "blog.html", "404.html",
@@ -110,6 +129,7 @@ describe("static public output", () => {
       html: {
         "about.html": '<img src="/api/media/asset_hero"><meta property="og:image" content="https://example.org/api/media/asset_hero">' + flightScripts('0:["$","img",null,{"src":"/api/media/asset_hero"}]\n'),
       },
+      photos: ["asset_hero"],
     });
     const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
     const reads = [];
@@ -126,6 +146,7 @@ describe("static public output", () => {
     const root = await fixture({
       pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
       html: { "index.html": '<img src="/api/media/asset_hero"><img src="https://other.example/api/media/asset_hero"><a href="/api/media/asset_hero">photo link</a><p>See /api/media/asset_hero here.</p>' + flightScripts('0:["$","div",null,{"src":"/api/media/asset_hero","href":"/api/media/asset_hero","children":"See /api/media/asset_hero here.","external":{"src":"https://other.example/api/media/asset_hero"}}]\n') },
+      photos: ["asset_hero"],
     });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
     const html = await asset(root, "index.html");
@@ -146,13 +167,13 @@ describe("static public output", () => {
   });
 
   it("clearly fails before writing assets when a published photo has no credential", async () => {
-    const root = await fixture({ pages: [{ slug: "", media: [{ asset: { assetId: "asset_hero", contentType: "image/jpeg" } }] }], html: { "index.html": '<img src="/api/media/asset_hero">' } });
+    const root = await fixture({ pages: [{ slug: "", media: [{ asset: { assetId: "asset_hero", contentType: "image/jpeg" } }] }], html: { "index.html": '<img src="/api/media/asset_hero">' }, photos: ["asset_hero"] });
     await expect(copyStaticPublicPages(root, { environment: {} })).rejects.toThrow(/R2.*credential/i);
     await expect(asset(root, "index.html")).rejects.toThrow();
   });
 
   it("reads only the published source object with the configured R2 credential", async () => {
-    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }] });
+    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }], photos: ["asset_hero"] });
     await writeFile(join(root, "wrangler.jsonc"), '{ "r2_buckets": [{ "binding": "FOUNDRY_MEDIA", "bucket_name": "site-photos" }] }');
     const fetchPhoto = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
       Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]),
@@ -181,16 +202,19 @@ describe("static public output", () => {
     await expect(asset(root, "blog/draft-post.html")).rejects.toThrow();
   });
 
-  it("copies a published photo referenced by a page section even if absent from HTML", async () => {
-    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_card" }] }] });
+  it("copies every photo in the published photo list, even one absent from HTML", async () => {
+    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_card" }] }], photos: ["asset_card"] });
     const reads = [];
     await copyStaticPublicPages(root, { readPhoto: async (id) => { reads.push(id); return Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]); } });
     expect(reads).toEqual(["asset_card"]);
     expect(await readFile(join(root, ".open-next/assets/media/asset_card.jpg"))).toHaveLength(4);
   });
 
-  it("keeps home SEO outside the published-photo set", async () => {
-    const root = await fixture({ pages: [{ slug: "", seo: { shareImage: { url: "/api/media/asset_home_seo" } } }] });
+  it("copies no photo that the published photo list leaves out", async () => {
+    const root = await fixture({
+      pages: [{ slug: "", seo: { shareImage: { url: "/api/media/asset_home_seo" } } }],
+      html: { "index.html": '<img src="/api/media/asset_home_seo">' },
+    });
     await expect(copyStaticPublicPages(root, { environment: {} })).resolves.toContain("404.html");
     await expect(asset(root, "media/asset_home_seo.jpg")).rejects.toThrow();
   });
@@ -202,6 +226,7 @@ describe("static public output", () => {
         { slug: "draft-post", targetVisibility: "unpublished", mainImage: { url: "/api/media/asset_draft" } },
       ],
       html: { "blog/first-post.html": '<img src="/api/media/asset_post">' },
+      photos: ["asset_post"],
     });
     const reads = [];
     await copyStaticPublicPages(root, { readPhoto: async (id) => { reads.push(id); return Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]); } });
@@ -210,7 +235,7 @@ describe("static public output", () => {
   });
 
   it("fails before copying HTML when a published photo exceeds 25 MiB", async () => {
-    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_large" }] }] });
+    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_large" }] }], photos: ["asset_large"] });
     const bytes = new Uint8Array(25 * 1024 * 1024 + 1);
     bytes.set([0xff, 0xd8, 0xff]);
     await expect(copyStaticPublicPages(root, { readPhoto: async () => bytes })).rejects.toThrow(/asset_large.*25 MiB/u);
@@ -218,7 +243,7 @@ describe("static public output", () => {
   });
 
   it("fails when R2 metadata disagrees with the source photo format", async () => {
-    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_wrong_type" }] }] });
+    const root = await fixture({ pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_wrong_type" }] }], photos: ["asset_wrong_type"] });
     await expect(copyStaticPublicPages(root, {
       readPhoto: async () => ({ bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]), contentType: "image/png" }),
     })).rejects.toThrow(/asset_wrong_type.*content type/u);
@@ -230,6 +255,7 @@ describe("static public output", () => {
       pages: [{ slug: "", sections: [{ first: "/api/media/asset_a", second: "/api/media/asset_ab" }] }],
       html: { "index.html": '<img src="/api/media/asset_ab">' + flightScripts('0:["$","img",null,{"src":"/api/me', 'dia/asset_a"}]\n'),
         "_not-found.html": '<img src="/api/media/asset_a">' },
+      photos: ["asset_a", "asset_ab"],
     });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
     expect(await asset(root, "index.html")).toContain('src="/media/asset_ab.jpg"');
@@ -243,14 +269,15 @@ describe("static public output", () => {
     const root = await fixture({
       pages: [{ slug: "", sections: [{ imageSrc: original }] }],
       html: { "index.html": flightScripts(row.slice(0, 12), row.slice(12)) },
+      photos: ["asset_photo"],
     });
     await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
     const result = embeddedFlight(await asset(root, "index.html"));
     expect(result).toBe(`0:T${Buffer.byteLength("/media/asset_photo.jpg").toString(16)},/media/asset_photo.jpg1:["done"]\n`);
   });
 
-  it("copies legacy home references and URI-encoded asset ids", async () => {
-    const root = await fixture({ pages: [], html: { "index.html": '<img src="/api/media/asset_%61">' } });
+  it("rewrites a URI-encoded asset id on a site with a legacy home", async () => {
+    const root = await fixture({ pages: [], html: { "index.html": '<img src="/api/media/asset_%61">' }, photos: ["asset_a"] });
     await writeFile(join(root, "foundry/published-site.json"), JSON.stringify({
       site: { id: "site_fixture" },
       home: { sections: [{ imageSrc: "/api/media/asset_%61" }] },
@@ -362,6 +389,7 @@ describe("static public output", () => {
         "en.html": '<img src="/api/media/asset_shared">',
         "fr.html": '<img src="/api/media/asset_shared">',
       },
+      photos: ["asset_shared"],
     });
     const languages = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
     const readPhoto = vi.fn(async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]));
@@ -432,6 +460,7 @@ describe("responsive photo copies", () => {
     return fixture({
       pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
       html: { "index.html": pictureHtml + flightScripts(pictureFlight) },
+      photos: ["asset_hero"],
     });
   }
 
@@ -563,6 +592,7 @@ describe("responsive photo copies", () => {
       pages: [{ slug: "" }, { slug: "about" }, { slug: "contact" }],
       blog: { posts: [] },
     }));
+    await publishPhotos(root, []);
 
     await copyStaticPublicPages(root, { environment: {} });
 
@@ -575,6 +605,7 @@ describe("responsive photo copies", () => {
         { slug: "first-post", targetVisibility: "public", mainImage: { url: "/api/media/asset_post" } },
         { slug: "draft-post", targetVisibility: "unpublished", mainImage: { url: "/api/media/asset_draft" } },
       ],
+      photos: ["asset_post"],
     });
     const reads = [];
     const bytes = await photo(600, 300);
@@ -614,11 +645,44 @@ describe("responsive photo copies", () => {
       pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_hero" }] }],
       posts: [],
       files: ["index.html", "blog.html", "_not-found.html"],
+      photos: ["asset_hero"],
     });
     // 3 pages + the original + 2 copies = 6 files.
     await expect(copyStaticPublicPages(root, { staticFileLimit: 5, readPhoto: async () => photo(800, 400) }))
       .rejects.toThrow(/static asset count.*5 files/iu);
     await expect(asset(root, "index.html")).rejects.toThrow();
+  });
+
+  it("stops the build when the published photo list is missing, and removes no photo", async () => {
+    const root = await fixture({ photos: ["asset_kept"] });
+    await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
+    await rm(join(root, ".next/server/app", builtPublishedPhotoList));
+
+    await expect(copyStaticPublicPages(root, { environment: {} })).rejects.toThrow(
+      /Missing prerendered published photo list.*published-photos\.json/u,
+    );
+    expect(await readFile(join(root, ".open-next/assets/media/asset_kept.jpg"))).toHaveLength(4);
+  });
+
+  it.each([
+    ["not JSON", "[", /not valid JSON/u],
+    ["not a list", '{"ids":[]}', /not a list of photo IDs/u],
+    ["holding a bad ID", '["asset_ok","../secret"]', /invalid asset ID: \.\.\/secret/u],
+  ])("stops the build when the published photo list is %s, and removes no photo", async (_, body, message) => {
+    const root = await fixture({ photos: ["asset_kept"] });
+    await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
+    await writeFile(join(root, ".next/server/app", builtPublishedPhotoList), body);
+
+    await expect(copyStaticPublicPages(root, { environment: {} })).rejects.toThrow(message);
+    expect(await readFile(join(root, ".open-next/assets/media/asset_kept.jpg"))).toHaveLength(4);
+  });
+
+  it("does not put the published photo list in the static assets", async () => {
+    const root = await fixture({ photos: ["asset_hero"] });
+    const written = await copyStaticPublicPages(root, { readPhoto: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]) });
+
+    expect(written.filter((path) => path.includes("__foundry"))).toEqual([]);
+    await expect(readdir(join(root, ".open-next/assets/__foundry"))).rejects.toThrow();
   });
 
   it("serves copies with a long cache time and leaves the original on the default", async () => {

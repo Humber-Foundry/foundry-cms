@@ -23,6 +23,7 @@ vi.mock("../../../../src/campaign-runtime", () => ({
 }));
 
 import { GET } from "./route";
+import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 describe("published media delivery", () => {
   beforeEach(() => {
@@ -31,7 +32,7 @@ describe("published media delivery", () => {
     mocks.loadApplication.mockResolvedValue({
       queries: { getPublishedSource: mocks.getPublishedSource },
     });
-    mocks.published.mockResolvedValue({
+    mocks.published.mockResolvedValue(siteWithPages({
       pages: [
         {
           slug: "",
@@ -43,7 +44,7 @@ describe("published media delivery", () => {
           ],
         },
       ],
-    });
+    }));
     mocks.getPublishedSource.mockResolvedValue({
       body: new Uint8Array([1, 2, 3]),
       contentType: "image/png",
@@ -87,7 +88,7 @@ describe("published media delivery", () => {
   });
 
   it("serves a photo the published page references through an image field", async () => {
-    mocks.published.mockResolvedValue({
+    mocks.published.mockResolvedValue(siteWithPages({
       pages: [
         {
           slug: "",
@@ -106,7 +107,7 @@ describe("published media delivery", () => {
           ],
         },
       ],
-    });
+    }));
 
     const response = await GET(
       new Request("https://foundry.example/api/media/asset_page_photo"),

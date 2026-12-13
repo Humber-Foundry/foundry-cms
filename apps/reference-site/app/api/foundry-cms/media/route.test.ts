@@ -59,6 +59,7 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
 }));
 
 import { GET, POST } from "./route";
+import { siteWithPages } from "../../../../src/test-support/site-with-pages";
 
 describe("media endpoint", () => {
   beforeEach(() => {
@@ -115,11 +116,11 @@ describe("media endpoint", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.isRevisionCurrent.mockResolvedValue(true);
     mocks.loadApplication.mockResolvedValue({
@@ -212,7 +213,7 @@ describe("media endpoint", () => {
     mocks.replace.mockResolvedValue(completedOccurrence);
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -231,7 +232,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -340,7 +341,7 @@ describe("media endpoint", () => {
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -359,7 +360,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -396,7 +397,7 @@ describe("media endpoint", () => {
     mocks.crop.mockResolvedValue(completedOccurrence);
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -415,7 +416,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -501,7 +502,7 @@ describe("media endpoint", () => {
       });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -520,11 +521,11 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -543,7 +544,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.crop.mockResolvedValue({
       occurrenceId: "occurrence_home_hero",
@@ -583,7 +584,7 @@ describe("media endpoint", () => {
     mocks.getOccurrence.mockResolvedValue(null);
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -602,11 +603,11 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -625,7 +626,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
 
     const response = await POST(
@@ -666,7 +667,7 @@ describe("media endpoint", () => {
       });
     mocks.getContentRevision.mockResolvedValue({
       revision: 2,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -685,12 +686,12 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.getCurrentContent
       .mockResolvedValueOnce({
         revision: 2,
-        definition: {
+        definition: siteWithPages({
           pages: [
             {
               slug: "",
@@ -709,11 +710,11 @@ describe("media endpoint", () => {
               ],
             },
           ],
-        },
+        }),
       })
       .mockResolvedValueOnce({
         revision: 3,
-        definition: {
+        definition: siteWithPages({
           pages: [
             {
               slug: "",
@@ -732,7 +733,7 @@ describe("media endpoint", () => {
               ],
             },
           ],
-        },
+        }),
       });
 
     const response = await POST(
@@ -1050,7 +1051,7 @@ describe("media endpoint", () => {
   it("limits media capabilities to assets used by current occurrences", async () => {
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           {
             slug: "",
@@ -1064,7 +1065,7 @@ describe("media endpoint", () => {
             ],
           },
         ],
-      },
+      }),
     });
     mocks.grantAccess.mockResolvedValue({
       assets: Array.from({ length: 500 }, (_, index) => ({
@@ -1456,7 +1457,7 @@ describe("media capability scope", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: { pages: [{ slug: "", media: [] }] },
+      definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.loadApplication.mockResolvedValue({
       commands: { grantAccess: mocks.grantAccess },
@@ -1514,11 +1515,11 @@ describe("media capability scope", () => {
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
-      definition: {
+      definition: siteWithPages({
         pages: [
           { slug: "", media: [{ asset: { assetId: "asset_published" } }] },
         ],
-      },
+      }),
     });
 
     await POST(

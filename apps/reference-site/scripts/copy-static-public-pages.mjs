@@ -5,10 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import {
-  mediaAssetIdFromPublishedPath,
-  siteDefinitionMediaAssetIds,
-} from "@humber-foundry/site-definition/media-references";
+import { mediaAssetIdFromPublishedPath } from "@humber-foundry/site-definition/media-references";
 
 import {
   publicHtmlFiles,
@@ -33,6 +30,12 @@ const builtPages = ".next/server/app";
 const staticAssets = ".open-next/assets";
 const builtNotFoundPage = "_not-found.html";
 export const staticNotFoundPage = "404.html";
+/**
+ * The list of published photo IDs, prerendered by the route
+ * `/__foundry/published-photos.json` (ADR-0056). The copy step reads it here
+ * and never copies it into the static assets.
+ */
+export const builtPublishedPhotoList = "__foundry/published-photos.json.body";
 const photoManifest = ".open-next/foundry-static-photo-paths.json";
 const maximumPhotoBytes = 25 * 1024 * 1024;
 export const maximumStaticFiles = 20_000;
@@ -516,6 +519,38 @@ async function assertBuiltFile(root, path) {
   throw new Error(`Missing prerendered public HTML: ${path}`);
 }
 
+/**
+ * Reads the published photo IDs from the prerendered route. The route builds
+ * them from every language view of the published site (ADR-0056). A missing
+ * or broken list stops the build: an empty list would remove every photo.
+ */
+async function readPublishedPhotoIds(root) {
+  const path = join(builtPages, builtPublishedPhotoList);
+  let text;
+  try {
+    text = await readFile(join(root, path), "utf8");
+  } catch {
+    throw new Error(
+      `Missing prerendered published photo list: ${path}. The build cannot know which photos to publish. Check that the route /__foundry/published-photos.json built.`,
+    );
+  }
+  let ids;
+  try {
+    ids = JSON.parse(text);
+  } catch {
+    throw new Error(`The prerendered published photo list ${path} is not valid JSON.`);
+  }
+  if (!Array.isArray(ids)) {
+    throw new Error(`The prerendered published photo list ${path} is not a list of photo IDs.`);
+  }
+  for (const id of ids) {
+    if (typeof id !== "string" || !assetIdPattern.test(id)) {
+      throw new Error(`Published photo has an invalid asset ID: ${String(id)}`);
+    }
+  }
+  return [...new Set(ids)].sort();
+}
+
 async function copyToAssets(root, source, target) {
   const destination = join(root, staticAssets, target);
   await mkdir(dirname(destination), { recursive: true });
@@ -544,13 +579,7 @@ export async function copyStaticPublicPages(root, options = {}) {
   await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
 
-  const definitionForCollector = definition.pages
-    ? definition
-    : { ...definition, pages: definition.home ? [definition.home] : [] };
-  const ids = [...siteDefinitionMediaAssetIds(definitionForCollector)].sort();
-  for (const id of ids) {
-    if (!assetIdPattern.test(id)) throw new Error(`Published photo has an invalid asset ID: ${id}`);
-  }
+  const ids = await readPublishedPhotoIds(root);
   const staging = ids.length > 0 ? await mkdtemp(join(tmpdir(), "foundry-published-photos-")) : null;
   try {
     const htmlFiles = publicHtmlFiles(definition, settings);

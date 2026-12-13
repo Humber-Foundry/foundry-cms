@@ -150,46 +150,61 @@ approval whose fingerprint names another schema version with
 missing SEO title or description is blank, so the SEO fallback runs inside
 the language. Neither is reported as default-language text.
 
-### 9. A photo in a shown translation is a published photo
+### 9. The published photo set is the photos the language views show
 
 A translated rich-text field can hold a photo that no default-language field
-uses. `siteDefinitionMediaAssetIds` reads the `value` of each translation on a
-page and on a published post. So the static copy step copies the photo, and
-the public media route serves it. A photo found only in a `basis` does not
-count, because no page shows a basis. Site-level translations are not read,
-because every site field is plain text.
+uses. A section can be hidden in one language and shown in another. So the
+published photo set must follow what each language shows.
 
-Only content that at least one site language shows adds photos to the set:
+`siteDefinitionMediaAssetIds` in
+`packages/site-definition/src/media-references.ts` is the only source of the
+set. For each language in `site.languages.available`, it makes
+`languageView(definition, language)` and collects the photos of that view:
+each page's photo occurrences, each photo in a page's sections, and the main
+image, share image and body photos of each public post. The set is the union
+over all the languages. So:
 
-- A translation counts only in a language that its page or post is shown in.
-- A post translation shows a photo only through the post body, the one
-  rich-text field a post has. A plain-text field, such as the title, is text
-  even when it holds a media address.
-- A page translation can show a photo only through a rich-text field. Today
-  the only such field is a built-in section's own field, such as a call to
-  action's `body`. A registered section has no translatable field until #294.
-  A field path is an owner id and a property path, for example
-  `section_cta.body`. The section that holds the field is a built-in section
-  with a record (the section or an item in it) with that id and a rich-text
-  document at that property path. An id alone is not enough, because the
-  validator does not require section ids, or item ids in different sections,
-  to be different.
-- A translation counts only in a language that shows its holder
-  (`hiddenIn`). A translation that no section holds is not a rich-text field,
-  so it adds no photo. When more than one section holds a field, the photo
-  counts only in a language that shows every one of them, so a photo that may
-  be hidden is never published.
-- When #294 makes registered fields translatable, this rule must change with
-  it. A test checks the set against the photos that `languageView` shows in
-  each language, for a site where a registered item has a call to action's
-  id. #294 must extend that test to its new fields.
-- A section's own photos count when at least one of its page's languages
-  shows it. A section hidden in every one of those languages adds nothing.
+- A photo that only a translation uses is published, because the view of
+  that language shows it.
+- A photo in a section that one language hides is published only if another
+  language shows it.
+- A photo found only in a `basis` is not published, because no view shows a
+  basis. An unpublished post adds no photo.
+- A photo that every language has stopped using leaves the set. The static
+  copy step then removes its files, as #287 does.
+- A one-language site has one view, the definition itself. Its set is the
+  same as before 1.8.0.
 
-So a photo that only a hidden translation uses is not copied into the static
-files and is not served. A photo that some language shows is served once,
-for every language. #291 section 4.5 says "Layout and photos are shared by
-English and French", and section 6 says "One photo serves every language."
+There is no second rule about which section holds a translated field.
+`languageView` removes hidden sections before it applies the translations, so
+the set always matches what the site shows. When #294 makes registered fields
+translatable, the set follows with no change here.
+
+If a language view cannot be made, for example because two shown sections
+give one field path, the function throws and names the reason. It never
+gives a smaller set.
+
+The static copy step is plain Node and cannot run TypeScript. So the
+reference site has a route, `/__foundry/published-photos.json`, under the
+reserved `__foundry` path. It is `force-static`, so Next.js prerenders it at
+build time from the published definition. It returns a sorted JSON list of
+the published photo ids and nothing else: no draft photo, no `basis` photo
+and no photo that only a hidden section holds. The copy step reads the
+prerendered body from `.next/server/app/__foundry/published-photos.json.body`.
+It does not copy the list into the static assets.
+
+If the list is missing, is not valid JSON, is not a list, or holds an id that
+is not a valid asset id, the copy step stops the build with a message that
+says so. It never takes an empty list, because an empty list would remove
+every published photo as stale.
+
+The public media route, the editor's "used on the site" check and the photo
+delete guard call the same function. So a photo is protected from delete
+while some language shows it.
+
+A photo that some language shows is served once, for every language. #291
+section 4.5 says "Layout and photos are shared by English and French", and
+section 6 says "One photo serves every language."
 
 ### 10. Both read paths give the same definition
 
