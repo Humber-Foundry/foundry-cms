@@ -21,12 +21,15 @@ export function PublicBlogPostList({
   headingTag: Heading,
   mediaDelivery = "published",
   mediaAccessToken,
+  firstPhotoLoading = "lazy",
 }: {
   posts: ReadonlyArray<BlogPost>;
   postHref(post: BlogPost): string;
   headingTag: "h2" | "h3";
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
+  /** `"eager"` only where the list is at the top of the page. */
+  firstPhotoLoading?: "lazy" | "eager";
 }) {
   return (
     <ul>
@@ -41,10 +44,10 @@ export function PublicBlogPostList({
                 alt={thumbnail.alt}
                 delivery={mediaDelivery}
                 accessToken={mediaAccessToken}
-                // The cards share the page width in columns of at least 16rem.
-                sizes="(max-width: 760px) 100vw, 33vw"
-                // Only the first card is sure to be at the top of the page.
-                loading={index === 0 ? "eager" : "lazy"}
+                // No CSS sets the width of the post list today, so a card is
+                // as wide as the window. Change this when the list has columns.
+                sizes="100vw"
+                loading={index === 0 ? firstPhotoLoading : "lazy"}
               />
             )}
             <Heading><a href={postHref(post)}>{post.title}</a></Heading>
@@ -78,6 +81,7 @@ export function BlogIndex({ definition }: { definition: SiteDefinition }) {
           posts={posts}
           postHref={(post) => `/blog/${post.slug}`}
           headingTag="h2"
+          firstPhotoLoading="eager"
         />
       )}
     </main>

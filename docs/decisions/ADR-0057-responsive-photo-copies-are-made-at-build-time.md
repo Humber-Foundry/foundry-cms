@@ -110,7 +110,8 @@ public page offers them in a `<picture>`.**
     the photo's space before it loads, so the page does not move.
   - The `src` of the `<img>` becomes the original, as before.
 - Each renderer gives `sizes`, from its own layout. A photo loads lazily,
-  except the hero photo, a blog post's main image and the first post card.
+  except the hero photo, a blog post's main image and the first post card on
+  the blog page.
 - A draft preview and the editor's private route draw a plain `<img>`, as
   before.
 
