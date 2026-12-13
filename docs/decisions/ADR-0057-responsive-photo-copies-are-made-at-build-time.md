@@ -67,12 +67,15 @@ public page offers them in a `<picture>`.**
 ### 2. Where the copies are
 
 - A copy is the static file
-  `/media/copies/<assetId>-<hash>-<width>.webp`. `<hash>` is the first 16
-  characters of the SHA-256 hash of the source bytes, as read from R2. A new
-  source gives new addresses.
+  `/media/copies/<assetId>-<hash>-<width>-<copy hash>.webp`.
+  - `<hash>` is the first 16 characters of the SHA-256 hash of the source
+    bytes, as read from R2. A new source gives new addresses.
+  - `<copy hash>` is the first 8 characters of the SHA-256 hash of the copy's
+    own bytes. A new quality or a new `sharp` version can give other bytes
+    from the same source, and then it also gives a new address.
 - `public/_headers` sends every file below `/media/copies/` with
   `Cache-Control: public,max-age=31536000,immutable`. A copy cannot change,
-  because its address holds the source hash.
+  because its address holds the hash of its own bytes.
 - The original keeps its address and Cloudflare's default
   `public, max-age=0, must-revalidate`. Its address holds no hash.
 - The copies are not stored in R2. They count toward the 20,000 static files:

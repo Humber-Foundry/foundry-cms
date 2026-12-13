@@ -38,7 +38,7 @@ const maximumPhotoBytes = 25 * 1024 * 1024;
 export const maximumStaticFiles = 20_000;
 const assetIdPattern = /^asset_[a-z0-9_]+$/u;
 const generatedPhotoPathPattern =
-  /^media\/(?:asset_[a-z0-9_]+\.(?:jpg|png|webp|avif)|copies\/asset_[a-z0-9_]+-[0-9a-f]{16}-[1-9][0-9]*\.webp)$/u;
+  /^media\/(?:asset_[a-z0-9_]+\.(?:jpg|png|webp|avif)|copies\/asset_[a-z0-9_]+-[0-9a-f]{16}-[1-9][0-9]*-[0-9a-f]{8}\.webp)$/u;
 
 /**
  * The widths of the responsive copies of a published photo (ADR-0057). A
@@ -204,9 +204,10 @@ export async function loadImageLibrary() {
 /**
  * Makes the responsive copies of one published photo, as WebP files.
  *
- * A copy is named by the SHA-256 hash of the source bytes, so a new source
- * gives new addresses. A copy already in the build cache under the same hash
- * and width is reused. Returns the photo's displayed width and height and its
+ * A copy is named by the SHA-256 hashes of the source bytes and of its own
+ * bytes, so a new source or a new encoding gives new addresses. A copy
+ * already in the build cache under the same source hash, width, quality and
+ * sharp version is reused. Returns the photo's displayed width and height and its
  * copies. When a copy cannot be made, the photo has no copies but keeps its
  * size, so its space on the page is still kept. Returns null when the image
  * library cannot read even the size. In both cases the pages use the
@@ -250,7 +251,15 @@ async function makeResponsiveCopies(id, bytes, { root }) {
       await mkdir(cache, { recursive: true });
       await writeFile(cached, copy);
     }
-    copies.push({ width, bytes: copy, path: `${responsiveCopyDirectory}/${id}-${fullHash.slice(0, 16)}-${width}.webp` });
+    // The address holds the source hash and the hash of the copy's own bytes.
+    // A copy is cached for a year as immutable, so a copy with other bytes
+    // (from a new quality or a new sharp version) must get a new address.
+    const copyHash = sha256(copy).slice(0, 8);
+    copies.push({
+      width,
+      bytes: copy,
+      path: `${responsiveCopyDirectory}/${id}-${fullHash.slice(0, 16)}-${width}-${copyHash}.webp`,
+    });
   }
   return { width: size.width, height: size.height, copies };
 }

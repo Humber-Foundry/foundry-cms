@@ -402,6 +402,25 @@ describe("responsive photo copies", () => {
     return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
   }
 
+  /** The address of a copy: the source hash, the width and the copy's own hash. */
+  function copyName(id, source, width, copy) {
+    return `${id}-${sourceHash(source)}-${width}-${createHash("sha256").update(copy).digest("hex").slice(0, 8)}.webp`;
+  }
+
+  /** The copies written for one photo, as `{ width, name }`, in width order. */
+  async function writtenCopies(root, id, source) {
+    const prefix = `${id}-${sourceHash(source)}-`;
+    const copies = [];
+    for (const name of await mediaFiles(root)) {
+      if (!name.startsWith(prefix)) continue;
+      const width = Number(name.slice(prefix.length).split("-")[0]);
+      const copy = await readFile(join(root, ".open-next/assets/media/copies", name));
+      expect(name).toBe(copyName(id, source, width, copy));
+      copies.push({ width, name });
+    }
+    return copies.sort((a, b) => a.width - b.width);
+  }
+
   const pictureHtml =
     '<picture style="display:contents"><source srcSet="/api/media/asset_hero" sizes="100vw"/>' +
     '<img src="/api/media/asset_hero" alt="" loading="lazy" decoding="async"/></picture>';
@@ -425,14 +444,15 @@ describe("responsive photo copies", () => {
     }
   }
 
-  it("writes WebP copies at fixed widths below the source width, named by the source hash", async () => {
+  it("writes WebP copies at fixed widths below the source width, named by the source and copy hashes", async () => {
     const root = await heroFixture();
     const bytes = await photo(2000, 1000);
-    const hash = sourceHash(bytes);
 
     const written = await copyStaticPublicPages(root, { readPhoto: async () => bytes });
 
-    const names = [480, 960, 1440, 1920].map((width) => `asset_hero-${hash}-${width}.webp`);
+    const copies = await writtenCopies(root, "asset_hero", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 960, 1440, 1920]);
+    const names = copies.map((copy) => copy.name);
     expect(await mediaFiles(root)).toEqual([...names].sort());
     expect(written).toEqual(expect.arrayContaining(names.map((name) => `media/copies/${name}`)));
     for (const [index, width] of [480, 960, 1440, 1920].entries()) {
@@ -445,12 +465,12 @@ describe("responsive photo copies", () => {
   it("lists the copies in the picture source and gives the photo its real width and height", async () => {
     const root = await heroFixture();
     const bytes = await photo(2000, 1000);
-    const hash = sourceHash(bytes);
-    const srcset = [480, 960, 1440, 1920]
-      .map((width) => `/media/copies/asset_hero-${hash}-${width}.webp ${width}w`)
-      .join(", ");
 
     await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+
+    const srcset = (await writtenCopies(root, "asset_hero", bytes))
+      .map(({ width, name }) => `/media/copies/${name} ${width}w`)
+      .join(", ");
 
     const html = await asset(root, "index.html");
     expect(html).toContain(`<source srcSet="${srcset}" sizes="100vw" type="image/webp"/>`);
@@ -466,7 +486,9 @@ describe("responsive photo copies", () => {
 
     await copyStaticPublicPages(root, { readPhoto: async () => bytes });
 
-    expect(await mediaFiles(root)).toEqual([`asset_hero-${sourceHash(bytes)}-300.webp`]);
+    const copies = await writtenCopies(root, "asset_hero", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([300]);
+    expect(await mediaFiles(root)).toEqual([copies[0].name]);
     expect(embeddedFlight(await asset(root, "index.html"))).toContain('"width":300,"height":200');
   });
 
@@ -478,7 +500,8 @@ describe("responsive photo copies", () => {
 
     expect(await asset(root, "index.html")).toContain('width="300" height="600"');
     const [copy] = await mediaFiles(root);
-    expect(copy).toBe(`asset_hero-${sourceHash(bytes)}-300.webp`);
+    expect((await writtenCopies(root, "asset_hero", bytes)).map((written) => written.name)).toEqual([copy]);
+    expect(copy).toMatch(/-300-[0-9a-f]{8}\.webp$/u);
     expect(await sharp(await readFile(join(root, ".open-next/assets/media/copies", copy))).metadata())
       .toMatchObject({ width: 300, height: 600 });
   });
@@ -525,10 +548,9 @@ describe("responsive photo copies", () => {
     await copyStaticPublicPages(root, { readPhoto: async () => second });
 
     expect(sourceHash(first)).not.toBe(sourceHash(second));
-    expect(await mediaFiles(root)).toEqual([
-      `asset_hero-${sourceHash(second)}-480.webp`,
-      `asset_hero-${sourceHash(second)}-900.webp`,
-    ]);
+    const copies = await writtenCopies(root, "asset_hero", second);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 900]);
+    expect(await mediaFiles(root)).toEqual(copies.map((copy) => copy.name).sort());
     expect(await asset(root, "index.html")).not.toContain(sourceHash(first));
   });
 
@@ -560,16 +582,16 @@ describe("responsive photo copies", () => {
     await copyStaticPublicPages(root, { readPhoto: async (id) => { reads.push(id); return bytes; } });
 
     expect(reads).toEqual(["asset_post"]);
-    expect(await mediaFiles(root)).toEqual([
-      `asset_post-${sourceHash(bytes)}-480.webp`,
-      `asset_post-${sourceHash(bytes)}-600.webp`,
-    ]);
+    const copies = await writtenCopies(root, "asset_post", bytes);
+    expect(copies.map((copy) => copy.width)).toEqual([480, 600]);
+    expect(await mediaFiles(root)).toEqual(copies.map((copy) => copy.name).sort());
   });
 
-  it("reuses a copy from the build cache instead of making it again", async () => {
+  it("reuses a copy from the build cache, and gives other copy bytes a new address", async () => {
     const root = await heroFixture();
     const bytes = await photo(300, 200);
     await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+    const [firstCopy] = await writtenCopies(root, "asset_hero", bytes);
     const cache = join(root, ".next/cache/foundry-photo-copies");
     const [cachedName] = await readdir(cache);
     expect(cachedName).toMatch(new RegExp(`^${createHash("sha256").update(bytes).digest("hex")}-300-q80-sharp`, "u"));
@@ -579,8 +601,12 @@ describe("responsive photo copies", () => {
 
     await copyStaticPublicPages(root, { readPhoto: async () => bytes });
 
-    expect(await readFile(join(root, `.open-next/assets/media/copies/asset_hero-${sourceHash(bytes)}-300.webp`)))
-      .toEqual(cachedWebp);
+    // The same source with other copy bytes (as after a new quality or a new
+    // encoder) is published at a new address, never at the old one.
+    const secondName = copyName("asset_hero", bytes, 300, cachedWebp);
+    expect(secondName).not.toBe(firstCopy.name);
+    expect(await mediaFiles(root)).toEqual([secondName]);
+    expect(await readFile(join(root, `.open-next/assets/media/copies/${secondName}`))).toEqual(cachedWebp);
   });
 
   it("counts every copy toward the static file limit", async () => {

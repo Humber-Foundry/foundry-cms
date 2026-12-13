@@ -78,7 +78,7 @@ it to `/media/<assetId>.<ext>` and serve the photo as a static file.**
   photos. This keeps the public photo beside the static page and avoids a Worker
   request for each image.
 - The same step also writes the photo's responsive copies,
-  `/media/copies/<assetId>-<hash>-<width>.webp`, and the published page offers
+  `/media/copies/<assetId>-<hash>-<width>-<copy hash>.webp`, and the published page offers
   them in a `<picture>` with the photo's real width and height. See
   [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md).
 - `/api/media/[assetId]` remains for campaign images and legacy links as
