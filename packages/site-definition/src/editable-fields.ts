@@ -994,8 +994,8 @@ export function listTranslatableSiteFields(
  * Throws `DuplicateEditableSiteFieldPathError`, which names the path, when
  * two parts of the site give one translatable field path. No language view
  * of such a site can be made, and the validator refuses it (ADR-0056 section
- * 9). The validator only answers yes or no, so a save or a publish calls this
- * first, to tell the owner which path to fix.
+ * 9). The validator only answers yes or no, so a save, a page operation and
+ * a publish call this first, to tell the owner which path to fix.
  */
 export function requireUniqueSiteFieldPaths(definition: SiteDefinition): void {
   try {
