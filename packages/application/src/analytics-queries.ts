@@ -249,6 +249,7 @@ export type AnalyticsReadStore = Readonly<{
 type ReadingScope = Readonly<{
   facts: ReadonlyArray<StoredAnalyticsFact>;
   sourceStates: ReadonlyArray<AnalyticsSourceState>;
+  trafficSource?: "analytics_engine" | "cloudflare_web";
   outsideRetention: boolean;
   now: string;
 }>;
@@ -283,7 +284,13 @@ function owningSourceState(
   definition: AnalyticsMetricDefinition,
   scope: ReadingScope,
 ): AnalyticsSourceState | undefined {
-  const owners = analyticsMetricSources(definition);
+  const owners =
+    scope.trafficSource !== undefined &&
+    (definition.metricKey === "web.page_views" ||
+      definition.metricKey === "web.visits" ||
+      definition.metricKey === "content.page_views")
+      ? [scope.trafficSource]
+      : analyticsMetricSources(definition);
   return (
     scope.sourceStates.find(
       (candidate) =>
@@ -608,6 +615,7 @@ export function createAnalyticsQueryApplication<Actor>({
   siteId,
   store,
   reportingTimeZone,
+  trafficSource,
   now = () => new Date().toISOString(),
   authorize,
   cache = createAnalyticsQueryCache(),
@@ -615,6 +623,7 @@ export function createAnalyticsQueryApplication<Actor>({
   siteId: SiteId;
   store: AnalyticsReadStore;
   reportingTimeZone: string;
+  trafficSource?: "analytics_engine" | "cloudflare_web";
   now?: () => string;
   authorize(
     actor: Actor,
@@ -664,6 +673,7 @@ export function createAnalyticsQueryApplication<Actor>({
         registryDigest,
         queryName,
         reportingTimeZone,
+        trafficSource ?? "all_sources",
         resolved?.startUtc ?? "current",
         resolved?.endUtc ?? "current",
         resolved?.granularity ?? "current",
@@ -749,6 +759,7 @@ export function createAnalyticsQueryApplication<Actor>({
     const scope: ReadingScope = {
       facts,
       sourceStates,
+      trafficSource,
       outsideRetention,
       now: observedNow,
     };

@@ -55,6 +55,7 @@ export function createMcpAnalyticsRuntime({
           selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
         ),
         reportingTimeZone,
+        trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
         cache,
         authorize: async () => {},
       });

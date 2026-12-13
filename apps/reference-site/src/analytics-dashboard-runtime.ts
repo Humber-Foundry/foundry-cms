@@ -127,6 +127,7 @@ export async function createAnalyticsDashboardContext(
       selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
     ),
     reportingTimeZone: defaultReportingTimeZone,
+    trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
     now,
     cache: queryCache,
     authorize: (actor, capability) =>
