@@ -84,11 +84,15 @@ product owner approved it on 2026-12-12.
   stored. It sets no cookie, creates no identifier and stores no network
   address. ADR-0055 records the details.
 - **Setting: Cloudflare Web Analytics (option B).** An installation can turn
-  on the Cloudflare Web Analytics beacon as a traffic source. It stays off
-  until its settings exist. Issue #288 adds the setting.
+  on the Cloudflare Web Analytics beacon as a traffic source with
+  `FOUNDRY_WEB_TRAFFIC_SOURCE=cloudflare_web`. It needs an account ID, an
+  Account Analytics read token, a Web Analytics site tag, and the public
+  beacon token at build time. An unset setting keeps the same-origin beacon.
+  The public build and Worker must use the same source setting.
 
 `web.page_views`, `web.visits` and `content.page_views` may come from either
-source. Facts from the two sources are never added together, as the
+source. The read model selects only the configured source, including when
+older facts from the other source remain in D1. Facts from the two sources are never added together, as the
 source-mapping rules below require. Where the table below and the
 "Web and content" section name Cloudflare Web Analytics as the only traffic
 source, this amendment replaces them.

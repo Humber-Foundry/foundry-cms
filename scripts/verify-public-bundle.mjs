@@ -2,7 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import {
-  publicScriptPaths,
+  publicBundleScriptPaths,
   publicStylePaths,
 } from "./lib/public-script-paths.mjs";
 import { assertReferencePage } from "./lib/reference-page.mjs";
@@ -29,7 +29,7 @@ if (privateMarkerMatch === null) {
 
 const privateMarker = privateMarkerMatch[1];
 
-const publicScriptsToCheck = publicScriptPaths(publicHtml);
+const publicScriptsToCheck = publicBundleScriptPaths(publicHtml);
 
 if (publicScriptsToCheck.length === 0) {
   throw new Error("No public route scripts were found in the production build.");

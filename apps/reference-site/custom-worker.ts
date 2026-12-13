@@ -173,6 +173,7 @@ async function fetch(
     return receivePageViewBeacon({
       request,
       dataset: environment.FOUNDRY_INTERACTIONS,
+      trafficSource: environment.FOUNDRY_WEB_TRAFFIC_SOURCE,
     });
   }
   // Public pages and posts are static files that Cloudflare serves without

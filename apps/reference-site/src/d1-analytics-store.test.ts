@@ -189,6 +189,31 @@ describe("web traffic counted by the site's own Worker", () => {
     expect(rows.every((row) => row.source === "analytics_engine")).toBe(true);
   });
 
+  it("reads only the selected traffic source when both have historical facts", async () => {
+    await projectWeb({ facts: [measurement({ value: 120 })] });
+    await projectWorkerTraffic([measurement({ value: 40 })]);
+
+    const query = {
+      metricKeys: ["web.page_views" as const],
+      granularity: "day" as const,
+      startUtc: "2026-08-01T00:00:00.000Z",
+      endUtc: "2026-08-02T00:00:00.000Z",
+    };
+    const engine = createD1AnalyticsStore(
+      database as unknown as D1DatabaseBinding,
+      siteId,
+      "analytics_engine",
+    );
+    const web = createD1AnalyticsStore(
+      database as unknown as D1DatabaseBinding,
+      siteId,
+      "cloudflare_web",
+    );
+
+    expect((await engine.listFacts(query)).map((fact) => fact.value)).toEqual([40]);
+    expect((await web.listFacts(query)).map((fact) => fact.value)).toEqual([120]);
+  });
+
   it("refuses a referrer that carries an address or a query string", async () => {
     await expect(
       projectWorkerTraffic([
