@@ -24,7 +24,8 @@ export const photoSizes = Object.freeze({
  * The static copy step then replaces that reference with the photo's
  * responsive copies and gives the `<img>` the photo's real width and height
  * (ADR-0057). Without the copy step, the source and the image both load the
- * original, so the page still works. The picture has `display: contents`, so
+ * original, so the page still works. When a copy fails to load, the page's
+ * photo fallback script (`src/photo-fallback.ts`) loads the original. The picture has `display: contents`, so
  * it adds no box and the page CSS styles the `<img>` as before.
  *
  * Every other image is a plain `<img>`: a draft preview reads the private

@@ -139,8 +139,16 @@ public page offers them in a `<picture>`.**
   move. If it cannot, the `<img>` has none.
 - A build without the static copy step (ADR-0051, section 4) serves the
   `<picture>` with the original in both places. The page still works.
-- The copy list names only files the same step wrote. So a listed copy is
-  never missing at run time.
+- The copy list names only files the same step wrote. But a listed copy can
+  still be missing at run time. For example, a page stays open in a tab, a
+  new deploy removes the copy, and then a lazy photo asks for it. The
+  browser does not try the `<img src>` by itself when the chosen `<source>`
+  fails. So each public page carries a small inline script,
+  `src/photo-fallback.ts`, before its first photo. When a photo in a
+  `<picture>` fails, the script points the picture's `<source>` at the
+  original. It does this once per photo, so a missing original cannot start
+  a loop. A public page has no Content Security Policy (ADR-0049), and the
+  page-view beacon is an inline script in the same way (ADR-0055).
 
 ## Cost
 
