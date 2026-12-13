@@ -524,7 +524,7 @@ async function copyToAssets(root, source, target) {
   await copyFile(join(root, builtPages, source), destination);
 }
 
-function xml(value) {
+function escapeXml(value) {
   return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;")
     .replace(/"/gu, "&quot;").replace(/'/gu, "&apos;");
 }
@@ -566,7 +566,7 @@ function searchAssetContents(definition, dates) {
     }
   }
   const urls = origin === "" ? [] : entries.map(({ path, date }) =>
-    `<url><loc>${xml(`${origin}${path}`)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`,
+    `<url><loc>${escapeXml(`${origin}${path}`)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`,
   );
   return {
     "sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>\n`,

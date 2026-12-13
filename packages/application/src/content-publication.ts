@@ -33,15 +33,19 @@ export const legacyContentSerializationVersion =
   "foundry.site-definition.canonical-json.v1";
 export const artifactContentSerializationVersion =
   "foundry.site-publication-artifacts.v2";
-export const contentSerializationVersion =
+export const previousContentSerializationVersion =
   "foundry.site-publication-artifacts.v3";
+export const contentSerializationVersion =
+  "foundry.site-publication-artifacts.v4";
 export type ContentSerializationVersion =
   | typeof legacyContentSerializationVersion
   | typeof artifactContentSerializationVersion
+  | typeof previousContentSerializationVersion
   | typeof contentSerializationVersion;
 export const contentSerializationVersions = Object.freeze([
   legacyContentSerializationVersion,
   artifactContentSerializationVersion,
+  previousContentSerializationVersion,
   contentSerializationVersion,
 ] as const);
 
@@ -56,7 +60,7 @@ export function contentSerializationDescriptor(
 ) {
   return Object.freeze({
     definitionPath:
-      version === contentSerializationVersion
+      version === contentSerializationVersion || version === previousContentSerializationVersion
         ? publishedSiteDefinitionPath
         : legacyPublishedSiteDefinitionPath,
     includesRichText: version !== legacyContentSerializationVersion,
@@ -693,6 +697,7 @@ export async function createContentApprovalFingerprint(
   channel: ContentPublicationChannel = "site",
   serializationVersion:
     | typeof artifactContentSerializationVersion
+    | typeof previousContentSerializationVersion
     | typeof contentSerializationVersion = contentSerializationVersion,
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
   dates?: PublicationDates,
@@ -1281,7 +1286,9 @@ export function createContentPublicationApplication({
         approval.fingerprint.channel,
         approval.fingerprint.serializationVersion,
         isDefinition,
-        await publicationDates?.(revision),
+        approval.fingerprint.serializationVersion === contentSerializationVersion
+          ? await publicationDates?.(revision)
+          : undefined,
       );
       if (fingerprint.value !== approval.fingerprint.value) {
         throw new ContentApprovalInvalidError("approval_stale");

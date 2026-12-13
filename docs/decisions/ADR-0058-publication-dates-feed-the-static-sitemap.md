@@ -17,9 +17,11 @@ stays at 1.7.0.
 
 ## Decision
 
-Each publication writes `foundry/published-dates.json` in the same signed Git
-commit as `foundry/published-site.json`. The dates file is part of the
-publication artifact hash. It has this format:
+New publications use artifact serialization v4 and write
+`foundry/published-dates.json` in the same signed Git commit as
+`foundry/published-site.json`. The dates file is part of the publication
+artifact hash. A retained v3 approval keeps its original artifact set so an
+in-flight publication or retry can finish. The dates file has this format:
 
 ```json
 {"pages":{"page_home":"2026-12-13"},"posts":{"00000000-0000-4000-8000-000000000001":"2026-12-12"},"version":1}

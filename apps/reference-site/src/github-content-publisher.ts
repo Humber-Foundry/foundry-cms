@@ -16,6 +16,7 @@ import {
   hashContentPublicationArtifacts,
   isValidGitBranchName,
   legacyContentSerializationVersion,
+  previousContentSerializationVersion,
   publishedDatesPath,
 } from "@humber-foundry/application";
 
@@ -389,7 +390,9 @@ function publicationSignaturePayload(input: {
         input.message,
       ].join("\0")
     : [
-        "foundry-publication-signature-v3",
+        input.serializationVersion === previousContentSerializationVersion
+          ? "foundry-publication-signature-v3"
+          : "foundry-publication-signature-v4",
         input.expectedHead,
         input.artifactHash,
         input.contentHash,
@@ -428,7 +431,9 @@ async function signPublicationMessage(
       ? "v1"
       : input.serializationVersion === artifactContentSerializationVersion
         ? "v2"
-        : "v3";
+        : input.serializationVersion === previousContentSerializationVersion
+          ? "v3"
+          : "v4";
   return `${input.message}\nFoundry-Publication-Signature: ${version}=${hex}`;
 }
 
@@ -1203,6 +1208,7 @@ export function createGitHubContentPublisher({
       const fingerprintPathIncludes = pathIncludes.filter((path) => {
         if (
           requestedVersion !== contentSerializationVersion &&
+          requestedVersion !== previousContentSerializationVersion &&
           path === "foundry/*"
         ) {
           return false;

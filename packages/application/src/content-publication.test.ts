@@ -276,7 +276,7 @@ describe("content publication application", () => {
           productionBase,
           artifactHash: expect.stringMatching(/^[a-f0-9]{64}$/u),
           serializationVersion:
-            "foundry.site-publication-artifacts.v3",
+            "foundry.site-publication-artifacts.v4",
           postArtifacts: [],
         },
       }),

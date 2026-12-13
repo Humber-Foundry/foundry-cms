@@ -49,9 +49,17 @@ export function createD1ContentPublicationApplication(input: {
         reader: input.publishedRevisions!,
         postRevisionCreatedAt: async (postId, postRevision) => {
           const row = await input.database.prepare(
-            `SELECT created_at FROM blog_post_revisions
-             WHERE site_id = ?1 AND post_id = ?2 AND revision = ?3`,
-          ).bind(revision.definition.site.id, postId, postRevision).first<{ created_at: string }>();
+            `SELECT selected.created_at
+             FROM blog_post_render_artifacts AS artifact
+             JOIN blog_post_revisions AS selected
+               ON selected.revision_id = artifact.post_revision_id
+             WHERE artifact.workspace_id = ?1
+               AND artifact.content_revision = ?2
+               AND artifact.post_id = ?3
+               AND artifact.post_revision = ?4
+               AND selected.site_id = ?5`,
+          ).bind(revision.workspaceId, revision.revision, postId, postRevision,
+            revision.definition.site.id).first<{ created_at: string }>();
           return row?.created_at ?? null;
         },
       }),
