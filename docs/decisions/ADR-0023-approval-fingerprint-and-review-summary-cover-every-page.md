@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-09-18
 - **Amends:** [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md)
+- **Amended:** 2026-12-12 by
+  [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) (from
+  schema 1.8.0 the design projection also covers the site languages)
 
 ## Context
 
