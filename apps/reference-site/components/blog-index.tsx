@@ -15,22 +15,50 @@ export function publicBlogPosts(
   );
 }
 
+/** The most columns `postGridPhotoSizes` names. */
+const largestPostGrid = 6;
+
+/**
+ * The `sizes` of a card photo in the home page's post grid
+ * (`.blog-index ul` in `app/public.css`). The grid fills the window with
+ * columns of at least 16rem (256px) and a 2rem (32px) gap, so `n` columns fit
+ * from `288n - 32` pixels. A list of fewer posts than fit has fewer, wider
+ * cards.
+ */
+export function postGridPhotoSizes(postCount: number): string {
+  const conditions: string[] = [];
+  for (let columns = Math.min(postCount, largestPostGrid); columns >= 2; columns--) {
+    conditions.push(`(min-width: ${288 * columns - 32}px) ${Math.ceil(100 / columns)}vw`);
+  }
+  return [...conditions, "100vw"].join(", ");
+}
+
+/**
+ * Where a post list is drawn:
+ * - `blogPage` — at the top of `/blog`. No CSS sets the width of that list
+ *   today, so a card is as wide as the window, and the first card loads at
+ *   once.
+ * - `homeSection` — in the home page's post grid, far down the page. Every
+ *   card loads lazily.
+ */
+export type PostListPlacement = "blogPage" | "homeSection";
+
 export function PublicBlogPostList({
   posts,
   postHref,
   headingTag: Heading,
   mediaDelivery = "published",
   mediaAccessToken,
-  firstPhotoLoading = "lazy",
+  placement,
 }: {
   posts: ReadonlyArray<BlogPost>;
   postHref(post: BlogPost): string;
   headingTag: "h2" | "h3";
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
-  /** `"eager"` only where the list is at the top of the page. */
-  firstPhotoLoading?: "lazy" | "eager";
+  placement: PostListPlacement;
 }) {
+  const sizes = placement === "blogPage" ? "100vw" : postGridPhotoSizes(posts.length);
   return (
     <ul>
       {posts.map((post, index) => {
@@ -44,10 +72,8 @@ export function PublicBlogPostList({
                 alt={thumbnail.alt}
                 delivery={mediaDelivery}
                 accessToken={mediaAccessToken}
-                // No CSS sets the width of the post list today, so a card is
-                // as wide as the window. Change this when the list has columns.
-                sizes="100vw"
-                loading={index === 0 ? firstPhotoLoading : "lazy"}
+                sizes={sizes}
+                loading={index === 0 && placement === "blogPage" ? "eager" : "lazy"}
               />
             )}
             <Heading><a href={postHref(post)}>{post.title}</a></Heading>
@@ -81,7 +107,7 @@ export function BlogIndex({ definition }: { definition: SiteDefinition }) {
           posts={posts}
           postHref={(post) => `/blog/${post.slug}`}
           headingTag="h2"
-          firstPhotoLoading="eager"
+          placement="blogPage"
         />
       )}
     </main>

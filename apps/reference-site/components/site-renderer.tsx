@@ -104,6 +104,7 @@ export function SiteRenderer({
               headingTag="h3"
               mediaDelivery={mediaDelivery}
               mediaAccessToken={mediaAccessToken}
+              placement="homeSection"
             />
           </section>
         )}
