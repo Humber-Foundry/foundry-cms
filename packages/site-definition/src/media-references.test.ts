@@ -344,6 +344,106 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(ids.has("asset_basis")).toBe(false);
   });
 
+  it("does not let an item id in another section take over a section's translation", () => {
+    const body = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    // A registered section whose item id is the same as the id of the call
+    // to action. Item ids are unique only inside their own section.
+    const site = (ctaHiddenIn: string[], cardsHiddenIn: string[]) =>
+      ({
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        pages: [
+          {
+            ...homePage(referenceSiteDefinition),
+            sections: [
+              {
+                id: "section_cta",
+                type: "callToAction",
+                eyebrow: "Eyebrow",
+                title: "Title",
+                body: body("/api/media/asset_cta"),
+                action: { label: "Write", href: "#contact" },
+                hiddenIn: ctaHiddenIn,
+              },
+              {
+                id: "section_cards",
+                type: "registered",
+                component: "cardList",
+                props: { cards: [{ id: "section_cta", title: "Clash" }] },
+                hiddenIn: cardsHiddenIn,
+              },
+            ],
+            translations: {
+              fr: {
+                "section_cta.body": {
+                  value: body("/api/media/asset_cta_fr"),
+                  basis: body("/api/media/asset_cta"),
+                },
+              },
+            },
+          },
+        ],
+      }) as unknown as SiteDefinition;
+
+    // The call to action is shown in French; the clashing section is hidden.
+    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_cta_fr")).toBe(true);
+    // The call to action is hidden in French; the clashing section is shown.
+    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_cta_fr")).toBe(false);
+  });
+
+  it("counts an item id that two sections share when either one is shown", () => {
+    const body = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    const cards = (id: string, hiddenIn: string[]) => ({
+      id,
+      type: "registered",
+      component: "cardList",
+      props: { cards: [{ id: "shared_item", title: "Card" }] },
+      hiddenIn,
+    });
+    const site = (firstHiddenIn: string[], secondHiddenIn: string[]) =>
+      ({
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        pages: [
+          {
+            ...homePage(referenceSiteDefinition),
+            sections: [
+              cards("section_first", firstHiddenIn),
+              cards("section_second", secondHiddenIn),
+            ],
+            translations: {
+              fr: {
+                "shared_item.body": {
+                  value: body("/api/media/asset_shared_fr"),
+                  basis: body("/api/media/asset_basis"),
+                },
+              },
+            },
+          },
+        ],
+      }) as unknown as SiteDefinition;
+
+    // The language view writes the translation into both sections, so French
+    // shows it when either section is shown in French.
+    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_shared_fr")).toBe(true);
+    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_shared_fr")).toBe(true);
+    expect(siteDefinitionMediaAssetIds(site(["fr"], ["fr"])).has("asset_shared_fr")).toBe(false);
+  });
+
   it("finds the section of a translated field through an item id inside it", () => {
     const body = (src: string) => ({
       version: RICH_TEXT_VERSION,

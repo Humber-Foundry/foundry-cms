@@ -63,8 +63,12 @@ export function siteDefinitionMediaAssetIds(definition) {
     for (const occurrence of page.media ?? []) {
       ids.add(occurrence.asset.assetId);
     }
+    // The languages that show each section, found by the section's own id,
+    // and by the id of each item inside it. Section ids are unique on a page.
+    // An item id is unique only inside its section, so it can name more than
+    // one section.
     const sectionLanguages = new Map();
-    const sectionOfId = new Map();
+    const itemSectionLanguages = new Map();
     for (const section of page.sections ?? []) {
       const languages =
         pageLanguages === null
@@ -72,22 +76,36 @@ export function siteDefinitionMediaAssetIds(definition) {
           : pageLanguages.filter(
               (language) => !(section.hiddenIn ?? []).includes(language),
             );
-      sectionLanguages.set(section, languages);
-      for (const id of recordIds(section)) sectionOfId.set(id, section);
+      sectionLanguages.set(section.id, languages);
+      for (const id of recordIds(section)) {
+        if (id === section.id) continue;
+        const owners = itemSectionLanguages.get(id) ?? [];
+        owners.push(languages);
+        itemSectionLanguages.set(id, owners);
+      }
       if (languages === null || languages.length > 0) {
         collectMediaAssetIds(section, ids);
       }
     }
+    const shows = (languages, language) =>
+      languages === null || languages.includes(language);
     forEachShownTranslation(page.translations, pageLanguages, (language, path, value) => {
       const pathInPage = path.startsWith(`${page.id}.`)
         ? path.slice(page.id.length + 1)
         : path;
-      const section = sectionOfId.get(pathInPage.split(".")[0]);
-      const languages =
-        section === undefined ? pageLanguages : sectionLanguages.get(section);
-      if (languages === null || languages.includes(language)) {
-        collectMediaAssetIds(value, ids);
-      }
+      const owner = pathInPage.split(".")[0];
+      // A section id always names its own section, even when an item in
+      // another section has the same id. An item id names every section that
+      // holds it, because the language view writes the translation into each
+      // of them. A path that names no section belongs to the page.
+      const shown = sectionLanguages.has(owner)
+        ? shows(sectionLanguages.get(owner), language)
+        : itemSectionLanguages.has(owner)
+          ? itemSectionLanguages
+              .get(owner)
+              .some((languages) => shows(languages, language))
+          : shows(pageLanguages, language);
+      if (shown) collectMediaAssetIds(value, ids);
     });
   }
   for (const post of definition.blog?.posts ?? []) {

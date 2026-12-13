@@ -147,7 +147,11 @@ Only content that at least one site language shows adds photos to the set:
 - A translation counts only in a language that its page or post is shown in.
 - A translation of a section field counts only in a language that does not
   hide the section (`hiddenIn`). The field path names the section by its id,
-  or by the id of an item inside it.
+  or by the id of an item inside it. A section id always names its own
+  section, even when an item in another section has the same id. An item id
+  is unique only inside its section. When several sections hold it, the
+  language view writes the translation into each of them, so the photo counts
+  when the language shows any of them.
 - A section's own photos count when at least one of its page's languages
   shows it. A section hidden in every one of those languages adds nothing.
 
