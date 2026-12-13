@@ -634,7 +634,8 @@ describe("an item id that would make an unclear path", () => {
     expect(declaredIdComponent.validate(section)).toEqual({
       ok: false,
       errors: {
-        "section_ids.props.cards.1": "Use only fields registered for this item.",
+        "section_ids.props.cards.1":
+          'Give this item an id that starts with a lowercase letter and holds only lowercase letters, digits and "_".',
       },
     });
   });
