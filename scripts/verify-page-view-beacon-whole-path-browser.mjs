@@ -111,7 +111,7 @@ async function pageWorksWhenBeaconFails(harness) {
       throw new Error(`failed_beacon_count:${failBeacon}:${beacons.length}`);
     }
     if (errors.length > 0) {
-      throw new Error(`failed_beacon_page_errors:${errors.join(" | ")}`);
+      throw new Error(`failed_beacon_page_errors:${failBeacon}:${errors.join(" | ")}`);
     }
     // The page still works: its content is there, and a link still leads to
     // another public page.
