@@ -362,27 +362,44 @@ describe("siteDefinitionMediaAssetIds", () => {
         slug: "draft",
         targetVisibility: "unpublished",
         mainImage: { url: "/api/media/asset_draft", alt: "Draft" },
+        seo: {
+          title: "",
+          description: "",
+          keywords: [],
+          shareImage: { url: "/api/media/asset_draft_card", alt: "Card" },
+        },
+        body: photo("/api/media/asset_draft_inline"),
       });
       let definition = site([{ hiddenIn: ["en", "fr"] }], [postWithImages(), draft]);
       definition = setTranslation(definition, "fr", "section_contact.body", photo("/api/media/asset_fr"));
-      const withBasisPhoto = structuredClone(definition) as unknown as Record<string, any>;
-      withBasisPhoto.pages[0].translations.fr["section_contact.body"].basis = photo(
+      definition = setTranslation(definition, "fr", `${draft.id}.body`, photo("/api/media/asset_draft_fr"));
+      const stored = structuredClone(definition) as unknown as Record<string, any>;
+      stored.pages[0].translations.fr["section_contact.body"].basis = photo(
         "/api/media/asset_basis",
       );
-      const stored = withBasisPhoto as SiteDefinition;
+      stored.pages[0].seo = {
+        ...stored.pages[0].seo,
+        shareImage: { url: "/api/media/asset_page_card", alt: "Page card" },
+      };
 
-      // No language shows the call to action, so the public sees none of its
-      // photos. The site still holds them, so they stay referenced.
-      expect(sorted(siteDefinitionMediaAssetIds(stored))).toStrictEqual([
+      // No language shows the call to action or the unpublished post, so the
+      // public sees none of their photos. The site still holds them, so they
+      // stay referenced. A basis is never a use.
+      expect(sorted(siteDefinitionMediaAssetIds(stored as SiteDefinition))).toStrictEqual([
         "asset_inline",
         "asset_main",
         "asset_thumbnail",
       ]);
-      expect(sorted(siteDefinitionReferencedMediaAssetIds(stored))).toStrictEqual([
+      expect(sorted(siteDefinitionReferencedMediaAssetIds(stored as SiteDefinition))).toStrictEqual([
+        "asset_draft",
+        "asset_draft_card",
+        "asset_draft_fr",
+        "asset_draft_inline",
         "asset_en",
         "asset_fr",
         "asset_inline",
         "asset_main",
+        "asset_page_card",
         "asset_thumbnail",
       ]);
     });

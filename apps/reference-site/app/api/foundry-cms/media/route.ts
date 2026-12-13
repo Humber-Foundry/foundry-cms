@@ -51,6 +51,7 @@ import {
 } from "../../../../src/media-asset-runtime";
 import {
   contentWorkspaceIdForActor,
+  latestContentWorkspaceIdForActor,
   loadContentRevisionApplication,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
@@ -659,9 +660,13 @@ export async function POST(request: Request) {
       );
     }
     if (body.operation === "delete") {
+      const assetId = createMediaAssetId(String(body.assetId ?? ""));
+      if (await siteStillReferences(actorId, assetId)) {
+        throw new MediaAssetReferencedError(assetId, 0);
+      }
       await application.commands.delete({
         actorId,
-        assetId: createMediaAssetId(String(body.assetId ?? "")),
+        assetId,
         idempotencyKey,
       });
       return new Response(null, { status: 204 });
@@ -670,6 +675,32 @@ export async function POST(request: Request) {
   } catch (error) {
     return mediaError(error);
   }
+}
+
+/**
+ * Whether the published site or the caller's latest draft still refers to a
+ * photo: its referenced photo set (ADR-0056 section 9). These are the two
+ * definitions the Photos page reads. The media store counts only placed
+ * photos, so without this check a direct delete request could remove a photo
+ * that only an image field or a translation uses.
+ *
+ * This check is in the route only. It does not read other people's drafts,
+ * and a save made at the same moment can pass it. #328 replaces it with a
+ * check in the media application.
+ */
+async function siteStillReferences(
+  actorId: ReturnType<typeof createContentActorId>,
+  assetId: string,
+): Promise<boolean> {
+  if (siteDefinitionReferencedMediaAssetIds(installedSiteDefinition).has(assetId)) {
+    return true;
+  }
+  const workspaceId = await latestContentWorkspaceIdForActor(actorId);
+  if (workspaceId === null) return false;
+  const draft = await (
+    await loadContentRevisionApplication(workspaceId, actorId)
+  ).queries.getCurrent();
+  return siteDefinitionReferencedMediaAssetIds(draft.definition).has(assetId);
 }
 
 function mediaError(error: unknown) {

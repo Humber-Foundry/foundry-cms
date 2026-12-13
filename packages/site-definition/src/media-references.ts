@@ -43,11 +43,15 @@ export function siteDefinitionMediaAssetIds(
  * `value` of any translation. A hidden section can be shown again later, so
  * its photo must not be deleted.
  *
- * It holds every placed occurrence, every photo in a page's sections, and
- * the main image, share image and body photos of each public post, as before
- * languages existed. A translation's `basis` does not count: it is a copy of
- * old default-language text, not a use. An unpublished post does not count
- * (ADR-0013).
+ * It holds, for every page and every post, published or not:
+ *
+ * - each placed occurrence and each photo in a page's sections;
+ * - each page's share image (`seo.shareImage`);
+ * - each post's main image, share image and body photos;
+ * - each photo in the `value` of a translation, in any language.
+ *
+ * A translation's `basis` does not count: it is a copy of old
+ * default-language text, not a use.
  *
  * The photo delete check and the editors' photo access use this set. It
  * never makes a language view, so it cannot fail on a definition.
@@ -56,13 +60,19 @@ export function siteDefinitionReferencedMediaAssetIds(
   definition: SiteDefinition,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
-  collectViewPhotos(definition, ids);
   collectTranslatedPhotos(definition.site.translations, ids);
   for (const page of definition.pages) {
+    for (const occurrence of page.media ?? []) {
+      ids.add(occurrence.asset.assetId);
+    }
+    collectMediaAssetIds(page.sections, ids);
+    collectMediaAssetIds(page.seo?.shareImage, ids);
     collectTranslatedPhotos(page.translations, ids);
   }
   for (const post of definition.blog.posts) {
-    if (post.targetVisibility !== "public") continue;
+    collectMediaAssetIds(post.mainImage, ids);
+    collectMediaAssetIds(post.seo.shareImage, ids);
+    collectMediaAssetIds(post.body, ids);
     collectTranslatedPhotos(post.translations, ids);
   }
   return ids;
@@ -80,10 +90,7 @@ function collectTranslatedPhotos(
   }
 }
 
-/**
- * The photos in the pages and public posts of a definition. For a language
- * view, that is the photos the view shows.
- */
+/** The photos one plain, one-language view shows. */
 function collectViewPhotos(view: SiteDefinition, into: Set<string>): void {
   for (const page of view.pages) {
     for (const occurrence of page.media ?? []) {

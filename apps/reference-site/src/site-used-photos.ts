@@ -231,9 +231,9 @@ function collectPostUses(
   definition: SiteDefinition,
   into: Map<string, Set<string>>,
 ): void {
-  // Only a published post counts, the same rule as
-  // `siteDefinitionReferencedMediaAssetIds`, so an unpublished post's photos
-  // are not called used. See ADR-0013.
+  // A usage line names only a published post (ADR-0013). An unpublished
+  // post's photo is still in the referenced photo set, so it cannot be
+  // deleted, and its tile says the site uses it (ADR-0056 section 9).
   for (const post of definition.blog?.posts ?? []) {
     if (post.targetVisibility !== "public") continue;
     const ids = new Set<string>();

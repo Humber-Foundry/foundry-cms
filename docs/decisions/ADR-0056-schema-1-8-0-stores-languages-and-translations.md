@@ -219,20 +219,33 @@ which photos are public.
 The referenced photo set, `siteDefinitionReferencedMediaAssetIds`, answers a
 different question. The published set asks "which photos can the public
 see?". The referenced set asks "which photos does the site still use?". It
-holds every photo reference in the stored definition: each placed
-occurrence, each photo in every section and page, shown or hidden, and each
-photo in the `value` of a translation in any language. It does not hold a
-`basis` photo, an unpublished post's photo, or the home page's share image,
-as before languages existed. It never makes a language view, so it cannot
-fail.
+holds every photo reference in the stored definition, for every page and
+every post, published or not: each placed occurrence, each photo in every
+section, shown or hidden, each page's share image, each post's main image,
+share image and body photos, and each photo in the `value` of a translation
+in any language. It does not hold a `basis` photo, because a basis is a copy
+of old text, not a use. Before languages existed the used-photo set also left
+out unpublished posts and page share images. That was a gap, and this set
+closes it. It never makes a language view, so it cannot fail.
 
 - The Photos page uses the referenced set to refuse a delete. A section that
   every language hides can be shown again, so its photo must stay.
+- The media route checks the referenced set of the published site and of the
+  caller's latest draft before it deletes a photo, and refuses with
+  `media_asset_referenced`. The media store counts only placed photos, so
+  without this check a direct request could delete a photo that only an
+  image field or a translation uses. This check is in the route only. It
+  does not read other people's drafts, and a save made at the same moment
+  can pass it. [#328](https://github.com/Humber-Foundry/foundry-cms/issues/328)
+  replaces it with a check in the media application, for every delete path
+  and every open draft.
 - An editor's photo access for a draft preview uses the referenced set too.
   The editor may need any photo the draft holds.
 
-The two sets differ only by photos that no language shows now. This is not
-a second rule for the published set: each set has one function and one use.
+The referenced set is wider than the published set. It also holds photos
+that no language shows now, unpublished posts' photos and page share images.
+This is not a second rule for the published set: each set has one function
+and one question.
 
 A photo that some language shows is served once, for every language. #291
 section 4.5 says "Layout and photos are shared by English and French", and

@@ -175,8 +175,9 @@ the union of the photos in each language view. The static copy step copies
 only these, and the public media route serves only these (ADR-0056).
 
 **Referenced photo set** — Every gallery photo the stored Site Definition
-still refers to, shown or hidden, in any language. A photo in this set cannot
-be deleted. It is wider than the published photo set (ADR-0056).
+still refers to, shown or hidden, published or not, in any language. A photo
+in this set cannot be deleted. It is wider than the published photo set
+(ADR-0056).
 
 ## SEO and sharing
 
