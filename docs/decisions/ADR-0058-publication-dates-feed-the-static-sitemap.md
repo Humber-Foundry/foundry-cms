@@ -28,27 +28,31 @@ in-flight publication or retry can finish. The dates file has this format:
 ```
 
 The keys are stable page and post IDs. Values are UTC calendar dates in
-`YYYY-MM-DD` format. The file lists every published page and public post. It
-lists no unpublished or archived post. A changed page gets the `createdAt`
+`YYYY-MM-DD` format. A key is omitted when its true date is unknown; the file
+never uses `null` or a stand-in date. It lists no unpublished or archived post.
+A changed page gets the `createdAt`
 date of the last D1 content revision that changed that page, up to the
 approved revision. A changed post gets the selected blog post revision's
 `created_at` date in D1. An unchanged item keeps its date from
 the previous published dates file. When the base commit has no dates file,
 the first publication starts page dates from the last D1 revision that changed
-each page (or its workspace base revision if it has no later change)
-and post dates from their selected D1 revisions.
+each page, and post dates from their selected D1 revisions. Workspace revision
+0 is a copy of published content, so its `createdAt` is never used as a page's
+last-change date. When no true date is available, that item has no key until
+a later change supplies one.
 
 The existing static copy step reads the dates file and writes `sitemap.xml`
 and `robots.txt` into `.open-next/assets`. The sitemap contains the canonical
-URL of every published page and public post, and each entry's `<lastmod>` is
-the corresponding date. It uses the fixed `/blog` address while the product
+URL of every published page and public post. Each entry with a known date has
+`<lastmod>`; an entry with an unknown date omits it. It uses the fixed `/blog`
+address while the product
 has no custom blog address setting. It does not add language entries before
 the language schema and static routes exist. `robots.txt` disallows `/dash`,
 `/api` and `/__foundry` and points to the sitemap.
 
 An older installation can build without the dates file. The build logs one
 plain warning and omits `<lastmod>` from every entry. A malformed present
-file, or a missing date for a published item, fails the build. When the
+file, or an invalid date that is present, fails the build. When the
 canonical origin is empty, the sitemap has no URLs, matching the existing
 canonical metadata rule; `robots.txt` still points to `/sitemap.xml`.
 

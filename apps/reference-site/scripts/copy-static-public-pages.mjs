@@ -560,8 +560,9 @@ function searchAssetContents(definition, dates) {
   ];
   if (dates !== null) {
     for (const entry of entries) {
-      if (typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(entry.date)) {
-        throw new Error(`Published date is missing or invalid for ${entry.id}`);
+      if (entry.date !== undefined &&
+          (typeof entry.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(entry.date))) {
+        throw new Error(`Published date is invalid for ${entry.id}`);
       }
     }
   }

@@ -47,7 +47,7 @@ describe("published revision dates", () => {
     });
   });
 
-  it("starts dates for a publication whose base has no dates file", async () => {
+  it("leaves an unchanged page undated when the base has no true date", async () => {
     const result = await datesForPublication({
       revision: revision([{ id: "page_home", slug: "" }], [{ id: "post_one", revision: 1, targetVisibility: "public" }]),
       reader: { readPublishedArtifact: async ({ path }) => path === "foundry/published-site.json"
@@ -59,7 +59,7 @@ describe("published revision dates", () => {
     });
     expect(result).toEqual({
       version: 1,
-      pages: { page_home: "2026-12-13" },
+      pages: {},
       posts: { post_one: "2026-11-20" },
     });
   });

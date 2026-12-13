@@ -74,13 +74,13 @@ describe("static public output", () => {
     });
     await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify({
       version: 1,
-      pages: { page_home: "2026-12-01", page_about: "2026-12-02" },
+      pages: { page_home: "2026-12-01" },
       posts: { post_live: "2026-12-03" },
     }));
     await copyStaticPublicPages(root);
     const sitemap = await asset(root, "sitemap.xml");
     expect(sitemap).toContain("<loc>https://example.org/</loc><lastmod>2026-12-01</lastmod>");
-    expect(sitemap).toContain("<loc>https://example.org/about</loc><lastmod>2026-12-02</lastmod>");
+    expect(sitemap).toContain("<loc>https://example.org/about</loc></url>");
     expect(sitemap).toContain("<loc>https://example.org/blog/first-post</loc><lastmod>2026-12-03</lastmod>");
     expect(sitemap).not.toContain("draft-post");
     expect(sitemap).not.toMatch(/\/(?:dash|api|__foundry)/u);

@@ -46,9 +46,9 @@ export async function datesForPublication(input: {
   const pages: Record<string, string> = {};
   const posts: Record<string, string> = {};
   for (const page of revision.definition.pages) {
-    if (oldDates?.pages[page.id] && oldPages.has(page.id) &&
+    if (oldPages.has(page.id) &&
         canonicalJson(oldPages.get(page.id)) === canonicalJson(page)) {
-      pages[page.id] = oldDates.pages[page.id];
+      if (oldDates?.pages[page.id]) pages[page.id] = oldDates.pages[page.id];
       continue;
     }
     let changedAt: string | null = null;
@@ -59,7 +59,7 @@ export async function datesForPublication(input: {
         changedAt = history[index]!.createdAt;
       }
     }
-    pages[page.id] = dateOf(changedAt ?? history[0]!.createdAt);
+    if (changedAt !== null) pages[page.id] = dateOf(changedAt);
   }
   for (const post of revision.definition.blog.posts) {
     if (post.targetVisibility !== "public") continue;
@@ -68,8 +68,7 @@ export async function datesForPublication(input: {
       posts[post.id] = previous;
     } else {
       const createdAt = await input.postRevisionCreatedAt(post.id, post.revision);
-      if (createdAt === null) throw new Error(`published_post_revision_date_missing:${post.id}`);
-      posts[post.id] = dateOf(createdAt);
+      if (createdAt !== null) posts[post.id] = dateOf(createdAt);
     }
   }
   return { version: 1, pages, posts };
