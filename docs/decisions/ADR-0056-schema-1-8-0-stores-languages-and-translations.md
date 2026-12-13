@@ -49,6 +49,12 @@ follows the v3 rule:
 A new version would make every installation's channel fingerprint change for
 no gain. The schema version already resets every approval once.
 
+Later, [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md)
+moved new publications to `foundry.site-publication-artifacts.v4`, to add
+`foundry/published-dates.json`. That change is for the sitemap dates, not
+for languages. v4 keeps the same rule for rich-text paths, so the `_<lang>`
+files need no version of their own in v4 either.
+
 Only `value` is published. `basis` is never written to a file. A field that
 shows default-language text in a language has no file in that language, and
 neither has a section, page or post the language does not show.
