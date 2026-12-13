@@ -32,7 +32,7 @@ export function useFirstUse<Target extends HTMLElement>(
   const element = useRef<Target | null>(null);
   const used = useRef(false);
   const callback = useRef(onFirstUse);
-  const removed = useRef<AbortController | null>(null);
+  const removal = useRef<AbortController | null>(null);
 
   useEffect(() => {
     callback.current = onFirstUse;
@@ -40,12 +40,12 @@ export function useFirstUse<Target extends HTMLElement>(
 
   useEffect(() => {
     const controller = new AbortController();
-    removed.current = controller;
+    removal.current = controller;
     return () => controller.abort();
   }, []);
 
   const start = useCallback(() => {
-    const controller = removed.current;
+    const controller = removal.current;
     if (!enabled || used.current || controller === null) return;
     used.current = true;
     callback.current(controller.signal);

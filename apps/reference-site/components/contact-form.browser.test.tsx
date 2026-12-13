@@ -180,7 +180,7 @@ describe("the public contact form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests the server nothing when it first appears", async () => {
+  it("asks the server nothing when it first appears", async () => {
     answerStatus(workingStatus);
     render();
     await settle();
@@ -191,7 +191,7 @@ describe("the public contact form", () => {
     expect(sendButton()!.disabled).toBe(true);
   });
 
-  it("statusRequests once, at the first focus in the form", async () => {
+  it("asks once, at the first focus in the form", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render();
@@ -207,7 +207,7 @@ describe("the public contact form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests once, at the first input in the form", async () => {
+  it("asks once, at the first input in the form", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render();
@@ -218,7 +218,7 @@ describe("the public contact form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests nothing when the page scrolls with no visitor input", async () => {
+  it("asks nothing when the page scrolls with no visitor input", async () => {
     // For example, the browser scrolls to a #fragment in the address, or back
     // to the old position on a reload.
     answerStatus(workingStatus);
@@ -229,7 +229,7 @@ describe("the public contact form", () => {
     expect(statusRequests).toHaveLength(0);
   });
 
-  it("statusRequests once, when the visitor scrolls the form into view", async () => {
+  it("asks once, when the visitor scrolls the form into view", async () => {
     answerStatus(workingStatus);
     acceptTheCheck();
     render({}, 3_000);
@@ -295,7 +295,7 @@ describe("the public contact form", () => {
     expect(document.querySelector("h2")!.id).toBe("section_contact_form_title");
   });
 
-  it("statusRequests the check to claim the action the server named", async () => {
+  it("asks the check to claim the action the server named", async () => {
     // The server refuses a message whose check reports any other action, so
     // the block must not carry an action name of its own.
     const drawWidget = vi.fn().mockReturnValue("widget-1");

@@ -147,7 +147,7 @@ describe("the public newsletter signup form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests the server nothing when it first appears", async () => {
+  it("asks the server nothing when it first appears", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     render();
     await settle();
@@ -157,7 +157,7 @@ describe("the public newsletter signup form", () => {
     expect(signUpButton()!.disabled).toBe(true);
   });
 
-  it("statusRequests once, at the first focus in the form", async () => {
+  it("asks once, at the first focus in the form", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     standInWidget();
     render();
@@ -173,7 +173,7 @@ describe("the public newsletter signup form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests once, at the first input in the form", async () => {
+  it("asks once, at the first input in the form", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     standInWidget();
     render();
@@ -184,7 +184,7 @@ describe("the public newsletter signup form", () => {
     expect(statusRequests).toHaveLength(1);
   });
 
-  it("statusRequests nothing when the page scrolls with no visitor input", async () => {
+  it("asks nothing when the page scrolls with no visitor input", async () => {
     // For example, the browser scrolls to a #fragment in the address, or back
     // to the old position on a reload.
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
@@ -195,7 +195,7 @@ describe("the public newsletter signup form", () => {
     expect(statusRequests).toHaveLength(0);
   });
 
-  it("statusRequests once, when the visitor scrolls the form into view", async () => {
+  it("asks once, when the visitor scrolls the form into view", async () => {
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     standInWidget();
     render({}, 3_000);
@@ -269,7 +269,7 @@ describe("the public newsletter signup form", () => {
     expect(gap).toBeGreaterThanOrEqual(8);
   });
 
-  it("statusRequests the verification widget to fill the row's width, not a fixed narrower one", async () => {
+  it("asks the verification widget to fill the row's width, not a fixed narrower one", async () => {
     await page.viewport(390, 844);
     answerStatus({ available: true, turnstileSiteKey: "0xSITEKEY" });
     const renderWidget = vi.fn().mockReturnValue("widget-1");
