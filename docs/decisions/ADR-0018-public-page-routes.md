@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-18
-- **Amended:** 2026-12-12 by issue #282; 2026-12-12 by
+- **Amended:** 2026-12-12 by issue #282; 2026-12-13 by issue #279; 2026-12-12 by
   [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md)
   (`app/[slug]` has its own root layout, and in `prefixed` mode its segment
   is a language)
@@ -80,15 +80,15 @@ HTML for each listed route at build time. The build checks that every published
 page and public post has an HTML file. ADR-0051 (#283) serves these files as
 static assets.
 
-### 5. No sitemap or other metadata route exists yet
+### 5. The static copy step writes the sitemap and robots file
 
-The ticket's acceptance criteria ask that "the sitemap and any metadata
-routes list every page." No `sitemap.ts`, `robots.ts`, or other Next.js
-metadata route exists anywhere in this repository today; only `page.tsx`
-routes emit `generateMetadata`. Each page route now emits its own metadata
-through `resolvePageSeo`, so every page's own `<title>`, description, and
-Open Graph tags are already correct. There is no separate sitemap file to
-update. If one is added later, it must enumerate `definition.pages`.
+Issue #279 adds `sitemap.xml` and `robots.txt` to the same static copy step
+that writes public HTML. The sitemap enumerates `definition.pages` and public
+blog posts. It uses the site's canonical origin and gets last-change dates
+from `foundry/published-dates.json` (ADR-0058). An older installation without
+that file gets entries without `<lastmod>`. No Next.js metadata route or
+Worker route serves these files. Each page route still emits its own title,
+description and Open Graph tags through `resolvePageSeo`.
 
 ### 6. No sync-manifest change is needed
 

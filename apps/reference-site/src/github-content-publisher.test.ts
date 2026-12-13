@@ -50,18 +50,18 @@ function publicationArtifactSet<
   T extends ReadonlyArray<{
     path:
       | "foundry/published-site.json"
+      | "foundry/published-dates.json"
       | `content/rich-text/${string}.md`;
     bytes: string;
   }>,
->(artifacts: T) {
+>(artifacts: T, serializationVersion: "foundry.site-publication-artifacts.v3" | "foundry.site-publication-artifacts.v4" = "foundry.site-publication-artifacts.v3") {
   const manifest = artifacts.map((artifact) => ({
     byteLength: Buffer.byteLength(artifact.bytes),
     path: artifact.path,
     sha256: createHash("sha256").update(artifact.bytes).digest("hex"),
   }));
   return {
-    serializationVersion:
-      "foundry.site-publication-artifacts.v3" as const,
+    serializationVersion,
     artifacts,
     artifactHash: createHash("sha256")
       .update(
@@ -139,7 +139,8 @@ function signedPublicationMessage(
     serializationVersion:
       | "foundry.site-definition.canonical-json.v1"
       | "foundry.site-publication-artifacts.v2"
-      | "foundry.site-publication-artifacts.v3";
+      | "foundry.site-publication-artifacts.v3"
+      | "foundry.site-publication-artifacts.v4";
     artifacts: ReadonlyArray<{ path: string }>;
     artifactHash: string;
     contentHash: string;
@@ -153,7 +154,9 @@ function signedPublicationMessage(
     ? "v1"
     : input.serializationVersion === "foundry.site-publication-artifacts.v2"
       ? "v2"
-      : "v3";
+      : input.serializationVersion === "foundry.site-publication-artifacts.v3"
+        ? "v3"
+        : "v4";
   return (
     `${input.message}\nFoundry-Publication-Signature: ${signatureVersion}=` +
     createHmac(
@@ -646,7 +649,11 @@ describe("GitHub content publisher", () => {
         path: "content/rich-text/section_new/body.md",
         bytes: "New body.\n",
       },
-    ]);
+      {
+        path: "foundry/published-dates.json",
+        bytes: '{"pages":{},"posts":{},"version":1}\n',
+      },
+    ], "foundry.site-publication-artifacts.v4");
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json({ token: "installation-token" }))
@@ -710,6 +717,10 @@ describe("GitHub content publisher", () => {
         {
           path: "content/rich-text/section_new/body.md",
           contents: Buffer.from("New body.\n").toString("base64"),
+        },
+        {
+          path: "foundry/published-dates.json",
+          contents: Buffer.from('{"pages":{},"posts":{},"version":1}\n').toString("base64"),
         },
         {
           path: "foundry/published-site.json",
