@@ -1,7 +1,9 @@
 import {
+  DuplicateEditableSiteFieldPathError,
   isSectionShownInLanguage,
   isShownInLanguage,
   isSiteDefinition,
+  requireUniqueSiteFieldPaths,
   serializeSiteDefinitionRichTextForPublication,
   serializeTranslatedRichTextForPublication,
   siteDefinitionSchema,
@@ -505,12 +507,37 @@ export class ContentPublicationValidationError extends Error {
     | "restore_source_not_live"
     | "restore_artifact_unavailable"
     | "restore_artifact_mismatch"
-    | "restore_not_configured";
+    | "restore_not_configured"
+    | "site_field_path_duplicate";
+  /** The field path, for `site_field_path_duplicate`. */
+  readonly path?: string;
 
-  constructor(code: ContentPublicationValidationError["code"]) {
+  constructor(
+    code: ContentPublicationValidationError["code"],
+    path?: string,
+  ) {
     super(code);
     this.name = "ContentPublicationValidationError";
     this.code = code;
+    if (path !== undefined) this.path = path;
+  }
+}
+
+/**
+ * Refuses a revision that gives one field path twice, and names the path. No
+ * language view of it can be made, so it is never approved or published
+ * (ADR-0056 section 9). The yes-or-no validator after this refuses it too,
+ * but cannot say why.
+ */
+function requireUniqueFieldPathsToPublish(definition: SiteDefinition): void {
+  try {
+    requireUniqueSiteFieldPaths(definition);
+  } catch (error) {
+    if (!(error instanceof DuplicateEditableSiteFieldPathError)) throw error;
+    throw new ContentPublicationValidationError(
+      "site_field_path_duplicate",
+      error.path,
+    );
   }
 }
 
@@ -735,6 +762,7 @@ export async function createContentApprovalFingerprint(
   if (revision.inputs.schemaVersion !== revision.definition.schemaVersion) {
     throw new ContentApprovalInvalidError("revision_stale");
   }
+  requireUniqueFieldPathsToPublish(revision.definition);
   if (!isDefinition(revision.definition)) {
     throw new ContentApprovalInvalidError("revision_stale");
   }
@@ -1214,6 +1242,7 @@ export function createContentPublicationApplication({
       workspaceId,
       revisionNumber,
     );
+    requireUniqueFieldPathsToPublish(selected.definition);
     if (!isDefinition(selected.definition)) {
       throw new ContentApprovalInvalidError("revision_stale");
     }

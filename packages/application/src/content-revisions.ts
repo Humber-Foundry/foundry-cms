@@ -505,6 +505,16 @@ export class ContentRevisionIdempotencyError extends Error {
   }
 }
 
+export class ContentRevisionValidationError extends Error {
+  readonly fields: Readonly<Record<string, string>>;
+
+  constructor(fields: Readonly<Record<string, string>>) {
+    super("content_revision_validation_failed");
+    this.name = "ContentRevisionValidationError";
+    this.fields = fields;
+  }
+}
+
 /**
  * A draft that gives one field path twice has no language view, so it is
  * never saved (ADR-0056 section 9). This turns that error into a validation
@@ -516,16 +526,6 @@ function fieldPathConflictAsValidationError(error: unknown): unknown {
   return new ContentRevisionValidationError({
     [error.path]: `Two parts of the site use the field ${error.path}. Give one of them another id.`,
   });
-}
-
-export class ContentRevisionValidationError extends Error {
-  readonly fields: Readonly<Record<string, string>>;
-
-  constructor(fields: Readonly<Record<string, string>>) {
-    super("content_revision_validation_failed");
-    this.name = "ContentRevisionValidationError";
-    this.fields = fields;
-  }
 }
 
 /**
@@ -1203,13 +1203,13 @@ export function createContentRevisionApplication({
 
   async function saveDefinitionMutation(command: SaveContentRevisionCommand) {
     try {
-      return await saveDefinitionMutationOnce(command);
+      return await saveDefinitionMutationUnmapped(command);
     } catch (error) {
       throw fieldPathConflictAsValidationError(error);
     }
   }
 
-  async function saveDefinitionMutationOnce(
+  async function saveDefinitionMutationUnmapped(
     command: SaveContentRevisionCommand,
   ) {
     if (command.actorId !== actorId) {

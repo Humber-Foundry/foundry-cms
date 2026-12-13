@@ -6,6 +6,7 @@ import {
   type SiteMediaOccurrence,
   type SitePage,
 } from "./index";
+import { requireUniqueSiteFieldPaths } from "./editable-fields";
 import {
   foundationPageComponentRegistry,
   type PageComponentRegistry,
@@ -334,6 +335,8 @@ function requireValid(
   definition: SiteDefinition,
   isDefinition: (value: unknown) => value is SiteDefinition,
 ): SiteDefinition {
+  // A duplicate field path is refused with its name (ADR-0056 section 9).
+  requireUniqueSiteFieldPaths(definition);
   if (!isDefinition(definition)) {
     throw new PageLifecycleError("schema_invalid", {
       page: "This page does not match the current Site Definition.",

@@ -187,6 +187,34 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
   });
 
+  it("refuses to approve a revision that gives one field path twice, and names the path", async () => {
+    // No language view of such a revision can be made, so it is never
+    // published (ADR-0056 section 9).
+    const home = homePage(revisionApplication.saved.definition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const definition = {
+      ...revisionApplication.saved.definition,
+      pages: [
+        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+      ],
+    };
+
+    const error = await createContentApprovalFingerprint(
+      { ...revisionApplication.saved, definition },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
+      "site_field_path_duplicate",
+    );
+    expect((error as ContentPublicationValidationError).path).toMatch(
+      new RegExp(`^${callToAction.id}\\.`, "u"),
+    );
+  });
+
   it("hashes the full publication manifest without path or byte ambiguity", async () => {
     const jsonArtifact = {
       path: "foundry/published-site.json" as const,

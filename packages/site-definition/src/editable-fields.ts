@@ -991,6 +991,22 @@ export function listTranslatableSiteFields(
 }
 
 /**
+ * Throws `DuplicateEditableSiteFieldPathError`, which names the path, when
+ * two parts of the site give one translatable field path. No language view
+ * of such a site can be made, and the validator refuses it (ADR-0056 section
+ * 9). The validator only answers yes or no, so a save or a publish calls this
+ * first, to tell the owner which path to fix.
+ */
+export function requireUniqueSiteFieldPaths(definition: SiteDefinition): void {
+  try {
+    translatableBindings(definition);
+  } catch (error) {
+    if (error instanceof DuplicateEditableSiteFieldPathError) throw error;
+    // Any other fault is a shape fault. The validator reports it.
+  }
+}
+
+/**
  * The definition with some translatable fields set to other text.
  *
  * Each value is written by the same code that writes a default-language edit,
@@ -1204,6 +1220,7 @@ export function applySiteDefinitionEdits(
   if (Object.keys(duplicateSlugErrors).length > 0) {
     return { ok: false, errors: duplicateSlugErrors };
   }
+  requireUniqueSiteFieldPaths(draft as unknown as SiteDefinition);
   if (!isDefinition(draft)) {
     return {
       ok: false,

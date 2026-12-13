@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addPageToDefinition,
+  DuplicateEditableSiteFieldPathError,
   duplicatePageInDefinition,
   findPageById,
   findPageStartingLayout,
@@ -59,6 +60,32 @@ function refusal(run: () => unknown): PageLifecycleError {
   }
   throw new Error("expected_a_refusal");
 }
+
+describe("a definition that gives one field path twice", () => {
+  it("is refused by a page operation with an error that names the path", () => {
+    // No language view of it can be made (ADR-0056 section 9). The error
+    // names the path, so a save can tell the owner what to fix.
+    const home = homePage(referenceSiteDefinition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const twice = {
+      ...referenceSiteDefinition,
+      pages: [
+        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+      ],
+    } as SiteDefinition;
+
+    expect(() => create(twice)).toThrow(DuplicateEditableSiteFieldPathError);
+    try {
+      create(twice);
+    } catch (error) {
+      expect((error as DuplicateEditableSiteFieldPathError).path).toMatch(
+        new RegExp(`^${callToAction.id}\\.`, "u"),
+      );
+    }
+  });
+});
 
 describe("minted page ids", () => {
   it("builds an id from a digest and never the id home", () => {

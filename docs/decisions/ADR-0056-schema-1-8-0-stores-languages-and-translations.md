@@ -187,9 +187,15 @@ If a language view cannot be made, for example because two shown sections
 give one field path, the function throws and names the reason. It never
 gives a smaller set. The validator already refuses a definition that gives
 one field path twice, in any language, so a saved draft or an approved
-revision never makes a view fail. A save on a draft that holds one anyway is
-refused with a validation error on that path: "Two parts of the site use the
-field <path>. Give one of them another id."
+revision never makes a view fail. The validator only answers yes or no, so
+a save, a page operation and a publish first call
+`requireUniqueSiteFieldPaths`, which names the path:
+
+- A save or a page operation is refused with a validation error on that
+  path: "Two parts of the site use the field <path>. Give one of them
+  another id."
+- An approval or a publish is refused with `site_field_path_duplicate` and
+  the path.
 
 The static copy step is plain Node and cannot run TypeScript. So the
 reference site has a route, `/__foundry/published-photos.json`, under the
