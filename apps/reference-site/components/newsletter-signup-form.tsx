@@ -91,17 +91,20 @@ export function NewsletterSignupForm({
   });
 
   // A change to "unavailable" removes the field, and focus may be in it. So
-  // it goes through here, and the focus is read first. The one other change
-  // to "unavailable" is a send that the server refuses with 503. That path
-  // reads the focus at the start of the send (see `submit`).
+  // every such change goes through here. The focus is read first, except
+  // after a send: the send disables the field and the button, so `submit`
+  // reads the focus at the start of the send.
   const { note, readFocus } = useStatusNote(
     status.state === "unavailable",
     firstUse.ref,
   );
-  const becomeUnavailable = useCallback(() => {
-    readFocus();
-    setStatus({ state: "unavailable" });
-  }, [readFocus]);
+  const becomeUnavailable = useCallback(
+    (focusAlreadyRead = false) => {
+      if (!focusAlreadyRead) readFocus();
+      setStatus({ state: "unavailable" });
+    },
+    [readFocus],
+  );
 
   const checkStatus = useCallback(async (signal: AbortSignal) => {
     try {
@@ -204,8 +207,7 @@ export function NewsletterSignupForm({
       window.turnstile?.reset(widgetId.current);
       token.current = "";
       if (response.status === 503) {
-        // The focus was read at the start of the send.
-        setStatus({ state: "unavailable" });
+        becomeUnavailable(true);
         return;
       }
       setStatus({

@@ -107,8 +107,9 @@ export function ContactForm({
     void checkStatus(signal);
   });
 
-  // A change to "unavailable" removes the fields, and focus may be in one of them. So
-  // it goes through here, and the focus is read first.
+  // A change to "unavailable" removes the fields, and focus may be in one of
+  // them. So every such change goes through here, and the focus is read
+  // first.
   const { note, readFocus } = useStatusNote(
     status.state === "unavailable",
     firstUse.ref,

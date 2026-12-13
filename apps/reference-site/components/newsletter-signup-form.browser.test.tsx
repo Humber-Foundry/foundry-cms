@@ -435,6 +435,42 @@ describe("the public newsletter signup form", () => {
     expect(document.activeElement).toBe(note);
   });
 
+  it("leaves focus where the visitor moved it while the send was on its way", async () => {
+    let answerSend: (response: Response) => void = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input as RequestInfo, init);
+      if (request.method === "GET") {
+        return new Response(
+          JSON.stringify({ available: true, turnstileSiteKey: "0xSITEKEY" }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        answerSend = resolve;
+      });
+    });
+    window.turnstile = {
+      render: (_element, options) => {
+        (options.callback as (token: string) => void)("browser-token");
+        return "widget-1";
+      },
+      reset: vi.fn(),
+    };
+    render();
+    const input = await readyForm();
+    typeAddress("ada@example.com");
+    input.focus();
+    document.querySelector("form")!.requestSubmit();
+    await waitFor(() => (signUpButton()!.disabled ? true : undefined));
+    const outside = document.createElement("button");
+    document.body.prepend(outside);
+    outside.focus();
+    answerSend(new Response(JSON.stringify({ error: "x" }), { status: 503 }));
+    await waitForUnavailable();
+    await settle();
+    expect(document.activeElement).toBe(outside);
+  });
+
   it("leaves focus alone when the form was not in use", async () => {
     answerStatus({ available: false, turnstileSiteKey: null });
     render({}, 3_000);
