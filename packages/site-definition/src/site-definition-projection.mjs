@@ -24,26 +24,46 @@ export const projectedHomePageSlug = "";
 /**
  * The slugs a page may not take, in sorted order.
  *
- * Each one is the first path segment of a route the installation already
+ * Most are the first path segment of a route the installation already
  * serves: the preview routes, the HTTP API, the blog, the dashboard and the
  * newsletter. A page with one of these slugs could never be reached, because
- * the fixed route wins.
+ * the fixed route wins. Two are static files (#314, ADR-0056): with the home
+ * page served as `index.html`, `/index` redirects to `/`, and `/404` serves
+ * the site's not-found page, `404.html`.
  *
  * This is the one list. `reservedPageSlugs` in pages.ts is this value, so the
  * JSON Schema, the page lifecycle and every projection step read the same
  * words. A site language tag may not be one of them either (ADR-0056).
  *
- * A slug added here later must ship in the same schema step as a projection
- * rule for a stored page that already has that slug. Otherwise an installation
- * with such a page fails validation after it upgrades (ADR-0056).
+ * The 1.8.0 projection refuses a stored page that has one of these slugs, with
+ * a `ReservedPageSlugError` that names the page. A slug added here later must
+ * ship in the same schema step.
  */
 export const projectedReservedPageSlugs = Object.freeze([
+  "404",
   "__foundry",
   "api",
   "blog",
   "dash",
+  "index",
   "newsletter",
 ]);
+
+/**
+ * The 1.8.0 upgrade refuses a stored page whose web address is reserved. The
+ * message names the page and tells the owner what to do.
+ */
+export class ReservedPageSlugError extends TypeError {
+  constructor(page) {
+    super(
+      `"${page.title}" (${page.id}) uses the web address /${page.slug}, which the site keeps for itself from Site Definition 1.8.0. Give the page another web address, then upgrade again.`,
+    );
+    this.name = "ReservedPageSlugError";
+    this.code = "site_page_slug_reserved";
+    this.pageId = page.id;
+    this.slug = page.slug;
+  }
+}
 
 /**
  * The language settings every site stored before 1.8.0 gets: one language,
@@ -399,6 +419,13 @@ export function projectSiteDefinitionSchema(value) {
   // Each step above reads whichever shape the definition is stored in through
   // `projectedPages`.
   projectPageCollection(projected);
+  // The reserved slugs grew in 1.8.0. A stored page at one of them cannot be
+  // moved for the owner, so the upgrade stops and names it.
+  for (const page of projectedPages(projected)) {
+    if (projectedReservedPageSlugs.includes(page.slug)) {
+      throw new ReservedPageSlugError(page);
+    }
+  }
   // The language settings and the registered item ids arrived with 1.8.0,
   // after the page collection, so this step runs last.
   projectSiteLanguages(projected);

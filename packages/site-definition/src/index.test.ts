@@ -13,6 +13,7 @@ import {
   DuplicateEditableSiteFieldPathError,
   createSiteId,
   isSiteDefinition,
+  ReservedPageSlugError,
   listEditableSiteFields,
   serializeRichTextDocument,
   serializeSiteDefinitionRichTextForPublication,
@@ -1338,6 +1339,49 @@ describe("the 1.7.0 to 1.8.0 projection", () => {
       expect(page.media).toStrictEqual([]);
     }
   });
+
+  for (const slug of ["index", "404"]) {
+    it(`refuses to upgrade a page at /${slug}, naming the page`, () => {
+      const stored = storedAt170();
+      stored.pages.push({
+        id: "page_kept",
+        slug,
+        title: "Old page",
+        seo: { title: "", description: "", keywords: [], shareImage: null },
+        sections: [],
+      });
+      const expected = new RegExp(
+        `"Old page" \\(page_kept\\) uses the web address /${slug}.*Give the page another web address`,
+        "u",
+      );
+
+      // From a D1 revision row and from the published file.
+      for (const upgrade of [upgradeSiteDefinition, projectPublishedSiteDefinition]) {
+        let refusal: unknown;
+        try {
+          upgrade(structuredClone(stored));
+        } catch (error) {
+          refusal = error;
+        }
+        expect(refusal).toBeInstanceOf(ReservedPageSlugError);
+        expect((refusal as ReservedPageSlugError).code).toBe("site_page_slug_reserved");
+        expect((refusal as ReservedPageSlugError).pageId).toBe("page_kept");
+        expect((refusal as Error).message).toMatch(expected);
+      }
+    });
+
+    it(`refuses a 1.8.0 page at /${slug}`, () => {
+      const definition = structuredClone(referenceSiteDefinition) as Record<string, any>;
+      definition.pages.push({
+        id: "page_kept",
+        slug,
+        title: "Old page",
+        seo: { title: "", description: "", keywords: [], shareImage: null },
+        sections: [],
+      });
+      expect(isSiteDefinition(definition)).toBe(false);
+    });
+  }
 
   it("keeps an item id that was already stored", () => {
     const stored = storedAt170();

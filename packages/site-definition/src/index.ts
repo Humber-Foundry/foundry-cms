@@ -1326,4 +1326,7 @@ export * from "./page-lifecycle";
 export * from "./seo";
 export * from "./site-href";
 export * from "./languages";
-export { assignRegisteredItemIds } from "./site-definition-projection.mjs";
+export {
+  assignRegisteredItemIds,
+  ReservedPageSlugError,
+} from "./site-definition-projection.mjs";

@@ -14,7 +14,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
     "name": "foundry.site.get",
-    "outputSchemaSha256": "fff68a43ce95acb531ed8c585ed8b894642b18f0aea18a4a56bdac9608833000",
+    "outputSchemaSha256": "2c840ad7bd5d7a02d17ce35357949a2a7d4e859a3e489ef4c72f54fc23fa5714",
   },
   {
     "annotations": {
@@ -28,7 +28,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "ca09125a7cde497c0629a2dff5696a88901a6f6925235110e4e81cfd36624ce8",
     "name": "foundry.content.list",
-    "outputSchemaSha256": "3a662a30a61465d560df15bcce74c3f62b6ec3377c81dfba33701351f1a19c59",
+    "outputSchemaSha256": "18ba404a45fe6cc2f78b07b25ac36d38701aa3a25a3500570b41bfaf3ff2cda6",
   },
   {
     "annotations": {
@@ -42,7 +42,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "fe338c73c1fe68360e8bce0daee03c5e7347249a35fa921f9fe45d78f6b43234",
     "name": "foundry.content.get",
-    "outputSchemaSha256": "b6f2f96ad270be9277721043e8d8fc3f1864d198ec55c6a0aa5ac5827497cfc9",
+    "outputSchemaSha256": "c234ada1007afabb788a164866cfaf6c9a78bab02e49f5ee2e85096f5f268471",
   },
   {
     "annotations": {
@@ -57,7 +57,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "4474c04a6d854c6cc3f5244cf5b92137d880cbd483d20803e4be4df740a82c55",
     "name": "foundry.workspace.open",
-    "outputSchemaSha256": "5c749f867ce367a936df7e48dde5bd6e3b249858e0897b56bf7fce259c945095",
+    "outputSchemaSha256": "d7bf23fe7977a8458318ecc4a168a031561020c123d8ddadce31163efdff7e24",
   },
   {
     "annotations": {
@@ -71,7 +71,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "06ac212db66698f6f2845585e395be972a74181976aa30c37df1ddfc8406d565",
     "name": "foundry.workspace.get",
-    "outputSchemaSha256": "e4b328dda094bbfda45b57a5ed696d57fee2eefaa95d9ee56d3bd6622b267fb4",
+    "outputSchemaSha256": "b57b10e7a029855cfc6d3833ed03f15c70a47df7f1820cca603fec03a60de7ff",
   },
   {
     "annotations": {
@@ -84,9 +84,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "ae45109c85d2878573d9d152f2ce5bb66a657cd9dda1fc33a7d3ccd0e4910133",
+    "inputSchemaSha256": "7f0dbaf899d809cd2ad95994443331055e56cc33827577b5401eb28d11ca468a",
     "name": "foundry.content.patch",
-    "outputSchemaSha256": "137fcbb399e9d44110960d0b63f5faa4232d05df0815680132ed39d8e57fe1c4",
+    "outputSchemaSha256": "5802b40ae166f161bad45c04a6d740591ec2273755054974515a06cdcf59066c",
   },
   {
     "annotations": {
@@ -101,7 +101,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "a8531df107e5b8da4481aaedd40a8e738a201f5f609f4ea4ee184572f1b2bac4",
     "name": "foundry.page.create",
-    "outputSchemaSha256": "defd66f99825b8a4c39ce56753aedc6887b07cacfbd54f6997afefae1627421e",
+    "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
   {
     "annotations": {
@@ -116,7 +116,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "1c3731b9ec8b79f8a28ffff9da1997f2708f373cc1daca45421afc01b1189a92",
     "name": "foundry.page.rename",
-    "outputSchemaSha256": "defd66f99825b8a4c39ce56753aedc6887b07cacfbd54f6997afefae1627421e",
+    "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
   {
     "annotations": {
@@ -131,7 +131,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "1c3731b9ec8b79f8a28ffff9da1997f2708f373cc1daca45421afc01b1189a92",
     "name": "foundry.page.duplicate",
-    "outputSchemaSha256": "defd66f99825b8a4c39ce56753aedc6887b07cacfbd54f6997afefae1627421e",
+    "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
   {
     "annotations": {
@@ -146,7 +146,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "87f66b37f8c5ddc78757a1f6c1eea6afb95362d11027849a3c16bb9acc7c9064",
     "name": "foundry.page.delete",
-    "outputSchemaSha256": "defd66f99825b8a4c39ce56753aedc6887b07cacfbd54f6997afefae1627421e",
+    "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
   {
     "annotations": {
@@ -161,7 +161,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "d8c34a73cad8ff9644beb9908b57d7d66ad7b44148bd63c80abdb74f097026f1",
     "name": "foundry.page.restructure",
-    "outputSchemaSha256": "defd66f99825b8a4c39ce56753aedc6887b07cacfbd54f6997afefae1627421e",
+    "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
   {
     "annotations": {
@@ -175,7 +175,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
     "name": "foundry.section.list",
-    "outputSchemaSha256": "9c14d45c441e3e7b1a4ed55f11d3cd34ecf5b7ebe974ded08e4f9d31c3d8632f",
+    "outputSchemaSha256": "ff0a1d5344fe0978a0032dbb78de81e0cd313f748e683d281793d4cd3fabf321",
   },
   {
     "annotations": {
@@ -189,7 +189,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "cd7f0bfa89b68f33e214628eb81a528bd8236c5d24d03cca1c882bb45b532a1b",
     "name": "foundry.media.list",
-    "outputSchemaSha256": "2f627caf2f6de3a4e92a39e08e9f64640b55176a066d3b546f23e0496537c495",
+    "outputSchemaSha256": "4c9fe0bdc2b052197bfd31c49a0e3c2942502d859dad209ff46d4e3292e40156",
   },
   {
     "annotations": {
@@ -204,7 +204,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "0777e65b21dabcb3ea93909ac9b94ecbf8288858dfcc9847f5efa903edb60560",
     "name": "foundry.media.upload",
-    "outputSchemaSha256": "691d75f6b64ffb82736f261ece98f0964c859e79b996feaeb0a3b6011d3010d9",
+    "outputSchemaSha256": "39dcdd528c15f2d005ed7e9d83423741a28c5bf3bdb839892e87172763e4ff0c",
   },
   {
     "annotations": {
@@ -219,7 +219,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "d10e52d841c2dfd3387d940f4fc2e5e7a3ab5755b80f5f7ec1f643e187bf2208",
     "name": "foundry.media.place",
-    "outputSchemaSha256": "d98b909ef0bc70181391e3442d4a2b170d8445eb98252d73500a71142e678e84",
+    "outputSchemaSha256": "e1909ad0e615f1639e6959af003fcb6ff0852d24ef7ba96b611ae7c8a0a3f1ff",
   },
   {
     "annotations": {
@@ -234,7 +234,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "ba91f49a63f18fe95adfd7f773bde8553c16273360b438b393672f4c7df31dab",
     "name": "foundry.design.patch",
-    "outputSchemaSha256": "137fcbb399e9d44110960d0b63f5faa4232d05df0815680132ed39d8e57fe1c4",
+    "outputSchemaSha256": "5802b40ae166f161bad45c04a6d740591ec2273755054974515a06cdcf59066c",
   },
   {
     "annotations": {
@@ -247,9 +247,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "108f44d455f755c2a940df66bba8b32d93eabc108f6b25e4f80c35bc5ec0c116",
+    "inputSchemaSha256": "b70f189d0ddae789aeb78e6e39eb84743aa9c93a729dc06e81ba97b201047ca7",
     "name": "foundry.blog.create",
-    "outputSchemaSha256": "1e0299e62e3bdf3b18e3b8e74c0a90181f95bdaabb59411a9e0565f9d3ed6da1",
+    "outputSchemaSha256": "f57f04dbf4b719af48796f96119d6bf77b47270261d70426b8bdb2432f775cf8",
   },
   {
     "annotations": {
@@ -262,9 +262,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "8fd693e325e76dfcdec57368523196aa7147847fd918f83e060910275de78785",
+    "inputSchemaSha256": "3c198ecce6cacd0762b38dcd566856cee3ad015a01ccd460e6653ca7d2e0fda6",
     "name": "foundry.blog.update",
-    "outputSchemaSha256": "1e0299e62e3bdf3b18e3b8e74c0a90181f95bdaabb59411a9e0565f9d3ed6da1",
+    "outputSchemaSha256": "f57f04dbf4b719af48796f96119d6bf77b47270261d70426b8bdb2432f775cf8",
   },
   {
     "annotations": {
@@ -279,7 +279,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "8e9468d13bc4c5732cac36fcc820b5300ed3704a8966f65b6123276a2e775a8d",
     "name": "foundry.blog.archive",
-    "outputSchemaSha256": "6ca6872a18f181a1b006707ee67622d601c17d1d34794f840ca8e2e2f640299e",
+    "outputSchemaSha256": "fcc8dc42a9aa3e0f87249bf3567b03820d3b5c06296d28f2bb6b7bd12f9f83c7",
   },
   {
     "annotations": {
@@ -294,7 +294,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "8e9468d13bc4c5732cac36fcc820b5300ed3704a8966f65b6123276a2e775a8d",
     "name": "foundry.blog.restore",
-    "outputSchemaSha256": "9e2a2f01dfb9cc627b9ae3b8db8ec92ef0c56f40ab7b24b3c213a111b38ec3d1",
+    "outputSchemaSha256": "7c673400bbdb9cbc62237f47b7038a4426dfe1dfb4a1a65f244abef3c3405b3d",
   },
   {
     "annotations": {
@@ -309,7 +309,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "1538decd8f6dc798b6e11f113b44fe06953e9d334845afd5c1a3bd51658819f3",
     "name": "foundry.blog.schedule_request",
-    "outputSchemaSha256": "a5e286fb78290ccc1b1e05f2d343aa74e7016d36701c756afd7cfe430389a1a9",
+    "outputSchemaSha256": "4c56b60ed9cd19dbb8860bad1902fa66f02ba5374f6f56a17650349cedb2c6ed",
   },
   {
     "annotations": {
@@ -324,7 +324,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "e58d5324111c513711c84a0daa598bf709a8223cd209015c8ff591ffa9dd809a",
     "name": "foundry.preview.prepare",
-    "outputSchemaSha256": "e4bbb4372bc1d8378f258219f67de938a098c8d86f443a9c639786b74da122a1",
+    "outputSchemaSha256": "4f53fe20a35163a857b8578863d7228abb56d6fee50f0a196ecf41f6edf0d24d",
   },
   {
     "annotations": {
@@ -339,7 +339,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "169aa21188d9b04f1d16333aa656cc53cfb600e3e650e63d49913ae740d14e42",
     "name": "foundry.publication.request",
-    "outputSchemaSha256": "b644212b1dd539bf2643077848a7a5eec4b53c12bbbd513db4e8985396ae6ff0",
+    "outputSchemaSha256": "81f554d3e539c1b2dc51d1e0222e832ec17920d4224c371e003295f5e5358959",
   },
   {
     "annotations": {
@@ -354,7 +354,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "318ee65e231a9c79a4d9023243ee9d14d5c27e8641e50d13167ce378a64fa869",
     "name": "foundry.publication.schedule",
-    "outputSchemaSha256": "b644212b1dd539bf2643077848a7a5eec4b53c12bbbd513db4e8985396ae6ff0",
+    "outputSchemaSha256": "81f554d3e539c1b2dc51d1e0222e832ec17920d4224c371e003295f5e5358959",
   },
   {
     "annotations": {
@@ -368,7 +368,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "8e438f6c6133859031f10061a623a0c3faf993e61c3c0b694e49df8db1cc2ec9",
     "name": "foundry.publication.status",
-    "outputSchemaSha256": "486f5bb18b1a694f02828f73abf574e54ef1470fa7863e788bd518b2478eaa8a",
+    "outputSchemaSha256": "db8f25bfbea570071966194c7fd850bf728690fbdc5302bade4f8ad8fab565b8",
   },
   {
     "annotations": {
@@ -383,7 +383,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "14152d54755677e330d0c06420ad61e5dedbbd3ad459218f6d07e57c27fcdc1e",
     "name": "foundry.publication.cancel",
-    "outputSchemaSha256": "b644212b1dd539bf2643077848a7a5eec4b53c12bbbd513db4e8985396ae6ff0",
+    "outputSchemaSha256": "81f554d3e539c1b2dc51d1e0222e832ec17920d4224c371e003295f5e5358959",
   },
   {
     "annotations": {
@@ -396,9 +396,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "c583362f270e96fea93e3d2e9dd1691c9385fc0e31b00d64ec91c5da593ed689",
+    "inputSchemaSha256": "afb8d90a312c3e64df75d1adad2ffe02131ec4d5809229b3233c3e3d587375ac",
     "name": "foundry.campaign.create",
-    "outputSchemaSha256": "2d07872a3c3594fc7b3b2ec5c8d6bb68a9c66e30f211fb407be280dfbcf2b724",
+    "outputSchemaSha256": "bc0402ba2596a7fc67be14bb1b0292603878f155609a8c0b9a0a2cde8fcab419",
   },
   {
     "annotations": {
@@ -411,9 +411,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "0c475f195e2a313d12052c9a4cba01fe5196156d16d8ff80c876c0e31ff0a0c2",
+    "inputSchemaSha256": "d45837950fe70461ab6cdf2bfe211d6ddbd1a5bdc4d3d9dc9ac317b0c7e26c2b",
     "name": "foundry.campaign.edit",
-    "outputSchemaSha256": "2d07872a3c3594fc7b3b2ec5c8d6bb68a9c66e30f211fb407be280dfbcf2b724",
+    "outputSchemaSha256": "bc0402ba2596a7fc67be14bb1b0292603878f155609a8c0b9a0a2cde8fcab419",
   },
   {
     "annotations": {
@@ -427,7 +427,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
     "name": "foundry.campaign.get",
-    "outputSchemaSha256": "ca2fb9c61cc543f5df3da40a62f15ff47377baa6262bf7c2d73fac5f16c810d5",
+    "outputSchemaSha256": "23b86c9f7e3274b64612e27caaf77d05786b7e2ec3f14e277c0ce08d213edbcb",
   },
   {
     "annotations": {
@@ -442,7 +442,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "92ec8a4a1eac1945150f4b883077fd83cc50ef76fbb7b47f4eca9c60ddbd3249",
     "name": "foundry.campaign.request_test",
-    "outputSchemaSha256": "4b7efb81697244e0f6301aac091463025d492177c5195501e29950f96c3d569b",
+    "outputSchemaSha256": "579e2e1850e46aa605e3a84250554228d6bc2236c232d024cdc9f31e19b55fc6",
   },
   {
     "annotations": {
@@ -456,7 +456,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
     "name": "foundry.campaign.test_readiness",
-    "outputSchemaSha256": "65efdf8821358c0814e5dbf1e30db32398c4be009cd2f57a254350aae1dad24d",
+    "outputSchemaSha256": "c8a09e1253e582cd9705a3e294dd1404fa57e16e0f272445319d15e7832fdf7b",
   },
   {
     "annotations": {
@@ -470,7 +470,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
     "name": "foundry.campaign.list",
-    "outputSchemaSha256": "00c6a07650ad2d7f293e40baa293f2c2fbac42774a728074840c315f9a5b6010",
+    "outputSchemaSha256": "c0195da727d5b21a4b8ad80d1b2bd51b0476529a8e8a31193cbf5c7422b6f1be",
   },
   {
     "annotations": {
@@ -484,7 +484,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
     "name": "foundry.campaign.status",
-    "outputSchemaSha256": "5478cc4d9d03f9f0bca1ecbda598bfaa14863de74a5095c8b22012de187df9c3",
+    "outputSchemaSha256": "fd308f28c6372b7e7bfd7f210f3a97df278b6d18f76d24073ab5dbc3c2a55894",
   },
   {
     "annotations": {
@@ -499,7 +499,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "2ac757d46b44233bb6c71f78e2f0d80463d9324bbfa6c5612476c82e98e4254d",
     "name": "foundry.campaign.schedule_request",
-    "outputSchemaSha256": "5184427c835f52a5023859fece818c73da74a44186a35c96c48ea8f4295564e4",
+    "outputSchemaSha256": "2a1cad49cc95810481df59f3635c36eec5cb226ee7fa6a2aba08be14bb1545df",
   },
   {
     "annotations": {
@@ -513,7 +513,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "ef11042575ba4e3cc3a4be88785b9022778688079df9810fc4cb12faf02e8186",
     "name": "foundry.analytics.read",
-    "outputSchemaSha256": "c548e4903732af9744d30d5516f72c0d8c6c73cd728caa139199d7f001427d96",
+    "outputSchemaSha256": "7bf4119472c60e933d84b8a0d1cfb3bed654a953a7b5917e89575787042862de",
   },
 ]
 `;

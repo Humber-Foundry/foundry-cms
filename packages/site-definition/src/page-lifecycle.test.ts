@@ -129,6 +129,19 @@ describe("pageSlugRefusal", () => {
     );
   });
 
+  it("refuses the addresses a static site serves itself: index and 404", () => {
+    // `/index` redirects to the home page, and `/404` is the not-found page
+    // (#314). The owner sees this in the editor, before a publish.
+    for (const slug of ["index", "404"]) {
+      expect(pageSlugRefusal(definition, slug, null)).toBe(
+        `The site already uses /${slug} for something else. Choose another web address.`,
+      );
+      expect(pageSlugRefusal(definition, slug, firstPageId)).toBe(
+        `The site already uses /${slug} for something else. Choose another web address.`,
+      );
+    }
+  });
+
   it("refuses an address that is not lowercase words and hyphens", () => {
     for (const slug of ["About Us", "about us", "about--us", "-about"]) {
       expect(pageSlugRefusal(definition, slug, null)).toBe(

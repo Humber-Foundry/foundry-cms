@@ -39,8 +39,9 @@ item. A new item gets the first free `<sectionId>_item_<n>`. Schema 1.8.0
 gives every stored registered item one (ADR-0056).
 
 **Reserved slug** — A word a page may not take as its web address, because a
-fixed route already serves it, such as `blog` or `dash`. A site language tag
-may not be one either. There is one list (ADR-0056).
+fixed route or a static file already serves it, such as `blog`, `dash`,
+`index` or `404`. A site language tag may not be one either. There is one
+list (ADR-0056).
 
 **Revision** — An immutable version of one content item. Editing always creates
 a new revision; it never changes a revision that was previewed, approved,

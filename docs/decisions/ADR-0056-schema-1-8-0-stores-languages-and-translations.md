@@ -81,12 +81,29 @@ JavaScript module cannot import TypeScript. `reservedPageSlugs` in `pages.ts`
 is the same value. So the JSON Schema, the page lifecycle and the projection
 read one list.
 
-A slug added to the list later must ship in the same schema step as a
-projection rule for a stored page that already has that slug. Otherwise an
-installation with such a page fails validation after it upgrades. Issue #314
-(reserve `index` and `404`) is waiting for the product owner. If it is
-approved before 1.8.0 is released, it joins this step, so a site pays one
-version step and one approval reset.
+Schema 1.8.0 adds `index` and `404` to the list (#314, decided by the product
+owner on 2026-12-13). Public pages are static files (ADR-0051). With the home
+page served as `index.html`, `/index` redirects to `/`. `/404` serves the
+site's not-found page, `404.html`. So a page at either address cannot be
+reached. The change ships in this schema step, so a site pays one version step
+and one approval reset.
+
+- The JSON Schema refuses a page at either slug, because it reads the list.
+- The page lifecycle refuses either slug in the editor, before a publish, with
+  the sentence it uses for every reserved slug.
+- The 1.8.0 projection refuses a stored page at any reserved slug with
+  `ReservedPageSlugError` (code `site_page_slug_reserved`). The message names
+  the page by title and id, and tells the owner to give it another web
+  address, then upgrade again. A D1 revision row and the published file get
+  the same refusal. The installation build projects the published file, so
+  the build stops with this message. A D1 read that fails the upgrade is
+  reported as a configuration error, as before.
+- The static copy step keeps its own check for these slugs (#283) as a second
+  guard.
+
+A slug added to the list later must ship in the same schema step as this
+projection rule. Otherwise an installation with such a page fails validation
+after it upgrades.
 
 ### 4. Language tags
 
