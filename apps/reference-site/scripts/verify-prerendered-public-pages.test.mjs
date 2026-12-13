@@ -3,7 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { verifyPrerenderedPublicPages } from "./verify-prerendered-public-pages.mjs";
+import {
+  publicHtmlFiles,
+  publishedSiteLanguages,
+  verifyPrerenderedPublicPages,
+} from "./verify-prerendered-public-pages.mjs";
+
+import { singleLanguageSite } from "../src/site-languages.ts";
+
+const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
 
 const roots = [];
 afterEach(async () => {
@@ -55,5 +63,48 @@ describe("published public HTML", () => {
     const root = await fixture();
     await rm(join(root, ".next/server/app/index/index.html"));
     await expect(verifyPrerenderedPublicPages(root)).rejects.toThrow("index/index.html");
+  });
+
+  it("gives a site with no language settings the app's single-language settings", () => {
+    expect(publishedSiteLanguages({ pages: [] })).toEqual(singleLanguageSite);
+  });
+
+  it("checks one home page per language in prefixed mode", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".next/server/app/en.html"), "<html></html>");
+    await writeFile(join(root, ".next/server/app/fr.html"), "<html></html>");
+    await expect(verifyPrerenderedPublicPages(root, prefixed)).resolves.toBe(5);
+  });
+
+  it("fails when a language home page has no HTML file", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".next/server/app/en.html"), "<html></html>");
+    await expect(verifyPrerenderedPublicPages(root, prefixed)).rejects.toThrow("fr.html");
+  });
+});
+
+describe("public HTML files", () => {
+  const definition = {
+    pages: [{ slug: "" }, { slug: "about" }],
+    blog: { posts: [{ slug: "first-post", targetVisibility: "public" }] },
+  };
+
+  it("serves each file at its own path in single mode", () => {
+    expect(publicHtmlFiles(definition, publishedSiteLanguages(definition))).toEqual([
+      { source: "index.html", target: "index.html" },
+      { source: "blog.html", target: "blog.html" },
+      { source: "about.html", target: "about.html" },
+      { source: "blog/first-post.html", target: "blog/first-post.html" },
+    ]);
+  });
+
+  it("serves each language home page at /<lang>/ in prefixed mode", () => {
+    expect(publicHtmlFiles(definition, prefixed)).toEqual([
+      { source: "index.html", target: "index.html" },
+      { source: "blog.html", target: "blog.html" },
+      { source: "en.html", target: "en/index.html" },
+      { source: "fr.html", target: "fr/index.html" },
+      { source: "blog/first-post.html", target: "blog/first-post.html" },
+    ]);
   });
 });

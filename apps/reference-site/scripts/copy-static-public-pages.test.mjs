@@ -332,6 +332,53 @@ describe("static public output", () => {
     );
   });
 
+  it("copies each language home page to /<lang>/index.html in prefixed mode", async () => {
+    const root = await fixture({
+      files: [...builtFiles, "en.html", "fr.html"],
+    });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+
+    await expect(copyStaticPublicPages(root, prefixed)).resolves.toEqual([
+      "index.html",
+      "blog.html",
+      "en/index.html",
+      "fr/index.html",
+      "blog/first-post.html",
+      "404.html",
+    ]);
+    expect(await asset(root, "en/index.html")).toBe("<html>en.html</html>");
+    expect(await asset(root, "fr/index.html")).toBe("<html>fr.html</html>");
+    await expect(asset(root, "about.html")).rejects.toThrow();
+  });
+
+  it("rewrites a published photo in each prefixed language home page", async () => {
+    const root = await fixture({
+      pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_shared" }] }],
+      posts: [],
+      files: ["index.html", "blog.html", "en.html", "fr.html", "_not-found.html"],
+      html: {
+        "en.html": '<img src="/api/media/asset_shared">',
+        "fr.html": '<img src="/api/media/asset_shared">',
+      },
+    });
+    const languages = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    const readPhoto = vi.fn(async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    await expect(copyStaticPublicPages(root, { languages, readPhoto })).resolves.toContain("fr/index.html");
+
+    expect(readPhoto).toHaveBeenCalledOnce();
+    expect(await asset(root, "en/index.html")).toContain('src="/media/asset_shared.jpg"');
+    expect(await asset(root, "fr/index.html")).toContain('src="/media/asset_shared.jpg"');
+    expect(await readFile(join(root, ".open-next/assets/media/asset_shared.jpg"))).toHaveLength(4);
+  });
+
+  it("fails and writes nothing when a language home page has no HTML file", async () => {
+    const root = await fixture({ files: [...builtFiles, "en.html"] });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow("fr.html");
+    await expect(asset(root, "en/index.html")).rejects.toThrow();
+  });
+
   it("allows an unpublished post with the slug index", async () => {
     const root = await fixture({
       posts: [{ slug: "index", targetVisibility: "unpublished" }],

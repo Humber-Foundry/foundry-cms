@@ -10,7 +10,8 @@ import {
 } from "@humber-foundry/site-definition/media-references";
 
 import {
-  prerenderedPublicPagePaths,
+  publicHtmlFiles,
+  publishedSiteLanguages,
   readPublishedDefinition,
   verifyPrerenderedPublicPages,
 } from "./verify-prerendered-public-pages.mjs";
@@ -323,16 +324,24 @@ async function copyToAssets(root, source, target) {
 
 /**
  * Copies every published page and post, then the not-found page, into the
- * static assets. Returns the asset paths it wrote. It checks every file before
- * it writes any, so a failed build leaves no partial public site.
+ * static assets. A `prefixed` site also gets one home page per language at
+ * `/<lang>/` (ADR-0053). `languages` defaults to the language settings of
+ * the published site. Returns the asset paths it wrote.
+ *
+ * It checks every file before it writes any, so a failed build leaves no
+ * partial public site.
  */
-export async function copyStaticPublicPages(root, { readPhoto, environment = process.env, staticFileLimit = maximumStaticFiles } = {}) {
+export async function copyStaticPublicPages(root, options = {}) {
+  const { readPhoto, environment = process.env, staticFileLimit = maximumStaticFiles } = options;
   const definition = await readPublishedDefinition(root);
+  const settings = options.addressMode
+    ? options
+    : options.languages ?? publishedSiteLanguages(definition);
   const conflicts = staticPathConflicts(definition);
   if (conflicts.length > 0) {
     throw new Error(conflicts.join("\n"));
   }
-  await verifyPrerenderedPublicPages(root);
+  await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
 
   const definitionForCollector = definition.pages
@@ -344,6 +353,7 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
   }
   const staging = ids.length > 0 ? await mkdtemp(join(tmpdir(), "foundry-published-photos-")) : null;
   try {
+    const htmlFiles = publicHtmlFiles(definition, settings);
     const photos = new Map();
     for (const id of ids) {
       const source = await (readPhoto ?? ((photoId) => readRemotePhoto(photoId, { root, siteId: definition.site.id, environment })))(id);
@@ -368,15 +378,15 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
       (path) => allPaths.has(path) && !publishedPhotoPaths.has(path),
     );
     for (const path of stalePhotoPaths) allPaths.delete(path);
-    for (const path of prerenderedPublicPagePaths(definition)) allPaths.add(path);
+    for (const { target } of htmlFiles) allPaths.add(target);
     allPaths.add(staticNotFoundPage);
     for (const path of publishedPhotoPaths) allPaths.add(path);
     if (allPaths.size > staticFileLimit) throw new Error(`Static asset count exceeds the ${staticFileLimit.toLocaleString("en-US")} files per Worker version limit`);
 
     if (staging) {
-      for (const path of prerenderedPublicPagePaths(definition)) {
-        const html = await readFile(join(root, builtPages, path), "utf8");
-        const destination = join(staging, "pages", path);
+      for (const { source, target } of htmlFiles) {
+        const html = await readFile(join(root, builtPages, source), "utf8");
+        const destination = join(staging, "pages", target);
         await mkdir(dirname(destination), { recursive: true });
         await writeFile(destination, rewriteEmbeddedFlight(html, photos, definition.site.canonicalOrigin));
       }
@@ -387,15 +397,15 @@ export async function copyStaticPublicPages(root, { readPhoto, environment = pro
     for (const path of stalePhotoPaths) await unlink(join(assetRoot, path));
 
     const written = [];
-    for (const path of prerenderedPublicPagePaths(definition)) {
+    for (const { source, target } of htmlFiles) {
       if (!staging) {
-        await copyToAssets(root, path, path);
+        await copyToAssets(root, source, target);
       } else {
-        const destination = join(assetRoot, path);
+        const destination = join(assetRoot, target);
         await mkdir(dirname(destination), { recursive: true });
-        await copyFile(join(staging, "pages", path), destination);
+        await copyFile(join(staging, "pages", target), destination);
       }
-      written.push(path);
+      written.push(target);
     }
     if (!staging) {
       await copyToAssets(root, builtNotFoundPage, staticNotFoundPage);

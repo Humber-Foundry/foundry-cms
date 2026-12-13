@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+
+import { installedSiteDefinition } from "@/foundry/site-definition";
+
+import {
+  addressLanguage,
+  documentLanguage,
+  languageHomeSegments,
+  singleLanguageSite,
+  siteLanguages,
+  type SiteLanguages,
+} from "./site-languages";
+
+const prefixed: SiteLanguages = {
+  default: "en",
+  available: ["en", "fr"],
+  addressMode: "prefixed",
+};
+
+describe("site languages", () => {
+  it("gives a site with no language settings one language, en, in single mode", () => {
+    expect(siteLanguages(installedSiteDefinition)).toEqual(singleLanguageSite);
+    expect(singleLanguageSite).toEqual({
+      default: "en",
+      available: ["en"],
+      addressMode: "single",
+    });
+  });
+
+  it("reads no language from the address in single mode", () => {
+    expect(addressLanguage(singleLanguageSite, "en")).toBeNull();
+    expect(addressLanguage(singleLanguageSite, "about")).toBeNull();
+    expect(languageHomeSegments(singleLanguageSite)).toEqual([]);
+  });
+
+  it("reads each site language from the first address segment in prefixed mode", () => {
+    expect(addressLanguage(prefixed, "en")).toBe("en");
+    expect(addressLanguage(prefixed, "fr")).toBe("fr");
+    expect(addressLanguage(prefixed, "de")).toBeNull();
+    expect(addressLanguage(prefixed, "about")).toBeNull();
+    expect(languageHomeSegments(prefixed)).toEqual(["en", "fr"]);
+  });
+
+  it("gives the document the address language, else the default language", () => {
+    expect(documentLanguage(singleLanguageSite, "about")).toBe("en");
+    expect(documentLanguage(singleLanguageSite, undefined)).toBe("en");
+    expect(documentLanguage(prefixed, "fr")).toBe("fr");
+    expect(documentLanguage(prefixed, "en")).toBe("en");
+    expect(documentLanguage(prefixed, "about")).toBe("en");
+    expect(
+      documentLanguage({ ...prefixed, default: "fr" }, undefined),
+    ).toBe("fr");
+  });
+});

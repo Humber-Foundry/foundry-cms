@@ -2,7 +2,10 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-18
-- **Amended:** 2026-12-12 by issue #282
+- **Amended:** 2026-12-12 by issue #282; 2026-12-12 by
+  [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md)
+  (`app/[slug]` has its own root layout, and in `prefixed` mode its segment
+  is a language)
 
 ## Context
 
