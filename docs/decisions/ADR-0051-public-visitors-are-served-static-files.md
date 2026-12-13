@@ -135,8 +135,8 @@ and get a 429 answer after it. Public paths must never set it.
 - Static files are sent with `cache-control: public, max-age=0,
   must-revalidate` (measured in spec #280). A publish is visible at once.
   The one exception is a responsive photo copy below `/media/copies/`. Its
-  address holds the source hash, so `public/_headers` lets browsers keep it
-  for a year (ADR-0057).
+  address holds the hash of the copy's own bytes, so `public/_headers` lets
+  browsers keep it for a year (ADR-0057).
 
 ## Alternatives considered
 
