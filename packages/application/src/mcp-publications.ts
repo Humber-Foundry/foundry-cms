@@ -1,6 +1,7 @@
-import type {
-  PageComponentRegistry,
-  SiteId,
+import {
+  foundationPageComponentRegistry,
+  type PageComponentRegistry,
+  type SiteId,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -330,7 +331,7 @@ export function createMcpPublicationApplication({
   base,
   runtime,
   now = () => new Date().toISOString(),
-  pageComponents,
+  pageComponents = foundationPageComponentRegistry,
 }: {
   base: McpPublicationApplicationBase;
   runtime: McpPublicationRuntime;

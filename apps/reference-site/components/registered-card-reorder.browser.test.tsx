@@ -22,9 +22,12 @@ import { installedSiteDefinition } from "../foundry/site-definition";
 
 /**
  * Criterion 2 of #294: reordering two cards on the canvas keeps each card's
- * field path. The owner drags a card in the section's side panel, in a real
- * browser. The test then saves the page the way the server does and reads
- * the field list of the saved draft.
+ * field path. In the visual editor, the owner drags a card handle in the
+ * section's side panel with a real mouse, and the canvas draws the cards in
+ * the new order. The test then applies the page composition with
+ * `applyPageComposition`, the composition step of the save, and reads the
+ * field list of the result. `content-revisions.test.ts` sends a reordered
+ * composition through the save command itself.
  *
  * The test saves a screenshot of the cards before and after the drag, under
  * `__screenshots__/cms-294-evidence/` beside this file. Git ignores that
@@ -190,8 +193,8 @@ describe("reordering the cards of a registered section on the canvas", () => {
     ]);
     await screenshot(host, "02-after-reorder");
 
-    // Save the page as the server does: the editor sends the page's
-    // composition, and the server applies it to the stored draft.
+    // Apply the page's composition to the stored draft, as the save's
+    // composition step does.
     const saved = applyPageComposition(
       definition,
       homePage(definition),

@@ -66,8 +66,12 @@ Without the registry, a registered section has no fields, as before.
   (`<sectionId>.props.cards.<itemId>.body`), and it lists only text. So every
   path it lists is a path `foundry.content.patch` accepts.
 
-The reference installation passes `installedPageComponentRegistry` to each of
-these.
+The application factories (`createContentRevisionApplication`,
+`createMcpReadApplication`, `createMcpDraftApplication` and
+`createMcpPublicationApplication`) take the registry as `pageComponents`. Each
+uses the foundation registry when none is given, the convention these
+factories already follow. The reference installation passes
+`installedPageComponentRegistry` to each of them.
 
 ### 3. Who does not pass it yet
 
@@ -83,7 +87,7 @@ these.
   the translation check. `isBaseSiteDefinition` has no registry, so that check
   belongs in `isSiteDefinitionWithPageComponents`. Spec #291 section 7 also
   expects registered rich-text props to become published rich-text files.
-  That is still open.
+  That is still open, and no ticket in the #291 list owns it yet.
 
 ## Consequences
 
@@ -99,9 +103,11 @@ these.
 
 ## Alternatives considered
 
-- **Use the foundation registry when no registry is given** — rejected. Such a
-  caller would see the contact form block's text but not the installation's
-  own sections: a second, partial field list.
+- **Make `listEditableSiteFields` use the foundation registry when no
+  registry is given** — rejected. Such a caller would see the contact form
+  block's text but not the installation's own sections: a second, partial
+  field list. The application factories keep their foundation default
+  (section 2), because each one is built with the installation's registry.
 - **Tell text props from their stored values** — rejected. A photo address, a
   link and a choice are strings too, and the stored value does not say that a
   prop is protected.

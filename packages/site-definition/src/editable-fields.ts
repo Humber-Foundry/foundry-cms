@@ -333,16 +333,121 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type TextPageComponentField = Extract<
+  PageComponentField,
+  Readonly<{ control: "text" | "textarea" | "richText" }>
+>;
+
+function isTextPageComponentField(
+  field: PageComponentField,
+): field is TextPageComponentField {
+  return (
+    field.control === "text" ||
+    field.control === "textarea" ||
+    field.control === "richText"
+  );
+}
+
+/** One text field found inside the props of a registered section. */
+type RegisteredTextField = Readonly<{
+  field: TextPageComponentField;
+  /** The keys from `props`, as in `cards.title`. No item id. */
+  names: ReadonlyArray<string>;
+  /** The path segments after `props`, with an item id for each list item. */
+  segments: ReadonlyArray<string>;
+  /** The keys and list positions that reach the value inside `props`. */
+  steps: ReadonlyArray<string | number>;
+  label: string;
+  /** The stored value. `undefined` when the walk reads no values. */
+  value: unknown;
+}>;
+
 /**
- * The fields of one installation-registered section: every `text`,
- * `textarea` and `richText` prop the owner may edit (spec #291 section 1.1).
+ * Every text field inside the props of a registered section: every `text`,
+ * `textarea` and `richText` prop that is not protected (spec #291 section
+ * 1.1). The field list and `sectionTypeTextFields` both read this, so one
+ * rule gives registered text its paths.
  *
- * The path of a prop is `<sectionId>.props.<key>`. A prop inside a list item
- * adds the item's stable id: `<sectionId>.props.<key>.<itemId>.<field>`. A
- * prop inside an object prop adds the object's key. The item id does not
- * change when the list is reordered, so the text of an item keeps its path
- * (ADR-0056 section 2). A photo, a link, a choice and a protected prop are
- * shared structure, so they get no path.
+ * - A prop is at `<key>`. An object prop adds its key: `<key>.<field>`.
+ * - A list item adds its stable item id: `<key>.<itemId>.<field>`. The item id
+ *   does not change when the list is reordered, so the text keeps its path
+ *   (ADR-0056 section 2). The item's own `id` is not text.
+ * - A photo, a link, a choice and a protected prop are shared structure, so
+ *   they are not text fields.
+ *
+ * With `values`, each list item gives its own fields, named by its id, and
+ * the label holds its position ("Cards 2: Body"). Without `values`, a list
+ * gives one set of fields with the segment `<itemId>`, for a path template.
+ */
+function registeredTextFields(
+  fields: Readonly<Record<string, PageComponentField>>,
+  values?: Readonly<Record<string, unknown>>,
+): ReadonlyArray<RegisteredTextField> {
+  const found: RegisteredTextField[] = [];
+  const walk = (
+    fields: Readonly<Record<string, PageComponentField>>,
+    values: Readonly<Record<string, unknown>> | undefined,
+    names: ReadonlyArray<string>,
+    segments: ReadonlyArray<string>,
+    steps: ReadonlyArray<string | number>,
+    labelPrefix: string,
+  ) => {
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.editable === false) continue;
+      const value = values?.[key];
+      const at = {
+        names: [...names, key],
+        segments: [...segments, key],
+        steps: [...steps, key],
+      };
+      if (isTextPageComponentField(field)) {
+        found.push({ field, ...at, label: `${labelPrefix}${field.label}`, value });
+      } else if (field.control === "object") {
+        if (values !== undefined && !isPlainRecord(value)) continue;
+        walk(
+          field.fields,
+          values === undefined ? undefined : (value as Record<string, unknown>),
+          at.names,
+          at.segments,
+          at.steps,
+          `${labelPrefix}${field.label}: `,
+        );
+      } else if (field.control === "array") {
+        const { id: _itemId, ...itemFields } = field.fields;
+        if (values === undefined) {
+          walk(
+            itemFields,
+            undefined,
+            at.names,
+            [...at.segments, "<itemId>"],
+            at.steps,
+            `${labelPrefix}${field.label}: `,
+          );
+          continue;
+        }
+        if (!Array.isArray(value)) continue;
+        value.forEach((item: unknown, index) => {
+          if (!isPlainRecord(item) || typeof item.id !== "string") return;
+          walk(
+            itemFields,
+            item,
+            at.names,
+            [...at.segments, item.id],
+            [...at.steps, index],
+            `${labelPrefix}${field.label} ${index + 1}: `,
+          );
+        });
+      }
+    }
+  };
+  walk(fields, values, [], [], [], "");
+  return found;
+}
+
+/**
+ * The editable fields of one installation-registered section, from
+ * `registeredTextFields`. The path is `<sectionId>.props.` and the segments,
+ * with the page id in front on a page below the home page (ADR-0017).
  *
  * A write reaches the prop by position, as a built-in section's write does,
  * because the draft is a copy of the definition this list was read from.
@@ -356,7 +461,6 @@ function registeredSectionBindings(
 ): EditableFieldBinding[] {
   const registration = pageComponents.components[section.component];
   if (registration === undefined) return [];
-  const bindings: EditableFieldBinding[] = [];
   const writeProp = (
     draft: MutableSiteDefinition,
     steps: ReadonlyArray<string | number>,
@@ -366,79 +470,51 @@ function registeredSectionBindings(
     for (const step of steps.slice(0, -1)) target = target[step];
     target[steps[steps.length - 1]!] = value;
   };
-  const walk = (
-    fields: Readonly<Record<string, PageComponentField>>,
-    values: Readonly<Record<string, unknown>>,
-    segments: ReadonlyArray<string>,
-    steps: ReadonlyArray<string | number>,
-    labelPrefix: string,
-  ) => {
-    for (const [key, field] of Object.entries(fields)) {
-      if (field.editable === false) continue;
-      const value = values[key];
-      const fieldSegments = [...segments, key];
-      const fieldSteps = [...steps, key];
-      const path = pageFieldPath(
-        page,
-        [section.id, "props", ...fieldSegments].join("."),
-      );
+  return registeredTextFields(registration.fields, section.props).flatMap(
+    ({ field, segments, steps, label, value }) => {
       const common = {
-        path,
-        label: `${labelPrefix}${field.label}`,
+        path: pageFieldPath(
+          page,
+          [section.id, "props", ...segments].join("."),
+        ),
+        label,
         group: "Page" as const,
         pageId: page.id,
         section: registration.label,
       };
-      if (field.control === "text" || field.control === "textarea") {
-        if (typeof value !== "string") continue;
-        bindings.push(
-          fieldBinding({
-            ...common,
-            value,
-            multiline: field.control === "textarea",
-            write: (draft, next) => writeProp(draft, fieldSteps, next),
-          }),
-        );
-      } else if (field.control === "richText") {
-        if (!isPlainRecord(value)) continue;
-        bindings.push(
+      if (field.control === "richText") {
+        if (!isPlainRecord(value)) return [];
+        return [
           fieldBinding({
             ...common,
             value: serializeRichTextDocument(value as RichTextDocument),
             multiline: true,
             format: "richText",
             write: (draft, next) =>
-              writeProp(draft, fieldSteps, parseSerializedRichTextDocument(next)),
+              writeProp(draft, steps, parseSerializedRichTextDocument(next)),
           }),
-        );
-      } else if (field.control === "object") {
-        if (!isPlainRecord(value)) continue;
-        walk(
-          field.fields,
-          value,
-          fieldSegments,
-          fieldSteps,
-          `${labelPrefix}${field.label}: `,
-        );
-      } else if (field.control === "array") {
-        if (!Array.isArray(value)) continue;
-        // An item's own `id` names the item. It is not text, so it is left out.
-        const { id: _itemId, ...itemFields } = field.fields;
-        value.forEach((item: unknown, index) => {
-          if (!isPlainRecord(item) || typeof item.id !== "string") return;
-          walk(
-            itemFields,
-            item,
-            [...fieldSegments, item.id],
-            [...fieldSteps, index],
-            `${labelPrefix}${field.label} ${index + 1}: `,
-          );
-        });
+        ];
       }
-    }
-  };
-  walk(registration.fields, section.props, [], [], "");
-  return bindings;
+      if (typeof value !== "string") return [];
+      return [
+        fieldBinding({
+          ...common,
+          value,
+          multiline: field.control === "textarea",
+          write: (draft, next) => writeProp(draft, steps, next),
+        }),
+      ];
+    },
+  );
+}
+
+/**
+ * Whether a section type stores its fields in the `registered` envelope
+ * (`props`), as an installation's sections and the contact form block do.
+ * The registration does not say it, so this reads the section it scaffolds.
+ */
+function isRegisteredComponent(registration: PageComponentRegistration) {
+  return registration.createDefault("section_probe").type === "registered";
 }
 
 /**
@@ -458,59 +534,28 @@ export type SectionTypeTextField = Readonly<{
  * The text fields of one section type, by the same rule that gives a
  * section's fields their paths.
  *
- * A built-in section keeps its text at `<sectionId>.<name>`. An
- * installation-registered section keeps it at `<sectionId>.props.<key>`, and
- * the text of a list item at `<sectionId>.props.<key>.<itemId>.<field>`. A
- * photo, a link, a choice and a protected field are not text, so they are not
- * listed. `foundry.section.list` uses this, so it lists only paths that
- * `content.patch` accepts.
+ * A built-in section keeps its text at `<sectionId>.<name>`. Its nested items
+ * have paths of their own (`<itemId>.<field>`) and are not listed. An
+ * installation-registered section keeps its text at `<sectionId>.props.<key>`,
+ * and the text of a list item at `<sectionId>.props.<key>.<itemId>.<field>`
+ * (`registeredTextFields`). A photo, a link, a choice and a protected field
+ * are not text, so they are not listed. `foundry.section.list` uses this, so
+ * it lists only paths that `content.patch` accepts.
  */
 export function sectionTypeTextFields(
   registration: PageComponentRegistration,
 ): ReadonlyArray<SectionTypeTextField> {
-  const registered =
-    registration.createDefault("section_probe").type === "registered";
-  const listed: SectionTypeTextField[] = [];
-  const walk = (
-    fields: Readonly<Record<string, PageComponentField>>,
-    names: ReadonlyArray<string>,
-    segments: ReadonlyArray<string>,
-    labelPrefix: string,
-  ) => {
-    for (const [key, field] of Object.entries(fields)) {
-      if (field.editable === false) continue;
-      const fieldNames = [...names, key];
-      const fieldSegments = [...segments, key];
-      if (
-        field.control === "text" ||
-        field.control === "textarea" ||
-        field.control === "richText"
-      ) {
-        listed.push({
-          name: fieldNames.join("."),
-          label: `${labelPrefix}${field.label}`,
-          format: field.control === "richText" ? "richText" : "plainText",
-          path: ["<sectionId>", ...fieldSegments].join("."),
-        });
-      } else if (!registered) {
-        // A built-in section's nested items have paths of their own
-        // (`<itemId>.<field>`), and none of them is an editable field here.
-        continue;
-      } else if (field.control === "object") {
-        walk(field.fields, fieldNames, fieldSegments, `${labelPrefix}${field.label}: `);
-      } else if (field.control === "array") {
-        const { id: _itemId, ...itemFields } = field.fields;
-        walk(
-          itemFields,
-          fieldNames,
-          [...fieldSegments, "<itemId>"],
-          `${labelPrefix}${field.label}: `,
-        );
-      }
-    }
-  };
-  walk(registration.fields, [], registered ? ["props"] : [], "");
-  return listed;
+  const registered = isRegisteredComponent(registration);
+  return registeredTextFields(registration.fields)
+    .filter(({ names }) => registered || names.length === 1)
+    .map(({ field, names, segments, label }) => ({
+      name: names.join("."),
+      label,
+      format: field.control === "richText" ? "richText" : "plainText",
+      path: ["<sectionId>", ...(registered ? ["props"] : []), ...segments].join(
+        ".",
+      ),
+    }));
 }
 
 function editableFieldBindings(
