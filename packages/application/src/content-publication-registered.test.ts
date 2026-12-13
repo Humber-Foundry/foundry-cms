@@ -167,10 +167,12 @@ describe("publication of a registered rich-text prop", () => {
   async function publishWith(
     reader: ContentPublishedRevisionReader,
     restorer: ContentPublicationDraftRestorer,
+    extra: Partial<Parameters<typeof createContentPublicationApplication>[0]> = {},
   ) {
     const app = publicationApplication({
       publishedRevisions: reader,
       draftRestorer: restorer,
+      ...extra,
     });
     const approval = await app.commands.approve({
       workspaceId,
@@ -236,6 +238,39 @@ describe("publication of a registered rich-text prop", () => {
     expect(reader.readPublishedArtifact).toHaveBeenCalledWith(
       expect.objectContaining({ path: storyPath }),
     );
+    expect(vi.mocked(restore.restore).mock.calls.at(-1)![0]!.definition).toEqual(
+      (await application.queries.getCurrent()).definition,
+    );
+  });
+
+  it("restores a publication made before registered rich text was published", async () => {
+    // Before ADR-0059, publication had no registry, so the commit has no
+    // file for the registered prop. The foundation registry does not hold
+    // the "longStory" component, so it makes that same older file set.
+    const store = createInMemoryContentPublicationStore();
+    const reader: ContentPublishedRevisionReader = {
+      readPublishedArtifact: vi.fn(async ({ path }) =>
+        committed.find((artifact) => artifact.path === path)?.bytes ?? null,
+      ),
+    };
+    const restore = restorer();
+    const { publication } = await publishWith(reader, restore, {
+      store,
+      pageComponents: foundationPageComponentRegistry,
+    });
+    expect(committed.map(({ path }) => path)).not.toContain(storyPath);
+
+    await publicationApplication({
+      store,
+      publishedRevisions: reader,
+      draftRestorer: restore,
+    }).commands.restore({
+      sourcePublicationId: publication.id,
+      actorId: editorId,
+      workspaceId: createContentWorkspaceId("workspace_restored"),
+      idempotencyKey: "restore-older-publication",
+    });
+
     expect(vi.mocked(restore.restore).mock.calls.at(-1)![0]!.definition).toEqual(
       (await application.queries.getCurrent()).definition,
     );

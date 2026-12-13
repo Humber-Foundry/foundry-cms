@@ -583,6 +583,74 @@ describe("two items of one section with the same id", () => {
   });
 });
 
+describe("an item id that would make an unclear path", () => {
+  // This list declares its own `id` field. Item "a" has the text
+  // `a.body.title`, and item "a.body" would have the text `title`: both at
+  // `section_ids.props.cards.a.body.title`.
+  const declaredIdComponent = createRegisteredPageComponent({
+    type: "declaredIdCards",
+    label: "Declared id cards",
+    fields: {
+      cards: {
+        control: "array",
+        label: "Cards",
+        fields: {
+          id: { control: "text", label: "Card id", defaultValue: "a", editable: false },
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+          body: {
+            control: "object",
+            label: "Body",
+            fields: { title: { control: "text", label: "Title", defaultValue: "Inner" } },
+            defaultValue: { title: "Inner" },
+          },
+        },
+        defaultValue: [{ id: "a", title: "A card", body: { title: "Inner" } }],
+      },
+    },
+  });
+  const declaredIdRegistry = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [declaredIdComponent],
+  );
+  const section = {
+    ...declaredIdComponent.createDefault("section_ids"),
+    props: {
+      cards: [
+        { id: "a", title: "First", body: { title: "Inner" } },
+        { id: "a.body", title: "Second", body: { title: "Other" } },
+      ],
+    },
+  };
+  const definition: SiteDefinition = {
+    ...referenceSiteDefinition,
+    pages: referenceSiteDefinition.pages.map((page) =>
+      page.id !== homePage(referenceSiteDefinition).id
+        ? page
+        : { ...page, sections: [...page.sections, section] },
+    ),
+  };
+
+  it("is refused by the section's validation when the list declares its own id", () => {
+    expect(declaredIdComponent.validate(section)).toEqual({
+      ok: false,
+      errors: {
+        "section_ids.props.cards.1": "Use only fields registered for this item.",
+      },
+    });
+  });
+
+  it("gives no field path to that item", () => {
+    const paths = listEditableSiteFields(definition, declaredIdRegistry).map(
+      ({ path }) => path,
+    );
+
+    expect(paths.filter((path) => path.startsWith("section_ids."))).toEqual([
+      "section_ids.props.cards.a.title",
+      "section_ids.props.cards.a.body.title",
+    ]);
+  });
+});
+
 describe("text inside a list inside a list item", () => {
   const linkGroupsComponent = createRegisteredPageComponent({
     type: "linkGroups",

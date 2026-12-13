@@ -32,6 +32,7 @@ import {
   pageFieldPath,
 } from "./pages";
 import { pageSlugRefusal } from "./page-lifecycle";
+import { projectedItemIdPattern } from "./site-definition-projection.mjs";
 import type {
   PageComponentField,
   PageComponentRegistration,
@@ -427,7 +428,15 @@ function registeredTextFields(
         }
         if (!Array.isArray(value)) continue;
         value.forEach((item: unknown, index) => {
-          if (!isPlainRecord(item) || typeof item.id !== "string") return;
+          // The item id is one path segment. An id with a "." in it could
+          // name a field inside another item, so that item gets no path.
+          if (
+            !isPlainRecord(item) ||
+            typeof item.id !== "string" ||
+            !projectedItemIdPattern.test(item.id)
+          ) {
+            return;
+          }
           walk(
             itemFields,
             item,
@@ -1259,10 +1268,12 @@ export function listTranslatableSiteFields(
 
 /**
  * Throws `DuplicateEditableSiteFieldPathError`, which names the path, when
- * two parts of the site give one translatable field path. No language view
- * of such a site can be made, and the validator refuses it (ADR-0056 section
- * 9). The validator only answers yes or no, so a save, a page operation and
- * a publish call this first, to tell the owner which path to fix.
+ * two parts of the site give one field path. No language view of such a
+ * site can be made, and the validator refuses it (ADR-0056 section 9). The
+ * validator only answers yes or no, so a save, a page operation and a
+ * publish call this first, to tell the owner which path to fix. With the
+ * installation's component registry, the check includes the text of
+ * registered sections (ADR-0059).
  */
 export function requireUniqueSiteFieldPaths(
   definition: SiteDefinition,

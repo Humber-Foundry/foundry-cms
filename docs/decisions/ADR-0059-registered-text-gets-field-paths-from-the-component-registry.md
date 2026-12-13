@@ -61,7 +61,10 @@ To prevent this:
   a letter, a digit or "_" (`page_component_field_key_invalid`). This applies
   at the top level, in an object and in a list item.
 - The registry's validation refuses a registered section that uses one item
-  id twice.
+  id twice. It also refuses an item id that does not have the item id shape
+  (`projectedItemIdPattern`: a lowercase letter, then lowercase letters,
+  digits and "_"). This applies also when a list declares its own `id` field.
+  The field list gives no path to an item whose id does not have this shape.
 - `requireUniqueSiteFieldPaths` takes the registry, so the duplicate-path
   check includes registered text. `applySiteDefinitionEdits`, page add and
   page copy, approval and publication all pass it.
@@ -84,7 +87,8 @@ To prevent this:
 
 The application factories (`createContentRevisionApplication`,
 `createMcpReadApplication`, `createMcpDraftApplication`,
-`createMcpPublicationApplication` and `createContentPublicationApplication`) take the registry as `pageComponents`. Each
+`createMcpPublicationApplication` and `createContentPublicationApplication`)
+take the registry as `pageComponents`. Each
 uses the foundation registry when none is given, the convention these
 factories already follow. The reference installation passes
 `installedPageComponentRegistry` to each of them.
@@ -121,6 +125,12 @@ make the files: the files of the commit, the approval fingerprint
 These files fit the `content/rich-text/` rule that the current version
 already has (ADR-0056 section 1).
 
+A publication made before this change has no file for registered rich text.
+The restore check makes two file sets, with and without the registry. It
+checks the set whose hash is the approved `artifactHash`, so such a
+publication can still be restored. If no set has that hash, it checks the set
+with the registry, and the restore is refused.
+
 ## Consequences
 
 - An agent can write registered text with `foundry.content.patch`, and a
@@ -132,7 +142,8 @@ already has (ADR-0056 section 1).
   text must pass it too.
 - A site with a registered `richText` prop gets new published files, so its
   artifact hash changes once. An approval made before this change no longer
-  matches and must be made again. The reference installation has no
+  matches and must be made again. A publication made before this change can
+  still be restored (section 4). The reference installation has no
   registered `richText` prop, so its published files do not change.
 - No stored shape changes, so there is no schema step. The MCP output schema
   of `foundry.section.list` gains the required `path` on each field.

@@ -1203,6 +1203,24 @@ export function createInMemoryContentPublicationStore(): ContentPublicationStore
   };
 }
 
+/**
+ * The file set whose hash is the approved artifact hash, else the first set.
+ * Before ADR-0059, publication made no file for the rich text of a registered
+ * section. A restore of such a publication gives the set made without the
+ * registry as the second set, so its files are still checked.
+ */
+async function approvedArtifactSet(
+  approvedArtifactHash: string,
+  candidates: ReadonlyArray<ReadonlyArray<ContentPublicationArtifact>>,
+): Promise<ReadonlyArray<ContentPublicationArtifact>> {
+  for (const candidate of candidates) {
+    if ((await hashContentPublicationArtifacts(candidate)) === approvedArtifactHash) {
+      return candidate;
+    }
+  }
+  return candidates[0]!;
+}
+
 export function createContentPublicationApplication({
   store,
   revisions,
@@ -3016,11 +3034,16 @@ export function createContentPublicationApplication({
                 })
               : null;
             const dates = datesBytes === null ? undefined : JSON.parse(datesBytes) as PublicationDates;
-            artifacts = serializeContentPublicationArtifactsForVersion(
-              definition,
-              approval.fingerprint.serializationVersion,
-              dates,
-              pageComponents,
+            artifacts = await approvedArtifactSet(
+              approval.fingerprint.artifactHash,
+              [pageComponents, undefined].map((registry) =>
+                serializeContentPublicationArtifactsForVersion(
+                  definition,
+                  approval.fingerprint.serializationVersion,
+                  dates,
+                  registry,
+                ),
+              ),
             );
           } catch {
             throw new ContentPublicationValidationError(

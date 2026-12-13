@@ -295,7 +295,9 @@ function validateField(
             !Object.hasOwn(field.fields, key) && !(itemId && key === "id"),
         ) ||
         Object.keys(field.fields).some((key) => !Object.hasOwn(item, key)) ||
-        (itemId &&
+        // In registered props, each item id is one field path segment, also
+        // when the list declares its own `id` field (ADR-0059).
+        (registeredProp &&
           (typeof item.id !== "string" ||
             !projectedItemIdPattern.test(item.id)))
       ) {
