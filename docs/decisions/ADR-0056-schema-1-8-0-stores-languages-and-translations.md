@@ -139,7 +139,13 @@ A translated rich-text field can hold a photo that no default-language field
 uses. `siteDefinitionMediaAssetIds` reads the `value` of each translation on a
 page and on a published post. So the static copy step copies the photo, and
 the public media route serves it. A photo found only in a `basis` does not
-count, because no page shows a basis.
+count, because no page shows a basis. Site-level translations are not read,
+because every site field is plain text.
+
+The set does not apply `hiddenIn` or a page's or post's `languages`. A photo
+in a section that one language hides is still served, as it was before 1.8.0.
+The set only grows to cover what a translation adds. Narrowing it to what
+each language shows is left to the per-language pages (#296).
 
 ## Size
 

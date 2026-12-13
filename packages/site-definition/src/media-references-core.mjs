@@ -35,8 +35,9 @@ function collectMediaAssetIds(value, into) {
 /**
  * Every gallery media asset the site references: photos placed as media
  * occurrences, photos chosen for a page-component image field, and the main
- * image, thumbnail and inline images of every published blog post, and the
- * photos in the translated text of each of those (ADR-0056). It is the
+ * image, thumbnail and inline images of every published blog post. It also
+ * includes the photos in the translated text of every page and every
+ * published post (ADR-0056). It is the
  * set copied into static public output and allowed by the public media route;
  * authenticated preview capabilities cover this set for a draft definition.
  *
@@ -70,7 +71,8 @@ export function siteDefinitionMediaAssetIds(definition) {
  * The photos in the translated text of a page or post (ADR-0056). A
  * translated rich-text field can hold a photo that no default-language field
  * uses. Only the `value` counts: the `basis` is the default-language text the
- * translation was made from, and no page shows it.
+ * translation was made from, and no page shows it. Site-level translations
+ * are not read, because every site field is plain text and holds no photo.
  */
 function collectTranslatedMediaAssetIds(translations, into) {
   if (typeof translations !== "object" || translations === null) return;

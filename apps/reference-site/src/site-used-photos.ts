@@ -88,7 +88,8 @@ export function siteStaticImageTiles(
 
 /**
  * Every gallery asset the passed definitions reference — occurrences, page
- * image fields and published blog images. A tile for one of these says the
+ * image fields, published blog images and photos in translated text. A tile
+ * for one of these says the
  * site uses the photo even when no usage line names the place.
  */
 export function siteUsedAssetIds(
