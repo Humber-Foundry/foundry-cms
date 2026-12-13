@@ -1,7 +1,20 @@
 # ADR-0001: Default Cloudflare form-handling adapter
 
-- **Status:** Accepted
+- **Status:** Accepted, amended 2026-12-12
 - **Date:** 2026-07-25
+
+> **Amended 2026-12-12 by issue #285.** The Worker entry
+> (`apps/reference-site/custom-worker.ts`) answers `GET` and `POST` on
+> `/api/forms/<formId>/submissions` before OpenNext. A submission therefore
+> does not load Next.js. On a new Worker instance, a route through Next.js
+> used 109–179 ms of CPU. The Workers Free plan allows 10 ms (spec #280,
+> section 3.3). The intake rules in this record do not change. The route code
+> is in `src/public-form-endpoint.ts` and `src/public-form-intake.ts`. The
+> Next.js route file runs the same code under `next dev`. Every other method,
+> and every other spelling of the path, still goes to OpenNext. The `GET`
+> form status moved too, because it is the same path and every page with a
+> form still asks for it. Issue #284 writes that status into the page at build
+> time, and decides then whether the `GET` route stays.
 
 ## Context
 

@@ -1,87 +1,25 @@
+import { loadHumanAccessEnvironment } from "../../../src/human-access-environment";
 import {
-  SubscriberNotFoundError,
-} from "@humber-foundry/application";
+  newsletterUnsubscribeAction,
+  newsletterUnsubscribePage,
+  type NewsletterUnsubscribePageDependencies,
+} from "../../../src/newsletter-unsubscribe-page";
+import { loadSubscriberLedgerIntegrationApplication } from "../../../src/subscriber-ledger-runtime";
 
-import {
-  loadHumanAccessEnvironment,
-} from "../../../src/human-access-environment";
-import {
-  readNewsletterDeliverySecret,
-} from "../../../src/human-access-configuration";
-import {
-  createSignedNewsletterDeliveryAdapter,
-} from "../../../src/newsletter-unsubscribe-token";
-import {
-  loadSubscriberLedgerIntegrationApplication,
-} from "../../../src/subscriber-ledger-runtime";
-import {
-  escapeHtmlAttribute,
-  newsletterPublicPage,
-} from "../../../src/newsletter-public-page";
-
-const html = (body: string, status = 200) =>
-  newsletterPublicPage({ title: "Newsletter preferences", body, status });
-
-function tokenFromUrl(request: Request) {
-  return new URL(request.url).searchParams.get("token") ?? "";
-}
-
-function deliveryAdapter(
-  environment: Awaited<ReturnType<typeof loadHumanAccessEnvironment>>,
-) {
-  return createSignedNewsletterDeliveryAdapter({
-    unsubscribeUrl: environment.FOUNDRY_CAMPAIGN_UNSUBSCRIBE_URL ?? "",
-    secret: readNewsletterDeliverySecret(environment),
-  });
-}
+/**
+ * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
+ * (#285). This file answers it under `next dev`, with the same code. The page
+ * is described in `src/newsletter-unsubscribe-page.ts`.
+ */
+const dependencies: NewsletterUnsubscribePageDependencies = {
+  loadEnvironment: loadHumanAccessEnvironment,
+  loadApplication: loadSubscriberLedgerIntegrationApplication,
+};
 
 export async function GET(request: Request) {
-  const token = tokenFromUrl(request);
-  if (token === "") {
-    return html("<h1>Unsubscribe link required</h1>", 400);
-  }
-  try {
-    const environment = await loadHumanAccessEnvironment();
-    await deliveryAdapter(environment).consumeUnsubscribeToken(token);
-  } catch {
-    return html(
-      "<main><h1>This unsubscribe link is invalid or expired</h1></main>",
-      400,
-    );
-  }
-  return html(
-    `<main><h1>Unsubscribe from this newsletter?</h1>` +
-      `<form method="post">` +
-      `<input type="hidden" name="token" value="${escapeHtmlAttribute(token)}">` +
-      `<button type="submit">Unsubscribe</button></form></main>`,
-  );
+  return newsletterUnsubscribePage(request, dependencies);
 }
 
 export async function POST(request: Request) {
-  try {
-    const form = await request.formData();
-    const token = String(form.get("token") ?? "");
-    const environment = await loadHumanAccessEnvironment();
-    const verified =
-      await deliveryAdapter(environment).consumeUnsubscribeToken(token);
-    const application = await loadSubscriberLedgerIntegrationApplication();
-    await application.provider.ingestSuppressionByIdentityKey({
-      provider: "foundry_unsubscribe",
-      providerEventId: verified.providerEventId,
-      identityKey: verified.identityKey,
-      reason: "unsubscribed",
-      occurredAt: new Date().toISOString(),
-    });
-    return html(
-      "<main><h1>You are unsubscribed</h1><p>No further action is required.</p></main>",
-    );
-  } catch (error) {
-    if (error instanceof TypeError || error instanceof SubscriberNotFoundError) {
-      return html(
-        "<main><h1>This unsubscribe link is invalid or expired</h1></main>",
-        400,
-      );
-    }
-    throw error;
-  }
+  return newsletterUnsubscribeAction(request, dependencies);
 }

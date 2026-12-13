@@ -51,10 +51,19 @@ import {
   type WebTrafficEnvironment,
 } from "./src/web-traffic-collector";
 import {
+  servePublicWorkerRoute,
+  type PublicWorkerRouteEnvironment,
+} from "./src/public-worker-routes";
+import {
   isWorkerRoute,
   staticNotFoundResponse,
   type StaticAssets,
 } from "./src/static-public-output";
+
+type WorkerEnvironment = McpProductionEnvironment &
+  WebTrafficEnvironment &
+  PublicWorkerRouteEnvironment &
+  Readonly<{ ASSETS: StaticAssets }>;
 
 type ExecutionContext = Readonly<{
   waitUntil(promise: Promise<unknown>): void;
@@ -142,9 +151,7 @@ const dashboardFetch = createDashboardIdentityBoundary<
 
 async function fetch(
   request: Request,
-  environment: McpProductionEnvironment &
-    WebTrafficEnvironment &
-    Readonly<{ ASSETS: StaticAssets }>,
+  environment: WorkerEnvironment,
   context: ExecutionContext,
 ) {
   if (isMcpProductionRequest(request)) {
@@ -175,6 +182,12 @@ async function fetch(
       dataset: environment.FOUNDRY_INTERACTIONS,
       trafficSource: environment.FOUNDRY_WEB_TRAFFIC_SOURCE,
     });
+  }
+  // The public form and newsletter routes are answered here, without loading
+  // Next.js (#285). Any other method or path falls through.
+  const publicRouteResponse = servePublicWorkerRoute(request, environment);
+  if (publicRouteResponse !== null) {
+    return publicRouteResponse;
   }
   // Public pages and posts are static files that Cloudflare serves without
   // the Worker (ADR-0051). Any other path that is not a Worker route has no

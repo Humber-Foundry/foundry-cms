@@ -132,6 +132,28 @@ try {
         "site's not-found page; expected 404 with that page.",
     );
   }
+  // The sitemap and robots file are static files too (ADR-0058). They must
+  // not get the not-found page, and OpenNext must not answer them.
+  const searchFiles = [
+    { path: "/sitemap.xml", start: '<?xml version="1.0"' },
+    { path: "/robots.txt", start: "User-agent: *" },
+  ];
+  for (const file of searchFiles) {
+    const response = await fetch(`${origin}${file.path}`, {
+      redirect: "manual",
+    });
+    const text = await response.text();
+    if (
+      response.status !== 200 ||
+      !text.startsWith(file.start) ||
+      response.headers.get("x-opennext") !== null
+    ) {
+      throw new Error(
+        `${file.path} returned ${response.status} without the static file; ` +
+          "expected 200 with the file from the static copy step.",
+      );
+    }
+  }
   const releaseResponse = await fetch(
     `${origin}/.well-known/foundry-release.json`,
     { redirect: "manual" },
@@ -205,10 +227,58 @@ try {
     );
   }
 
+  // The public form and newsletter routes are answered by the Worker entry
+  // before OpenNext, so they never load Next.js (#285). OpenNext marks each
+  // answer it gives with `x-opennext`. Public pages are static files now
+  // (ADR-0051), so `/dash/design` is the answer that must carry that mark.
+  // Without it, the check below proves nothing.
+  if (designResponse.headers.get("x-opennext") === null) {
+    throw new Error(
+      "The Worker served /dash/design with no x-opennext header, so this " +
+        "check cannot tell which answers came from OpenNext.",
+    );
+  }
+  const workerRoutes = [
+    { method: "GET", path: "/api/forms/contact/submissions", status: 200 },
+    {
+      method: "POST",
+      path: "/api/forms/contact/submissions",
+      status: 400,
+      headers: { "content-type": "text/plain" },
+      body: "not a form envelope",
+    },
+    { method: "GET", path: "/api/newsletter/signup", status: 200 },
+    { method: "GET", path: "/newsletter/confirm", status: 400 },
+    { method: "GET", path: "/newsletter/unsubscribe", status: 400 },
+  ];
+  for (const route of workerRoutes) {
+    const response = await fetch(`${origin}${route.path}`, {
+      method: route.method,
+      headers: route.headers,
+      body: route.body,
+      redirect: "manual",
+    });
+    await response.arrayBuffer();
+    if (response.status !== route.status) {
+      throw new Error(
+        `${route.method} ${route.path} returned ${response.status}; ` +
+          `expected ${route.status}.`,
+      );
+    }
+    if (response.headers.get("x-opennext") !== null) {
+      throw new Error(
+        `${route.method} ${route.path} was answered by OpenNext; the Worker ` +
+          "entry must answer it before Next.js loads.",
+      );
+    }
+  }
+
   console.log(
-    "Verified the public page, fail-closed dashboard with its " +
-      "Content-Security-Policy, and bearer-guarded public integration " +
-      "callback in workerd.",
+    "Verified the public page, the sitemap and robots files, the " +
+      "fail-closed dashboard with its " +
+      "Content-Security-Policy, bearer-guarded public integration " +
+      "callback, and the public form and newsletter routes answered " +
+      "before OpenNext, in workerd.",
   );
 } catch (error) {
   process.stderr.write(previewOutput);

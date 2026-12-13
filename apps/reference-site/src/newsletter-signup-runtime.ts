@@ -151,13 +151,12 @@ export function createNewsletterSignupRuntime({
   });
 }
 
-async function loadStores(): Promise<{
+function storesFor(environment: NewsletterSignupRuntimeEnvironment): {
   environment: NewsletterSignupRuntimeEnvironment;
   signupStore: NewsletterSignupStore;
   ledgerStore: SubscriberLedgerStore;
   identityKeySecret: string;
-}> {
-  const environment = await loadNewsletterSignupEnvironment();
+} {
   if (environment.FOUNDRY_DB === undefined) {
     throw new Error("newsletter_signup_not_configured");
   }
@@ -168,6 +167,20 @@ async function loadStores(): Promise<{
     identityKeySecret:
       environment.FOUNDRY_SUBSCRIBER_IDENTITY_SECRET ?? "",
   };
+}
+
+async function loadStores() {
+  return storesFor(await loadNewsletterSignupEnvironment());
+}
+
+/**
+ * The signup application for one set of Cloudflare bindings. The Worker entry
+ * passes its own `env` (see `public-worker-routes.ts`).
+ */
+export function newsletterSignupApplicationFromBindings(
+  environment: NewsletterSignupRuntimeEnvironment,
+): NewsletterSignupApplication {
+  return createNewsletterSignupRuntime(storesFor(environment));
 }
 
 export async function loadNewsletterSignupApplication(): Promise<NewsletterSignupApplication> {
