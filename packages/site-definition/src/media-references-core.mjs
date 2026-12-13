@@ -83,21 +83,29 @@ export function siteDefinitionMediaAssetIds(definition) {
         ? path.slice(page.id.length + 1)
         : path;
       const [owner, ...property] = pathInPage.split(".");
-      // The sections that can hold this field: each one with a record (the
-      // section or an item in it) that has the owner's id and a value at the
-      // rest of the path. Ids alone can clash, because an item id is unique
-      // only inside its section. A path that no section holds belongs to the
-      // page. When more than one section can hold it, every one of them must
-      // be shown, so a photo that may be hidden is never published.
-      const holders = sections.filter(({ section }) =>
-        recordsWithId(section, owner).some(
-          (record) => valueAt(record, property) !== undefined,
-        ),
+      // The sections that hold this field. A translated field holds a photo
+      // only when it is rich text, and today the only rich-text field a page
+      // translation can name is a built-in section's own field, such as a
+      // call to action's `body` (ADR-0056). So a holder is a built-in section
+      // with a record (the section or an item in it) that has the owner's id
+      // and a rich-text document at the rest of the path. A registered
+      // section has no translatable field yet, so it holds none, even when
+      // one of its items has the same id. Ids alone can clash, because the
+      // validator does not require section ids, or item ids in different
+      // sections, to be different. A path that no section holds is not a
+      // rich-text field, so no language shows a photo from it. When more than
+      // one section holds a field, every one of them must be shown, so a
+      // photo that may be hidden is never published.
+      const holders = sections.filter(
+        ({ section }) =>
+          section.type !== "registered" &&
+          recordsWithId(section, owner).some((record) =>
+            isRichTextDocumentValue(valueAt(record, property)),
+          ),
       );
       const shown =
-        holders.length === 0
-          ? shows(pageLanguages, language)
-          : holders.every(({ languages }) => shows(languages, language));
+        holders.length > 0 &&
+        holders.every(({ languages }) => shows(languages, language));
       if (shown) collectMediaAssetIds(value, ids);
     });
   }
@@ -136,6 +144,16 @@ function recordsWithId(value, id, into = []) {
     for (const item of Object.values(value)) recordsWithId(item, id, into);
   }
   return into;
+}
+
+/** Whether a value is a rich-text document. */
+function isRichTextDocumentValue(value) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    value.type === "document" &&
+    Array.isArray(value.children)
+  );
 }
 
 /** The value at a property path inside a record, or `undefined`. */

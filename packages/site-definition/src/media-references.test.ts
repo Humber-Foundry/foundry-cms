@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   homePage,
+  languageView,
+  setTranslation,
   RICH_TEXT_VERSION,
   createBlogPostId,
   referenceSiteDefinition,
@@ -248,7 +250,7 @@ describe("siteDefinitionMediaAssetIds", () => {
         {
           ...home,
           translations: {
-            fr: { "section_story.body": translation("/api/media/asset_page_fr", "/api/media/asset_old") },
+            fr: { "section_contact.body": translation("/api/media/asset_page_fr", "/api/media/asset_old") },
           },
         },
       ],
@@ -450,19 +452,21 @@ describe("siteDefinitionMediaAssetIds", () => {
     expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_cta_fr")).toBe(false);
   });
 
-  it("needs every possible holder shown when two records could hold a field", () => {
+  it("needs every holder shown when two sections hold a field", () => {
     const body = (src: string) => ({
       version: RICH_TEXT_VERSION,
       type: "document" as const,
       children: [{ type: "image" as const, src, alt: "Photo" }],
     });
-    // Two items with the same id, each with a `body`. The field
-    // `shared_item.body` could belong to either one.
-    const cards = (id: string, hiddenIn: string[]) => ({
-      id,
-      type: "registered",
-      component: "cardList",
-      props: { cards: [{ id: "shared_item", body: body("/api/media/asset_card") }] },
+    // Two calls to action with the same id. The field `section_cta.body`
+    // names both of them.
+    const callToAction = (hiddenIn: string[]) => ({
+      id: "section_cta",
+      type: "callToAction",
+      eyebrow: "Eyebrow",
+      title: "Title",
+      body: body("/api/media/asset_cta"),
+      action: { label: "Write", href: "#contact" },
       hiddenIn,
     });
     const site = (firstHiddenIn: string[], secondHiddenIn: string[]) =>
@@ -475,15 +479,12 @@ describe("siteDefinitionMediaAssetIds", () => {
         pages: [
           {
             ...homePage(referenceSiteDefinition),
-            sections: [
-              cards("section_first", firstHiddenIn),
-              cards("section_second", secondHiddenIn),
-            ],
+            sections: [callToAction(firstHiddenIn), callToAction(secondHiddenIn)],
             translations: {
               fr: {
-                "shared_item.body": {
-                  value: body("/api/media/asset_shared_fr"),
-                  basis: body("/api/media/asset_card"),
+                "section_cta.body": {
+                  value: body("/api/media/asset_cta_fr"),
+                  basis: body("/api/media/asset_cta"),
                 },
               },
             },
@@ -491,18 +492,99 @@ describe("siteDefinitionMediaAssetIds", () => {
         ],
       }) as unknown as SiteDefinition;
 
-    // A photo that might be hidden is never published.
-    expect(siteDefinitionMediaAssetIds(site([], [])).has("asset_shared_fr")).toBe(true);
-    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_shared_fr")).toBe(false);
-    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_shared_fr")).toBe(false);
+    // A photo that may be hidden is never published.
+    expect(siteDefinitionMediaAssetIds(site([], [])).has("asset_cta_fr")).toBe(true);
+    expect(siteDefinitionMediaAssetIds(site(["fr"], [])).has("asset_cta_fr")).toBe(false);
+    expect(siteDefinitionMediaAssetIds(site([], ["fr"])).has("asset_cta_fr")).toBe(false);
   });
 
-  it("finds the section of a translated field through an item id inside it", () => {
+  describe("matches what the language view shows", () => {
+    const photo = (src: string) => ({
+      version: RICH_TEXT_VERSION,
+      type: "document" as const,
+      children: [{ type: "image" as const, src, alt: "Photo" }],
+    });
+    /**
+     * The reference site in English and French, with a French photo in the
+     * call to action's body. A registered section has an item whose id is the
+     * call to action's id, and which has its own `body`.
+     */
+    function site(contactHiddenIn: string[], registeredHiddenIn: string[]): SiteDefinition {
+      const home = homePage(referenceSiteDefinition);
+      const twoLanguages = {
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        pages: [
+          {
+            ...home,
+            sections: [
+              ...home.sections.map((section) =>
+                section.id === "section_contact"
+                  ? { ...section, hiddenIn: contactHiddenIn }
+                  : section,
+              ),
+              {
+                id: "section_reg",
+                type: "registered",
+                component: "cardList",
+                props: {
+                  cards: [{ id: "section_contact", body: photo("/api/media/asset_card") }],
+                },
+                hiddenIn: registeredHiddenIn,
+              },
+            ],
+          },
+        ],
+      } as unknown as SiteDefinition;
+      return setTranslation(
+        twoLanguages,
+        "fr",
+        "section_contact.body",
+        photo("/api/media/asset_contact_fr"),
+      );
+    }
+
+    /** Every photo that some language's view of the site shows. */
+    function shownPhotos(definition: SiteDefinition): Set<string> {
+      const shown = new Set<string>();
+      for (const language of definition.site.languages.available) {
+        for (const id of siteDefinitionMediaAssetIds(languageView(definition, language).definition)) {
+          shown.add(id);
+        }
+      }
+      return shown;
+    }
+
+    for (const [contactHiddenIn, registeredHiddenIn] of [
+      [[], []],
+      [[], ["fr"]],
+      [["fr"], []],
+      [["fr"], ["fr"]],
+    ]) {
+      it(`call to action hidden in [${contactHiddenIn}], registered section hidden in [${registeredHiddenIn}]`, () => {
+        const definition = site(contactHiddenIn!, registeredHiddenIn!);
+        const collected = siteDefinitionMediaAssetIds(definition);
+        const shown = shownPhotos(definition);
+
+        // No photo the view shows is left out.
+        for (const id of shown) expect(collected.has(id)).toBe(true);
+        // The French photo is collected exactly when French shows it.
+        expect(collected.has("asset_contact_fr")).toBe(shown.has("asset_contact_fr"));
+      });
+    }
+  });
+
+  it("collects no photo from a translation that no built-in rich-text field holds", () => {
     const body = (src: string) => ({
       version: RICH_TEXT_VERSION,
       type: "document" as const,
       children: [{ type: "image" as const, src, alt: "Photo" }],
     });
+    // A registered section has no translatable field yet, so the language
+    // view never writes this translation and never shows its photo.
     const definition = {
       ...referenceSiteDefinition,
       site: {
@@ -521,16 +603,14 @@ describe("siteDefinitionMediaAssetIds", () => {
               id: "section_cards",
               type: "registered",
               component: "cardList",
-              hiddenIn: ["fr"],
               props: { cards: [{ id: "section_cards_item_1", body: body("/api/media/asset_card") }] },
             },
           ],
           translations: {
             fr: {
-              // The path names the section through the id of an item in it.
               "page_cards.section_cards_item_1.body": {
                 value: body("/api/media/asset_item_fr"),
-                basis: body("/api/media/asset_basis"),
+                basis: body("/api/media/asset_card"),
               },
             },
           },
@@ -538,15 +618,9 @@ describe("siteDefinitionMediaAssetIds", () => {
       ],
     } as unknown as SiteDefinition;
 
-    expect(siteDefinitionMediaAssetIds(definition).has("asset_item_fr")).toBe(false);
-
-    const shown = structuredClone(definition) as unknown as {
-      pages: Array<{ sections: Array<{ hiddenIn?: string[] }> }>;
-    };
-    delete shown.pages[1]!.sections[0]!.hiddenIn;
-    expect(
-      siteDefinitionMediaAssetIds(shown as unknown as SiteDefinition).has("asset_item_fr"),
-    ).toBe(true);
+    const ids = siteDefinitionMediaAssetIds(definition);
+    expect(ids.has("asset_card")).toBe(true);
+    expect(ids.has("asset_item_fr")).toBe(false);
   });
 });
 

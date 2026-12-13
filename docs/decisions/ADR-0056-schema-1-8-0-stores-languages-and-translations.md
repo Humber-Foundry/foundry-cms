@@ -145,15 +145,24 @@ because every site field is plain text.
 Only content that at least one site language shows adds photos to the set:
 
 - A translation counts only in a language that its page or post is shown in.
-- A translation of a section field counts only in a language that does not
-  hide the section (`hiddenIn`). A field path is an owner id and a property
-  path, for example `section_cta.body`. The section that holds the field has
-  a record (the section or an item in it) with that id and a value at that
-  property path. An id alone is not enough, because the validator does not
-  require section ids, or item ids in different sections, to be different.
-- When more than one section could hold a field, the photo counts only in a
-  language that shows every one of them. So a photo that may be hidden is
-  never published. A path that no section holds belongs to the page.
+- A page translation can show a photo only through a rich-text field. Today
+  the only such field is a built-in section's own field, such as a call to
+  action's `body`. A registered section has no translatable field until #294.
+  A field path is an owner id and a property path, for example
+  `section_cta.body`. The section that holds the field is a built-in section
+  with a record (the section or an item in it) with that id and a rich-text
+  document at that property path. An id alone is not enough, because the
+  validator does not require section ids, or item ids in different sections,
+  to be different.
+- A translation counts only in a language that shows its holder
+  (`hiddenIn`). A translation that no section holds is not a rich-text field,
+  so it adds no photo. When more than one section holds a field, the photo
+  counts only in a language that shows every one of them, so a photo that may
+  be hidden is never published.
+- When #294 makes registered fields translatable, this rule must change with
+  it. A test checks the set against the photos that `languageView` shows in
+  each language, for a site where a registered item has a call to action's
+  id. #294 must extend that test to its new fields.
 - A section's own photos count when at least one of its page's languages
   shows it. A section hidden in every one of those languages adds nothing.
 
