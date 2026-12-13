@@ -4,7 +4,9 @@ A whole-path check follows one action from the public site to the dashboard
 against the built Worker. It uses a real local D1 database, local R2, the
 real Turnstile widget and a signed-in Owner. Use one when the proof you need
 crosses the visitor side and the dashboard side, for example "a visitor's form
-message appears in Messages".
+message appears in Messages". A path can also start on the dashboard side. For
+example, the MCP check has the Owner approve a connection, then calls MCP
+tools with the token.
 
 The other browser checks in `scripts/verify-*-browser.mjs` run `next dev`.
 There the dashboard signs in a built-in local Owner and reads no database, so
