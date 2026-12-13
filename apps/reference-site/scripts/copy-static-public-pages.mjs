@@ -194,8 +194,8 @@ export async function loadImageLibrary() {
     try {
       const foundation = createRequire(import.meta.url).resolve("@humber-foundry/reference-site/package.json");
       return (await import(pathToFileURL(createRequire(foundation).resolve("sharp")).href)).default;
-    } catch {
-      throw new Error("Responsive photo copies need the sharp image library. Run npm install.");
+    } catch (cause) {
+      throw new Error("Responsive photo copies need the sharp image library. Run npm install.", { cause });
     }
   })();
   return imageLibrary;
@@ -227,7 +227,9 @@ async function makeResponsiveCopies(id, bytes, { root }) {
   const cache = join(root, responsiveCopyCache);
   const copies = [];
   for (const width of copyWidthsFor(size.width)) {
-    const cached = join(cache, `${fullHash}-${width}.webp`);
+    // The name holds every setting that changes the bytes, so a new quality
+    // or a new sharp version never reuses an old copy.
+    const cached = join(cache, `${fullHash}-${width}-q${responsiveCopyQuality}-sharp${sharp.versions.sharp}.webp`);
     let copy;
     try {
       copy = await readFile(cached);
@@ -305,8 +307,8 @@ function rewriteResponsiveProps(tagName, props, photos) {
     return srcSet === null ? props : { ...props, srcSet, type: "image/webp" };
   }
   const photo = galleryPhoto(props.src, photos);
-  if (photo === null || photo.width === undefined) return props;
-  return { ...props, width: photo.width, height: photo.height };
+  if (photo === null || photo.size === null) return props;
+  return { ...props, width: photo.size.width, height: photo.size.height };
 }
 
 function rewriteHtmlResponsiveAttributes(tag, tagName, attributes, photos) {
@@ -317,10 +319,10 @@ function rewriteHtmlResponsiveAttributes(tag, tagName, attributes, photos) {
     return attributes.has("type") ? withCopies : withCopies.replace(/\s*(\/?)>$/u, ' type="image/webp"$1>');
   }
   const photo = galleryPhoto(attributes.get("src"), photos);
-  if (photo === null || photo.width === undefined) return tag;
+  if (photo === null || photo.size === null) return tag;
   return tag
     .replace(/\s(?:width|height)=(['"]).*?\1/giu, "")
-    .replace(/\s*(\/?)>$/u, ` width="${photo.width}" height="${photo.height}"$1>`);
+    .replace(/\s*(\/?)>$/u, ` width="${photo.size.width}" height="${photo.size.height}"$1>`);
 }
 
 function rewriteHtmlImageAttributes(html, photos, canonicalOrigin) {
@@ -351,8 +353,8 @@ function htmlAttributes(tag) {
   return attributes;
 }
 
-/** The index just past the JSON object that starts at `start`. */
-function jsonObjectEnd(text, start) {
+/** The index just past the JSON object or array that starts at `start`. */
+function jsonValueEnd(text, start) {
   let depth = 0;
   let inString = false;
   for (let index = start; index < text.length; index++) {
@@ -380,7 +382,7 @@ function rewriteFlightResponsiveElements(row, photos) {
   for (const match of row.matchAll(flightResponsiveElement)) {
     const start = match.index + match[0].length - 1;
     if (start < cursor) continue;
-    const end = jsonObjectEnd(row, start);
+    const end = jsonValueEnd(row, start);
     const props = JSON.parse(row.slice(start, end));
     const rewritten = rewriteResponsiveProps(match[1], props, photos);
     result += row.slice(cursor, start) + (rewritten === props ? row.slice(start, end) : JSON.stringify(rewritten));
@@ -554,13 +556,14 @@ export async function copyStaticPublicPages(root, options = {}) {
       await writeFile(join(staging, id), bytes);
       const responsive = await makeResponsiveCopies(id, bytes, { root });
       for (const copy of responsive?.copies ?? []) {
-        await mkdir(join(staging, "copies"), { recursive: true });
-        await writeFile(join(staging, "copies", copy.path.slice(responsiveCopyDirectory.length + 1)), copy.bytes);
+        // Staged at the same relative path as in the static assets.
+        await mkdir(join(staging, responsiveCopyDirectory), { recursive: true });
+        await writeFile(join(staging, copy.path), copy.bytes);
       }
       photos.set(id, {
         extension,
-        width: responsive?.width,
-        height: responsive?.height,
+        // The displayed size, or null when the build cannot read the photo.
+        size: responsive === null ? null : { width: responsive.width, height: responsive.height },
         copies: (responsive?.copies ?? []).map(({ width, path }) => ({ width, path })),
       });
     }
@@ -618,9 +621,9 @@ export async function copyStaticPublicPages(root, options = {}) {
       await mkdir(join(assetRoot, "media"), { recursive: true });
       await copyFile(join(staging, id), join(assetRoot, path));
       written.push(path);
+      if (photo.copies.length > 0) await mkdir(join(assetRoot, responsiveCopyDirectory), { recursive: true });
       for (const copy of photo.copies) {
-        await mkdir(join(assetRoot, responsiveCopyDirectory), { recursive: true });
-        await copyFile(join(staging, "copies", copy.path.slice(responsiveCopyDirectory.length + 1)), join(assetRoot, copy.path));
+        await copyFile(join(staging, copy.path), join(assetRoot, copy.path));
         written.push(copy.path);
       }
     }

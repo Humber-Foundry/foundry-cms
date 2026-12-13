@@ -7,7 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { RichTextRenderer } from "./rich-text-renderer";
-import { SitePhoto } from "./site-photo";
+import { photoSizes, SitePhoto } from "./site-photo";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
 
 export function BlogPostRenderer({
@@ -63,8 +63,7 @@ export function BlogPostRenderer({
                 alt={mainImage.alt}
                 delivery={mediaDelivery}
                 accessToken={mediaAccessToken}
-                // The article is at most 48rem wide.
-                sizes="(max-width: 48rem) 100vw, 48rem"
+                sizes={photoSizes.blogArticle}
                 loading="eager"
               />
             </figure>

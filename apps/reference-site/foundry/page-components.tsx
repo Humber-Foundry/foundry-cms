@@ -5,7 +5,6 @@ import {
   foundationPageComponentRegistry,
   mediaAssetIdFromPublishedPath,
   resolveMediaImageSrc,
-  type MediaImageDelivery,
   type PageComponentField,
   type PageComponentRegistration,
   type PageComponentRegistry,
@@ -13,7 +12,7 @@ import {
   type RegisteredPageComponentProps,
   type RegisteredPageSection,
 } from "@humber-foundry/site-definition";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   renderCallToActionPageComponent,
   renderHeroPageComponent,
@@ -25,7 +24,7 @@ import {
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
 import { AttentionNotes } from "../components/attention-notes";
-import { SitePhoto } from "../components/site-photo";
+import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
 import { NewsletterSignupForm } from "../components/newsletter-signup-form";
 
@@ -263,15 +262,7 @@ function inlineTextFor(
 function imageFor(
   inlineImage: InlineImageRenderer | undefined,
   path: string,
-  image: Readonly<{
-    src: string;
-    alt: string;
-    delivery: MediaImageDelivery;
-    accessToken: string | undefined;
-    sizes: string;
-    width?: number;
-    height?: number;
-  }>,
+  image: ComponentProps<typeof SitePhoto>,
 ): ReactNode {
   if (inlineImage !== undefined) {
     return inlineImage(
@@ -370,7 +361,7 @@ const installedRegistrations = Object.freeze([
             alt: props.imageAlt,
             delivery: mediaDelivery,
             accessToken: mediaAccessToken,
-            sizes: "(max-width: 760px) 100vw, 50vw",
+            sizes: photoSizes.halfColumn,
           })}
         </figure>
         <div className="story-copy">
@@ -473,7 +464,7 @@ const installedRegistrations = Object.freeze([
                 alt: props.imageAlt,
                 delivery: mediaDelivery,
                 accessToken: mediaAccessToken,
-                sizes: "(max-width: 760px) 100vw, 50vw",
+                sizes: photoSizes.halfColumn,
                 // The size of the bundled default photo. A gallery photo gets
                 // its own size from the static copy step.
                 ...(mediaAssetIdFromPublishedPath(props.imageSrc) === null

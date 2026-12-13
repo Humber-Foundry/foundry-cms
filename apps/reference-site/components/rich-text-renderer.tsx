@@ -7,7 +7,7 @@ import {
   type RichTextText,
 } from "@humber-foundry/site-definition";
 
-import { SitePhoto } from "./site-photo";
+import { photoSizes, SitePhoto } from "./site-photo";
 
 function Text({ node }: { node: RichTextText }) {
   let content = <>{node.text}</>;
@@ -93,8 +93,7 @@ export function RichTextRenderer({
             alt={image.alt}
             delivery={mediaDelivery}
             accessToken={mediaAccessToken}
-            // A blog article is at most 48rem wide.
-            sizes="(max-width: 48rem) 100vw, 48rem"
+            sizes={photoSizes.blogArticle}
           />
         </figure>
       ),

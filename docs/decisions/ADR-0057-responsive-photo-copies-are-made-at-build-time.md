@@ -81,7 +81,9 @@ public page offers them in a `<picture>`.**
   as for the originals. The next copy step removes a copy that is no longer
   published.
 - A copy is also kept in the build cache, at
-  `.next/cache/foundry-photo-copies/<full hash>-<width>.webp`. Workers Builds
+  `.next/cache/foundry-photo-copies/<full hash>-<width>-q80-sharp<version>.webp`.
+  The name holds the quality and the `sharp` version, so a change to either
+  makes new copies. Workers Builds
   keeps `.next/cache` between builds when build caching is on. The next build
   reuses the copy and does not make it again.
 
@@ -128,9 +130,11 @@ No Cloudflare product is added, and no Worker request is added: a copy is a
 static file. R2 reads do not change, because the step already reads each
 published photo once a build (#287).
 
-The cost is build time. Measured on 2026-12-12 with `sharp` 0.35.2 limited to
-two threads (`sharp.concurrency(2)`), on an Apple M4, with a noise image (the
-worst case for an encoder):
+The cost is build time. Measured on 2026-12-12 with `sharp` 0.35.2 on an Apple
+M4, with a noise image (the worst case for an encoder). To act like the
+2 vCPU build machine, the measurement limited `sharp` to two threads
+(`sharp.concurrency(2)`). The product code does not set the thread count:
+`sharp` uses the CPUs the machine has.
 
 | Source | Time to make all copies |
 |---|---|
@@ -157,11 +161,18 @@ of the build, would reach it
 - A phone downloads a copy near its screen width. In the measurement above,
   the 960-pixel copy was 106 KB and the 12-megapixel original was 6.7 MB.
 - The build depends on `sharp`, a native module. npm installs a prebuilt copy
-  for the build machine. The installation package lists it as a dependency
-  (`apps/reference-site/package.json`).
+  for the build machine. The foundation package `@humber-foundry/reference-site`
+  lists it as a dependency (`apps/reference-site/package.json`). An
+  installation does not list it itself: npm installs it with the foundation
+  package, at the top of `node_modules` or inside that package. So
+  `loadImageLibrary` looks in both places, and `npm run release:verify` checks
+  that a new installation can load it and make a WebP copy.
 - Each build that adds many new photos is slower. The first build of a site
   with more than about 500 large photos could reach the 20-minute timeout.
   Making the copies over several builds is a later change.
+- The step never removes a copy from the build cache. Workers Builds removes
+  an entry that no build has read for 7 days. On a developer's machine,
+  `.next/cache` grows until someone deletes it.
 - The original stays at its address, for share images (`og:image`) and for a
   browser that cannot show WebP.
 - The thumbnail variant (ADR-0011) does not change. It is still made by the

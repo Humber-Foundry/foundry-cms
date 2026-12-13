@@ -6,6 +6,17 @@ import {
 import type { CSSProperties } from "react";
 
 /**
+ * `sizes` values that more than one renderer uses. Each matches a layout in
+ * `app/public.css`.
+ */
+export const photoSizes = Object.freeze({
+  /** A blog article is at most 48rem wide. */
+  blogArticle: "(max-width: 48rem) 100vw, 48rem",
+  /** One of two columns, or the full width on a phone. */
+  halfColumn: "(max-width: 760px) 100vw, 50vw",
+});
+
+/**
  * One photo on a public page, a preview or the editor canvas.
  *
  * On the public site (published delivery), a gallery photo is drawn as a
@@ -46,12 +57,12 @@ export function SitePhoto({
   width?: number;
   height?: number;
 }>) {
-  const shown = resolveMediaImageSrc(src, delivery, accessToken);
+  const resolvedSrc = resolveMediaImageSrc(src, delivery, accessToken);
   const image = (
     <img
       className={className}
       style={style}
-      src={shown}
+      src={resolvedSrc}
       alt={alt}
       loading={loading === "lazy" ? "lazy" : undefined}
       decoding="async"
@@ -64,7 +75,7 @@ export function SitePhoto({
   }
   return (
     <picture style={{ display: "contents" }}>
-      <source srcSet={shown} sizes={sizes} />
+      <source srcSet={resolvedSrc} sizes={sizes} />
       {image}
     </picture>
   );

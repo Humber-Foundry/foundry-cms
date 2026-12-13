@@ -553,11 +553,13 @@ describe("responsive photo copies", () => {
   it("reuses a copy from the build cache instead of making it again", async () => {
     const root = await heroFixture();
     const bytes = await photo(300, 200);
-    const fullHash = createHash("sha256").update(bytes).digest("hex");
-    const cached = await photo(300, 200);
-    const cachedWebp = await sharp(cached).webp().toBuffer();
-    await mkdir(join(root, ".next/cache/foundry-photo-copies"), { recursive: true });
-    await writeFile(join(root, `.next/cache/foundry-photo-copies/${fullHash}-300.webp`), cachedWebp);
+    await copyStaticPublicPages(root, { readPhoto: async () => bytes });
+    const cache = join(root, ".next/cache/foundry-photo-copies");
+    const [cachedName] = await readdir(cache);
+    expect(cachedName).toMatch(new RegExp(`^${createHash("sha256").update(bytes).digest("hex")}-300-q80-sharp`, "u"));
+    const cachedWebp = await sharp(await photo(300, 200)).webp({ quality: 10 }).toBuffer();
+    await writeFile(join(cache, cachedName), cachedWebp);
+    await writeFile(join(root, ".next/server/app/index.html"), pictureHtml + flightScripts(pictureFlight));
 
     await copyStaticPublicPages(root, { readPhoto: async () => bytes });
 
