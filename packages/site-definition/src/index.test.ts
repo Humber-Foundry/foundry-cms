@@ -1323,6 +1323,22 @@ describe("the 1.7.0 to 1.8.0 projection", () => {
     expect(sortKeys(fromD1Row)).toStrictEqual(sortKeys(fromPublishedFile));
   });
 
+  it("projects a D1 row and a published file the same way when a page has no media", () => {
+    const stored = storedAt170();
+    for (const page of stored.pages) delete page.media;
+
+    const fromD1Row = upgradeSiteDefinition(structuredClone(stored));
+    const fromPublishedFile = projectPublishedSiteDefinition(
+      structuredClone(stored),
+    );
+
+    expect(fromD1Row).toStrictEqual(fromPublishedFile);
+    // Every page gets an explicit, empty media list.
+    for (const page of fromD1Row.pages) {
+      expect(page.media).toStrictEqual([]);
+    }
+  });
+
   it("keeps an item id that was already stored", () => {
     const stored = storedAt170();
     stored.pages[0].sections.at(-1).props.cards[1].id = "section_cards_item_7";

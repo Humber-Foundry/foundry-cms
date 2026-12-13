@@ -133,7 +133,7 @@ approval whose fingerprint names another schema version with
 missing SEO title or description is blank, so the SEO fallback runs inside
 the language. Neither is reported as default-language text.
 
-### 9. A photo in a translation is a published photo
+### 9. A photo in a shown translation is a published photo
 
 A translated rich-text field can hold a photo that no default-language field
 uses. `siteDefinitionMediaAssetIds` reads the `value` of each translation on a
@@ -142,12 +142,29 @@ the public media route serves it. A photo found only in a `basis` does not
 count, because no page shows a basis. Site-level translations are not read,
 because every site field is plain text.
 
-The set does not apply `hiddenIn` or a page's or post's `languages`. A photo
-in a section that one language hides is still served, as every section's
-photos were before 1.8.0. The set only grows to cover what a translation adds.
-This keeps one photo set for every language. #291 section 4.5 says "Layout
-and photos are shared by English and French", and section 6 says "One photo
-serves every language." No ticket plans to narrow the set.
+Only content that at least one site language shows adds photos to the set:
+
+- A translation counts only in a language that its page or post is shown in.
+- A translation of a section field counts only in a language that does not
+  hide the section (`hiddenIn`). The field path names the section by its id,
+  or by the id of an item inside it.
+- A section's own photos count when at least one of its page's languages
+  shows it. A section hidden in every one of those languages adds nothing.
+
+So a photo that only a hidden translation uses is not copied into the static
+files and is not served. A photo that some language shows is served once,
+for every language. #291 section 4.5 says "Layout and photos are shared by
+English and French", and section 6 says "One photo serves every language."
+
+### 10. Both read paths give the same definition
+
+A D1 revision row goes through `upgradeSiteDefinition`, and the published
+file goes through `projectPublishedSiteDefinition`. Before 1.8.0 only the
+published-file path gave a page with no `media` an empty list. Now the shared
+projection gives every projected page an explicit `media` list, and
+`projectPublishedSiteDefinition` is the same projection. So a valid 1.7.0
+definition upgrades to the same 1.8.0 definition on both paths, whatever its
+key order and whether its pages have `media`.
 
 ## Size
 

@@ -402,19 +402,18 @@ export function projectSiteDefinitionSchema(value) {
   // The language settings and the registered item ids arrived with 1.8.0,
   // after the page collection, so this step runs last.
   projectSiteLanguages(projected);
+  // Every projected page gets an explicit media list. A D1 revision row and a
+  // published file then upgrade to the same definition (ADR-0056).
+  for (const page of projected.pages) {
+    page.media ??= [];
+  }
   return projected;
 }
 
+/**
+ * Project the published Site Definition file. It is the same projection as a
+ * D1 revision row gets, so both read paths give the same definition.
+ */
 export function projectPublishedSiteDefinition(value) {
-  const projected = projectSiteDefinitionSchema(value);
-  if (projected === value) {
-    return projected;
-  }
-  return {
-    ...projected,
-    pages: projected.pages.map((page) => ({
-      ...page,
-      media: page.media ?? [],
-    })),
-  };
+  return projectSiteDefinitionSchema(value);
 }
