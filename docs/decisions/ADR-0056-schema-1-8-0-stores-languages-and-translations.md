@@ -133,6 +133,14 @@ approval whose fingerprint names another schema version with
 missing SEO title or description is blank, so the SEO fallback runs inside
 the language. Neither is reported as default-language text.
 
+### 9. A photo in a translation is a published photo
+
+A translated rich-text field can hold a photo that no default-language field
+uses. `siteDefinitionMediaAssetIds` reads the `value` of each translation on a
+page and on a published post. So the static copy step copies the photo, and
+the public media route serves it. A photo found only in a `basis` does not
+count, because no page shows a basis.
+
 ## Size
 
 Measured on the reference site with one fully translated language
