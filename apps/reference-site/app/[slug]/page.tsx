@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { homePage, homePageSlug } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
 import {
@@ -58,5 +59,10 @@ export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
 
 export default async function SitePageRoute(props: SitePageRouteProps) {
   const { definition, page } = await loadSitePage(props);
-  return <SiteRenderer definition={definition} page={page} />;
+  return (
+    <>
+      <SiteRenderer definition={definition} page={page} />
+      <PageViewBeacon />
+    </>
+  );
 }
