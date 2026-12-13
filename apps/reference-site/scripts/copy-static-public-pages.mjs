@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  prerenderedPublicPagePaths,
+  publicHtmlFiles,
+  publishedSiteLanguages,
   readPublishedDefinition,
   verifyPrerenderedPublicPages,
 } from "./verify-prerendered-public-pages.mjs";
@@ -78,22 +79,27 @@ async function copyToAssets(root, source, target) {
 
 /**
  * Copies every published page and post, then the not-found page, into the
- * static assets. Returns the asset paths it wrote. It checks every file before
- * it writes any, so a failed build leaves no partial public site.
+ * static assets. A `prefixed` site also gets one home page per language at
+ * `/<lang>/` (ADR-0053). `languages` defaults to the language settings of
+ * the published site. Returns the asset paths it wrote.
+ *
+ * It checks every file before it writes any, so a failed build leaves no
+ * partial public site.
  */
-export async function copyStaticPublicPages(root) {
+export async function copyStaticPublicPages(root, languages) {
   const definition = await readPublishedDefinition(root);
+  const settings = languages ?? publishedSiteLanguages(definition);
   const conflicts = staticPathConflicts(definition);
   if (conflicts.length > 0) {
     throw new Error(conflicts.join("\n"));
   }
-  await verifyPrerenderedPublicPages(root);
+  await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
 
   const written = [];
-  for (const path of prerenderedPublicPagePaths(definition)) {
-    await copyToAssets(root, path, path);
-    written.push(path);
+  for (const { source, target } of publicHtmlFiles(definition, settings)) {
+    await copyToAssets(root, source, target);
+    written.push(target);
   }
   await copyToAssets(root, builtNotFoundPage, staticNotFoundPage);
   written.push(staticNotFoundPage);

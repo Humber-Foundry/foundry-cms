@@ -6,7 +6,7 @@ import { SiteRenderer } from "@/components/site-renderer";
 import { installedSite } from "@/foundry/site-definition.server";
 import { pageRouteMetadata } from "@/src/public-page";
 
-import "./public.css";
+import "../public.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const definition =

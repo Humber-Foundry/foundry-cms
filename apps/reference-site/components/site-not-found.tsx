@@ -1,4 +1,9 @@
-export default function NotFound() {
+/**
+ * The site's not-found page. Every root layout has a `not-found.tsx` that
+ * shows it, and `app/global-not-found.tsx` shows it for an address no route
+ * matches (ADR-0053). The static copy step writes it as `404.html`.
+ */
+export default function SiteNotFound() {
   return (
     <main className="not-found">
       <p className="eyebrow">Unavailable</p>
