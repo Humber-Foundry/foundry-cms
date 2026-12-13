@@ -28,7 +28,8 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..");
 export const siteRoot = join(repositoryRoot, "apps", "reference-site");
 const wranglerConfig = join(siteRoot, "wrangler.jsonc");
 const databaseName = "foundry-reference-site";
-const siteId = "site_foundry_reference";
+/** The reference site's id. The local database's Owner belongs to it. */
+export const siteId = "site_foundry_reference";
 
 const turnstileSiteverifyUrl =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -238,6 +239,7 @@ function workerSettings({ origin, accessStandIn }) {
     FOUNDRY_CSRF_SECRET: randomSecret(),
     FOUNDRY_SUBSCRIBER_IDENTITY_SECRET: randomSecret(),
     FOUNDRY_NEWSLETTER_DELIVERY_SECRET: randomSecret(),
+    FOUNDRY_MCP_OAUTH_SIGNING_KEY: randomSecret(),
   };
 }
 

@@ -41,6 +41,9 @@ jobs:
       - name: Verify generated Site Definition validator
         run: npm run verify:site-validator
 
+      - name: Verify generated MCP tool input validators
+        run: npm run verify:mcp-validators
+
       - name: Run application-seam tests with structured evidence
         run: node scripts/run-tests-with-evidence.mjs /tmp/foundry-vitest.json
 

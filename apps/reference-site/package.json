@@ -52,7 +52,6 @@
     "@tiptap/pm": "3.29.1",
     "@tiptap/react": "3.29.1",
     "@tiptap/starter-kit": "3.29.1",
-    "ajv": "8.20.0",
     "commonmark": "0.31.2",
     "jose": "6.2.4",
     "next": "16.2.12",
@@ -63,6 +62,7 @@
   },
   "devDependencies": {
     "@types/commonmark": "0.27.10",
+    "ajv": "8.20.0",
     "esbuild": "0.28.1",
     "wrangler": "4.114.0"
   }

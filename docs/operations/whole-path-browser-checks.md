@@ -4,7 +4,9 @@ A whole-path check follows one action from the public site to the dashboard
 against the built Worker. It uses a real local D1 database, local R2, the
 real Turnstile widget and a signed-in Owner. Use one when the proof you need
 crosses the visitor side and the dashboard side, for example "a visitor's form
-message appears in Messages".
+message appears in Messages". A path can also start on the dashboard side. For
+example, the MCP check has the Owner approve a connection, then calls MCP
+tools with the token.
 
 The other browser checks in `scripts/verify-*-browser.mjs` run `next dev`.
 There the dashboard signs in a built-in local Owner and reads no database, so
@@ -49,6 +51,9 @@ It:
   harness refused. The harness answers only the Access key request and
   Turnstile siteverify. Fail the check if this list is not empty, unless the
   check expects a refusal.
+
+The module also exports `siteId`, the reference site's id. The local
+database's Owner belongs to that site.
 
 `options.turnstileAction` is the Turnstile action of the form the check sends,
 for example `contact`. Cloudflare's test answer carries no action, so the
