@@ -6,6 +6,7 @@ import {
   serializeRichTextToMarkdown,
   type BlogPostId,
   type PageSection,
+  type RichTextDocument,
   type SeoMetadata,
   type SerializedRichTextDocument,
   type SiteDefinition,
@@ -891,6 +892,128 @@ export function listEditableSiteFields(
   definition: SiteDefinition,
 ): ReadonlyArray<EditableSiteField> {
   return editableFieldBindings(definition).map(({ field }) => field);
+}
+
+/**
+ * Who holds the translations of a field: the site, one page or one post.
+ * Each translation is stored on its owner (ADR-0052 section 3).
+ */
+export type TranslatableFieldOwner =
+  | Readonly<{ kind: "site" }>
+  | Readonly<{ kind: "page"; pageId: string }>
+  | Readonly<{ kind: "post"; postId: BlogPostId }>;
+
+/**
+ * An editable field that holds human-readable text, so it has a value per
+ * site language. Spec #291 section 2.2 lists them.
+ *
+ * `value` is the default-language value: a string, or a rich-text document for
+ * a rich-text field. `role` names the two kinds of field the language view
+ * treats apart: a web address (`slug`), whose missing translation is not
+ * missing text (decision 4), and an SEO title or description (`seo`), whose
+ * missing translation is blank (decision 16).
+ */
+export type TranslatableSiteField = Readonly<{
+  path: string;
+  format: EditableSiteField["format"];
+  owner: TranslatableFieldOwner;
+  value: string | RichTextDocument;
+  role: "text" | "slug" | "seo";
+}>;
+
+/**
+ * Whether one editable field holds human-readable text.
+ *
+ * Shared by every language: design tokens and section styles, every link, the
+ * site address, a share image address, and the home page's web address, which
+ * is always the root of the site.
+ */
+function isTranslatableBinding(
+  definition: SiteDefinition,
+  { field }: EditableFieldBinding,
+): boolean {
+  if (field.group === "Design") return false;
+  if (field.path.endsWith(".href")) return false;
+  if (field.path === `${definition.site.id}.canonicalOrigin`) return false;
+  if (field.path.endsWith(".seo.shareImage.url")) return false;
+  const homePageId = definition.pages[homePageIndex(definition)]!.id;
+  return field.path !== `${homePageId}.slug`;
+}
+
+function translatableBindings(
+  definition: SiteDefinition,
+): Array<Readonly<{ binding: EditableFieldBinding; field: TranslatableSiteField }>> {
+  return editableFieldBindings(definition)
+    .filter((binding) => isTranslatableBinding(definition, binding))
+    .map((binding) => {
+      const { field } = binding;
+      const owner: TranslatableFieldOwner =
+        binding.blogPostId !== undefined
+          ? { kind: "post", postId: binding.blogPostId }
+          : field.pageId !== undefined
+            ? { kind: "page", pageId: field.pageId }
+            : { kind: "site" };
+      const role =
+        field.path.endsWith(".slug")
+          ? "slug"
+          : field.path.endsWith(".seo.title") ||
+              field.path.endsWith(".seo.description")
+            ? "seo"
+            : "text";
+      return {
+        binding,
+        field: {
+          path: field.path,
+          format: field.format,
+          owner,
+          value:
+            field.format === "richText"
+              ? parseSerializedRichTextDocument(field.value)
+              : field.value,
+          role,
+        },
+      };
+    });
+}
+
+/**
+ * Every translatable field of a definition, in field-list order.
+ *
+ * The path is the full editable field path, exactly as
+ * `listEditableSiteFields` builds it, and it is the key of the field's
+ * translation on its owner. Text inside an installation-registered section is
+ * not here yet: it gets field paths with #294.
+ */
+export function listTranslatableSiteFields(
+  definition: SiteDefinition,
+): ReadonlyArray<TranslatableSiteField> {
+  return translatableBindings(definition).map(({ field }) => field);
+}
+
+/**
+ * The definition with some translatable fields set to other text.
+ *
+ * Each value is written by the same code that writes a default-language edit,
+ * so a web address is trimmed and a keyword list is parsed the same way. The
+ * language view uses this to put a language's translations into the fields.
+ * A path that is not a translatable field is ignored, so a caller checks the
+ * paths first.
+ */
+export function withTranslatableFieldValues(
+  definition: SiteDefinition,
+  values: ReadonlyMap<string, string | RichTextDocument>,
+): SiteDefinition {
+  const draft = structuredClone(definition) as MutableSiteDefinition;
+  for (const { binding, field } of translatableBindings(definition)) {
+    const value = values.get(field.path);
+    if (value === undefined) continue;
+    binding.write(
+      draft,
+      typeof value === "string" ? value : serializeRichTextDocument(value),
+    );
+  }
+  normalizeSeoShareImages(draft);
+  return draft as SiteDefinition;
 }
 
 export type PublishedRichTextArtifact = Readonly<{

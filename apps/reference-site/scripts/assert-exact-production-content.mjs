@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 
 import {
   projectPublishedSiteDefinition,
+  registeredArrayItems,
 } from "../../../packages/site-definition/src/site-definition-projection.mjs";
 
 const objectIdPattern = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
@@ -71,6 +72,76 @@ function fixedBaseRuntimeContentHash(bytes) {
 }
 
 /**
+ * One projected definition rewritten in the shape it had at 1.7.0: no
+ * language settings, and no ids on the items of a registered section's
+ * arrays. Every older shape below starts from this one.
+ *
+ * Returns `null` when the definition uses something only 1.8.0 can store:
+ * more than one language, another default language, language addresses, a
+ * translation, or a page, section or post shown in some languages only. Such
+ * a definition has no 1.7.0 shape.
+ */
+function withSchema170Shape(projected) {
+  const languages = projected.site?.languages;
+  if (
+    languages === undefined ||
+    languages.default !== "en" ||
+    languages.available.length !== 1 ||
+    languages.addressMode !== "single" ||
+    projected.site.translations !== undefined ||
+    projected.pages.some(
+      (page) =>
+        page.languages !== undefined ||
+        page.translations !== undefined ||
+        page.sections.some((section) => section.hiddenIn !== undefined),
+    ) ||
+    projected.blog.posts.some(
+      (post) => post.languages !== undefined || post.translations !== undefined,
+    )
+  ) {
+    return null;
+  }
+  const { languages: _languages, ...site } = projected.site;
+  const shape = structuredClone({ ...projected, site });
+  for (const page of shape.pages) {
+    for (const section of page.sections) {
+      if (section.type !== "registered") continue;
+      // 1.7.0 refused an id on a registered item, so every id here was minted
+      // by the 1.8.0 projection.
+      for (const item of registeredArrayItems(section.props)) {
+        delete item.id;
+      }
+    }
+  }
+  return shape;
+}
+
+/**
+ * The content hash the same stored file produced under Site Definition 1.7.0,
+ * before the language settings and the registered item ids.
+ *
+ * The reader changed, not the published bytes, so a deployment made before the
+ * 1.8.0 upgrade still carries the 1.7.0 hash in its live marker.
+ */
+function contentHashUnderSchema170(bytes) {
+  const previous = withSchema170Shape(
+    projectPublishedSiteDefinition(JSON.parse(bytes)),
+  );
+  if (previous === null) {
+    return null;
+  }
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        ...previous,
+        definitionVersion: "1.7.0",
+        schemaVersion: "1.7.0",
+      }),
+    )
+    .digest("hex");
+}
+
+/**
  * One projected definition rewritten in the shape it had before 1.7.0: a
  * single `home` object and no page collection. Used to recompute the content
  * hash a deployment made under an older reader still reports.
@@ -79,7 +150,11 @@ function fixedBaseRuntimeContentHash(bytes) {
  * a multi-page site has no pre-1.7.0 shape.
  */
 function withPreviousHomeShape(projected) {
-  if (!Array.isArray(projected.pages) || projected.pages.length !== 1) {
+  if (
+    projected === null ||
+    !Array.isArray(projected.pages) ||
+    projected.pages.length !== 1
+  ) {
     return null;
   }
   // The home page is the page with the root slug. This file cannot import
@@ -102,7 +177,7 @@ function withPreviousHomeShape(projected) {
  */
 function contentHashUnderSchema160(bytes) {
   const previous = withPreviousHomeShape(
-    projectPublishedSiteDefinition(JSON.parse(bytes)),
+    withSchema170Shape(projectPublishedSiteDefinition(JSON.parse(bytes))),
   );
   if (previous === null) {
     return null;
@@ -130,12 +205,15 @@ function contentHashUnderSchema160(bytes) {
 function previousProjectedContentHash(bytes) {
   const stored = JSON.parse(bytes);
   if (
-    stored.schemaVersion === "1.7.0" ||
-    stored.definitionVersion === "1.7.0"
+    ["1.7.0", "1.8.0"].includes(stored.schemaVersion) ||
+    ["1.7.0", "1.8.0"].includes(stored.definitionVersion)
   ) {
     return null;
   }
-  const projected = projectPublishedSiteDefinition(stored);
+  const projected = withSchema170Shape(projectPublishedSiteDefinition(stored));
+  if (projected === null) {
+    return null;
+  }
   const {
     typography: { body: _body, ...typography },
     colour: { neutral: _neutral, ...colour },
@@ -355,6 +433,7 @@ export async function assertExactProductionContent({
     expectedContentHash,
     storedContentHash(expectedPublishedContent),
     fixedBaseRuntimeContentHash(expectedPublishedContent),
+    contentHashUnderSchema170(expectedPublishedContent),
     contentHashUnderSchema160(expectedPublishedContent),
     previousProjectedContentHash(expectedPublishedContent),
   ]);

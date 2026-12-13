@@ -170,6 +170,52 @@ describe("installation-owned page components", () => {
     expect(previewMarkup).toBe(publicMarkup);
   });
 
+  it("renders the same HTML with and without the 1.8.0 registered item ids", () => {
+    const definition = registeredComponentFixture();
+    const withStory = {
+      ...definition,
+      pages: [
+        {
+          ...homePage(definition),
+          sections: [
+            ...homePage(definition).sections,
+            installedPageComponentRegistry.createDefault(
+              "attentionStory",
+              "section_attention",
+              { definition, page: homePage(definition) },
+            ),
+          ],
+        },
+      ],
+    };
+    // A 1.7.0 site stored no id on these items. The 1.8.0 projection adds
+    // one, and the public page must not change (spec #291 section 7). The
+    // renderer must not draw the id, so other ids give the same page.
+    const otherItemIds = structuredClone(withStory);
+    let renamed = 0;
+    for (const section of homePage(otherItemIds).sections) {
+      if (section.type !== "registered") continue;
+      for (const value of Object.values(section.props)) {
+        if (!Array.isArray(value)) continue;
+        for (const item of value as Array<Record<string, unknown>>) {
+          item.id = `other_${renamed}`;
+          renamed += 1;
+        }
+      }
+    }
+    expect(renamed).toBeGreaterThan(0);
+    const markup = renderToStaticMarkup(
+      <SiteRenderer definition={withStory} page={homePage(withStory)} />,
+    );
+
+    expect(markup).not.toContain("_item_");
+    expect(
+      renderToStaticMarkup(
+        <SiteRenderer definition={otherItemIds} page={homePage(otherItemIds)} />,
+      ),
+    ).toBe(markup);
+  });
+
   it("round-trips a visible custom edit through the installed Puck adapter", () => {
     const definition = registeredComponentFixture();
     const data = definitionToPuckData(

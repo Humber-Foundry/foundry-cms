@@ -515,3 +515,89 @@ describe("Puck page-composition adapter", () => {
     ).toBe(true);
   });
 });
+
+describe("Puck page-composition adapter: registered item ids", () => {
+  const cardList = createRegisteredPageComponent({
+    type: "cardList",
+    label: "Card list",
+    fields: {
+      cards: {
+        control: "array",
+        label: "Cards",
+        fields: {
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+        },
+        defaultValue: [{ title: "First" }, { title: "Second" }],
+      },
+    },
+  });
+  const registry = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [cardList],
+  );
+  const definition = {
+    ...referenceSiteDefinition,
+    pages: [
+      {
+        ...homePage(referenceSiteDefinition),
+        sections: [
+          ...homePage(referenceSiteDefinition).sections,
+          cardList.createDefault("section_cards"),
+        ],
+      },
+    ],
+  } as SiteDefinition;
+
+  function storedCards(result: ReturnType<typeof puckDataToDefinition>) {
+    expect(result.ok).toBe(true);
+    if (!result.ok) return [];
+    return homePage(result.definition).sections.flatMap((section) =>
+      section.type === "registered" && section.component === "cardList"
+        ? [section.props.cards]
+        : [],
+    );
+  }
+
+  it("keeps each card's id when the owner reorders them, and gives a new card a free id", () => {
+    const data = definitionToPuckData(homePage(definition), registry);
+    const item = data.content.at(-1)!;
+    const submitted = item.props.cards as Array<Record<string, unknown>>;
+    item.props.cards = [submitted[1], submitted[0], { title: "Third" }];
+
+    const [cards] = storedCards(
+      puckDataToDefinition(definition, homePage(definition), data, registry),
+    );
+
+    expect(cards).toStrictEqual([
+      { id: "section_cards_item_2", title: "Second" },
+      { id: "section_cards_item_1", title: "First" },
+      { id: "section_cards_item_3", title: "Third" },
+    ]);
+  });
+
+  it("gives a duplicated section's cards their own ids", () => {
+    const data = definitionToPuckData(homePage(definition), registry);
+    const source = data.content.at(-1)!;
+    data.content.push({
+      ...structuredClone(source),
+      props: { ...structuredClone(source.props), id: "cardList-generated-copy" },
+    });
+
+    const result = puckDataToDefinition(
+      definition,
+      homePage(definition),
+      data,
+      registry,
+    );
+    const [original, copy] = storedCards(result);
+
+    expect(original).toStrictEqual([
+      { id: "section_cards_item_1", title: "First" },
+      { id: "section_cards_item_2", title: "Second" },
+    ]);
+    const copyIds = (copy as Array<{ id: string }>).map(({ id }) => id);
+    expect(copyIds).toHaveLength(2);
+    expect(copyIds).not.toContain("section_cards_item_1");
+    expect(new Set(copyIds).size).toBe(2);
+  });
+});

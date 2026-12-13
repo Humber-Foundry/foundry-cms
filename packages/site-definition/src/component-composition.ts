@@ -1,3 +1,4 @@
+import { registeredArrayItems } from "./site-definition-projection.mjs";
 import type {
   PageSection,
   SiteDefinition,
@@ -321,7 +322,9 @@ function nestedSectionRecords(
     case "callToAction":
       return [section.action];
     case "registered":
-      return [];
+      // The items of every array in the props, in the order the 1.8.0
+      // projection numbers them, so one rule names every nested item.
+      return registeredArrayItems(section.props) as Array<{ id: string }>;
   }
 }
 

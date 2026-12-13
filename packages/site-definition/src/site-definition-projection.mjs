@@ -1,5 +1,5 @@
 export const projectedRichTextVersion = "1.0.0";
-export const projectedSiteDefinitionVersion = "1.7.0";
+export const projectedSiteDefinitionVersion = "1.8.0";
 
 const projectedSupportedStoredVersions = Object.freeze([
   "1.0.0",
@@ -9,6 +9,7 @@ const projectedSupportedStoredVersions = Object.freeze([
   "1.4.0",
   "1.5.0",
   "1.6.0",
+  "1.7.0",
 ]);
 
 /**
@@ -19,6 +20,45 @@ const projectedSupportedStoredVersions = Object.freeze([
  * pin the two values equal.
  */
 export const projectedHomePageSlug = "";
+
+/**
+ * The slugs a page may not take, in sorted order.
+ *
+ * Each one is the first path segment of a route the installation already
+ * serves: the preview routes, the HTTP API, the blog, the dashboard and the
+ * newsletter. A page with one of these slugs could never be reached, because
+ * the fixed route wins.
+ *
+ * This is the one list. `reservedPageSlugs` in pages.ts is this value, so the
+ * JSON Schema, the page lifecycle and every projection step read the same
+ * words. A site language tag may not be one of them either (ADR-0056).
+ *
+ * A slug added here later must ship in the same schema step as a projection
+ * rule for a stored page that already has that slug. Otherwise an installation
+ * with such a page fails validation after it upgrades (ADR-0056).
+ */
+export const projectedReservedPageSlugs = Object.freeze([
+  "__foundry",
+  "api",
+  "blog",
+  "dash",
+  "newsletter",
+]);
+
+/**
+ * The language settings every site stored before 1.8.0 gets: one language,
+ * `en`, and today's addresses.
+ *
+ * Every site rendered `<html lang="en">` before 1.8.0, so `en` keeps the
+ * output the same. The value is fixed. A projection must give the same result
+ * for a D1 revision row and a published file in every runtime, so it never
+ * reads the environment. See spec #291 section 2.5 and ADR-0052.
+ */
+export const projectedSingleLanguageSite = Object.freeze({
+  default: "en",
+  available: Object.freeze(["en"]),
+  addressMode: "single",
+});
 
 const projectedDefaultSiteDesign = Object.freeze({
   typography: Object.freeze({ heading: "editorial", body: "modern" }),
@@ -150,6 +190,112 @@ function projectPageCollection(projected) {
   projected.pages = [page];
 }
 
+/**
+ * The items of every array in a registered section's props, in one fixed
+ * order: the props in sorted key order, then each array in its own order.
+ *
+ * Only a top-level prop that is an array of objects has items. An array of
+ * strings has nothing to name, and an object prop or a rich-text document is
+ * not walked, because a rich-text document holds arrays of nodes that are not
+ * items.
+ *
+ * The order sorts keys, so a D1 revision row (canonical JSON, keys sorted) and
+ * a published file (keys as written) give the same items in the same order.
+ */
+export function registeredArrayItems(props) {
+  if (!isRecord(props)) {
+    return [];
+  }
+  return Object.keys(props)
+    .sort()
+    .flatMap((key) => {
+      const value = props[key];
+      return Array.isArray(value) && value.length > 0 && value.every(isRecord)
+        ? value
+        : [];
+    });
+}
+
+/**
+ * The stable id of the item at `position` (counted from 1) in a section. It is
+ * the same rule the built-in sections use for their nested items
+ * (`remapPageSectionNestedIds`), so one rule names every nested item.
+ */
+export function sectionItemId(sectionId, position) {
+  return `${sectionId}_item_${position}`;
+}
+
+const projectedItemIdPattern = /^[a-z][a-z0-9_]*$/u;
+
+/**
+ * Give every item of an array in a registered section's props an `id`.
+ *
+ * An item that already has a well-formed id that no earlier item of the same
+ * section uses keeps it. Every other item gets the first free
+ * `<sectionId>_item_<n>`, counting from its own position. So a stored item
+ * keeps its id forever, and a new or copied item gets a fresh one.
+ *
+ * This writes into `section`. The 1.8.0 projection, a new registered section
+ * and the visual editor's save all use it, so one rule mints every id.
+ */
+export function assignRegisteredItemIds(section) {
+  if (!isRecord(section) || section.type !== "registered") {
+    return section;
+  }
+  const items = registeredArrayItems(section.props);
+  const taken = new Set();
+  const keeps = items.map((item) => {
+    const keep =
+      typeof item.id === "string" &&
+      projectedItemIdPattern.test(item.id) &&
+      !taken.has(item.id);
+    if (keep) {
+      taken.add(item.id);
+    }
+    return keep;
+  });
+  items.forEach((item, index) => {
+    if (keeps[index]) {
+      return;
+    }
+    let position = index + 1;
+    while (taken.has(sectionItemId(section.id, position))) {
+      position += 1;
+    }
+    const id = sectionItemId(section.id, position);
+    taken.add(id);
+    // The id goes first, so a new item reads the same way a built-in item
+    // does. Key order does not change any stored digest, because every digest
+    // sorts keys first.
+    const fields = { ...item };
+    delete fields.id;
+    for (const key of Object.keys(item)) {
+      delete item[key];
+    }
+    Object.assign(item, { id }, fields);
+  });
+  return section;
+}
+
+/**
+ * Fill the 1.8.0 language fields on a definition stored under an older schema.
+ *
+ * The site gets one language and today's addresses. No page, section or post
+ * gets a language list or a translation, because "absent" means "shown in
+ * every site language" and "no translations". Every item of an array in a
+ * registered section's props gets a stable id. See ADR-0052 and ADR-0056.
+ */
+function projectSiteLanguages(projected) {
+  if (isRecord(projected.site)) {
+    projected.site.languages ??= structuredClone(projectedSingleLanguageSite);
+  }
+  for (const page of projectedPages(projected)) {
+    if (Array.isArray(page.sections)) {
+      page.sections.forEach(assignRegisteredItemIds);
+    }
+  }
+}
+
 export function projectSiteDefinitionSchema(value) {
   const storedAsOnePage =
     isRecord(value) &&
@@ -232,10 +378,13 @@ export function projectSiteDefinitionSchema(value) {
       return section;
     });
   }
-  // The page collection arrived with 1.7.0, after every field step above, so
-  // it runs last. Each step above reads whichever shape the definition is
-  // stored in through `projectedPages`.
+  // The page collection arrived with 1.7.0, after every field step above.
+  // Each step above reads whichever shape the definition is stored in through
+  // `projectedPages`.
   projectPageCollection(projected);
+  // The language settings and the registered item ids arrived with 1.8.0,
+  // after the page collection, so this step runs last.
+  projectSiteLanguages(projected);
   return projected;
 }
 

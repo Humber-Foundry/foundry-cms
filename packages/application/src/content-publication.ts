@@ -1,8 +1,14 @@
 import {
+  isSectionShownInLanguage,
+  isShownInLanguage,
   isSiteDefinition,
   serializeSiteDefinitionRichTextForPublication,
+  serializeTranslatedRichTextForPublication,
+  siteDefinitionSchema,
   type SiteDefinition,
+  type SitePage,
   type SiteDefinitionSchemaVersion,
+  type StoredSiteDefinitionSchemaVersion,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -18,6 +24,10 @@ import {
 import { canonicalJson, sha256Text } from "./deterministic-hash";
 import type { HumanMembershipId } from "./human-access";
 import type { McpLinkedPublicationAudit } from "./mcp-read";
+
+/** The schema version every current draft and approval is bound to. */
+const currentSchemaVersion: SiteDefinitionSchemaVersion =
+  siteDefinitionSchema.properties.schemaVersion.const;
 
 export const publishedSiteDefinitionPath =
   "foundry/published-site.json";
@@ -56,11 +66,12 @@ export function contentSerializationDescriptor(
     includesRichText: version !== legacyContentSerializationVersion,
   });
 }
-export type ContentPublicationSchemaVersion =
-  | "1.0.0"
-  | "1.1.0"
-  | "1.2.0"
-  | SiteDefinitionSchemaVersion;
+/**
+ * The schema version an approval is bound to. A stored approval can name any
+ * version it was made under, so an approval made before an upgrade is read
+ * and refused as stale (ADR-0056).
+ */
+export type ContentPublicationSchemaVersion = StoredSiteDefinitionSchemaVersion;
 const publicationLeaseDurationMs = 5 * 60 * 1_000;
 
 declare const contentApprovalIdBrand: unique symbol;
@@ -566,12 +577,15 @@ function serializeContentPublicationArtifactsAtPath(
       path: definitionPath,
       bytes: serializePublishedSiteDefinition(publicDefinition),
     },
-    ...serializeSiteDefinitionRichTextForPublication(richTextDefinition).map(
-      ({ filePath, markdown }) => ({
-        path: filePath,
-        bytes: markdown,
-      }),
-    ),
+    ...[
+      ...serializeSiteDefinitionRichTextForPublication(richTextDefinition),
+      // A translated rich-text field is published under
+      // `content/rich-text/_<lang>/`, value only (ADR-0056).
+      ...serializeTranslatedRichTextForPublication(richTextDefinition),
+    ].map(({ filePath, markdown }) => ({
+      path: filePath,
+      bytes: markdown,
+    })),
   ];
 }
 
@@ -638,10 +652,17 @@ export function hashPublishedSiteDefinition(
 }
 
 function designProjection(definition: SiteDefinition) {
+  const { languages } = definition.site;
   return {
     definitionVersion: definition.definitionVersion,
     design: definition.design,
     siteId: definition.site.id,
+    /**
+     * The site languages, the default language and the address mode. A change
+     * to any of them changes which pages a visitor sees, or at which address.
+     * See ADR-0054.
+     */
+    languages,
     navigation: definition.site.navigation.map(({ id, href }) => ({
       id,
       href,
@@ -651,13 +672,29 @@ function designProjection(definition: SiteDefinition) {
      * page, a new page and a removed page all change this projection, so an
      * approval can never survive a change to a page the approver did not see.
      * Before issue #160 this covered the home page alone.
+     *
+     * From 1.8.0 each page also holds the languages it is shown in, its web
+     * address in each site language and the languages each section is hidden
+     * in. Each list is written out in full, so "absent" and "every language"
+     * give one hash (ADR-0054).
      */
     pages: definition.pages.map((page) => ({
       pageId: page.id,
       slug: page.slug,
+      slugs: Object.fromEntries(
+        languages.available.map((language) => [
+          language,
+          language === languages.default
+            ? page.slug
+            : pageSlugInLanguage(page, language),
+        ]),
+      ),
+      languages: languages.available.filter((language) =>
+        isShownInLanguage(page, language),
+      ),
       title: page.title,
-      sections: page.sections.map((section) =>
-        section.type === "registered"
+      sections: page.sections.map((section) => ({
+        ...(section.type === "registered"
           ? {
               id: section.id,
               type: section.type,
@@ -667,10 +704,23 @@ function designProjection(definition: SiteDefinition) {
               id: section.id,
               type: section.type,
               variant: section.variant,
-            },
-      ),
+            }),
+        hiddenIn: languages.available.filter(
+          (language) => !isSectionShownInLanguage(section, language),
+        ),
+      })),
     })),
   };
+}
+
+/**
+ * A page's web address in one non-default language: its translated web
+ * address when one exists, else its default web address. A missing web
+ * address translation is not a change (ADR-0054).
+ */
+function pageSlugInLanguage(page: SitePage, language: string): string {
+  const translated = page.translations?.[language]?.[`${page.id}.slug`]?.value;
+  return typeof translated === "string" ? translated : page.slug;
 }
 
 export async function createContentApprovalFingerprint(
@@ -1210,6 +1260,19 @@ export function createContentPublicationApplication({
     }
     if (approval.invalidatedAt !== null) {
       throw new ContentApprovalInvalidError("approval_invalidated");
+    }
+    // An approval bound to an older schema was made before the upgrade. The
+    // upgrade changes the content hash, the design projection and the post
+    // fingerprints, so the person approves again after a fresh preview
+    // (spec #291 decision 12, ADR-0054). Saying so here, before the stored
+    // draft is read, gives that one reason, whatever shape the draft is in.
+    // A legacy approval keeps its own rule below.
+    if (
+      approval.fingerprint.serializationVersion !==
+        legacyContentSerializationVersion &&
+      approval.fingerprint.schemaVersion !== currentSchemaVersion
+    ) {
+      throw new ContentApprovalInvalidError("approval_stale");
     }
     const revision =
       approval.fingerprint.serializationVersion ===

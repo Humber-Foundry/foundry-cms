@@ -697,6 +697,118 @@ describe("content publication application", () => {
     expect(createCommit).not.toHaveBeenCalled();
   });
 
+  it("refuses an approval made before the 1.8.0 upgrade with approval_stale", async () => {
+    // An approval stored before the upgrade carries the 1.7.0 schema version
+    // and the 1.7.0 hashes. The upgrade resets every open approval once
+    // (spec #291 decision 12, ADR-0054).
+    const store = createInMemoryContentPublicationStore();
+    const preUpgradeStore: typeof store = {
+      ...store,
+      async findApproval(approvalId) {
+        const approval = await store.findApproval(approvalId);
+        return approval === null
+          ? null
+          : {
+              ...approval,
+              fingerprint: { ...approval.fingerprint, schemaVersion: "1.7.0" },
+            };
+      },
+    };
+    const app = createContentPublicationApplication({
+      store: preUpgradeStore,
+      revisions: repository,
+      publisher,
+      now: () => clock.shift() ?? "2026-07-27T10:05:00.000Z",
+    });
+    const approval = await app.commands.approve({
+      workspaceId,
+      revision: 1,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+
+    await expect(
+      app.commands.publish({
+        workspaceId,
+        approvalId: approval.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-before-upgrade",
+      }),
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(createCommit).not.toHaveBeenCalled();
+  });
+
+  it("changes the design hash when a page is hidden in a language or given another web address", async () => {
+    const base = revisionApplication.saved;
+    const twoLanguages = {
+      ...base.definition,
+      site: {
+        ...base.definition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed" as const,
+        },
+      },
+    };
+    const revisionWith = async (
+      definition: typeof base.definition,
+    ): Promise<typeof base> => ({
+      ...base,
+      definition,
+      inputs: {
+        ...base.inputs,
+        contentHash: await hashPublishedSiteDefinition(definition),
+      },
+    });
+    const home = homePage(twoLanguages);
+    const withHome = (page: typeof home) => ({
+      ...twoLanguages,
+      pages: twoLanguages.pages.map((candidate) =>
+        candidate.id === home.id ? page : candidate,
+      ),
+    });
+    const [single, two, hiddenSection, translatedTitle, everyLanguage] =
+      await Promise.all(
+        [
+          base.definition,
+          twoLanguages,
+          withHome({
+            ...home,
+            sections: home.sections.map((section, index) =>
+              index === 1 ? { ...section, hiddenIn: ["fr"] } : section,
+            ),
+          }),
+          withHome({
+            ...home,
+            translations: {
+              fr: {
+                "section_hero.title": {
+                  value: "Un titre",
+                  basis: "Turn a good idea into something people can use.",
+                },
+              },
+            },
+          }),
+          withHome({ ...home, languages: ["en", "fr"] }),
+        ].map(async (definition) =>
+          (
+            await createContentApprovalFingerprint(
+              await revisionWith(definition),
+              "channel-a",
+            )
+          ).designHash,
+        ),
+      );
+
+    expect(two).not.toBe(single);
+    expect(hiddenSection).not.toBe(two);
+    // Translated text is content, not design: the content hash covers it.
+    expect(translatedTitle).toBe(two);
+    // "Absent" and "every language" are one thing, so they give one hash.
+    expect(everyLanguage).toBe(two);
+  });
+
   it("rejects a no-op publication before creating Git objects", async () => {
     const noOpRevision = {
       ...revisionApplication.saved,

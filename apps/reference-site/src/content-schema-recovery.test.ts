@@ -50,8 +50,8 @@ describe("content schema recovery", () => {
 
     expect(restored).toEqual(
       expect.objectContaining({
-        definitionVersion: "1.7.0",
-        schemaVersion: "1.7.0",
+        definitionVersion: "1.8.0",
+        schemaVersion: "1.8.0",
         design: referenceSiteDefinition.design,
         pages: [expect.objectContaining({ media: [] })],
         site: expect.objectContaining({

@@ -57,3 +57,4 @@
 | [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md) | A multi-language site shares one layout, and only its text is translated | Accepted | 2026-12-12 |
 | [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted | 2026-12-12 |
 | [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) | The design projection covers the site languages and where each page and section is shown | Accepted | 2026-12-12 |
+| [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md) | Schema 1.8.0 stores the languages and the translations, with no new serialization version | Accepted | 2026-12-12 |

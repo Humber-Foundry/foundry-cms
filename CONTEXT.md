@@ -32,6 +32,16 @@ the home page starts with that page's id, so two pages may hold sections with
 the same id. A home page field has no prefix, so an installation that upgrades
 publishes the same files it published before. See ADR-0017.
 
+**Item id** — The stable id of one item in a list inside a section, such as
+one service, one metric or one card of an installation-registered section. It
+never changes when the list is reordered, so a translation stays with its
+item. A new item gets the first free `<sectionId>_item_<n>`. Schema 1.8.0
+gives every stored registered item one (ADR-0056).
+
+**Reserved slug** — A word a page may not take as its web address, because a
+fixed route already serves it, such as `blog` or `dash`. A site language tag
+may not be one either. There is one list (ADR-0056).
+
 **Revision** — An immutable version of one content item. Editing always creates
 a new revision; it never changes a revision that was previewed, approved,
 published, tested or sent.

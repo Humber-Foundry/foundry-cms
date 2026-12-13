@@ -22,8 +22,10 @@ import {
   type RichTextDocument,
   referenceSiteDefinition,
   siteDefinitionSchema,
+  type RegisteredPageSection,
   type SiteDefinition,
 } from "./index";
+import { projectPublishedSiteDefinition } from "./site-definition-projection.mjs";
 import publishedSite from "./published-site.json";
 
 /**
@@ -42,7 +44,9 @@ function withLegacyHomeShape(definition: SiteDefinition): any {
   const copy = structuredClone(definition);
   const { pages: _pages, ...rest } = copy as unknown as Record<string, any>;
   const { slug: _slug, title: _title, ...home } = homePage(copy);
-  return { ...rest, home };
+  // The language settings arrived with 1.8.0, after the page collection.
+  const { languages: _languages, ...site } = rest.site;
+  return { ...rest, site, home };
 }
 
 describe("reference Site Definition", () => {
@@ -53,13 +57,13 @@ describe("reference Site Definition", () => {
   const validate = ajv.compile(siteDefinitionSchema);
 
   it("declares stable product and schema versions", () => {
-    expect(referenceSiteDefinition.definitionVersion).toBe("1.7.0");
-    expect(referenceSiteDefinition.schemaVersion).toBe("1.7.0");
+    expect(referenceSiteDefinition.definitionVersion).toBe("1.8.0");
+    expect(referenceSiteDefinition.schemaVersion).toBe("1.8.0");
     expect(siteDefinitionSchema.$schema).toBe(
       "https://json-schema.org/draft/2020-12/schema",
     );
     expect(siteDefinitionSchema.$id).toBe(
-      "https://foundrycms.dev/schemas/site-definition/1.7.0",
+      "https://foundrycms.dev/schemas/site-definition/1.8.0",
     );
     expect(
       siteDefinitionSchema.$defs.richTextDocument.$comment,
@@ -211,8 +215,8 @@ describe("reference Site Definition", () => {
     )!;
 
     expect(upgraded).not.toBe(legacy);
-    expect(upgraded.definitionVersion).toBe("1.7.0");
-    expect(upgraded.schemaVersion).toBe("1.7.0");
+    expect(upgraded.definitionVersion).toBe("1.8.0");
+    expect(upgraded.schemaVersion).toBe("1.8.0");
     expect(callToAction).toEqual(
       expect.objectContaining({
         body: {
@@ -874,9 +878,9 @@ describe("reference Site Definition", () => {
     ).toEqual({
       ok: false,
       errors: {
-        "section_missing.title": "This field is not in Site Definition 1.7.0.",
+        "section_missing.title": "This field is not in Site Definition 1.8.0.",
         "section_hero.title": "Enter at least one visible character.",
-        "section_hero.href": "This field is not in Site Definition 1.7.0.",
+        "section_hero.href": "This field is not in Site Definition 1.8.0.",
       },
     });
   });
@@ -890,7 +894,7 @@ describe("reference Site Definition", () => {
     if (!result.ok) {
       expect(Object.keys(result.errors)).toEqual(["__proto__"]);
       expect(result.errors["__proto__"]).toBe(
-        "This field is not in Site Definition 1.7.0.",
+        "This field is not in Site Definition 1.8.0.",
       );
     }
   });
@@ -1113,8 +1117,8 @@ describe("the 1.6.0 to 1.7.0 projection", () => {
 
     const upgraded = upgradeSiteDefinition(stored);
 
-    expect(upgraded.definitionVersion).toBe("1.7.0");
-    expect(upgraded.schemaVersion).toBe("1.7.0");
+    expect(upgraded.definitionVersion).toBe("1.8.0");
+    expect(upgraded.schemaVersion).toBe("1.8.0");
     expect(upgraded.pages).toHaveLength(1);
     expect(Object.hasOwn(upgraded, "home")).toBe(false);
     expect(isSiteDefinition(upgraded)).toBe(true);
@@ -1158,11 +1162,15 @@ describe("the 1.6.0 to 1.7.0 projection", () => {
       unknown
     >;
     const { pages: _pages, ...upgradedOutsideThePages } = upgraded;
+    // The 1.8.0 step adds the language settings to `site`. The 1.7.0 to
+    // 1.8.0 tests below cover that step.
+    const { languages: _languages, ...upgradedSite } =
+      upgradedOutsideThePages.site as Record<string, unknown>;
 
-    expect(upgradedOutsideThePages).toStrictEqual({
+    expect({ ...upgradedOutsideThePages, site: upgradedSite }).toStrictEqual({
       ...outsideThePages,
-      definitionVersion: "1.7.0",
-      schemaVersion: "1.7.0",
+      definitionVersion: "1.8.0",
+      schemaVersion: "1.8.0",
     });
   });
 
@@ -1174,19 +1182,164 @@ describe("the 1.6.0 to 1.7.0 projection", () => {
     );
   });
 
-  it("leaves a definition already stored at 1.7.0 untouched", () => {
-    const stored = structuredClone(referenceSiteDefinition);
-
-    expect(upgradeSiteDefinition(stored)).toBe(stored);
-  });
-
   it("refuses a schema version it has no projection for", () => {
     const stored = storedAt160();
-    stored.definitionVersion = "1.8.0";
-    stored.schemaVersion = "1.8.0";
+    stored.definitionVersion = "1.9.0";
+    stored.schemaVersion = "1.9.0";
 
     expect(() => upgradeSiteDefinition(stored)).toThrow(
       "site_definition_version_unsupported",
     );
+  });
+});
+
+describe("the 1.7.0 to 1.8.0 projection", () => {
+  /**
+   * The reference definition as it was stored at 1.7.0: no language settings,
+   * and no ids on the items of a registered section's arrays. The fixture holds
+   * one registered section with two arrays, so the item-id step is exercised.
+   */
+  function storedAt170(): Record<string, any> {
+    const stored = structuredClone(referenceSiteDefinition) as Record<
+      string,
+      any
+    >;
+    stored.definitionVersion = "1.7.0";
+    stored.schemaVersion = "1.7.0";
+    delete stored.site.languages;
+    stored.pages[0].sections.push({
+      id: "section_cards",
+      type: "registered",
+      component: "connectorCards",
+      props: {
+        title: "Cards",
+        cards: [
+          { title: "One", body: "First card" },
+          { title: "Two", body: "Second card" },
+        ],
+        notes: [{ body: "A note", tone: "green" }],
+        tags: ["kept", "as strings"],
+      },
+    });
+    return stored;
+  }
+
+  it("gives an upgraded site one language, `en`, with today's addresses", () => {
+    const upgraded = upgradeSiteDefinition(storedAt170());
+
+    expect(upgraded.definitionVersion).toBe("1.8.0");
+    expect(upgraded.schemaVersion).toBe("1.8.0");
+    expect(upgraded.site.languages).toStrictEqual({
+      default: "en",
+      available: ["en"],
+      addressMode: "single",
+    });
+    expect(Object.hasOwn(upgraded.site, "translations")).toBe(false);
+    for (const page of upgraded.pages) {
+      expect(Object.hasOwn(page, "translations")).toBe(false);
+      expect(Object.hasOwn(page, "languages")).toBe(false);
+    }
+  });
+
+  it("mints an id for each item of an array in registered props", () => {
+    const upgraded = upgradeSiteDefinition(storedAt170());
+    const cards = upgraded.pages[0]!.sections.find(
+      ({ id }) => id === "section_cards",
+    ) as RegisteredPageSection;
+
+    // Props are walked in sorted key order, so `cards` comes before `notes`.
+    expect(cards.props.cards).toStrictEqual([
+      { id: "section_cards_item_1", title: "One", body: "First card" },
+      { id: "section_cards_item_2", title: "Two", body: "Second card" },
+    ]);
+    expect(cards.props.notes).toStrictEqual([
+      { id: "section_cards_item_3", body: "A note", tone: "green" },
+    ]);
+    // An array of strings has no items to name.
+    expect(cards.props.tags).toStrictEqual(["kept", "as strings"]);
+  });
+
+  it("projects a D1 row and a published file to the same 1.8.0 definition", () => {
+    const stored = storedAt170();
+    // A D1 revision row holds canonical JSON: every key sorted. The published
+    // file holds the keys in the order they were written. The projection must
+    // not depend on key order.
+    const sortKeys = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(sortKeys)
+        : typeof value === "object" && value !== null
+          ? Object.fromEntries(
+              Object.keys(value)
+                .sort()
+                .map((key) => [key, sortKeys((value as any)[key])]),
+            )
+          : value;
+    const reversedKeys = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(reversedKeys)
+        : typeof value === "object" && value !== null
+          ? Object.fromEntries(
+              Object.keys(value)
+                .reverse()
+                .map((key) => [key, reversedKeys((value as any)[key])]),
+            )
+          : value;
+    const fromD1Row = upgradeSiteDefinition(
+      JSON.parse(JSON.stringify(sortKeys(stored))),
+    );
+    const fromPublishedFile = projectPublishedSiteDefinition(
+      JSON.parse(JSON.stringify(reversedKeys(stored))),
+    );
+
+    expect(sortKeys(fromD1Row)).toStrictEqual(sortKeys(fromPublishedFile));
+  });
+
+  it("keeps an item id that was already stored", () => {
+    const stored = storedAt170();
+    stored.pages[0].sections.at(-1).props.cards[1].id = "section_cards_item_7";
+
+    const upgraded = upgradeSiteDefinition(stored);
+    const cards = upgraded.pages[0]!.sections.at(-1) as RegisteredPageSection;
+
+    expect(
+      (cards.props.cards as Array<{ id: string }>).map(({ id }) => id),
+    ).toStrictEqual(["section_cards_item_1", "section_cards_item_7"]);
+  });
+
+  it("changes nothing else", () => {
+    const stored = storedAt170();
+    stored.pages[0].sections.pop();
+    const before = structuredClone(stored);
+
+    const upgraded = upgradeSiteDefinition(stored) as unknown as Record<
+      string,
+      any
+    >;
+    const { languages: _languages, ...siteWithoutLanguages } = upgraded.site;
+
+    expect({ ...upgraded, site: siteWithoutLanguages }).toStrictEqual({
+      ...before,
+      definitionVersion: "1.8.0",
+      schemaVersion: "1.8.0",
+    });
+  });
+
+  it("does not read the environment", () => {
+    const previous = process.env.FOUNDRY_SITE_LOCALE;
+    process.env.FOUNDRY_SITE_LOCALE = "fr";
+    try {
+      expect(upgradeSiteDefinition(storedAt170()).site.languages.default).toBe(
+        "en",
+      );
+    } finally {
+      if (previous === undefined) delete process.env.FOUNDRY_SITE_LOCALE;
+      else process.env.FOUNDRY_SITE_LOCALE = previous;
+    }
+  });
+
+  it("leaves a definition already stored at 1.8.0 untouched", () => {
+    const stored = structuredClone(referenceSiteDefinition);
+
+    expect(upgradeSiteDefinition(stored)).toBe(stored);
   });
 });

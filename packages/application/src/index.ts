@@ -1,5 +1,6 @@
 import {
   serializeSiteDefinitionRichTextForPublication,
+  serializeTranslatedRichTextForPublication,
   type PublishedRichTextArtifact,
   type SiteDefinition,
   type SiteId,
@@ -125,7 +126,9 @@ export function createPublishedSiteBundle(
 ): PublishedSiteBundle {
   return Object.freeze({
     definition,
-    richTextArtifacts:
-      serializeSiteDefinitionRichTextForPublication(definition),
+    richTextArtifacts: [
+      ...serializeSiteDefinitionRichTextForPublication(definition),
+      ...serializeTranslatedRichTextForPublication(definition),
+    ],
   });
 }
