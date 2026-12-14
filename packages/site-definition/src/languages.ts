@@ -834,6 +834,74 @@ export function editorLanguageView(
   };
 }
 
+/** One text a translator must write or check in one language. */
+export type TranslationWorkItem = Readonly<{
+  path: string;
+  format: TranslatableSiteField["format"];
+  owner: TranslatableFieldOwner;
+  defaultValue: TranslationText;
+}> &
+  (
+    | Readonly<{ status: "missing" }>
+    | Readonly<{
+        status: "outOfDate";
+        /** The default-language text when the translation was written. */
+        basis: TranslationText;
+        /** The translation as it is stored. */
+        value: TranslationText;
+      }>
+  );
+
+/**
+ * Every text one language still needs, in field-list order (spec #291
+ * section 5.9). A missing text is a path the editor marks as missing
+ * (`editorLanguageView`). An out-of-date text is a stored translation whose
+ * `basis` is not the current default-language text (decision 14). A field
+ * not shown in the language is not listed. Empty in the default language.
+ */
+export function translationWork(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents?: PageComponentRegistry,
+): ReadonlyArray<TranslationWorkItem> {
+  if (language === definition.site.languages.default) return [];
+  const { missingPaths } = editorLanguageView(definition, language, pageComponents);
+  const shownPaths = new Set(
+    listTranslatableSiteFields(
+      languageView(definition, language, pageComponents).definition,
+      pageComponents,
+    ).map(({ path }) => path),
+  );
+  const stored = translationsInLanguage(definition, language);
+  return listTranslatableSiteFields(definition, pageComponents).flatMap(
+    (field): TranslationWorkItem[] => {
+      const base = {
+        path: field.path,
+        format: field.format,
+        owner: field.owner,
+        defaultValue: field.value,
+      };
+      if (missingPaths.has(field.path)) return [{ ...base, status: "missing" }];
+      const translation = stored.get(field.path);
+      if (
+        translation === undefined ||
+        !shownPaths.has(field.path) ||
+        !isTranslationOutOfDate(translation, field.value)
+      ) {
+        return [];
+      }
+      return [
+        {
+          ...base,
+          status: "outOfDate",
+          basis: translation.basis,
+          value: translation.value,
+        },
+      ];
+    },
+  );
+}
+
 function translatableValues(
   definition: SiteDefinition,
   pageComponents: PageComponentRegistry | undefined,

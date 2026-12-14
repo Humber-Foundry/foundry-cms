@@ -9,9 +9,12 @@ import {
   foundationPageComponentRegistry,
   homePage,
   isMintedPageId,
+  languageView,
   listEditableSiteFields,
+  listTranslatableSiteFields,
   mintedPageId,
   referenceSiteDefinition,
+  translationWork,
   type PageComponentRegistry,
   type PageSection,
   type RegisteredPageSection,
@@ -3558,5 +3561,719 @@ describe("MCP content patch on the text of an installation-registered section", 
       ),
     );
     expect(patched.revision).toBe(1);
+  });
+});
+
+/**
+ * Issue #298: an agent writes every language through the same draft tools.
+ * A write in French changes only French text. The English text stays as it
+ * is stored, through the one split the page editor uses
+ * (`translationSaveChanges`).
+ */
+describe("MCP writes in one language", () => {
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+  const homeId = homePage(twoLanguages).id;
+  const siteName = `${twoLanguages.site.id}.name`;
+
+  async function openedDraft(
+    key: string,
+    scopes: ReadonlyArray<string> = [mcpInitialScope, mcpContentDraftScope],
+  ) {
+    const fixtureValue = fixture(scopes, { siteDefinition: twoLanguages });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: key },
+        context,
+      ),
+    );
+    return {
+      fixtureValue,
+      workspaceId: opened.workspaceId,
+      principalValue: fixtureValue.activePrincipal,
+    };
+  }
+
+  function definitionOf(
+    fixtureValue: ReturnType<typeof fixture>,
+    workspaceId: ContentWorkspaceId,
+  ) {
+    return fixtureValue.workspaces
+      .get(workspaceId)!
+      .queries.getCurrent()
+      .then(({ definition }) => definition);
+  }
+
+  /** The default-language text of every translatable field. */
+  function defaultTexts(definition: SiteDefinition) {
+    return listTranslatableSiteFields(definition).map(({ path, value }) => [
+      path,
+      value,
+    ]);
+  }
+
+  type ListedItem = Readonly<{
+    path: string;
+    label: string;
+    owner: Readonly<{ kind: string; pageId?: string; postId?: string }>;
+    status: "missing" | "outOfDate";
+    format: "plainText" | "richText";
+    defaultValue: unknown;
+    basis?: unknown;
+    value?: unknown;
+  }>;
+
+  async function listed(
+    fixtureValue: ReturnType<typeof fixture>,
+    workspaceId: ContentWorkspaceId,
+    language = "fr",
+  ) {
+    return resultOf<{
+      workspaceId: string;
+      revision: number;
+      language: string;
+      items: ReadonlyArray<ListedItem>;
+    }>(
+      await fixtureValue.application.listTranslations(
+        fixtureValue.activePrincipal,
+        { workspaceId, language },
+        context,
+      ),
+    );
+  }
+
+  it("lists the missing French texts, writes them, and the list becomes empty", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-list-0001",
+    );
+    const before = await definitionOf(fixtureValue, workspaceId);
+
+    const first = await listed(fixtureValue, workspaceId);
+    expect(first).toMatchObject({ workspaceId, revision: 0, language: "fr" });
+    expect(first.items.length).toBeGreaterThan(0);
+    expect(first.items.every(({ status }) => status === "missing")).toBe(true);
+    // Each item names its field the way the field list labels it, and the
+    // page it is on.
+    const fields = new Map(
+      listEditableSiteFields(before).map((field) => [field.path, field]),
+    );
+    const hero = first.items.find(({ path }) => path === "section_hero.title")!;
+    expect(hero).toMatchObject({
+      label: fields.get("section_hero.title")!.label,
+      owner: { kind: "page", pageId: homeId },
+      format: "plainText",
+      defaultValue: fields.get("section_hero.title")!.value,
+    });
+
+    const written = resultOf<{ revision: number }>(
+      await fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-language-list-0001",
+          operations: first.items.map((item) => ({
+            op: "set" as const,
+            field: item.path,
+            language: "fr",
+            ...(item.format === "richText"
+              ? {
+                  format: "richText" as const,
+                  value: createRichTextDocumentFromPlainText(`FR ${item.path}`),
+                }
+              : { value: `FR ${item.path}` }),
+          })),
+        },
+        context,
+      ),
+    );
+
+    expect(written.revision).toBe(1);
+    expect((await listed(fixtureValue, workspaceId)).items).toEqual([]);
+    // A French write leaves every English text as it was.
+    const after = await definitionOf(fixtureValue, workspaceId);
+    expect(defaultTexts(after)).toEqual(defaultTexts(before));
+    expect(homePage(languageView(after, "fr").definition).title).toBe(
+      `FR ${homeId}.title`,
+    );
+  });
+
+  it("returns a changed English text with the old and the new English, until the French is confirmed", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-stale-0001",
+    );
+    const oldEnglish = listTranslatableSiteFields(
+      await definitionOf(fixtureValue, workspaceId),
+    ).find(({ path }) => path === "section_hero.title")!.value;
+    const patch = (revision: number, key: string, operation: object) =>
+      fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: revision,
+          idempotencyKey: key,
+          operations: [operation as never],
+        },
+        context,
+      );
+
+    await patch(0, "patch-language-stale-0001", {
+      op: "set",
+      field: "section_hero.title",
+      value: "Une bonne idée.",
+      language: "fr",
+    });
+    await patch(1, "patch-language-stale-0002", {
+      op: "set",
+      field: "section_hero.title",
+      value: "A new English title.",
+    });
+
+    expect(
+      (await listed(fixtureValue, workspaceId)).items.find(
+        ({ path }) => path === "section_hero.title",
+      ),
+    ).toMatchObject({
+      status: "outOfDate",
+      defaultValue: "A new English title.",
+      basis: oldEnglish,
+      value: "Une bonne idée.",
+    });
+
+    // The same French text, written again, confirms the translation.
+    await patch(2, "patch-language-stale-0003", {
+      op: "set",
+      field: "section_hero.title",
+      value: "Une bonne idée.",
+      language: "fr",
+    });
+    expect(
+      (await listed(fixtureValue, workspaceId)).items.map(({ path }) => path),
+    ).not.toContain("section_hero.title");
+  });
+
+  it("shows the English text again after clear_translation", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-clear-0001",
+    );
+    await fixtureValue.application.patchContent(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 0,
+        idempotencyKey: "patch-language-clear-0001",
+        operations: [
+          { op: "set", field: siteName, value: "Le site", language: "fr" },
+        ],
+      },
+      context,
+    );
+    expect(
+      languageView(await definitionOf(fixtureValue, workspaceId), "fr")
+        .definition.site.name,
+    ).toBe("Le site");
+
+    const cleared = resultOf<{ revision: number }>(
+      await fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "patch-language-clear-0002",
+          operations: [
+            { op: "clear_translation", field: siteName, language: "fr" },
+          ],
+        },
+        context,
+      ),
+    );
+
+    expect(cleared.revision).toBe(2);
+    const after = await definitionOf(fixtureValue, workspaceId);
+    expect(languageView(after, "fr").definition.site.name).toBe(
+      twoLanguages.site.name,
+    );
+    expect(after.site.translations).toBeUndefined();
+    expect(
+      (await listed(fixtureValue, workspaceId)).items.map(({ path }) => path),
+    ).toContain(siteName);
+  });
+
+  it("refuses a language write with a named reason an agent can act on", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-refuse-0001",
+    );
+    let sent = 0;
+    const patch = (operation: object) =>
+      fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: `patch-language-refuse-${String((sent += 1)).padStart(4, "0")}`,
+          operations: [operation as never],
+        },
+        context,
+      );
+
+    // A link is shared by every language, so it has no French text.
+    await expect(
+      patch({ op: "set", field: "nav_work.href", value: "#work", language: "fr" }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "content_field_not_translatable",
+    });
+    for (const language of ["de", "en"]) {
+      await expect(
+        patch({ op: "clear_translation", field: siteName, language }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "translation_language_invalid",
+      });
+    }
+    await expect(
+      patch({ op: "set", field: siteName, value: "Seite", language: "de" }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+    });
+    // In the default language a `set` is the ordinary edit.
+    await expect(
+      patch({ op: "set", field: siteName, value: "Studio", language: "en" }),
+    ).resolves.toBeDefined();
+    expect((await definitionOf(fixtureValue, workspaceId)).site.name).toBe(
+      "Studio",
+    );
+  });
+
+  it("refuses the translation list in the default language, in a language the site does not have, and without the content draft scope", async () => {
+    const { fixtureValue, workspaceId } = await openedDraft(
+      "open-language-scope-0001",
+    );
+    for (const language of ["en", "de"]) {
+      await expect(
+        listed(fixtureValue, workspaceId, language),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "translation_language_invalid",
+      });
+    }
+    const designOnly = await openedDraft("open-language-scope-0002", [
+      mcpInitialScope,
+      mcpDesignDraftScope,
+    ]);
+    await expect(
+      listed(designOnly.fixtureValue, designOnly.workspaceId),
+    ).rejects.toMatchObject({
+      code: "INSUFFICIENT_SCOPE",
+      requiredScopes: [mcpContentDraftScope],
+    });
+  });
+
+  it("hides and shows a section in one language, and a removed section takes its translations", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-sections-01",
+    );
+    const restructure = (
+      revision: number,
+      key: string,
+      operations: ReadonlyArray<object>,
+    ) =>
+      fixtureValue.application.restructurePage(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: revision,
+          idempotencyKey: key,
+          pageId: homeId,
+          operations: operations as never,
+        },
+        context,
+      );
+    const section = async (sectionId: string) =>
+      homePage(await definitionOf(fixtureValue, workspaceId)).sections.find(
+        ({ id }) => id === sectionId,
+      );
+
+    await restructure(0, "restructure-language-0001", [
+      { op: "hide_in", sectionId: "section_proof", language: "fr" },
+    ]);
+    expect((await section("section_proof"))?.hiddenIn).toEqual(["fr"]);
+    expect(
+      homePage(
+        languageView(await definitionOf(fixtureValue, workspaceId), "fr")
+          .definition,
+      ).sections.map(({ id }) => id),
+    ).not.toContain("section_proof");
+
+    await restructure(1, "restructure-language-0002", [
+      { op: "show_in", sectionId: "section_proof", language: "fr" },
+    ]);
+    expect(await section("section_proof")).not.toHaveProperty("hiddenIn");
+
+    await expect(
+      restructure(2, "restructure-language-0003", [
+        { op: "hide_in", sectionId: "section_proof", language: "de" },
+      ]),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "page_section_language_unknown",
+    });
+
+    await fixtureValue.application.patchContent(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 2,
+        idempotencyKey: "patch-language-sections-01",
+        operations: [
+          {
+            op: "set",
+            field: "section_hero.title",
+            value: "Une bonne idée.",
+            language: "fr",
+          },
+        ],
+      },
+      context,
+    );
+    expect(
+      homePage(await definitionOf(fixtureValue, workspaceId)).translations?.fr?.[
+        "section_hero.title"
+      ]?.value,
+    ).toBe("Une bonne idée.");
+    await restructure(3, "restructure-language-0004", [
+      { op: "remove", sectionId: "section_hero" },
+    ]);
+    expect(
+      homePage(await definitionOf(fixtureValue, workspaceId)).translations?.fr?.[
+        "section_hero.title"
+      ],
+    ).toBeUndefined();
+  });
+
+  it("adds and copies a page in the languages it names, and a copy takes no translation", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-pages-0001",
+    );
+    const created = resultOf<{ pageId: string }>(
+      await fixtureValue.application.createPage(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "page-create-language-01",
+          title: "About us",
+          slug: "about-us",
+          startingLayout: "introduction",
+          languages: ["en"],
+        },
+        context,
+      ),
+    );
+    expect(
+      findPageById(await definitionOf(fixtureValue, workspaceId), created.pageId)
+        ?.languages,
+    ).toEqual(["en"]);
+
+    await fixtureValue.application.patchContent(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 1,
+        idempotencyKey: "patch-language-pages-0001",
+        operations: [
+          {
+            op: "set",
+            field: `${created.pageId}.title`,
+            value: "À propos",
+            language: "fr",
+          },
+        ],
+      },
+      context,
+    );
+    const copied = resultOf<{ pageId: string }>(
+      await fixtureValue.application.duplicatePage(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 2,
+          idempotencyKey: "page-copy-language-001",
+          pageId: created.pageId,
+          title: "About us again",
+          slug: "about-us-again",
+          languages: ["en", "fr"],
+        },
+        context,
+      ),
+    );
+    const copy = findPageById(
+      await definitionOf(fixtureValue, workspaceId),
+      copied.pageId,
+    );
+    expect(copy?.languages).toEqual(["en", "fr"]);
+    expect(copy).not.toHaveProperty("translations");
+
+    await expect(
+      fixtureValue.application.createPage(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 3,
+          idempotencyKey: "page-create-language-02",
+          title: "Elsewhere",
+          slug: "elsewhere",
+          startingLayout: "blank",
+          languages: ["de"],
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "page_language_unknown",
+    });
+  });
+});
+
+describe("MCP blog writes in one language", () => {
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+  const post = {
+    slug: "spring-open-day",
+    title: "Spring open day",
+    excerpt: "What to expect on the day.",
+    seo: {
+      title: "Spring open day",
+      description: "What to expect on the day.",
+      keywords: ["events"],
+      shareImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+    },
+    mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+    body: createRichTextDocumentFromPlainText("Doors open at ten."),
+  } as const;
+  const french = {
+    ...post,
+    title: "Journée portes ouvertes",
+    excerpt: "Ce qui vous attend.",
+    seo: {
+      ...post.seo,
+      shareImage: { url: "/api/media/asset_open_day", alt: "La porte ouverte" },
+    },
+    body: createRichTextDocumentFromPlainText("Ouverture à dix heures."),
+  } as const;
+
+  async function draftWithPost(key: string) {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: `open-${key}` },
+        context,
+      ),
+    );
+    const { postId } = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: `create-${key}`,
+          post,
+        },
+        context,
+      ),
+    );
+    const current = () =>
+      fixtureValue.workspaces
+        .get(workspaceId)!
+        .queries.getCurrent()
+        .then(({ definition }) => definition);
+    const update = (
+      revision: number,
+      suffix: string,
+      input: Readonly<{ post: object; language?: string }>,
+    ) =>
+      fixtureValue.application.updateBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: revision,
+          idempotencyKey: `update-${key}-${suffix}`,
+          postId,
+          ...(input as { post: typeof post; language?: string }),
+        },
+        context,
+      );
+    return { fixtureValue, principalValue, workspaceId, postId, current, update };
+  }
+
+  const stored = (definition: SiteDefinition, postId: string) =>
+    definition.blog.posts.find(({ id }) => id === postId)!;
+
+  it("writes French text as translations and leaves the English post as it was", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-01");
+    const english = stored(await current(), postId);
+
+    await update(1, "fr", { post: french, language: "fr" });
+
+    const after = stored(await current(), postId);
+    expect({ ...after, revision: english.revision, translations: undefined }).toEqual({
+      ...english,
+      translations: undefined,
+    });
+    const view = languageView(await current(), "fr").definition;
+    expect(stored(view, postId)).toMatchObject({
+      title: "Journée portes ouvertes",
+      excerpt: "Ce qui vous attend.",
+      // An image description is text, so a French write may set it.
+      seo: {
+        shareImage: { url: "/api/media/asset_open_day", alt: "La porte ouverte" },
+      },
+      body: createRichTextDocumentFromPlainText("Ouverture à dix heures."),
+    });
+  });
+
+  it("keeps every translation when an update names no language", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-02");
+    await update(1, "fr", { post: french, language: "fr" });
+    const translations = stored(await current(), postId).translations;
+    expect(translations?.fr).toBeDefined();
+
+    await update(2, "en", { post: { ...post, title: "Spring open day, moved" } });
+
+    const after = stored(await current(), postId);
+    expect(after.title).toBe("Spring open day, moved");
+    expect(after.translations).toEqual(translations);
+    // The French title was written against the old English, so it is now out
+    // of date and the translator is told to check it.
+    expect(
+      translationWork(await current(), "fr").find(
+        ({ path }) => path === `${postId}.title`,
+      ),
+    ).toMatchObject({ status: "outOfDate", basis: "Spring open day" });
+  });
+
+  it("refuses a French write that changes a shared field, and writes nothing", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-03");
+    const before = await current();
+
+    for (const [suffix, changed] of [
+      ["image", { ...french, mainImage: null }],
+      [
+        "share",
+        { ...french, seo: { ...french.seo, shareImage: null } },
+      ],
+      [
+        "alt",
+        {
+          ...french,
+          mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
+        },
+      ],
+      ["languages", { ...french, languages: ["fr"] }],
+    ] as const) {
+      await expect(
+        update(1, suffix, { post: changed, language: "fr" }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "post_shared_field_in_language",
+      });
+    }
+    expect(await current()).toEqual(before);
+  });
+
+  it("starts a post in French only, and the French goes out of date when English is written", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-blog-language-04" },
+        context,
+      ),
+    );
+    const created = resultOf<{ postId: string; notice?: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-language-04",
+          post: french,
+          language: "fr",
+        },
+        context,
+      ),
+    );
+    expect(created.notice).toBe(
+      'This post is shown in French only. To show it in English too, write its English text with foundry.blog.update without "language", and give "languages": ["en", "fr"] in the post.',
+    );
+    const current = () =>
+      fixtureValue.workspaces
+        .get(workspaceId)!
+        .queries.getCurrent()
+        .then(({ definition }) => definition);
+    const createdPost = stored(await current(), created.postId);
+    expect(createdPost).toMatchObject({
+      title: "Journée portes ouvertes",
+      languages: ["fr"],
+    });
+    expect(createdPost.translations?.fr?.[`${created.postId}.title`]).toEqual({
+      value: "Journée portes ouvertes",
+      basis: "Journée portes ouvertes",
+    });
+    expect(
+      translationWork(await current(), "fr").filter(
+        ({ owner }) => owner.kind === "post" && owner.postId === created.postId,
+      ),
+    ).toEqual([]);
+    expect(
+      languageView(await current(), "en").definition.blog.posts.map(({ id }) => id),
+    ).not.toContain(created.postId);
+
+    await fixtureValue.application.updateBlogPost(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 1,
+        idempotencyKey: "update-blog-language-04",
+        postId: created.postId,
+        post: { ...post, languages: ["en", "fr"] },
+      },
+      context,
+    );
+
+    const after = await current();
+    expect(stored(after, created.postId).languages).toEqual(["en", "fr"]);
+    expect(
+      translationWork(after, "fr").find(
+        ({ path }) => path === `${created.postId}.title`,
+      ),
+    ).toMatchObject({
+      status: "outOfDate",
+      defaultValue: "Spring open day",
+      basis: "Journée portes ouvertes",
+      value: "Journée portes ouvertes",
+    });
+    expect(
+      languageView(after, "en").definition.blog.posts.map(({ id }) => id),
+    ).toContain(created.postId);
   });
 });

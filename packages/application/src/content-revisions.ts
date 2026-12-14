@@ -39,6 +39,7 @@ import {
   type SiteDefinition,
   siteDefinitionReferencedMediaAssetIds,
   type SiteDefinitionEdit,
+  type SiteId,
   type SitePage,
   type StoredSiteDefinitionSchemaVersion,
   type SiteMediaOccurrence,
@@ -164,14 +165,28 @@ export type CreateBlogPostCommand = BlogPostMutationCommand &
     >;
   }>;
 
+/**
+ * Rewrite one post. `post` is the whole default-language post, and every
+ * translation is kept. `translations` is a write in one other language
+ * instead: the edits and cleared translations `translationSaveChanges`
+ * built, so the default-language post stays as it is (issue #298).
+ */
 export type EditBlogPostCommand = BlogPostMutationCommand &
-  Readonly<{
-    postId: BlogPostId;
-    post: Omit<
-      BlogPost,
-      "id" | "revision" | "collectionState" | "targetVisibility"
-    >;
-  }>;
+  Readonly<{ postId: BlogPostId }> &
+  (
+    | Readonly<{
+        post: Omit<
+          BlogPost,
+          "id" | "revision" | "collectionState" | "targetVisibility"
+        >;
+      }>
+    | Readonly<{
+        translations: Readonly<{
+          edits: ReadonlyArray<SiteDefinitionEdit>;
+          cleared: ReadonlyArray<TranslationClear>;
+        }>;
+      }>
+  );
 
 /**
  * What a blog post write gives back: the new revision, the post it acted on,
@@ -304,13 +319,21 @@ export type CreatePageCommand = PageMutationCommand &
     slug: string;
     /** One of the ids in `pageStartingLayouts`, such as `blank`. */
     startingLayout: string;
+    /** The languages the page is shown in. Absent means every one. */
+    languages?: ReadonlyArray<string>;
   }>;
 
 export type RenamePageCommand = PageMutationCommand &
   Readonly<{ pageId: string; title: string; slug: string }>;
 
 export type DuplicatePageCommand = PageMutationCommand &
-  Readonly<{ pageId: string; title: string; slug: string }>;
+  Readonly<{
+    pageId: string;
+    title: string;
+    slug: string;
+    /** The languages the copy is shown in. Absent keeps the source's. */
+    languages?: ReadonlyArray<string>;
+  }>;
 
 export type DeletePageCommand = PageMutationCommand &
   Readonly<{ pageId: string }>;
@@ -1183,6 +1206,42 @@ export function createContentRevisionApplication({
    * carries two pages writes each one onto its own page and cannot move a
    * section from one page to another.
    */
+  /**
+   * The definition with one post's translations written, and the post's
+   * revision raised as any edit of the post raises it.
+   */
+  function translatedBlogPostDefinition(
+    definition: SiteDefinition,
+    siteId: SiteId,
+    postId: BlogPostId,
+    translations: Readonly<{
+      edits: ReadonlyArray<SiteDefinitionEdit>;
+      cleared: ReadonlyArray<TranslationClear>;
+    }>,
+  ): SiteDefinition {
+    if (definition.site.id !== siteId) {
+      throw new BlogPostSchemaError("cross_site_identifier");
+    }
+    if (!definition.blog.posts.some(({ id }) => id === postId)) {
+      throw new BlogPostSchemaError("post_not_found");
+    }
+    const translated = composedAndEditedDefinition(
+      definition,
+      [],
+      translations.edits,
+      translations.cleared,
+    );
+    return {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((post) =>
+          post.id === postId ? { ...post, revision: post.revision + 1 } : post,
+        ),
+      },
+    };
+  }
+
   function composedAndEditedDefinition(
     baseDefinition: SiteDefinition,
     compositions: ReadonlyArray<PageComposition>,
@@ -1538,6 +1597,9 @@ export function createContentRevisionApplication({
             title: command.title,
             slug: command.slug,
             startingLayout: command.startingLayout,
+            ...(command.languages === undefined
+              ? {}
+              : { languages: command.languages }),
           },
           (base) =>
             addPageToDefinition(
@@ -1547,6 +1609,9 @@ export function createContentRevisionApplication({
                 title: command.title,
                 slug: command.slug,
                 startingLayout: command.startingLayout,
+                ...(command.languages === undefined
+                  ? {}
+                  : { languages: command.languages }),
               },
               isDefinition,
               pageComponents,
@@ -1582,6 +1647,9 @@ export function createContentRevisionApplication({
             pageId: command.pageId,
             title: command.title,
             slug: command.slug,
+            ...(command.languages === undefined
+              ? {}
+              : { languages: command.languages }),
           },
           (base) =>
             duplicatePageInDefinition(
@@ -1591,6 +1659,9 @@ export function createContentRevisionApplication({
                 pageId,
                 title: command.title,
                 slug: command.slug,
+                ...(command.languages === undefined
+                  ? {}
+                  : { languages: command.languages }),
               },
               isDefinition,
               pageComponents,
@@ -1694,13 +1765,20 @@ export function createContentRevisionApplication({
               command,
               requestIdentity: { operation: "edit_blog_post", ...command },
               mutate: (definition) =>
-                editBlogPostDefinition(
-                  definition,
-                  command.siteId,
-                  command.postId,
-                  command.post,
-                  isDefinition,
-                ),
+                "post" in command
+                  ? editBlogPostDefinition(
+                      definition,
+                      command.siteId,
+                      command.postId,
+                      command.post,
+                      isDefinition,
+                    )
+                  : translatedBlogPostDefinition(
+                      definition,
+                      command.siteId,
+                      command.postId,
+                      command.translations,
+                    ),
               blogTransitions: [
                 {
                   commandType: "blog.post.edit",

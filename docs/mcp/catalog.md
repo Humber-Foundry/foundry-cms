@@ -27,7 +27,7 @@ resolved object; guessing an ID never expands access.
 
 | URI or template | MIME type | Scope | Contents |
 |---|---|---|---|
-| `foundry://site` | `application/json` | `site.read` | Site ID, display name, canonical URL, locale, time zone, live release |
+| `foundry://site` | `application/json` | `site.read` | Site ID, display name, canonical URL, locale, time zone, live release, site languages, default language and address mode |
 | `foundry://schemas/content` | `application/schema+json` | `site.read` | Allowed document kinds, fields, constraints and schema version |
 | `foundry://schemas/design` | `application/schema+json` | `site.read` | Controlled tokens, variants and component slots |
 | `foundry://content/{kind}/{contentId}` | `application/json` | `site.read` | Published canonical document and live Git SHA |
@@ -130,17 +130,18 @@ Annotations are shown as
 
 | Tool | Annotation hints | Purpose |
 |---|---|---|
-| `foundry.site.get` | `T / - / - / F` | Read this connection's site metadata. |
-| `foundry.content.list` | `T / - / - / F` | List published page and post documents with bounded pagination. |
-| `foundry.content.get` | `T / - / - / F` | Read one published page or post document. |
+| `foundry.site.get` | `T / - / - / F` | Read this connection's site metadata and languages. With a language, it also counts each page's and post's missing and out-of-date translations. |
+| `foundry.content.list` | `T / - / - / F` | List published page and post documents with bounded pagination. With a language, it lists that language view, with each item's missing and out-of-date translations. |
+| `foundry.content.get` | `T / - / - / F` | Read one published page or post document. With a language, it reads that language view, with its missing and out-of-date translations. |
 | `foundry.workspace.open` | `F / F / T / F` | Open one site-scoped canonical draft workspace at revision zero. |
 | `foundry.workspace.get` | `T / - / - / F` | Read an authorized site-scoped draft workspace. |
-| `foundry.content.patch` | `F / T / T / F` | Edit content fields of any page in the draft, as a new immutable revision. |
+| `foundry.translation.list` | `T / - / - / F` | List every missing and out-of-date translation in one language of the draft, with the default-language text to translate. |
+| `foundry.content.patch` | `F / T / T / F` | Edit content fields of any page in the draft, as a new immutable revision. A set with a language writes that language's translation; clear_translation shows the default text again. |
 | `foundry.page.create` | `F / F / T / F` | Add a page to the draft from one of the starting points, as a new immutable revision. |
 | `foundry.page.rename` | `F / T / T / F` | Change one page's name and web address in the draft, as a new immutable revision. |
 | `foundry.page.duplicate` | `F / F / T / F` | Copy one page in the draft under a new name and web address, as a new immutable revision. |
 | `foundry.page.delete` | `F / T / T / F` | Remove one page from the draft, as a new immutable revision. |
-| `foundry.page.restructure` | `F / T / T / F` | Add, remove, move and copy the sections of one page in the draft, and choose their section styles, as a new immutable revision. |
+| `foundry.page.restructure` | `F / T / T / F` | Add, remove, move and copy the sections of one page in the draft, choose their section styles, and show or hide them in one language, as a new immutable revision. |
 | `foundry.section.list` | `T / - / - / F` | List the section types a page can hold, with their section styles and their editable fields. |
 | `foundry.media.list` | `T / - / - / F` | List the photos this site already holds, oldest first, with the address to use for each one. |
 | `foundry.media.upload` | `F / F / T / F` | Add one photo to this site, sending the picture itself as base64 text. |
@@ -294,14 +295,60 @@ Input schema constraints:
   stays with its item when the list is reordered (ADR-0059). A photo, a link,
   a choice and a protected prop are not content fields.
 - Rich text is the canonical editor JSON, not HTML.
-- This v1 patch surface exposes only `set`; it never accepts delete, unset,
-  relationship, file, code or markup commands.
+- The patch surface has two operations: `set` and `clear_translation`. It
+  never accepts delete, unset, relationship, file, code or markup commands.
+- A `set` may name a `language`. In a site language that is not the default,
+  it writes that field's translation. The default-language text does not
+  change. The translation stores a copy of the current default-language text
+  as its `basis` (ADR-0052 decision 14), so a `set` with the same text
+  confirms a translation that was out of date. A `set` in the default
+  language, or with no `language`, is the ordinary edit.
+- `clear_translation` takes `field` and `language` and takes that
+  translation out, so the field shows its default-language text again.
+- A language write is split into translations by `translationSaveChanges`,
+  the same function the page editor uses (ADR-0056).
 - The output returns the workspace, new revision, content and preview hashes,
   schema version, validation result and replay status.
 - A refused edit carries a named `reason`: `content_field_not_editable` when
   the draft has no field at that path, `design_field_not_content` when the
   path is a design setting, and `content_field_format_mismatch` when the field
-  holds the other kind of value. The message names the path.
+  holds the other kind of value. The message names the path. A language write
+  is also refused with `content_field_not_translatable` when the field is
+  shared by every language, such as a link, and with
+  `translation_language_invalid` when the language is the default language
+  or not a language of the site.
+
+### Read and write one language
+
+```json
+{"workspaceId": "workspace_mcp_3a0fc8d4", "language": "fr"}
+```
+
+`foundry.translation.list` reads the current revision of a draft and needs
+`content.draft`, the same scope as `foundry.workspace.get`. It reads the draft,
+not the published site, because an agent writes the draft and a person
+approves and publishes it. It lists, in field-list order, every translatable
+field shown in the language that has no translation (`status: "missing"`) and
+every translation whose default-language text changed after it was written
+(`status: "outOfDate"`). Each item has the field `path`, its `label`, its
+`owner` (the site, a page or a post), its `format` and its current
+`defaultValue`. An out-of-date item also has `basis`, the old default-language
+text, and `value`, the translation as stored. A language that is the default
+language or not a language of the site is refused with
+`translation_language_invalid`.
+
+An agent translates from this list: it sends each text with
+`foundry.content.patch` and `language`, and the list becomes empty.
+
+`foundry.site.get`, `foundry.content.list` and `foundry.content.get` take an
+optional `language`. Without it they answer as before, and `foundry.site.get`
+and `foundry://site` also report `languages`, `defaultLanguage` and
+`addressMode`. `locale` stays for older clients. With a language, the answer
+is that language view: translated text, and no page, post or section hidden
+in it. `foundry.site.get` adds `translationCounts`, one entry per page and
+post, and each list item and document adds `translations`, with the count of
+`missing` and `outOfDate` texts. A cursor is bound to its language. A
+language the site does not have is refused with `language_not_on_site`.
 
 ### Add, rename, copy and remove a page
 
@@ -337,6 +384,12 @@ named reason.
 `introduction` or `what_you_offer`. A page id is minted from the idempotency
 key, so repeating the same create returns the same page and never a second one.
 
+`foundry.page.create` and `foundry.page.duplicate` take an optional
+`languages`: the site languages the page is shown in. Without it, a new page
+is shown in every language and a copy keeps the languages of its source. A
+language the site does not have is refused with `page_language_unknown`. A
+copy takes no translation of its source, because its sections have new ids.
+
 ### Restructure a page's sections
 
 ```json
@@ -349,7 +402,8 @@ key, so repeating the same create returns the same page and never a second one.
     {"op": "add", "sectionType": "proof", "position": 1},
     {"op": "move", "sectionId": "page_0a1b2c3d4e5f60718293_proof", "position": 0},
     {"op": "remove", "sectionId": "page_0a1b2c3d4e5f60718293_services"},
-    {"op": "set_variant", "sectionId": "page_0a1b2c3d4e5f60718293_hero", "variant": "focused"}
+    {"op": "set_variant", "sectionId": "page_0a1b2c3d4e5f60718293_hero", "variant": "focused"},
+    {"op": "hide_in", "sectionId": "page_0a1b2c3d4e5f60718293_proof", "language": "fr"}
   ]
 }
 ```
@@ -367,6 +421,10 @@ and a section a button still links to is never removed.
 No operation writes a section's words. `foundry.content.patch` does that, on
 the new sections as on any others.
 
+`hide_in` and `show_in` take a section and a site language. The layout is
+shared by every language, so a section hidden in French stays in every other
+language. A removed section takes its translations with it.
+
 Every restructure needs `content.draft`. A request that names a section style —
 through `set_variant`, or through `variant` on an `add` — needs `design.draft`
 as well, because a section style is a design value (ADR-0035). The scopes are
@@ -375,7 +433,8 @@ it lacks before any work is planned.
 
 Refusals carry a named `reason`: `page_not_found`, `page_section_not_found`,
 `page_section_type_unknown`, `page_section_position_invalid`,
-`page_section_variant_unknown`, and `page_sections_refused` when the
+`page_section_variant_unknown`, `page_section_language_unknown`, and
+`page_sections_refused` when the
 composition boundary refuses the result. An unregistered section type, a
 malformed section id and a position beyond twelve are refused at the tool's own
 schema instead, with `VALIDATION_FAILED` and no named reason.
@@ -482,7 +541,30 @@ owns rather than the writer: `id`, `revision`, `collectionState` and
 `targetVisibility`. A post's tags are
 `seo.keywords`; the blog has no separate tag field. An update sends the whole
 post, the way the dashboard's editor saves it, so a field the request leaves
-out is cleared rather than kept.
+out is cleared rather than kept. An update keeps every translation of the
+post, and its `languages` unless the post names `languages`. A translation
+whose field is gone, such as the share image description of a removed share
+image, is taken out.
+
+Both tools take an optional `language`, the language the post's text is
+written in. Without it, or in the default language, they write the
+default-language post.
+
+- `foundry.blog.update` in another language writes only that language's
+  text, as translations, through the same split the page editor uses. The
+  default-language post does not change. It may set the share image
+  description (`seo.shareImage.alt`). A write that changes a shared field —
+  the header image, the share image address, the slug of another language,
+  the post's `languages`, or the header image description — is refused whole
+  with `post_shared_field_in_language`, and nothing is written. The header
+  image description is not yet a translatable field (#374).
+- `foundry.blog.create` in another language makes a post shown in that
+  language only. Its default-language fields hold the given text, because the
+  post has no other text yet. Each text is also stored as a translation with
+  the same value, so it is neither missing nor out of date. The result has a
+  `notice` that says so and names the next step: write the default-language
+  text with `foundry.blog.update` and give `languages`. The translations are
+  then out of date, so a translator is told to check them.
 
 An agent never chooses a post's id. `foundry.blog.create` mints it from the
 request itself, so sending the same request twice mints the same id and leaves

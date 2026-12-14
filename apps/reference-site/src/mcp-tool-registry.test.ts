@@ -112,6 +112,8 @@ function schemaExample(schema: JsonSchema): unknown {
     if (pattern.includes("/api/media/")) return "/api/media/asset_conformance";
     if (pattern.includes("asset_")) return "asset_conformance";
     if (pattern.includes("occurrence_")) return "occurrence_home_hero";
+    // A site language as a BCP 47 tag (issue #298).
+    if (pattern.startsWith("^[a-z]{2,3}")) return "en";
     if (pattern.includes("[0-9a-f]{8}") && pattern.includes("[0-9a-f]{12}"))
       return "11111111-1111-4111-8111-111111111111";
     if (pattern.includes("[0-9a-f]{64}")) return "a".repeat(64);
@@ -292,6 +294,7 @@ describe("MCP draft tool registry", () => {
       "foundry.content.get",
       "foundry.workspace.open",
       "foundry.workspace.get",
+      "foundry.translation.list",
       "foundry.content.patch",
       "foundry.page.create",
       "foundry.page.rename",
@@ -1237,6 +1240,7 @@ describe("MCP campaign and analytics tool registry", () => {
         "foundry.content.get": "site.read",
         "foundry.workspace.open": "content.draft or design.draft",
         "foundry.workspace.get": "matching draft scope",
+        "foundry.translation.list": "content.draft",
         "foundry.content.patch": "content.draft",
         "foundry.page.create": "content.draft",
         "foundry.page.rename": "content.draft",
@@ -1289,7 +1293,7 @@ describe("MCP campaign and analytics tool registry", () => {
         mcpAnalyticsReadScope,
       ]),
     );
-    expect(tools).toHaveLength(35);
+    expect(tools).toHaveLength(36);
 
     for (const tool of tools) {
       const inputSchema = JSON.parse(
@@ -1530,5 +1534,206 @@ describe("precompiled MCP tool input validators (#290)", () => {
       expect(inputIsValid(input)).toBe(advertised(input));
     }
     expect(inputIsValid(restructureInput(installedType))).toBe(true);
+  });
+});
+
+/**
+ * Issue #298: the language inputs. The advertised schema, the precompiled
+ * validator and the tool's own reading of its input agree: a valid input
+ * reaches the application, and a malformed one is refused before it.
+ */
+describe("MCP language inputs", () => {
+  const draft = {
+    workspaceId: "workspace_a",
+    expectedRevision: 0,
+    idempotencyKey: "11111111-1111-4111-8111-111111111111",
+  };
+  const post = {
+    slug: "spring",
+    title: "Spring",
+    excerpt: "Spring.",
+    seo: { title: "", description: "", keywords: [], shareImage: null },
+    mainImage: null,
+    body: { version: "1.0.0", type: "document", children: [] },
+  };
+  const cases: ReadonlyArray<
+    Readonly<{ tool: string; input: unknown; method: string; valid: boolean }>
+  > = [
+    { tool: "foundry.site.get", input: { language: "fr" }, method: "getSite", valid: true },
+    { tool: "foundry.site.get", input: { language: "French" }, method: "getSite", valid: false },
+    {
+      tool: "foundry.content.list",
+      input: { kind: null, limit: 5, cursor: null, language: "fr-CA" },
+      method: "listContent",
+      valid: true,
+    },
+    {
+      tool: "foundry.content.get",
+      input: { kind: "page", contentId: "home", language: 3 },
+      method: "getContent",
+      valid: false,
+    },
+    {
+      tool: "foundry.translation.list",
+      input: { workspaceId: "workspace_a", language: "fr" },
+      method: "listTranslations",
+      valid: true,
+    },
+    {
+      tool: "foundry.translation.list",
+      input: { workspaceId: "workspace_a" },
+      method: "listTranslations",
+      valid: false,
+    },
+    {
+      tool: "foundry.content.patch",
+      input: {
+        ...draft,
+        operations: [
+          { op: "set", field: "section_hero.title", value: "Bonjour", language: "fr" },
+          { op: "clear_translation", field: "site_x.name", language: "fr" },
+        ],
+      },
+      method: "patchContent",
+      valid: true,
+    },
+    {
+      tool: "foundry.content.patch",
+      input: {
+        ...draft,
+        operations: [{ op: "clear_translation", field: "site_x.name" }],
+      },
+      method: "patchContent",
+      valid: false,
+    },
+    {
+      tool: "foundry.content.patch",
+      input: {
+        ...draft,
+        operations: [
+          { op: "clear_translation", field: "site_x.name", language: "fr", value: "x" },
+        ],
+      },
+      method: "patchContent",
+      valid: false,
+    },
+    {
+      tool: "foundry.page.restructure",
+      input: {
+        ...draft,
+        pageId: "home",
+        operations: [
+          { op: "hide_in", sectionId: "section_proof", language: "fr" },
+          { op: "show_in", sectionId: "section_proof", language: "en" },
+        ],
+      },
+      method: "restructurePage",
+      valid: true,
+    },
+    {
+      tool: "foundry.page.restructure",
+      input: {
+        ...draft,
+        pageId: "home",
+        operations: [{ op: "hide_in", sectionId: "section_proof" }],
+      },
+      method: "restructurePage",
+      valid: false,
+    },
+    {
+      tool: "foundry.page.create",
+      input: {
+        ...draft,
+        title: "About",
+        slug: "about",
+        startingLayout: "blank",
+        languages: ["en", "fr"],
+      },
+      method: "createPage",
+      valid: true,
+    },
+    {
+      tool: "foundry.page.create",
+      input: {
+        ...draft,
+        title: "About",
+        slug: "about",
+        startingLayout: "blank",
+        languages: ["en", "en"],
+      },
+      method: "createPage",
+      valid: false,
+    },
+    {
+      tool: "foundry.page.duplicate",
+      input: { ...draft, pageId: "home", title: "Copy", slug: "copy", languages: [] },
+      method: "duplicatePage",
+      valid: false,
+    },
+    {
+      tool: "foundry.page.rename",
+      input: { ...draft, pageId: "home", title: "Copy", slug: "copy", languages: ["en"] },
+      method: "renamePage",
+      valid: false,
+    },
+    {
+      tool: "foundry.blog.create",
+      input: { ...draft, post: { ...post, languages: ["fr"] }, language: "fr" },
+      method: "createBlogPost",
+      valid: true,
+    },
+    {
+      tool: "foundry.blog.update",
+      input: {
+        ...draft,
+        postId: "11111111-1111-4111-8111-111111111111",
+        post,
+        language: "fr",
+      },
+      method: "updateBlogPost",
+      valid: true,
+    },
+    {
+      tool: "foundry.blog.update",
+      input: {
+        ...draft,
+        postId: "11111111-1111-4111-8111-111111111111",
+        post: { ...post, translations: {} },
+      },
+      method: "updateBlogPost",
+      valid: false,
+    },
+  ];
+
+  it.each(cases)("$tool decides $input.language as its schema does", async ({ tool, input, method, valid }) => {
+    const reached: string[] = [];
+    const application = new Proxy(
+      {},
+      {
+        get: (_target, name) => async () => {
+          reached.push(String(name));
+          return {};
+        },
+      },
+    ) as unknown as McpReadApplication;
+    const entry = createMcpToolRegistry(application).get(tool)!;
+
+    expect(entry.inputIsValid(input)).toBe(valid);
+    await entry.execute(
+      {
+        connectionId: "connection-1",
+        actorId: "actor-1",
+        clientId: "https://client.example/metadata.json",
+        siteId: referenceSiteDefinition.site.id,
+        scopes: [mcpInitialScope, mcpContentDraftScope],
+      },
+      input,
+      {
+        throwIfExpired() {},
+        run: (operation) => operation(),
+        finishDurably: (operation) => operation(),
+      },
+    );
+    expect(reached).toEqual([valid ? method : "rejectInvalidInput"]);
   });
 });

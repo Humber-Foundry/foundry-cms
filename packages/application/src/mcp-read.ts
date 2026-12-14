@@ -2,9 +2,11 @@ import {
   designContract,
   findPageById,
   foundationPageComponentRegistry,
+  languageView,
   resolvePageSeo,
   sectionTypeTextFields,
   siteDefinitionSchema,
+  translationWork,
   type PageComponentRegistry,
   type SiteDefinition,
   type SiteId,
@@ -266,6 +268,69 @@ type PublishedContentDocument =
     }>;
 
 const allowedScopes = new Set<string>(mcpSupportedScopes);
+
+/** How many texts one page or post still needs in one language. */
+export type McpTranslationCounts = Readonly<{
+  missing: number;
+  outOfDate: number;
+}>;
+
+/**
+ * The language a read names, or `null` when it names none. A language the
+ * site does not have is refused with a named reason, so an agent can tell it
+ * from a malformed request (issue #298).
+ */
+export function mcpReadLanguage(
+  definition: SiteDefinition,
+  language: string | undefined,
+): string | null {
+  if (language === undefined) return null;
+  if (!definition.site.languages.available.includes(language)) {
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      "This site has no such language. Read foundry://site for its languages.",
+      { reason: "language_not_on_site" },
+    );
+  }
+  return language;
+}
+
+/**
+ * The count of missing and out-of-date texts of every page and post in one
+ * language, keyed by `<kind>:<id>`. It counts the same list
+ * `foundry.translation.list` returns (`translationWork`).
+ */
+function translationCountsByContent(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents: PageComponentRegistry,
+): (kind: PublishedContentKind, contentId: string) => McpTranslationCounts {
+  const counts = new Map<string, { missing: number; outOfDate: number }>();
+  for (const item of translationWork(definition, language, pageComponents)) {
+    if (item.owner.kind === "site") continue;
+    const key =
+      item.owner.kind === "page"
+        ? `page:${item.owner.pageId}`
+        : `post:${item.owner.postId}`;
+    const count = counts.get(key) ?? { missing: 0, outOfDate: 0 };
+    if (item.status === "missing") count.missing += 1;
+    else count.outOfDate += 1;
+    counts.set(key, count);
+  }
+  return (kind, contentId) =>
+    counts.get(`${kind}:${contentId}`) ?? { missing: 0, outOfDate: 0 };
+}
+
+/** The definition one read shows: the language view, or the whole definition. */
+function readView(
+  definition: SiteDefinition,
+  language: string | null,
+  pageComponents: PageComponentRegistry,
+): SiteDefinition {
+  return language === null
+    ? definition
+    : languageView(definition, language, pageComponents).definition;
+}
 
 function contentSummaries(
   definition: SiteDefinition,
@@ -710,12 +775,13 @@ export function createMcpReadApplication({
     },
     getSite(
       principal: McpConnectionPrincipal,
+      input: Readonly<{ language?: string }> = {},
       context: McpExecutionContext = uninterruptedContext,
     ) {
       return execute({
         principal,
         operation: "foundry.site.get",
-        auditInput: {},
+        auditInput: input,
         context,
         async run(execution) {
           const definition = await execution.run(() =>
@@ -724,14 +790,39 @@ export function createMcpReadApplication({
           const liveRelease = await execution.run(() =>
             siteMetadata.getLiveRelease(),
           );
-          return {
+          const language = mcpReadLanguage(definition, input.language);
+          const view = readView(definition, language, pageComponents);
+          const { languages } = definition.site;
+          const metadata = {
             siteId: site.siteId,
-            displayName: definition.site.name,
+            displayName: view.site.name,
             canonicalUrl: siteMetadata.canonicalUrl,
+            // An older client reads `locale` as the site's language. It stays
+            // the installation's locale, which names the default language.
             locale: siteMetadata.locale,
             timeZone: siteMetadata.timeZone,
             schemaVersion: definition.schemaVersion,
             liveRelease,
+            languages: languages.available,
+            defaultLanguage: languages.default,
+            addressMode: languages.addressMode,
+          };
+          if (language === null) return metadata;
+          const counts = translationCountsByContent(
+            definition,
+            language,
+            pageComponents,
+          );
+          return {
+            ...metadata,
+            language,
+            translationCounts: contentSummaries(view, liveRelease).map(
+              ({ kind, contentId }) => ({
+                kind,
+                contentId,
+                ...counts(kind, contentId),
+              }),
+            ),
           };
         },
       });
@@ -812,6 +903,7 @@ export function createMcpReadApplication({
         kind: PublishedContentKind | null;
         limit: number;
         cursor: string | null;
+        language?: string;
       }>,
       context: McpExecutionContext = uninterruptedContext,
     ) {
@@ -827,7 +919,12 @@ export function createMcpReadApplication({
               "The page size must be between 1 and 100.",
             );
           }
-          const query = `content:${input.kind ?? "all"}`;
+          // A cursor is bound to its language, so a page of one language view
+          // never continues in another.
+          const query =
+            input.language === undefined
+              ? `content:${input.kind ?? "all"}`
+              : `content:${input.kind ?? "all"}:${input.language}`;
           let offset = 0;
           if (input.cursor !== null) {
             const cursor = input.cursor;
@@ -860,22 +957,28 @@ export function createMcpReadApplication({
           const liveRelease = await execution.run(() =>
             siteMetadata.getLiveRelease(),
           );
-          const allItemsWithDocuments = contentSummaries(
-            definition,
-            liveRelease,
-          );
+          const language = mcpReadLanguage(definition, input.language);
+          const view = readView(definition, language, pageComponents);
+          const counts =
+            language === null
+              ? null
+              : translationCountsByContent(definition, language, pageComponents);
+          const allItemsWithDocuments = contentSummaries(view, liveRelease);
           const allItems = await execution.run(() =>
             Promise.all(
               allItemsWithDocuments.map(async (item) => {
                 const document =
                   item.kind === "page"
-                    ? findPageById(definition, item.contentId)
-                    : definition.blog.posts.find(
+                    ? findPageById(view, item.contentId)
+                    : view.blog.posts.find(
                         (post) => post.id === item.contentId,
                       );
                 return {
                   ...item,
                   contentHash: await sha256CanonicalJson(document),
+                  ...(counts === null
+                    ? {}
+                    : { translations: counts(item.kind, item.contentId) }),
                 };
               }),
             ),
@@ -907,6 +1010,7 @@ export function createMcpReadApplication({
       input: Readonly<{
         kind: PublishedContentKind;
         contentId: string;
+        language?: string;
       }>,
       context: McpExecutionContext = uninterruptedContext,
     ) {
@@ -922,8 +1026,11 @@ export function createMcpReadApplication({
           const liveRelease = await execution.run(() =>
             siteMetadata.getLiveRelease(),
           );
+          const language = mcpReadLanguage(definition, input.language);
+          // A page or post not shown in the language is not in its view, so
+          // it is not found in that language.
           const document = contentDocument(
-            definition,
+            readView(definition, language, pageComponents),
             input.kind,
             input.contentId,
             liveRelease,
@@ -939,6 +1046,15 @@ export function createMcpReadApplication({
             contentHash: await execution.run(() =>
               sha256CanonicalJson(document.document),
             ),
+            ...(language === null
+              ? {}
+              : {
+                  translations: translationCountsByContent(
+                    definition,
+                    language,
+                    pageComponents,
+                  )(input.kind, input.contentId),
+                }),
           };
         },
       });

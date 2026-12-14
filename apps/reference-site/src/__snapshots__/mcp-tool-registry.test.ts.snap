@@ -8,13 +8,13 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "Read this connection's site metadata.",
+    "description": "Read this connection's site metadata and languages. With a language, it also counts each page's and post's missing and out-of-date translations.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
+    "inputSchemaSha256": "2ec42382fd4fdf54a4261ef40a75a4d54a4882c9714792bad95a2abccf882243",
     "name": "foundry.site.get",
-    "outputSchemaSha256": "2c840ad7bd5d7a02d17ce35357949a2a7d4e859a3e489ef4c72f54fc23fa5714",
+    "outputSchemaSha256": "458d9244f9a07e8653fa87f43afcf69c5d7ff964ff2e130c017d7ce87a1f6a0a",
   },
   {
     "annotations": {
@@ -22,13 +22,13 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "List published page and post documents with bounded pagination.",
+    "description": "List published page and post documents with bounded pagination. With a language, it lists that language view, with each item's missing and out-of-date translations.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "ca09125a7cde497c0629a2dff5696a88901a6f6925235110e4e81cfd36624ce8",
+    "inputSchemaSha256": "36c2f94028a1614d6514b343768bb6969cd70f78b7d07d2a525481390fb86767",
     "name": "foundry.content.list",
-    "outputSchemaSha256": "18ba404a45fe6cc2f78b07b25ac36d38701aa3a25a3500570b41bfaf3ff2cda6",
+    "outputSchemaSha256": "52fb07bc6284681ed35d5a0495b1c972ec9f873a09392eb12a939fec3844f2d3",
   },
   {
     "annotations": {
@@ -36,13 +36,13 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "Read one published page or post document.",
+    "description": "Read one published page or post document. With a language, it reads that language view, with its missing and out-of-date translations.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "fe338c73c1fe68360e8bce0daee03c5e7347249a35fa921f9fe45d78f6b43234",
+    "inputSchemaSha256": "235c5ca2014491d75eff6e455eb9b2d8a4aa3352697be49b25e3d8b1381bd475",
     "name": "foundry.content.get",
-    "outputSchemaSha256": "c234ada1007afabb788a164866cfaf6c9a78bab02e49f5ee2e85096f5f268471",
+    "outputSchemaSha256": "8cd6bdfe2ef72f16b832706bd686b535fe830012d355787e75a8f426ec34139d",
   },
   {
     "annotations": {
@@ -75,16 +75,30 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
   },
   {
     "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "description": "List every missing and out-of-date translation in one language of the draft, with the default-language text to translate.",
+    "execution": {
+      "taskSupport": "forbidden",
+    },
+    "inputSchemaSha256": "55917359d3fe0d7f03626d13c5a4c9f349889e676348a4e1a30753be692a0592",
+    "name": "foundry.translation.list",
+    "outputSchemaSha256": "dd1cdfa96656292464479cba53140c4ced49cf1a81db0ddfdcd63c14354de341",
+  },
+  {
+    "annotations": {
       "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": false,
     },
-    "description": "Edit content fields of any page in the draft, as a new immutable revision.",
+    "description": "Edit content fields of any page in the draft, as a new immutable revision. A set with a language writes that language's translation; clear_translation shows the default text again.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "7f0dbaf899d809cd2ad95994443331055e56cc33827577b5401eb28d11ca468a",
+    "inputSchemaSha256": "f6d95752af2644edf6842ca69d2d0b1bd80736fa4d08794fffcfc80ebb3125cf",
     "name": "foundry.content.patch",
     "outputSchemaSha256": "5802b40ae166f161bad45c04a6d740591ec2273755054974515a06cdcf59066c",
   },
@@ -99,7 +113,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "a8531df107e5b8da4481aaedd40a8e738a201f5f609f4ea4ee184572f1b2bac4",
+    "inputSchemaSha256": "0e2d76c85d64eec64ff4d05b26df870197859cc1b22d9be85548794ef6e0800d",
     "name": "foundry.page.create",
     "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
@@ -129,7 +143,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "1c3731b9ec8b79f8a28ffff9da1997f2708f373cc1daca45421afc01b1189a92",
+    "inputSchemaSha256": "5aecebbabc95100ed106dcca5e7178c20fdbef3f5f19a76221e340396bc6c4ff",
     "name": "foundry.page.duplicate",
     "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
@@ -155,11 +169,11 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
       "openWorldHint": false,
       "readOnlyHint": false,
     },
-    "description": "Add, remove, move and copy the sections of one page in the draft, and choose their section styles, as a new immutable revision.",
+    "description": "Add, remove, move and copy the sections of one page in the draft, choose their section styles, and show or hide them in one language, as a new immutable revision.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "d8c34a73cad8ff9644beb9908b57d7d66ad7b44148bd63c80abdb74f097026f1",
+    "inputSchemaSha256": "a943337618e762121c06a85e317529df7fa6f475a0ecdc152b0859d5ad8def63",
     "name": "foundry.page.restructure",
     "outputSchemaSha256": "1ccbb1f33213eed6361c34a070277cd840ece5619c7d2530824ec5dd7b497255",
   },
@@ -247,9 +261,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "b70f189d0ddae789aeb78e6e39eb84743aa9c93a729dc06e81ba97b201047ca7",
+    "inputSchemaSha256": "a05bc53ea188bbf3eb0aee1d62aa6bd2d9b228b5493efda9a389a29b6f9097f3",
     "name": "foundry.blog.create",
-    "outputSchemaSha256": "f57f04dbf4b719af48796f96119d6bf77b47270261d70426b8bdb2432f775cf8",
+    "outputSchemaSha256": "cfdaadb86f64967ecfbf38308d1080d5c80ce38f69a2f69e0be536e2f99fad9e",
   },
   {
     "annotations": {
@@ -262,9 +276,9 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "3c198ecce6cacd0762b38dcd566856cee3ad015a01ccd460e6653ca7d2e0fda6",
+    "inputSchemaSha256": "d71d9f6aa9b3bfdd4a5ffb0fe99f100c1bee996ecdb67f9be95a28a082cc001a",
     "name": "foundry.blog.update",
-    "outputSchemaSha256": "f57f04dbf4b719af48796f96119d6bf77b47270261d70426b8bdb2432f775cf8",
+    "outputSchemaSha256": "cfdaadb86f64967ecfbf38308d1080d5c80ce38f69a2f69e0be536e2f99fad9e",
   },
   {
     "annotations": {

@@ -71,6 +71,8 @@ export type PageLifecycleErrorCode =
   | "page_section_type_unknown"
   | "page_section_position_invalid"
   | "page_section_variant_unknown"
+  | "page_section_language_unknown"
+  | "page_language_unknown"
   | "schema_invalid";
 
 /** One link that still points at a page, named the way its owner reads it. */
@@ -368,7 +370,32 @@ export type CreatePageInput = Readonly<{
   title: string;
   slug: string;
   startingLayout: string;
+  /** The languages the page is shown in. Absent means every site language. */
+  languages?: ReadonlyArray<string>;
 }>;
+
+/**
+ * The `languages` a new page or a copy stores. Each one must be a site
+ * language, and a language may be named once. Absent stays absent, which
+ * means every site language (ADR-0056).
+ */
+function pageLanguages(
+  definition: SiteDefinition,
+  languages: ReadonlyArray<string> | undefined,
+): Readonly<{ languages?: ReadonlyArray<string> }> {
+  if (languages === undefined) return {};
+  const { available } = definition.site.languages;
+  if (
+    languages.length === 0 ||
+    new Set(languages).size !== languages.length ||
+    languages.some((language) => !available.includes(language))
+  ) {
+    throw new PageLifecycleError("page_language_unknown", {
+      languages: "Name one or more of this site's languages, each once.",
+    });
+  }
+  return { languages: [...languages] };
+}
 
 /**
  * The same definition with one new page added at the end of the page list.
@@ -405,6 +432,7 @@ export function addPageToDefinition(
     title: input.title.trim(),
     seo: emptySeo(),
     sections: [],
+    ...pageLanguages(definition, input.languages),
   };
   const page: SitePage = {
     ...bare,
@@ -517,6 +545,11 @@ export type DuplicatePageInput = Readonly<{
   pageId: string;
   title: string;
   slug: string;
+  /**
+   * The languages the copy is shown in. Absent keeps the languages of the
+   * page it came from.
+   */
+  languages?: ReadonlyArray<string>;
 }>;
 
 /**
@@ -566,12 +599,16 @@ export function duplicatePageInDefinition(
       ),
     ),
   );
+  // The copy takes no translation: its sections have new ids, so a
+  // translation of the source would name fields the copy does not have
+  // (ADR-0056 "Consequences").
   const copy: SitePage = {
     id: input.pageId,
     slug: input.slug,
     title: input.title.trim(),
     seo: structuredClone(source.seo),
     sections: structuredClone(sections) as PageSection[],
+    ...pageLanguages(definition, input.languages ?? source.languages),
   };
   const media = copyMedia(source, copy);
   const withMedia: SitePage =
@@ -691,7 +728,14 @@ export type PageSectionOperation =
   | Readonly<{ op: "remove"; sectionId: string }>
   | Readonly<{ op: "move"; sectionId: string; position: number }>
   | Readonly<{ op: "duplicate"; sectionId: string }>
-  | Readonly<{ op: "set_variant"; sectionId: string; variant: string }>;
+  | Readonly<{ op: "set_variant"; sectionId: string; variant: string }>
+  /**
+   * Show or hide one section in one site language. The layout is shared, so
+   * a section hidden in French stays in every other language (spec #291
+   * section 4.5).
+   */
+  | Readonly<{ op: "show_in"; sectionId: string; language: string }>
+  | Readonly<{ op: "hide_in"; sectionId: string; language: string }>;
 
 /**
  * What one page will hold after a restructure, and which of the sections it
@@ -730,6 +774,23 @@ function withSectionVariant(
     });
   }
   return { ...section, variant } as PageSection;
+}
+
+/**
+ * The section with `language` added to or taken out of its `hiddenIn` list.
+ * An empty list is taken out, because "shown everywhere" has one stored form.
+ */
+function withSectionHiddenIn(
+  section: PageSection,
+  hidden: boolean,
+  language: string,
+): PageSection {
+  const others = (section.hiddenIn ?? []).filter((tag) => tag !== language);
+  const hiddenIn = hidden ? [...others, language] : others;
+  const { hiddenIn: _previous, ...rest } = section;
+  return (
+    hiddenIn.length === 0 ? rest : { ...rest, hiddenIn }
+  ) as PageSection;
 }
 
 /**
@@ -819,6 +880,20 @@ export function planPageSectionRestructure(
         id: freshSectionId(page.id, registry.keyFor(source), taken),
       });
       sections.splice(index + 1, 0, copy);
+      continue;
+    }
+    if (operation.op === "show_in" || operation.op === "hide_in") {
+      if (!definition.site.languages.available.includes(operation.language)) {
+        throw new PageLifecycleError("page_section_language_unknown", {
+          language: "This site has no such language.",
+        });
+      }
+      const index = indexOf(operation.sectionId);
+      sections[index] = withSectionHiddenIn(
+        sections[index]!,
+        operation.op === "hide_in",
+        operation.language,
+      );
       continue;
     }
     const index = indexOf(operation.sectionId);

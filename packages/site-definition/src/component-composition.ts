@@ -211,6 +211,10 @@ function protectedShape(
     unknown
   >;
   delete protectedSection.id;
+  // Which languages a section is hidden in is a layout choice, the same as
+  // its place on the page, so a composition may change it. The validator
+  // checks that each one is a site language (spec #291 section 4.5).
+  delete protectedSection.hiddenIn;
   // Variants are owned by the outer controlled-design fields. Composition
   // submissions carry them for rendering, so the domain boundary must protect
   // them from stale or direct composition writes.
