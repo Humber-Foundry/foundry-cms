@@ -74,6 +74,7 @@ import {
   outboxAttemptMatchesWorkspace,
   useContentEditorAutosave,
   useContentEditorPersistence,
+  type ContentEditorAttemptEdits,
 } from "../src/content-editor-persistence";
 import { pageCompositionChanged } from "../src/page-composition-puck";
 import {
@@ -163,6 +164,12 @@ export const designFieldGroups = [
 function publicationIsActive(publication: PublicationRecord): boolean {
   return !["verified-live", "blocked", "failed"].includes(publication.status);
 }
+
+/** A save attempt's idempotency key, and the working draft it was built from. */
+type SentAttemptDraft = Readonly<{
+  idempotencyKey: string;
+  definition: SiteDefinition;
+}>;
 
 export function ContentEditor({
   csrfToken,
@@ -332,22 +339,15 @@ export function ContentEditor({
    * compares the result with the draft that attempt carries, not with a newer
    * one made since.
    */
-  const attemptDraft = useRef<{
-    idempotencyKey: string;
-    definition: SiteDefinition;
-  } | null>(null);
+  const attemptDraft = useRef<SentAttemptDraft | null>(null);
   /**
    * The same as `attemptDraft`, as state, so browser recovery storage is
    * written again when it changes (#335).
    */
-  const [attemptSent, setAttemptSent] = useState<{
-    idempotencyKey: string;
-    definition: SiteDefinition;
-  } | null>(null);
-  const rememberAttemptDraft = (draft: {
-    idempotencyKey: string;
-    definition: SiteDefinition;
-  }) => {
+  const [attemptSent, setAttemptSent] = useState<SentAttemptDraft | null>(
+    null,
+  );
+  const rememberAttemptDraft = (draft: SentAttemptDraft) => {
     attemptDraft.current = draft;
     setAttemptSent(draft);
   };
@@ -553,7 +553,7 @@ export function ContentEditor({
    * draft. An undo made during the save is a newer edit back to the start
    * value, so it is kept (#335).
    */
-  const attemptRecord = useMemo(
+  const attemptEdits = useMemo<ContentEditorAttemptEdits | null>(
     () =>
       attemptSent === null
         ? null
@@ -580,8 +580,7 @@ export function ContentEditor({
     workspaceId: initialRevision.workspaceId,
     baseRevision: state.persistedRevision,
     edits: recoverableEdits,
-    attemptRecord,
-    editorStatus: state.status,
+    attemptEdits,
     // A workspace that opened stale holds its recovered edits outside the
     // draft, so the stored record is their only copy.
     recoveryBlocked: recoveryConflicts.length > 0 || initialStale,
@@ -706,7 +705,8 @@ export function ContentEditor({
         const recoveredEdits = record.edits.map(upgrade);
         const recoveredNewerEdits = newerEdits.map(upgrade);
         // A fresh workspace takes every edit as one list on the stored
-        // revision, the newer edits laid over the attempt's (#335).
+        // revision. A newer edit replaces the attempt's edit at its path
+        // (#335).
         recoveryPending.current = mergeRecoverySources(
           recoveryPending.current,
           outboxRecordEdits({
@@ -827,13 +827,19 @@ export function ContentEditor({
             initialRevision.workspaceId,
           )
         ) {
-          // The attempt is sent again unchanged. The draft it sends is the
-          // stored revision with its edits, so the edits made after it
-          // started stay newer edits across more reloads and retries.
-          rememberAttemptDraft({
-            idempotencyKey: record.attempt!.idempotencyKey,
-            definition: attemptDefinition,
-          });
+          // The attempt is sent again unchanged. In a record with a newer
+          // edits list, the record's edits are exactly the attempt's edits,
+          // so the draft it sends is the stored revision with those edits.
+          // The edits made after it started then stay newer edits across
+          // more reloads and retries. A record from an older editor has no
+          // such list: its edits can hold more than the attempt sends, so
+          // the sent draft stays unknown, as before.
+          if (record.newerEdits !== undefined) {
+            rememberAttemptDraft({
+              idempotencyKey: record.attempt!.idempotencyKey,
+              definition: attemptDefinition,
+            });
+          }
           persistence.restoreAttempt(record.attempt!);
         }
         if (conflicts.length > 0) {

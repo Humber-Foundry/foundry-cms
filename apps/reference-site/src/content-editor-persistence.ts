@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import type { ContentEditorState } from "./content-editor-history";
 import {
   createContentEditorOutboxController,
   type ContentEditorOutboxRecord,
@@ -12,11 +11,11 @@ import type { StaleRecoveryEdit } from "./content-editor-recovery";
 type SaveAttempt = NonNullable<ContentEditorOutboxRecord["attempt"]>;
 
 /**
- * The recovery record of one save attempt: the edits it sends, on the
+ * The edits stored with one save attempt: the edits it sends, on the
  * confirmed revision, and the edits made after it started, on the draft it
  * sends (#335).
  */
-export type ContentEditorAttemptRecord = Readonly<{
+export type ContentEditorAttemptEdits = Readonly<{
   idempotencyKey: string;
   edits: ReadonlyArray<StaleRecoveryEdit>;
   newerEdits: ReadonlyArray<StaleRecoveryEdit>;
@@ -227,8 +226,7 @@ export function useContentEditorPersistence({
   workspaceId,
   baseRevision,
   edits,
-  attemptRecord,
-  editorStatus,
+  attemptEdits,
   recoveryBlocked,
   onStorageError,
 }: {
@@ -237,12 +235,11 @@ export function useContentEditorPersistence({
   /** Every pending edit: the working draft against the confirmed revision. */
   edits: ReadonlyArray<StaleRecoveryEdit>;
   /**
-   * The record of the save attempt this page knows the sent draft of. It is
-   * used while that attempt is the stored one. Without it, a stored attempt
-   * is written with every pending edit, as before #335.
+   * The edits of the save attempt whose sent draft this page knows. They are
+   * used while that attempt is the stored one. A stored attempt whose sent
+   * draft is unknown is written with every pending edit and no newer edits.
    */
-  attemptRecord: ContentEditorAttemptRecord | null;
-  editorStatus: ContentEditorState["status"];
+  attemptEdits: ContentEditorAttemptEdits | null;
   recoveryBlocked: boolean;
   onStorageError(message: string): void;
 }) {
@@ -320,16 +317,16 @@ export function useContentEditorPersistence({
    * plus the newer edits. Any other attempt is written with every pending
    * edit.
    */
-  const latest = useRef({ baseRevision, edits, attemptRecord });
-  latest.current = { baseRevision, edits, attemptRecord };
+  const latest = useRef({ baseRevision, edits, attemptEdits });
+  latest.current = { baseRevision, edits, attemptEdits };
   const storeAttempt = (attempt: SaveAttempt): Promise<void> => {
     const current = latest.current;
-    return current.attemptRecord?.idempotencyKey === attempt.idempotencyKey
+    return current.attemptEdits?.idempotencyKey === attempt.idempotencyKey
       ? controller.saveAttempt(
           current.baseRevision,
-          current.attemptRecord.edits,
+          current.attemptEdits.edits,
           attempt,
-          current.attemptRecord.newerEdits,
+          current.attemptEdits.newerEdits,
         )
       : controller.saveAttempt(current.baseRevision, current.edits, attempt);
   };
@@ -357,9 +354,8 @@ export function useContentEditorPersistence({
   }, [
     baseRevision,
     controller,
-    editorStatus,
     edits,
-    attemptRecord,
+    attemptEdits,
     lifecycle.attempt,
     lifecycle.phase,
     onStorageError,

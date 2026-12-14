@@ -15,9 +15,14 @@ const maximumOutboxEdits = 500;
  * - `attempt`: a save attempt that has no server answer yet. A retry sends
  *   its key and body unchanged.
  * - `newerEdits`: the edits made after the attempt started, on top of the
- *   draft the attempt sends. Each `baseValue` is the attempt's value. Only a
- *   record with an attempt has them (#335). A record written before #335 has
- *   none and reads as before.
+ *   draft the attempt sends. Each `baseValue` is the attempt's value. Every
+ *   record with an attempt has this list, also when it is empty, and then
+ *   `edits` are exactly the attempt's edits (#335).
+ *
+ *   The rule: `newerEdits` present, even `[]`, means `edits` are exactly the
+ *   attempt's edits. `newerEdits` absent means main's shape: `edits` are
+ *   every pending edit and can hold edits the attempt does not send, so the
+ *   draft the attempt sends is unknown, as before.
  *
  * Edits are keyed by language and path (`recoveryEditKey`).
  */
@@ -33,9 +38,10 @@ export type ContentEditorOutboxRecord = Readonly<{
 }>;
 
 /**
- * Every edit in a record as one list on its base revision: the attempt's
- * edits with the newer edits laid over them. A newer edit that puts a value
- * back to the base value ends that edit.
+ * Every edit in a record as one list on its base revision. A newer edit
+ * replaces the attempt's edit at the same language and path, and keeps that
+ * edit's base value. A newer edit that puts a value back to the base value
+ * removes the edit.
  */
 export function outboxRecordEdits(
   record: Pick<ContentEditorOutboxRecord, "edits" | "newerEdits">,
@@ -345,10 +351,7 @@ export function createContentEditorOutboxController(
             workspaceId: storageId,
             baseRevision,
             edits,
-            ...(attempt === undefined ? {} : { attempt }),
-            ...(attempt === undefined || newerEdits.length === 0
-              ? {}
-              : { newerEdits }),
+            ...(attempt === undefined ? {} : { attempt, newerEdits }),
           }),
         );
 
@@ -450,8 +453,7 @@ export function createContentEditorOutboxController(
           : {}),
         ...(selected.length === 1 &&
         latest.attempt !== undefined &&
-        latest.newerEdits !== undefined &&
-        latest.newerEdits.length > 0
+        latest.newerEdits !== undefined
           ? { newerEdits: latest.newerEdits }
           : {}),
       };

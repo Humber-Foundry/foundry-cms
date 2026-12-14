@@ -97,6 +97,7 @@ describe("content editor outbox controller", () => {
         body: '{"workspaceId":"workspace_attempt","baseRevision":3}',
         idempotencyKey: "stable-attempt-0001",
       },
+      newerEdits: [],
     });
   });
 
@@ -427,7 +428,7 @@ describe("content editor outbox controller", () => {
       });
     });
 
-    it("lays the newer edits over the attempt's edits as one list on the base revision", () => {
+    it("lists every edit on the base revision, a newer edit replacing the attempt's edit at its path", () => {
       const subtitle = {
         path: "section_hero.subtitle",
         baseValue: "Original subtitle",
@@ -451,22 +452,33 @@ describe("content editor outbox controller", () => {
       expect(outboxRecordEdits({ edits: [edit] })).toEqual([edit]);
     });
 
-    it("writes no newer edits field when there are none", async () => {
+    it("writes an empty newer edits list with an attempt, and none without one", async () => {
       const { driver, records } = memoryDriver();
       const tab = createContentEditorOutboxController(
         "workspace_newer",
         driver,
         "tab_one",
       );
+      // The list marks a record whose edits are exactly the attempt's edits.
       await tab.saveAttempt(4, [edit], attempt, []);
-      expect(records.get("workspace_newer::tab_one")).not.toHaveProperty(
+      expect(records.get("workspace_newer::tab_one")?.newerEdits).toEqual([]);
+      const reopened = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_two",
+      );
+      expect((await reopened.read(async () => false))?.newerEdits).toEqual([]);
+
+      await reopened.snapshot(4, [edit]);
+      expect(records.get("workspace_newer::tab_two")).not.toHaveProperty(
         "newerEdits",
       );
     });
 
-    it("reads a record written before #335 with its attempt and no newer edits", async () => {
+    it("reads a record with an attempt and no newer edits list as it is", async () => {
       const { driver, records } = memoryDriver();
-      // Main's record shape: the attempt, and every pending edit in one list.
+      // An older editor's record: the attempt, and every pending edit in one
+      // list.
       records.set("workspace_newer::tab_old", {
         workspaceId: "workspace_newer::tab_old",
         baseRevision: 4,

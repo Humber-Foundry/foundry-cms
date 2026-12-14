@@ -395,6 +395,26 @@ async function storedRecord(
   return records.at(-1) ?? null;
 }
 
+/**
+ * Waits until browser recovery storage holds a record that meets the
+ * condition, and returns it. `read` picks the record: the newest one for the
+ * workspace by default.
+ */
+async function waitForRecord(
+  workspaceId: string,
+  condition: (record: ContentEditorOutboxRecord | null) => boolean,
+  failure: string,
+  read: (workspaceId: string) => Promise<ContentEditorOutboxRecord | null> =
+    storedRecord,
+): Promise<ContentEditorOutboxRecord | null> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const record = await read(workspaceId);
+    if (condition(record)) return record;
+    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  }
+  throw new Error(failure);
+}
+
 function storedName(record: ContentEditorOutboxRecord | null): unknown {
   return record?.edits.find((edit) => edit.path === siteNamePath)?.value;
 }
@@ -764,19 +784,6 @@ describe("editing while an autosave runs", () => {
       }, "draft_not_saved");
     }
 
-    async function waitForRecord(
-      workspaceId: string,
-      condition: (record: ContentEditorOutboxRecord | null) => boolean,
-      failure: string,
-    ): Promise<ContentEditorOutboxRecord | null> {
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        const record = await storedRecord(workspaceId);
-        if (condition(record)) return record;
-        await new Promise((resolve) => window.setTimeout(resolve, 10));
-      }
-      throw new Error(failure);
-    }
-
     it.each(cases)("$row, $action", async ({ row, outcome, action }) => {
       const workspaceId = `workspace_kept_${row}_${action}`.replace(
         /\W+/g,
@@ -1018,18 +1025,6 @@ describe("editing while an autosave runs", () => {
         : record?.edits.find((edit) => edit.path === path)?.value;
     }
 
-    async function waitForStored(
-      workspaceId: string,
-      condition: (record: ContentEditorOutboxRecord | null) => boolean,
-      failure: string,
-    ): Promise<void> {
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        if (condition(await storedRecord(workspaceId))) return;
-        await new Promise((resolve) => window.setTimeout(resolve, 10));
-      }
-      throw new Error(failure);
-    }
-
     function valueSent(body: SaveBody, path: string): unknown {
       return body.edits.find((edit) => edit.path === path)?.value;
     }
@@ -1050,7 +1045,7 @@ describe("editing while an autosave runs", () => {
       await waitFor(() => route.saves.length === 1, "first_save_not_sent");
       await userEvent.fill(name(), nameB);
       // The newer edit is stored beside the running attempt while it runs.
-      await waitForStored(
+      await waitForRecord(
         workspaceId,
         (record) =>
           record?.attempt?.idempotencyKey === route.saves[0]!.key &&
@@ -1098,7 +1093,7 @@ describe("editing while an autosave runs", () => {
         await userEvent.fill(name(), nameA);
         await waitFor(() => route.saves.length === 1, "first_save_not_sent");
         const finalName = await doOwnerAction(editor.host, name, action);
-        await waitForStored(
+        await waitForRecord(
           workspaceId,
           (record) =>
             record?.attempt !== undefined &&
@@ -1145,7 +1140,7 @@ describe("editing while an autosave runs", () => {
       await userEvent.fill(name(), nameA);
       await waitFor(() => route.saves.length === 1, "first_save_not_sent");
       await userEvent.fill(name(), nameB);
-      await waitForStored(
+      await waitForRecord(
         workspaceId,
         (record) => recordedValue(record, siteNamePath) === nameB,
         "edit_made_during_the_save_not_stored",
@@ -1232,7 +1227,7 @@ describe("editing while an autosave runs", () => {
         () => first.host.textContent?.includes(networkMessage) === true,
         "network_message_not_shown",
       );
-      await waitForStored(
+      await waitForRecord(
         workspaceId,
         (record) =>
           record?.attempt?.idempotencyKey === route.saves[0]!.key &&
@@ -1264,7 +1259,7 @@ describe("editing while an autosave runs", () => {
       expect(retry.key).toBe(route.saves[0]!.key);
       expect(retry.raw).toBe(route.saves[0]!.raw);
       // The rewrite after the attempt restarts still holds X's start value.
-      await waitForStored(
+      await waitForRecord(
         workspaceId,
         (record) => recordedValue(record, siteNamePath) === startName,
         "start_value_dropped_by_the_retry",
@@ -1301,6 +1296,57 @@ describe("editing while an autosave runs", () => {
       expect(homePage(route.stored().definition).title).toBe(titleA);
     }, 60_000);
 
+    it("keeps a pending edit that a record with an attempt and no newer edits field holds beside that attempt", async () => {
+      // Before the newer edits field, a failed save wrote every pending edit
+      // beside its attempt, also an edit the attempt does not send.
+      const workspaceId = "workspace_closed_old_record_extra_edit";
+      const route = standInRevisionsRoute(workspaceId);
+      await clearContentEditorOutbox(workspaceId);
+      workspaces.push(workspaceId);
+      const body = JSON.stringify({
+        workspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 4,
+        edits: [{ path: siteNamePath, format: "plainText", value: nameA }],
+      });
+      const idempotencyKey = "stable-attempt-old-record-extra-0004";
+      await writeContentEditorOutbox({
+        workspaceId: `${workspaceId}::tab_old`,
+        baseRevision: 4,
+        edits: [
+          { path: siteNamePath, baseValue: startName, value: nameA },
+          { path: pageTitlePath, baseValue: startTitle, value: titleA },
+        ],
+        attempt: { body, idempotencyKey },
+      });
+
+      const reloaded = await reload(workspaceId);
+      const reloadedName = await siteNameField(reloaded.host);
+      const reloadedTitle = textField(reloaded.host, pageTitlePath);
+      await waitFor(
+        () =>
+          reloadedName().value === nameA && reloadedTitle().value === titleA,
+        "old_record_not_offered_back",
+      );
+      // The attempt goes first, unchanged.
+      await waitFor(() => route.saves.length === 1, "old_attempt_not_sent");
+      expect(route.saves[0]!.key).toBe(idempotencyKey);
+      expect(route.saves[0]!.raw).toBe(body);
+      route.saves[0]!.finish("ok");
+      // The title it does not send stays on screen and goes in a later save.
+      await waitFor(() => route.saves.length === 2, "pending_title_not_sent");
+      expect(reloadedTitle().value).toBe(titleA);
+      expect(route.saves[1]!.body.baseRevision).toBe(5);
+      expect(valueSent(route.saves[1]!.body, pageTitlePath)).toBe(titleA);
+      route.saves[1]!.finish("ok");
+      await waitFor(
+        () => statusLabel(reloaded.host) === "Saved",
+        "draft_not_saved",
+      );
+      expect(homePage(route.stored().definition).title).toBe(titleA);
+      expect(route.stored().definition.site.name).toBe(nameA);
+    }, 60_000);
+
     it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
       const workspaceId = "workspace_two_tabs_acknowledge";
       const typedInB = "Name typed in tab B during its save";
@@ -1319,19 +1365,15 @@ describe("editing while an autosave runs", () => {
       const saveA = route.saves[1]!;
       // Tab B makes a newer edit while its own save runs.
       await userEvent.fill(nameInB(), typedInB);
-      const tabBRecord = async () =>
-        (await listContentEditorOutboxRecords(workspaceId)).find(
-          (record) => record.attempt?.idempotencyKey === saveB.key,
-        ) ?? null;
-      for (
-        let attempt = 0;
-        attempt < 200 &&
-        recordedValue(await tabBRecord(), siteNamePath) !== typedInB;
-        attempt += 1
-      ) {
-        await new Promise((resolve) => window.setTimeout(resolve, 10));
-      }
-      expect(recordedValue(await tabBRecord(), siteNamePath)).toBe(typedInB);
+      await waitForRecord(
+        workspaceId,
+        (record) => recordedValue(record, siteNamePath) === typedInB,
+        "tab_b_newer_edit_not_stored",
+        async (id) =>
+          (await listContentEditorOutboxRecords(id)).find(
+            (record) => record.attempt?.idempotencyKey === saveB.key,
+          ) ?? null,
+      );
 
       // Tab A's save succeeds, and tab A writes its own record once.
       saveA.finish("ok");
@@ -1346,7 +1388,7 @@ describe("editing while an autosave runs", () => {
       expect(recordedValue(records[0]!, siteNamePath)).toBe(typedInB);
     }, 60_000);
 
-    it("recovers a record in main's shape, with its attempt and no newer edits, and resends that attempt unchanged", async () => {
+    it("recovers a record with an attempt and no newer edits list, and resends that attempt unchanged", async () => {
       const workspaceId = "workspace_closed_old_record";
       const route = standInRevisionsRoute(workspaceId);
       await clearContentEditorOutbox(workspaceId);
