@@ -139,8 +139,9 @@ function createTraceFile() {
 }
 
 // Controls this refresher's updates of the refresh lock ref. Git runs the
-// reference-transaction hook for every ref update. actions[n] says what
-// happens to try n + 1 of this refresher:
+// reference-transaction hook for every ref update. The hook counts the
+// lock ref updates that reach Git's "prepared" state. actions[n] says what
+// happens to prepared update n + 1 of this refresher:
 // - null: Git makes the update as usual.
 // - { fail: true }: the hook stops the update. The lock ref does not change.
 // - { fail: true, write: oid }: the hook stops the update. When Git reports
@@ -156,7 +157,10 @@ function createTraceFile() {
 function installLockUpdateHook(actions) {
   const hooks = mkdtempSync(join(tmpdir(), "foundry-graphify-hooks-"));
   const state = mkdtempSync(join(tmpdir(), "foundry-graphify-hook-state-"));
-  const tries = join(state, "tries");
+  if (actions.some((action) => action?.write && !action.fail)) {
+    throw new Error("A lock update hook action can write only after it fails.");
+  }
+  const preparedUpdates = join(state, "prepared-updates");
   const stops = actions
     .map((action, index) => (action?.fail ? `    ${index + 1}) exit 1 ;;` : ""))
     .filter(Boolean)
@@ -180,14 +184,14 @@ if ! grep -q " ${refreshLockRef}$"; then
   exit 0
 fi
 if [ "$1" = prepared ]; then
-  try=$(( $(cat "${tries}" 2>/dev/null || echo 0) + 1 ))
-  echo "$try" > "${tries}"
+  try=$(( $(cat "${preparedUpdates}" 2>/dev/null || echo 0) + 1 ))
+  echo "$try" > "${preparedUpdates}"
   case "$try" in
 ${stops}
   esac
 fi
 if [ "$1" = aborted ]; then
-  case "$(cat "${tries}")" in
+  case "$(cat "${preparedUpdates}" 2>/dev/null)" in
 ${writes}
   esac
 fi
@@ -202,7 +206,10 @@ exit 0
       [`GIT_CONFIG_KEY_${inheritedCount}`]: "core.hooksPath",
       [`GIT_CONFIG_VALUE_${inheritedCount}`]: hooks,
     },
-    tries: () => (existsSync(tries) ? Number(readFileSync(tries, "utf8")) : 0),
+    preparedUpdates: () =>
+      existsSync(preparedUpdates)
+        ? Number(readFileSync(preparedUpdates, "utf8"))
+        : 0,
   };
 }
 
@@ -1539,8 +1546,8 @@ syncBuiltinESMExports();
 
   // No other refresher holds or changed the lock, so trying again cannot
   // help. Each try also waits for Git's ref lock timeout. The refresher
-  // stops after maximumUnchangedLockFailures (3) tries, not after
-  // maximumRefreshLockRetries (20) tries (#340).
+  // stops after maximumUnchangedLockFailures tries, not after
+  // maximumRefreshLockRetries tries (#340).
   it("fails closed when Git cannot update the refresh lock ref", () => {
     const { root } = createRepository();
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
@@ -1593,7 +1600,7 @@ syncBuiltinESMExports();
 
     const result = runIndex(root, ["refresh"], { cache, env: hook.env });
 
-    expect(hook.tries()).toBe(1);
+    expect(hook.preparedUpdates()).toBe(1);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(
       "Another Graphify refresh is already running",
@@ -1613,7 +1620,7 @@ syncBuiltinESMExports();
 
     const result = runIndex(root, ["refresh"], { cache, env: hook.env });
 
-    expect(hook.tries()).toBe(1);
+    expect(hook.preparedUpdates()).toBe(1);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(
       "Another Graphify refresh is already running",
@@ -1645,7 +1652,7 @@ syncBuiltinESMExports();
     const result = runIndex(root, ["refresh"], { cache, env: hook.env });
 
     expect(result.status, result.output).toBe(0);
-    expect(hook.tries()).toBeGreaterThanOrEqual(6);
+    expect(hook.preparedUpdates()).toBeGreaterThanOrEqual(6);
     expect(getRefreshLock(root)).toBeNull();
   });
 

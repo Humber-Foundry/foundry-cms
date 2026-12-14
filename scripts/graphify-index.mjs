@@ -338,7 +338,6 @@ function acquireRefreshLock(repositoryRoot) {
   let ownerOid = writeLockOwner(repositoryRoot, owner);
   let failedAttempts = 0;
   let unchangedFailures = 0;
-  let lastError = "";
   // After a failed compare-and-swap, this refresher reads the lock ref again.
   // If another refresher changed the ref, this refresher tries again, up to
   // maximumRefreshLockRetries tries in total.
@@ -347,12 +346,15 @@ function acquireRefreshLock(repositoryRoot) {
   // Git's ref lock timeout (100 ms by default). So this refresher fails
   // closed after maximumUnchangedLockFailures consecutive unchanged
   // failures (#340). A changed ref starts that count again.
-  // Remaining risk: another refresher can hold Git's ref .lock for more
-  // than about 3 x 100 ms before it writes. This refresher then fails
-  // closed. That is safe, because no refresh runs twice.
-  const recordFailure = (error, expectedOid) => {
+  // Remaining risk: another refresher can hold Git's ref .lock for longer
+  // than maximumUnchangedLockFailures ref lock timeouts before it writes.
+  // This refresher then fails closed with "Could not atomically reclaim"
+  // or "Could not atomically acquire". That is safe, because no refresh
+  // runs twice.
+  // Counts a failed compare-and-swap. Returns true when this refresher must
+  // fail closed.
+  const failureLimitReached = (expectedOid) => {
     failedAttempts += 1;
-    lastError = error;
     const lockRefUnchanged =
       (currentRefreshLock(repositoryRoot)?.oid ?? null) === expectedOid;
     unchangedFailures = lockRefUnchanged ? unchangedFailures + 1 : 0;
@@ -372,10 +374,10 @@ function acquireRefreshLock(repositoryRoot) {
       if (acquisition.updated) {
         break;
       }
-      if (recordFailure(acquisition.error, null)) {
+      if (failureLimitReached(null)) {
         fail(
           "Could not atomically acquire the Graphify refresh lock: " +
-            lastError,
+            acquisition.error,
         );
       }
       continue;
@@ -396,10 +398,10 @@ function acquireRefreshLock(repositoryRoot) {
     if (takeover.updated) {
       break;
     }
-    if (recordFailure(takeover.error, existing.oid)) {
+    if (failureLimitReached(existing.oid)) {
       fail(
         "Could not atomically reclaim the Graphify refresh lock: " +
-          lastError,
+          takeover.error,
       );
     }
   }
