@@ -1427,8 +1427,9 @@ describe("editing while an autosave runs", () => {
       expect(homePage(route.stored().definition).title).toBe(titleA);
     }, 60_000);
 
-    it("offers an edit back when the tab closed while its save waited for the workspace lock another tab held (#364)", async () => {
+    it("offers an edit back when the tab closed while its save attempt waited for the workspace lock another tab held (#364)", async () => {
       const workspaceId = "workspace_closed_waiting_for_lock";
+      // The same lock name as createContentEditorWorkspaceCoordinator uses.
       const workspaceLock = `foundry-cms:content-editor:${workspaceId}`;
       const route = standInRevisionsRoute(workspaceId);
       const tabB = await openEditor(workspaceId, { design: false });
@@ -1448,7 +1449,7 @@ describe("editing while an autosave runs", () => {
       // Tab B closes before it gets the lock, so a request it makes for the
       // lock from now on is never granted and its callback never runs.
       const request = LockManager.prototype.request;
-      const queuedByTabB: string[] = [];
+      let lockRequestsFromTabB = 0;
       const lockSpy = vi
         .spyOn(LockManager.prototype, "request")
         .mockImplementation(function (
@@ -1456,7 +1457,7 @@ describe("editing while an autosave runs", () => {
           ...args: Parameters<LockManager["request"]>
         ) {
           if (args[0] === workspaceLock) {
-            queuedByTabB.push(args[0]);
+            lockRequestsFromTabB += 1;
             return new Promise(() => undefined);
           }
           return (request as (...values: unknown[]) => Promise<unknown>).apply(
@@ -1465,21 +1466,25 @@ describe("editing while an autosave runs", () => {
           );
         } as LockManager["request"]);
 
-      // Tab B makes an edit. Its autosave starts, and the save's recovery
-      // write waits for the lock. The save request is sent only after that
-      // write, so it never leaves: the server save fails, and the server
-      // still holds revision 4 when tab B closes.
-      await userEvent.fill(name(), nameA);
-      await waitFor(
-        () => queuedByTabB.length > 0,
-        "recovery_write_did_not_wait_for_the_lock",
-      );
-      await quietPeriod();
-      expect(route.saves).toHaveLength(0);
-      expect(route.stored().revision).toBe(4);
-      closeTab();
-      lockSpy.mockRestore();
-      releaseTabA();
+      try {
+        // Tab B makes an edit. Its autosave starts a save attempt, and the
+        // write of the attempt to the browser recovery record waits for the
+        // lock. The save request is sent only after that write, so it never
+        // leaves: the server save fails, and the server still holds
+        // revision 4 when tab B closes.
+        await userEvent.fill(name(), nameA);
+        await waitFor(
+          () => lockRequestsFromTabB > 0,
+          "recovery_write_did_not_wait_for_the_lock",
+        );
+        await quietPeriod();
+        expect(route.saves).toHaveLength(0);
+        expect(route.stored().revision).toBe(4);
+        closeTab();
+      } finally {
+        lockSpy.mockRestore();
+        releaseTabA();
+      }
 
       // On reload, the edit is offered back and saved.
       const reloaded = await reload(workspaceId);
