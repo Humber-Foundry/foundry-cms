@@ -11,6 +11,7 @@ import type {
 import {
   listEditableSiteFields,
   listTranslatableSiteFields,
+  postMainImageAltPath,
   serializeSiteDefinitionRichTextForPublication,
   withTranslatableFieldValues,
   type PublishedRichTextArtifact,
@@ -543,6 +544,25 @@ export function assertSiteLanguagesValid(
     checkOwner(
       post.translations,
       (owner) => owner.kind === "post" && owner.postId === post.id,
+      // A main image description whose picture is gone still loads, as text.
+      // The field exists only while the post has a main image (#374), and
+      // the next save of the post takes the translation out
+      // (`pruneTranslations`). Refusing it here would refuse the read.
+      (path) => {
+        if (post.mainImage !== null || path !== postMainImageAltPath(post.id)) {
+          return false;
+        }
+        for (const translation of Object.values(post.translations ?? {})) {
+          const entry = translation[path];
+          if (
+            entry !== undefined &&
+            (typeof entry.value !== "string" || typeof entry.basis !== "string")
+          ) {
+            refuse("translation_type_invalid");
+          }
+        }
+        return true;
+      },
     );
   }
 

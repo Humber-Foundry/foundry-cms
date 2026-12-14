@@ -304,7 +304,7 @@ function publicPost(
  * The two-language site with three public posts: `english-only` has no
  * French text and a share image; `translated` has a French title, summary
  * and share image description; `main-image` has only a main image, whose
- * description is never translatable.
+ * description has no French text.
  */
 function siteWithPosts(): SiteDefinition {
   const englishOnly = publicPost("00000000-0000-4000-8000-000000000101", "english-only", {
@@ -356,9 +356,25 @@ describe("the post cards on a home page in a language other than the default", (
     expect(card).not.toContain('<span lang="en">Article traduit');
   });
 
-  it("marks a main image description with the default language, because it has no translation", () => {
+  it("marks a main image description with the default language when French has no translation of it", () => {
+    // The post has no share image, so its card shows the main image.
     const card = postCard(renderPage(siteWithPosts(), "fr", ""), "main-image");
     expect(card).toMatch(/<img[^>]*alt="A bench"[^>]*lang="en"|<img[^>]*lang="en"[^>]*alt="A bench"/);
+  });
+
+  it("shows the French main image description with no language mark (#374)", () => {
+    const site = siteWithPosts();
+    const mainImagePost = site.blog.posts.find(({ slug }) => slug === "main-image")!;
+    const translated = setTranslation(
+      site,
+      "fr",
+      `${mainImagePost.id}.mainImage.alt`,
+      "Un établi",
+    );
+    const card = postCard(renderPage(translated, "fr", ""), "main-image");
+    expect(card).toContain('alt="Un établi"');
+    expect(card).not.toContain("A bench");
+    expect(card).not.toMatch(/<img[^>]*lang=/);
   });
 
   it("sends a post link to the default-language blog, marked, as the Blog link does", () => {

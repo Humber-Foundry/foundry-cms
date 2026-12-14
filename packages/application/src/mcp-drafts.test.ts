@@ -4227,22 +4227,121 @@ describe("MCP blog writes in one language", () => {
     ).toMatchObject({ status: "outOfDate", basis: "Spring open day" });
   });
 
+  it("lists a missing French main image description, and a French update writes it as a translation", async () => {
+    const { fixtureValue, principalValue, workspaceId, postId, current, update } =
+      await draftWithPost("blog-language-main-image");
+    const path = `${postId}.mainImage.alt`;
+    const listed = async () =>
+      resultOf<{ items: ReadonlyArray<Record<string, unknown>> }>(
+        await fixtureValue.application.listTranslations(
+          principalValue,
+          { workspaceId, language: "fr" },
+          context,
+        ),
+      ).items.find((item) => item.path === path);
+
+    expect(await listed()).toEqual({
+      path,
+      label: "Post main image description",
+      owner: { kind: "post", postId },
+      status: "missing",
+      format: "plainText",
+      defaultValue: "The open door",
+    });
+
+    const english = stored(await current(), postId);
+    // An image description is text (spec #291 section 6, issue #374): a
+    // French write may set it. The picture stays the same.
+    await update(1, "fr-main-image", {
+      post: {
+        ...french,
+        mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
+      },
+      language: "fr",
+    });
+
+    const after = stored(await current(), postId);
+    expect(after.mainImage).toEqual(english.mainImage);
+    expect(after.translations?.fr?.[path]).toEqual({
+      value: "La porte",
+      basis: "The open door",
+    });
+    expect(stored(languageView(await current(), "fr").definition, postId).mainImage).toEqual({
+      url: "/api/media/asset_open_day",
+      alt: "La porte",
+    });
+    expect(await listed()).toBeUndefined();
+  });
+
+  it("takes out the French main image description when an update without a language takes the main image out", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-main-image-removed");
+    const path = `${postId}.mainImage.alt`;
+    await update(1, "fr", {
+      post: {
+        ...french,
+        mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
+      },
+      language: "fr",
+    });
+    expect(stored(await current(), postId).translations?.fr?.[path]).toBeDefined();
+
+    await update(2, "en", { post: { ...post, mainImage: null } });
+
+    const after = stored(await current(), postId);
+    expect(after.mainImage).toBeNull();
+    expect(after.translations?.fr?.[path]).toBeUndefined();
+    // The other French texts stay.
+    expect(after.translations?.fr?.[`${postId}.title`]?.value).toBe(
+      "Journée portes ouvertes",
+    );
+  });
+
+  it("refuses a French main image description for a post with no main image, with a plain sentence", async () => {
+    const { fixtureValue, principalValue, workspaceId, postId, current, update } =
+      await draftWithPost("blog-language-no-main-image");
+    await update(1, "en", { post: { ...post, mainImage: null } });
+    const before = await current();
+
+    for (const language of ["fr", undefined]) {
+      await expect(
+        fixtureValue.application.patchContent(
+          principalValue,
+          {
+            workspaceId,
+            expectedRevision: 2,
+            idempotencyKey: `patch-no-main-image-${language ?? "en"}`,
+            operations: [
+              {
+                op: "set" as const,
+                field: `${postId}.mainImage.alt`,
+                value: "Une porte",
+                ...(language === undefined ? {} : { language }),
+              },
+            ],
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "content_field_not_editable",
+        message:
+          "This post has no main image, so it has no main image description. Add the main image first.",
+      });
+    }
+    expect(await current()).toEqual(before);
+  });
+
   it("refuses a French write that changes a shared field, and writes nothing", async () => {
     const { postId, current, update } = await draftWithPost("blog-language-03");
     const before = await current();
 
+    // The main image description is translatable (#374), but the main image
+    // itself is shared: taking it out in French is refused whole.
     for (const [suffix, changed] of [
       ["image", { ...french, mainImage: null }],
       [
         "share",
         { ...french, seo: { ...french.seo, shareImage: null } },
-      ],
-      [
-        "alt",
-        {
-          ...french,
-          mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
-        },
       ],
       ["languages", { ...french, languages: ["fr"] }],
     ] as const) {

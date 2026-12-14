@@ -13,6 +13,7 @@ import {
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  listEditableSiteFields,
   referenceSiteDefinition,
   type BlogPost,
 } from "@humber-foundry/site-definition";
@@ -101,6 +102,7 @@ describe("one blog post's own screen", () => {
   function render(
     postSummary: BlogPostOperationalSummary = summary(),
     pendingScheduleRequestAgentName: string | null = null,
+    shownPost: BlogPost = post(),
   ) {
     const host = document.createElement("div");
     document.body.append(host);
@@ -109,7 +111,7 @@ describe("one blog post's own screen", () => {
       root!.render(
         createElement(BlogPostScreen, {
           revision,
-          post: post(),
+          post: shownPost,
           csrfToken: "csrf-token",
           siteImages: [],
           verifiedPublicPostIds: [],
@@ -249,5 +251,55 @@ describe("one blog post's own screen", () => {
     await expect
       .element(page.getByText("Schedule this post"))
       .toBeInTheDocument();
+  });
+  it("saves the main image description to the post's main image description field", async () => {
+    const submitted: Array<{ url: string; body: string }> = [];
+    stubPublishingReadiness((url, init) => {
+      submitted.push({ url, body: String(init?.body) });
+      return Response.json({}, { status: 409 });
+    });
+    const withImage: BlogPost = {
+      ...post(),
+      mainImage: { url: "/api/media/asset_tide", alt: "The harbour wall" },
+    };
+
+    render(summary(), null, withImage);
+
+    const description = page.getByRole("textbox", {
+      name: "Main image description",
+    });
+    await expect.element(description).toHaveValue("The harbour wall");
+    await userEvent.clear(description);
+    await userEvent.type(description, "The harbour wall at low tide");
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      submitted.some(({ body }) => body.includes('"edit_blog_post"')),
+    );
+    const saved = JSON.parse(
+      submitted.find(({ body }) => body.includes('"edit_blog_post"'))!.body,
+    ) as { postId: string; post: Pick<BlogPost, "mainImage"> };
+    expect(saved.postId).toBe(postId);
+    expect(saved.post.mainImage).toEqual({
+      url: "/api/media/asset_tide",
+      alt: "The harbour wall at low tide",
+    });
+    // The saved post's description is the value of its editable field, the
+    // path the review summary and a translation use (#374).
+    const definition = {
+      ...referenceSiteDefinition,
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [{ ...withImage, mainImage: saved.post.mainImage }],
+      },
+    };
+    expect(
+      listEditableSiteFields(definition).find(
+        ({ path }) => path === `${postId}.mainImage.alt`,
+      ),
+    ).toMatchObject({
+      label: "Post main image description",
+      value: "The harbour wall at low tide",
+    });
   });
 });

@@ -167,7 +167,7 @@ export function BlogPostComposer({
         <label>
           <span>Main image description</span>
           <small className="composer-hint">
-            Describe the picture for people who cannot see it.
+            {seoFieldHints.mainImageAlt}
           </small>
           <input
             name="mainImageAlt"

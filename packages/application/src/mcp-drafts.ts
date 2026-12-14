@@ -6,6 +6,7 @@ import {
   isTranslationLanguage,
   listEditableSiteFields,
   listTranslatableSiteFields,
+  postWithoutMainImageRefusal,
   setTranslation,
   translationSaveChanges,
   translationWork,
@@ -778,8 +779,9 @@ export type McpUpdateBlogPostInput = McpPageMutationInput &
 
 /**
  * The named reason a blog write in another language is refused for: it
- * changes something every language shares, such as the header image address,
- * the share image address or the post's languages.
+ * changes something every language shares, such as the main image address,
+ * the share image address or the post's languages. The two image
+ * descriptions are text, so a write in another language may change them.
  */
 const postSharedFieldInLanguageReason = "post_shared_field_in_language";
 
@@ -920,7 +922,7 @@ function postTranslationChanges(
   if (sharedContent(working) !== sharedContent(definition)) {
     throw new McpReadError(
       "VALIDATION_FAILED",
-      `A write in ${language} changes only ${language} text. Change the header image, the share image and the post's languages without "language".`,
+      `A write in ${language} changes only ${language} text. Change the main image, the share image and the post's languages without "language".`,
       { reason: postSharedFieldInLanguageReason },
     );
   }
@@ -1076,7 +1078,7 @@ function contentPatch(
         ({ path }) => path === field,
       )
     ) {
-      throw missingFieldError(field);
+      throw missingFieldError(working, field);
     }
     throw new McpReadError(
       "VALIDATION_FAILED",
@@ -1124,11 +1126,18 @@ function contentPatch(
   };
 }
 
-/** The refusal for a path the draft does not hold. */
-function missingFieldError(field: string): McpReadError {
+/**
+ * The refusal for a path the draft does not hold. The main image description
+ * of a post with no main image says why it is not there (#374).
+ */
+function missingFieldError(
+  definition: SiteDefinition,
+  field: string,
+): McpReadError {
   return new McpReadError(
     "VALIDATION_FAILED",
-    `This draft has no field at ${field}.`,
+    postWithoutMainImageRefusal(definition, field) ??
+      `This draft has no field at ${field}.`,
     { reason: contentFieldNotEditableReason },
   );
 }
@@ -1154,7 +1163,7 @@ function contentEdits(
     if (contract === undefined) {
       // The draft's own field list is the answer, and the tool no longer
       // advertises one, so the refusal names the path it turned down.
-      throw missingFieldError(field);
+      throw missingFieldError(definition, field);
     }
     if (contract.group === "Design") {
       throw new McpReadError(

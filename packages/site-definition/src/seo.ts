@@ -64,6 +64,8 @@ export const seoFieldHints = {
     "The picture shown when this link is shared. Leave blank to use the " +
     "site's main image.",
   shareImageAlt: "Describe the picture for people who cannot see it.",
+  /** The hint on a post's main image description (#374). */
+  mainImageAlt: "Describe the picture for people who cannot see it.",
   campaignShareImageUrl:
     "Shown at the top of the email. Use a full https address, because a mail " +
     "app cannot resolve a path on your site.",

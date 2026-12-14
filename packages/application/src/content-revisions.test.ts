@@ -283,6 +283,72 @@ describe("content revision application", () => {
     });
   });
 
+  it("takes out a post's French main image description when the composer's save takes the main image out (#374)", async () => {
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: twoLanguages,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "main-image-blog-workspace-0001");
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000374");
+    const post = {
+      slug: "open-day",
+      title: "Open day",
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    };
+    await application.commands.createBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 0,
+      post: { id: postId, ...post },
+      idempotencyKey: "create-main-image-post-0001",
+    });
+    const path = `${postId}.mainImage.alt`;
+    const translated = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 1,
+      postId,
+      translations: {
+        edits: [
+          { path, value: "La porte ouverte", language: "fr" },
+          { path: `${postId}.title`, value: "Journée portes ouvertes", language: "fr" },
+        ],
+        cleared: [],
+      },
+      idempotencyKey: "translate-main-image-post-0001",
+    });
+    expect(
+      translated.definition.blog.posts[0]!.translations?.fr?.[path],
+    ).toEqual({ value: "La porte ouverte", basis: "The open door" });
+
+    // The composer sends the whole default-language post, with no main image.
+    const removed = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 2,
+      postId,
+      post: { ...post, mainImage: null },
+      idempotencyKey: "remove-main-image-post-0001",
+    });
+    expect(removed.definition.blog.posts[0]!.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+    });
+  });
+
   it("creates and edits a first-class post through immutable site revisions", async () => {
     const store = createInMemoryContentRevisionStore();
     const application = createContentRevisionApplication({

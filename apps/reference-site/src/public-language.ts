@@ -290,9 +290,10 @@ export function defaultTextLanguage(
  * language: the default language, for a missing translation (ADR-0061).
  * Empty on a page in the default language.
  *
- * `thumbnail` is the image the card shows (`blogPostThumbnail`). A share
- * image description is translatable. A main image description is not, so on
- * a page in another language it is always default-language text.
+ * `thumbnail` is the image the card shows (`blogPostThumbnail`): the share
+ * image, or the main image when the post has no share image. Both
+ * descriptions are translatable (#374), so each is marked only when it has
+ * no translation.
  */
 export function postCardTextLanguages(
   publicLanguage: PublicLanguageContext,
@@ -304,9 +305,12 @@ export function postCardTextLanguages(
   const imageAlt =
     thumbnail === null
       ? undefined
-      : thumbnail === post.seo.shareImage
-        ? defaultTextLanguage(publicLanguage, `${post.id}.seo.shareImage.alt`)
-        : defaultText.language;
+      : defaultTextLanguage(
+          publicLanguage,
+          thumbnail === post.seo.shareImage
+            ? `${post.id}.seo.shareImage.alt`
+            : `${post.id}.mainImage.alt`,
+        );
   return {
     title: defaultTextLanguage(publicLanguage, `${post.id}.title`),
     excerpt: defaultTextLanguage(publicLanguage, `${post.id}.excerpt`),

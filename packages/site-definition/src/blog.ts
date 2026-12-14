@@ -100,7 +100,7 @@ export function editBlogPostDefinition(
   // The replacement is the default-language post. Every translation is kept,
   // so an older client that names no language deletes no French text (spec
   // #291 section 4.6). A translation whose field the replacement no longer
-  // has, such as the description of a removed header image, is taken out.
+  // has, such as the description of a removed main image, is taken out.
   // `languages` is kept unless the replacement names it.
   const languages = replacement.languages ?? current.languages;
   posts[index] = {
