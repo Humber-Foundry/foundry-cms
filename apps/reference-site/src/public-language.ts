@@ -459,9 +459,12 @@ function languageAddresses(
  * - The SEO fallback runs inside the language (decision 16). Text that has
  *   no translation counts as blank, so no meta tag shows default-language
  *   text. A tag with no text in the language is left out.
- * - A page always has a title. With no text in the language at all, the
- *   title is the name of the language, in that language. `og:title` and
- *   `twitter:title` are the same text.
+ * - A page always has a title. On the home page it is the SEO title, then
+ *   the site name, then the home page name. On another page it is the SEO
+ *   title, then the page name with the site name, then the site name. Each
+ *   one counts only when it is in the language. With no text in the
+ *   language at all, the title is the name of the language, in that
+ *   language. `og:title` and `twitter:title` are the same text.
  * - The description is `null` when it is left out, so the English
  *   description of the root layout does not show.
  * - The canonical address is the page's own address in `language`. The
@@ -488,9 +491,13 @@ export function languagePageMetadata(
   const images = shareImages(seo);
   const description = seo.description === "" ? {} : { description: seo.description };
   const siteName = view.site.name.trim();
-  // A page always has a title. Next.js copies it into og:title and
-  // twitter:title when they are unset, so they are set to the same text here.
-  const title = seo.title === "" ? languageName(language) : seo.title;
+  // A page always has a title. On the home page, `resolvePageSeo` tries
+  // only the site name, so the home page name in the language comes next.
+  // The language name is the last choice. Next.js copies the title into
+  // og:title and twitter:title when they are unset, so they are set to the
+  // same text here.
+  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
+  const title = seo.title || homeName || languageName(language);
   return {
     title,
     description: seo.description === "" ? null : seo.description,

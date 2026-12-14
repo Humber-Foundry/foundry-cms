@@ -151,6 +151,28 @@ describe("the head of a language page", () => {
     }
   });
 
+  it("uses the French home page name on the home page when the site name has no French", () => {
+    const home = homePage(referenceSiteDefinition).id;
+    const definition = setTranslation(
+      withOrigin(untranslatedTwoLanguageSite()),
+      "fr",
+      `${home}.title`,
+      "Accueil",
+    );
+    const metadata = languagePageMetadata(definition, "fr", home);
+
+    expect(metadata.title).toBe("Accueil");
+    expect(metadata.openGraph).toMatchObject({ title: "Accueil" });
+    expect(metadata.twitter).toMatchObject({ title: "Accueil" });
+  });
+
+  it("uses the French site name before the French home page name on the home page", () => {
+    const home = homePage(referenceSiteDefinition).id;
+    const definition = setTranslation(withOrigin(twoLanguageSite()), "fr", `${home}.title`, "Accueil");
+
+    expect(languagePageMetadata(definition, "fr", home).title).toBe(siteNameFrench);
+  });
+
   it("uses the French page name, the French site description and the French image description", () => {
     let definition = withAboutShareImage(withOrigin(twoLanguageSite()));
     definition = setTranslation(definition, "fr", `${aboutPageId}.title`, "À propos");

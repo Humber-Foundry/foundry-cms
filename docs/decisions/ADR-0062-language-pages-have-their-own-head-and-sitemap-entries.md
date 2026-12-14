@@ -44,8 +44,12 @@ translation in that language is blank. The ADR-0008 fallback
 (`resolvePageSeo`, `resolveBlogPostSeo`) runs on it unchanged, so it finds
 only text in that language:
 
-- Title: the SEO title in the language, then the page name in the language
-  with the site name in the language, then the site name in the language.
+- Title of a page below the home page: the SEO title in the language, then
+  the page name in the language with the site name in the language, then
+  the site name in the language.
+- Title of the home page: the SEO title in the language, then the site name
+  in the language (the ADR-0008 rule for the home page). Section 2 adds the
+  home page name.
 - Description: the SEO description in the language, then the post summary in
   the language (for a post), then the site description in the language.
 - Keywords and the share image description: the translation, else none.
@@ -62,10 +66,14 @@ On a page with a language in its address (`languagePageMetadata`):
 - The description is set to `null`, not left unset. The root layout has an
   English description, and `null` stops it from showing.
 - A page always has a `<title>`: an HTML document needs one, and WCAG 2.4.2
-  asks for one. When the language has no text for it at all, the title is
-  the name of the language in that language, such as "Français". This is
-  the same name the language switch and the chooser show. It is not
-  default-language text, so decision 16 holds.
+  asks for one. On a home page, when the SEO title and the site name have
+  no text in the language, the title is the home page name in the language.
+  `resolvePageSeo` does not try it, because ADR-0008 gives the home page
+  the site name alone, and a `single` site must not change. When the
+  language has no text for the title at all, the title is the name of the
+  language in that language, such as "Français". This is the same name the
+  language switch and the chooser show. It is not default-language text,
+  so decision 16 holds.
 - `og:title` and `twitter:title` are always the same text as the title.
   Next.js 16.2.12 copies the page title into them when they are unset
   (`inheritFromMetadata` and `postProcessMetadata` in
