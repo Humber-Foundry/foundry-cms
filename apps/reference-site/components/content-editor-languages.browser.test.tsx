@@ -401,20 +401,95 @@ function focusedFieldPath(): string | null {
 }
 
 /**
- * The "needs French" mark of the text that has the caret. A canvas text has
- * its mark beside it; a field in the side panel has it inside its holder.
+ * The texts "Next missing text" marks now and that are drawn: a field in the
+ * side panel carries aria-current, and a text on the canvas carries the ring.
  */
-function missingMarkOfFocusedText(): string | null {
-  let active = document.activeElement;
-  if (active instanceof HTMLIFrameElement) {
-    active = active.contentDocument?.activeElement ?? null;
+function markedTexts(host: HTMLElement): HTMLElement[] {
+  const inPanel = [
+    ...document.querySelectorAll<HTMLElement>(
+      "[data-field-path][aria-current='true']",
+    ),
+  ];
+  const canvas = canvasOf(host);
+  const onCanvas =
+    canvas === null || canvas === undefined
+      ? []
+      : [
+          ...canvas.querySelectorAll<HTMLElement>(
+            "[data-inline-edit][data-field-path]",
+          ),
+        ].filter(
+          (element) =>
+            canvas.defaultView!.getComputedStyle(element).outlineStyle ===
+            "solid",
+        );
+  return [...inPanel, ...onCanvas].filter(
+    (element) => element.getClientRects().length > 0,
+  );
+}
+
+/** The marked, drawn copies of one text. */
+function markedCopies(host: HTMLElement, fieldPath: string): HTMLElement[] {
+  return markedTexts(host).filter(
+    (element) => element.dataset.fieldPath === fieldPath,
+  );
+}
+
+/** Whether an element is inside its window and every box that scrolls it. */
+function isInView(element: HTMLElement): boolean {
+  const view = element.ownerDocument.defaultView!;
+  const rect = element.getBoundingClientRect();
+  if (rect.bottom <= 0 || rect.top >= view.innerHeight) return false;
+  for (let box = element.parentElement; box !== null; box = box.parentElement) {
+    const overflow = view.getComputedStyle(box).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    const boxRect = box.getBoundingClientRect();
+    if (rect.bottom <= boxRect.top || rect.top >= boxRect.bottom) return false;
   }
-  const holder = active?.closest("[data-field-path]");
-  if (holder === null || holder === undefined) return null;
-  const mark = holder.classList.contains("inline-text-missing")
-    ? holder.nextElementSibling
-    : holder.querySelector(".needs-translation-mark");
+  return true;
+}
+
+/** The "needs French" mark of a text: beside a canvas text, inside a field. */
+function missingMarkOf(element: HTMLElement): string | null {
+  const mark = element.classList.contains("inline-text-missing")
+    ? element.nextElementSibling
+    : element.querySelector(".needs-translation-mark");
   return mark?.textContent ?? null;
+}
+
+/** Whether the focus is where the owner put it: the button, or nowhere. */
+function focusStayedOn(button: HTMLElement): boolean {
+  return (
+    document.activeElement === button || document.activeElement === document.body
+  );
+}
+
+/**
+ * Presses "Next missing text" once for each missing text in the field list's
+ * order, up to and with `fieldPath`. Each press waits until that text is
+ * marked, or has the caret, as older editors did.
+ */
+async function walkTo(
+  host: HTMLElement,
+  site: SiteDefinition,
+  fieldPath: string,
+): Promise<void> {
+  const order = missingTranslationsInFieldOrder(
+    site,
+    homePage(site).id,
+    editorLanguageView(site, "fr", registry).missingPaths,
+  );
+  const stop = order.indexOf(fieldPath);
+  expect(stop, `${fieldPath} in the missing texts`).toBeGreaterThanOrEqual(0);
+  const next = buttonNamed(host, "Next missing text →")!;
+  for (const path of order.slice(0, stop + 1)) {
+    next.focus();
+    next.click();
+    await waitFor(
+      () => markedCopies(host, path).length > 0 || focusedFieldPath() === path,
+      `the press to ${path}`,
+    );
+  }
 }
 
 function selectedSectionLabel(host: HTMLElement): string | null {
@@ -584,18 +659,19 @@ describe("editing a two-language site (#299)", () => {
 
     const next = buttonNamed(host, "Next missing text →");
     expect(next).toBeDefined();
-    // Each press puts the caret in the next missing text, in the side panel
-    // or on the canvas.
+    // Each press shows the next missing text, marked, in the side panel or
+    // on the canvas. The owner clicks it to edit it.
     await userEvent.click(next!);
     await waitFor(
-      () => focusedFieldPath() === missingInOrder[0],
-      `the caret in ${missingInOrder[0]}`,
+      () => markedCopies(host, missingInOrder[0]!).length > 0,
+      `the mark on ${missingInOrder[0]}`,
     );
     await userEvent.click(next!);
     await waitFor(
-      () => focusedFieldPath() === missingInOrder[1],
-      `the caret in ${missingInOrder[1]}`,
+      () => markedCopies(host, missingInOrder[1]!).length > 0,
+      `the mark on ${missingInOrder[1]}`,
     );
+    expect(markedCopies(host, missingInOrder[0]!)).toEqual([]);
     await page.screenshot({ path: `${evidence}/03-count-and-next-missing.png` });
 
     // Writing one translation takes one off the count.
@@ -667,7 +743,7 @@ describe("editing a two-language site (#299)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("marks every missing text, rich-text body and panel fields too, and reaches each with 'Next missing text'", async () => {
+  it("marks every missing text, rich-text body and panel fields too, and shows each with 'Next missing text'", async () => {
     const workspaceId = "workspace_languages_every_missing";
     await clearContentEditorOutbox(workspaceId);
     const route = fakeRevisionsRoute(twoLanguageSite());
@@ -697,19 +773,39 @@ describe("editing a two-language site (#299)", () => {
     const next = buttonNamed(host, "Next missing text →")!;
     expect(next).toBeDefined();
     // A slow device draws the side panel late. "Next missing text" must
-    // still put the caret in each text, so the walk runs with the browser
-    // slowed ten times. The button gets a plain DOM click: a Playwright
-    // click takes a quarter of a second to return, which gives a slow panel
-    // time to draw and hides the fault this walk must find.
+    // still select the place of each text, scroll it into view and mark it,
+    // so the walk runs with the browser slowed ten times. The button gets a
+    // plain DOM click: a Playwright click takes a quarter of a second to
+    // return, which gives a slow panel time to draw.
     await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
     for (const fieldPath of missingInOrder) {
       next.focus();
       next.click();
       await waitFor(
-        () => focusedFieldPath() === fieldPath,
-        `the caret in ${fieldPath}`,
+        () => markedCopies(host, fieldPath).some(isInView),
+        `${fieldPath} marked and in view`,
       );
-      expect(missingMarkOfFocusedText(), fieldPath).toBe("needs French");
+      // The page's field list shows a built-in text. A registered section's
+      // text is in its own fields, so its section is selected.
+      expect(
+        document.querySelector(".editor-side-page") !== null,
+        `the place of ${fieldPath}`,
+      ).toBe(!fieldPath.includes(".props."));
+      expect(
+        markedCopies(host, fieldPath).map(missingMarkOf),
+        fieldPath,
+      ).toContain("needs French");
+      // The mark is a ring the owner sees, not only an attribute.
+      expect(
+        markedCopies(host, fieldPath).map(
+          (element) =>
+            element.ownerDocument.defaultView!.getComputedStyle(element)
+              .outlineStyle,
+        ),
+        `the ring on ${fieldPath}`,
+      ).toContain("solid");
+      // No code put the caret anywhere.
+      expect(focusStayedOn(next), `the focus after ${fieldPath}`).toBe(true);
       await waitFor(
         () => buttonNamed(host, "Same in French") !== undefined,
         `'Same in French' for ${fieldPath}`,
@@ -748,39 +844,6 @@ describe("editing a two-language site (#299)", () => {
     // needs more than the default 15 seconds.
   }, 60_000);
 
-  it("stores nothing when the owner only visits a missing canvas text whose style shows it in capitals", async () => {
-    const workspaceId = "workspace_languages_visit_only";
-    await clearContentEditorOutbox(workspaceId);
-    const route = fakeRevisionsRoute(twoLanguageSite());
-    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
-    await enterEditMode(host);
-    await waitFor(
-      () => canvasText(host, "section_hero.eyebrow") !== null,
-      "the hero eyebrow on the canvas",
-    );
-    // The eyebrow's style shows it in capitals. The owner puts the caret in
-    // it and leaves without typing.
-    canvasText(host, "section_hero.eyebrow")!.focus();
-    await waitFor(
-      () => focusedFieldPath() === "section_hero.eyebrow",
-      "the caret in the eyebrow",
-    );
-    await userEvent.click(buttonNamed(host, "Next missing text →")!);
-    await waitFor(
-      () => focusedFieldPath() !== "section_hero.eyebrow",
-      "the caret out of the eyebrow",
-    );
-    // Long enough for an autosave to start.
-    await new Promise((resolve) => window.setTimeout(resolve, 1_500));
-    expect(
-      route.saves.flatMap((body) => body.edits).map((edit) => edit.path),
-    ).not.toContain("section_hero.eyebrow");
-    expect(
-      findTranslation(route.stored(), "fr", "section_hero.eyebrow", registry),
-    ).toBeUndefined();
-    await clearContentEditorOutbox(workspaceId);
-  });
-
   it("stops 'Next missing text' when the owner clicks another text and types, so the caret, the text and the selection stay theirs", async () => {
     const workspaceId = "workspace_languages_owner_acts";
     await clearContentEditorOutbox(workspaceId);
@@ -796,15 +859,7 @@ describe("editing a two-language site (#299)", () => {
     // in the newsletter's own fields, which draw after the section is
     // selected.
     const next = buttonNamed(host, "Next missing text →")!;
-    for (let step = 0; focusedFieldPath() !== "metric_control.label"; step += 1) {
-      expect(step, "steps to metric_control.label").toBeLessThan(40);
-      next.focus();
-      next.click();
-      await waitFor(
-        () => focusedFieldPath() !== null,
-        "the caret in the next missing text",
-      );
-    }
+    await walkTo(host, twoLanguageSite(), "metric_control.label");
 
     // On a slow device the newsletter's fields draw late. The owner does
     // not wait: they click the proof quote on the canvas and type. A click
@@ -836,23 +891,47 @@ describe("editing a two-language site (#299)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("puts the focus nowhere by itself: after 'Next missing text' it stays on the button", async () => {
+    const workspaceId = "workspace_languages_no_focus";
+    await clearContentEditorOutbox(workspaceId);
+    fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasText(host, "section_proof.quote") !== null,
+      "the canvas texts",
+    );
+    const next = buttonNamed(host, "Next missing text →")!;
+    // The walk shows each text up to the last one before the newsletter.
+    // The newsletter's texts are in its own fields, which draw after the
+    // press. After each press, the focus is still on the button.
+    await walkTo(host, twoLanguageSite(), "metric_control.label");
+    expect(focusStayedOn(next), "the focus after the walk").toBe(true);
+    for (const fieldPath of [
+      "section_newsletter.props.title",
+      "section_newsletter.props.body",
+    ]) {
+      await userEvent.click(next);
+      // Long enough for a late focus to happen.
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      expect(document.activeElement, `the focus after ${fieldPath}`).toBe(next);
+      expect(markedCopies(host, fieldPath), fieldPath).not.toEqual([]);
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   /**
    * Walks "Next missing text" to the hero's last missing text, so the next
    * one is the story's image description. Then the browser is slowed ten
    * times and "Next" is clicked: the story is selected, and its fields draw
    * late.
    */
-  async function requestStoryImageDescription(host: HTMLElement) {
+  async function requestStoryImageDescription(
+    host: HTMLElement,
+    site: SiteDefinition,
+  ) {
     const next = buttonNamed(host, "Next missing text →")!;
-    for (let step = 0; focusedFieldPath() !== "action_explore.label"; step += 1) {
-      expect(step, "steps to action_explore.label").toBeLessThan(40);
-      next.focus();
-      next.click();
-      await waitFor(
-        () => focusedFieldPath() !== null,
-        "the caret in the next missing text",
-      );
-    }
+    await walkTo(host, site, "action_explore.label");
     await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
     next.focus();
     next.click();
@@ -873,50 +952,7 @@ describe("editing a two-language site (#299)", () => {
     return { host, route };
   }
 
-  it("leaves the caret with the owner who clicks and types in the same section while the next missing text draws", async () => {
-    const workspaceId = "workspace_languages_same_section";
-    const { host } = await mountStorySite(workspaceId);
-    await requestStoryImageDescription(host);
-    // The owner clicks the story's title on the canvas, in the same section,
-    // and types. The story stays selected, so its image description still
-    // draws after that.
-    const title = canvasText(host, "section_story.props.title")!;
-    title.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
-    );
-    title.focus();
-    await userEvent.keyboard("Oui");
-    await waitFor(
-      () => fieldIsDrawn("section_story.props.imageAlt"),
-      "the story's image description in its fields",
-    );
-    await new Promise((resolve) => window.setTimeout(resolve, 500));
-    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    expect(focusedFieldPath()).toBe("section_story.props.title");
-    expect(canvasText(host, "section_story.props.title")?.textContent).toContain(
-      "Oui",
-    );
-    await clearContentEditorOutbox(workspaceId);
-  });
-
-  it("ends 'Next missing text' when the focus moves without a pointer or a key", async () => {
-    const workspaceId = "workspace_languages_focus_only";
-    const { host } = await mountStorySite(workspaceId);
-    await requestStoryImageDescription(host);
-    // Something moves the focus to the story's title, with no pointer press
-    // and no key press, for example a screen reader or a script.
-    canvasText(host, "section_story.props.title")!.focus();
-    await waitFor(
-      () => fieldIsDrawn("section_story.props.imageAlt"),
-      "the story's image description in its fields",
-    );
-    await new Promise((resolve) => window.setTimeout(resolve, 500));
-    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    expect(focusedFieldPath()).toBe("section_story.props.title");
-    await clearContentEditorOutbox(workspaceId);
-  });
-
-  it("does not start 'Next missing text' again after Undo rebuilds the editor", async () => {
+  it("does not select again after Undo rebuilds the editor while a text is marked", async () => {
     const workspaceId = "workspace_languages_undo_rebuild";
     const { host, route } = await mountStorySite(workspaceId);
     // An edit, so that Undo has something to undo. The editor is rebuilt
@@ -941,7 +977,8 @@ describe("editing a two-language site (#299)", () => {
       "the editor to open again after the save",
     );
 
-    await requestStoryImageDescription(host);
+    // The page title now has French, so the walk follows the stored site.
+    await requestStoryImageDescription(host, route.stored());
     // The owner presses Undo while the story's fields draw. Undo changes
     // the draft from outside the canvas, so the editor is rebuilt.
     undo.dispatchEvent(

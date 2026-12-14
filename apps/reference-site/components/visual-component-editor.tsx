@@ -116,12 +116,24 @@ function TranslatableTextHolder({
   children: ReactNode;
 }) {
   const context = useContext(CanvasText);
+  const { highlighted, ref } = useMissingTextHighlight(
+    useContext(HighlightContext),
+    fieldPath,
+  );
   if (fieldPath === undefined) return <>{children}</>;
   const missing = context.missingPaths.has(fieldPath);
+  const className = [
+    missing ? "editor-field-missing" : "",
+    highlighted ? "editor-field-highlight" : "",
+  ]
+    .filter((name) => name !== "")
+    .join(" ");
   return (
     <div
+      ref={ref}
       data-field-path={fieldPath}
-      className={missing ? "editor-field-missing" : undefined}
+      className={className === "" ? undefined : className}
+      aria-current={highlighted ? "true" : undefined}
       onFocusCapture={() => {
         onFocusText?.();
         context.onTextFocus(fieldPath);
@@ -1092,12 +1104,12 @@ function keepOnScreen({ sectionId, top, view }: ScreenAnchor): void {
 }
 
 /**
- * A pending "Next missing text" request (spec #291 section 4.2): the text
- * that takes the caret when it is drawn. The host keeps it above the editor,
- * so a rebuilt editor does not start it again.
+ * "Next missing text" (spec #291 section 4.2): the text the owner asked to
+ * see. The editor selects the place that holds it, scrolls it into view and
+ * marks it. It never puts the caret in it: the owner clicks to edit (#350).
  */
-export type PendingFocus = Readonly<{
-  /** A new number for each request. A new request replaces the old one. */
+export type MissingTextHighlight = Readonly<{
+  /** A new number for each press of "Next missing text". */
   id: number;
   /** The field path of the text. */
   fieldPath: string;
@@ -1109,21 +1121,23 @@ export type PendingFocus = Readonly<{
    * the section's own fields, which show when the section is selected.
    */
   inPageList: boolean;
+  /**
+   * Whether the selection for this text is made. The host keeps it, so a
+   * rebuilt editor does not select again.
+   */
+  selected: boolean;
 }>;
 
-/** The pending request and what the host keeps with it. */
-export type PendingFocusControl = Readonly<{
-  pending: PendingFocus | undefined;
-  /**
-   * The id of the request whose one change of selection is made. It is kept
-   * by the host, so a rebuilt editor does not make the change again.
-   */
-  selectedFor: { current: number | undefined };
-  /** The request is used, or the owner did something else: it ends. */
+/** The marked text and what the host does with it. */
+export type MissingTextHighlightControl = Readonly<{
+  highlight: MissingTextHighlight | undefined;
+  /** The selection for this text is made. */
+  selected(id: number): void;
+  /** The owner acted: the mark ends. */
   end(id: number): void;
 }>;
 
-const PendingFocusContext = createContext<PendingFocusControl | undefined>(
+const HighlightContext = createContext<MissingTextHighlightControl | undefined>(
   undefined,
 );
 
@@ -1142,54 +1156,53 @@ function editorDocuments(): Document[] {
 }
 
 /**
- * The element that shows one field in one document, on the canvas or in the
- * side panel. A copy that is not drawn, such as one in a hidden panel, is
- * passed over.
+ * Whether one field is the marked text, and a ref that scrolls the field
+ * into view when it is drawn as the marked text. The ref changes with each
+ * press of "Next missing text", so each press scrolls once.
  */
-function drawnFieldElement(
-  candidate: Document,
-  fieldPath: string,
-): HTMLElement | null {
-  const selector = `[data-field-path="${CSS.escape(fieldPath)}"]`;
-  for (const found of candidate.querySelectorAll<HTMLElement>(selector)) {
-    const element = found.matches("input, textarea, select, [role='textbox']")
-      ? found
-      : (found.querySelector<HTMLElement>(
-          "input, textarea, select, [contenteditable], [role='textbox']",
-        ) ?? found);
-    if (element.getClientRects().length > 0) return element;
-  }
-  return null;
+export function useMissingTextHighlight(
+  control: MissingTextHighlightControl | undefined,
+  fieldPath: string | undefined,
+): Readonly<{
+  highlighted: boolean;
+  ref: (element: HTMLElement | null) => void;
+}> {
+  const highlight = control?.highlight;
+  const highlighted =
+    highlight !== undefined &&
+    fieldPath !== undefined &&
+    highlight.fieldPath === fieldPath;
+  const id = highlighted ? highlight.id : undefined;
+  const ref = useCallback(
+    (element: HTMLElement | null) => {
+      if (element !== null && id !== undefined) {
+        element.scrollIntoView({ block: "nearest" });
+      }
+    },
+    [id],
+  );
+  return { highlighted, ref };
 }
 
 /**
- * True while the pending request itself moves the focus, so that focus is
- * not taken for the owner's.
+ * Selects the place that holds the marked text, once for each press: the
+ * text's section for a registered text, or no section for the page's field
+ * list. A text on the canvas is scrolled into view; a field in the side
+ * panel scrolls itself when it is drawn (`useMissingTextHighlight`).
  */
-let focusingForRequest = false;
-
-/**
- * Makes the one change of selection for a new request, when the text is not
- * drawn anywhere yet: it selects the text's section, or no section for the
- * page's field list. Nothing else here changes the selection.
- */
-function PendingFocusSelection() {
-  const control = useContext(PendingFocusContext);
+function MissingTextSelection() {
+  const control = useContext(HighlightContext);
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
-  const pending = control?.pending;
+  const highlight = control?.highlight;
   useEffect(() => {
-    if (control === undefined || pending === undefined) return;
-    if (control.selectedFor.current === pending.id) return;
-    control.selectedFor.current = pending.id;
-    const drawn = editorDocuments().some(
-      (candidate) => drawnFieldElement(candidate, pending.fieldPath) !== null,
-    );
-    if (drawn) return;
+    if (control === undefined || highlight === undefined) return;
+    if (highlight.selected) return;
+    control.selected(highlight.id);
     const selector =
-      pending.inPageList || pending.sectionId === undefined
+      highlight.inPageList || highlight.sectionId === undefined
         ? undefined
-        : getSelectorForId(pending.sectionId);
+        : getSelectorForId(highlight.sectionId);
     dispatch({
       type: "setUi",
       ui: {
@@ -1199,89 +1212,47 @@ function PendingFocusSelection() {
             : { index: selector.index, zone: selector.zone },
       },
     });
-    // Only a new request selects. The getters are stable.
+    const fieldSelector = `[data-field-path="${CSS.escape(highlight.fieldPath)}"]`;
+    for (const candidate of editorDocuments()) {
+      if (candidate === document) continue;
+      candidate.querySelector(fieldSelector)?.scrollIntoView({ block: "center" });
+    }
+    // Only a new press selects. The getters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending?.id]);
+  }, [highlight?.id]);
   return null;
 }
 
 /**
- * Watches one document for the pending text (spec #291 section 4.2). There
- * is no timed retry: the text takes the caret when it is in the document and
- * drawn, which a change of the document reports. A focus counts only when
- * the text really took the caret.
- *
- * Any pointer press, key press, or focus that the request did not set ends
- * the request at once, so it never takes the caret from the owner. The
- * editor's document has one watcher, and each canvas document has its own,
- * drawn inside it, so a new canvas document is watched too.
+ * Ends the mark when the owner acts in one document: any pointer press or
+ * key press. The editor's document has one, and each canvas document has its
+ * own, drawn inside it.
  */
-function PendingFocusWatcher({ doc }: { doc: Document }) {
-  const control = useContext(PendingFocusContext);
-  const pending = control?.pending;
+function EndHighlightOnAction({ doc }: { doc: Document }) {
+  const control = useContext(HighlightContext);
+  const id = control?.highlight?.id;
   useEffect(() => {
-    if (control === undefined || pending === undefined) return;
-    let ended = false;
-    const observer = new MutationObserver(() => tryFocus());
-    const end = () => {
-      if (ended) return;
-      ended = true;
-      observer.disconnect();
-      doc.removeEventListener("pointerdown", end, true);
-      doc.removeEventListener("keydown", end, true);
-      doc.removeEventListener("focusin", onFocusIn, true);
-      control.end(pending.id);
-    };
-    const onFocusIn = () => {
-      if (!focusingForRequest) end();
-    };
-    const tryFocus = () => {
-      if (ended) return;
-      const element = drawnFieldElement(doc, pending.fieldPath);
-      if (element === null) return;
-      element.scrollIntoView({ block: "center" });
-      focusingForRequest = true;
-      try {
-        element.focus({ preventScroll: true });
-      } finally {
-        focusingForRequest = false;
-      }
-      if (doc.activeElement === element) end();
-    };
+    if (control === undefined || id === undefined) return;
+    const end = () => control.end(id);
     doc.addEventListener("pointerdown", end, true);
     doc.addEventListener("keydown", end, true);
-    doc.addEventListener("focusin", onFocusIn, true);
-    // A field is drawn when it is added, or when a style, class or `hidden`
-    // change shows it.
-    observer.observe(doc, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: [
-        "style",
-        "class",
-        "hidden",
-        "inert",
-        "disabled",
-        "contenteditable",
-      ],
-    });
-    tryFocus();
     return () => {
-      if (ended) return;
-      ended = true;
-      observer.disconnect();
       doc.removeEventListener("pointerdown", end, true);
       doc.removeEventListener("keydown", end, true);
-      doc.removeEventListener("focusin", onFocusIn, true);
     };
-    // A new request, or a new document, starts a new watch.
+    // The control's functions are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending?.id, doc]);
+  }, [id, doc]);
   return null;
 }
 
-/** Draws a watcher inside each canvas document. */
+/**
+ * Inside each canvas document: ends the mark on the owner's action, and
+ * marks the text on the canvas. A canvas text is an `InlineText`, which
+ * carries its field path, so one rule finds it. On the canvas the mark is
+ * the site's own focus ring, white with a dark edge, which shows on every
+ * section background; the dashboard accent would vanish on a dark section.
+ */
 function CanvasFrame({
   children,
   document: frameDocument,
@@ -1289,10 +1260,18 @@ function CanvasFrame({
   children: ReactNode;
   document?: Document;
 }) {
+  const control = useContext(HighlightContext);
+  const fieldPath = control?.highlight?.fieldPath;
   return (
     <>
       {frameDocument === undefined ? null : (
-        <PendingFocusWatcher doc={frameDocument} />
+        <EndHighlightOnAction doc={frameDocument} />
+      )}
+      {fieldPath === undefined ? null : (
+        <style>{`[data-inline-edit][data-field-path="${CSS.escape(fieldPath)}"] {
+  outline: 3px solid #fff;
+  box-shadow: 0 0 0 6px #101820;
+}`}</style>
       )}
       {children}
     </>
@@ -1361,7 +1340,7 @@ export function VisualComponentEditor({
   missingPaths = noMissingPaths,
   missingLabel = "",
   onTextFocus = ignoreTextFocus,
-  pendingFocus,
+  missingTextHighlight,
 }: {
   definition: SiteDefinition;
   /**
@@ -1409,7 +1388,7 @@ export function VisualComponentEditor({
   /** Called when the owner puts the caret in a text on the canvas. */
   onTextFocus?(fieldPath: string): void;
   /** Brings one text in front of the owner ("Next missing text"). */
-  pendingFocus?: PendingFocusControl;
+  missingTextHighlight?: MissingTextHighlightControl;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -1539,7 +1518,7 @@ export function VisualComponentEditor({
       ) : null}
       <div className="puck-editor-frame" aria-disabled={disabled} inert={disabled ? true : undefined}>
         <CanvasText.Provider value={canvasText}>
-        <PendingFocusContext.Provider value={pendingFocus}>
+        <HighlightContext.Provider value={missingTextHighlight}>
         <Puck
           config={config as Config}
           data={initialData as Data}
@@ -1556,8 +1535,8 @@ export function VisualComponentEditor({
               getPage={getPage}
               canvasLanguage={canvasLanguage}
             />
-            <PendingFocusSelection />
-            <PendingFocusWatcher doc={document} />
+            <MissingTextSelection />
+            <EndHighlightOnAction doc={document} />
             {/* The page is the editing surface: the live preview dominates,
               * and everything about the selected section sits beside it. */}
             <div className="editor-workbench">
@@ -1593,7 +1572,7 @@ export function VisualComponentEditor({
             </div>
           </Puck.Layout>
         </Puck>
-        </PendingFocusContext.Provider>
+        </HighlightContext.Provider>
         </CanvasText.Provider>
       </div>
       {media !== undefined ? (

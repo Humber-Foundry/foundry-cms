@@ -106,8 +106,9 @@ import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
   VisualComponentEditor,
-  type PendingFocus,
-  type PendingFocusControl,
+  type MissingTextHighlight,
+  type MissingTextHighlightControl,
+  useMissingTextHighlight,
 } from "./visual-component-editor";
 // Type only — erased at compile, so the server-only module is never bundled
 // into this client component.
@@ -393,22 +394,26 @@ export function ContentEditor({
   // The text the owner last moved to or put the caret in, so "Next missing
   // text" goes on from there and "Same in French" knows which text it means.
   const [focusedText, setFocusedText] = useState<string | undefined>();
-  // "Next missing text": the text that takes the caret when it is drawn. It
-  // is kept here, above the editor, so a rebuilt editor does not start it
-  // again. It is used once, and any action of the owner ends it.
-  const [pendingFocus, setPendingFocus] = useState<PendingFocus | undefined>();
-  const pendingFocusIds = useRef(0);
-  const pendingFocusSelectedFor = useRef<number | undefined>(undefined);
-  const endPendingFocus = useCallback((id: number) => {
-    setPendingFocus((current) => (current?.id === id ? undefined : current));
+  // "Next missing text": the text the owner asked to see. The editor
+  // selects its place, scrolls it into view and marks it; the owner clicks
+  // to edit it. The mark ends when the owner acts, or at the next press.
+  const [highlight, setHighlight] = useState<MissingTextHighlight | undefined>();
+  const highlightIds = useRef(0);
+  const highlightSelected = useCallback((id: number) => {
+    setHighlight((current) =>
+      current?.id === id ? { ...current, selected: true } : current,
+    );
   }, []);
-  const pendingFocusControl = useMemo<PendingFocusControl>(
+  const endHighlight = useCallback((id: number) => {
+    setHighlight((current) => (current?.id === id ? undefined : current));
+  }, []);
+  const highlightControl = useMemo<MissingTextHighlightControl>(
     () => ({
-      pending: pendingFocus,
-      selectedFor: pendingFocusSelectedFor,
-      end: endPendingFocus,
+      highlight,
+      selected: highlightSelected,
+      end: endHighlight,
     }),
-    [pendingFocus, endPendingFocus],
+    [highlight, highlightSelected, endHighlight],
   );
   /** The language to put in an address: none for the default language. */
   const addressLanguage = inDefaultLanguage ? undefined : language;
@@ -560,7 +565,7 @@ export function ContentEditor({
     recoveryConflicts.length > 0 ||
     publicationBusy;
 
-  // A pending "Next missing text" ends when the language or the page
+  // The mark of "Next missing text" ends when the language or the page
   // changes, and when a recovery choice opens: the text it named is no
   // longer the one in front of the owner.
   const recoveryOpen =
@@ -568,10 +573,10 @@ export function ContentEditor({
     state.status === "stale" ||
     recoveryConflicts.length > 0;
   useEffect(() => {
-    setPendingFocus(undefined);
+    setHighlight(undefined);
   }, [language, selectedPage.id]);
   useEffect(() => {
-    if (recoveryOpen) setPendingFocus(undefined);
+    if (recoveryOpen) setHighlight(undefined);
   }, [recoveryOpen]);
 
   useEffect(() => {
@@ -2167,7 +2172,10 @@ export function ContentEditor({
     );
   }
 
-  /** "Next missing text": select its section and put the caret in it. */
+  /**
+   * "Next missing text": select its place, scroll it into view and mark it.
+   * The caret stays where it is (#350).
+   */
   function goToNextMissingText() {
     const path = nextMissingTranslation(
       languageView.definition,
@@ -2179,13 +2187,14 @@ export function ContentEditor({
     setEditorMode("edit");
     setMobileControlsOpen(false);
     setFocusedText(path);
-    // A new request replaces a pending one; there is never a queue.
-    pendingFocusIds.current += 1;
-    setPendingFocus({
-      id: pendingFocusIds.current,
+    // A new press replaces the mark; there is only ever one.
+    highlightIds.current += 1;
+    setHighlight({
+      id: highlightIds.current,
       fieldPath: path,
       sectionId: sectionIdOfFieldPath(viewPage, path),
       inPageList: shownFields.some((field) => field.path === path),
+      selected: false,
     });
   }
 
@@ -2305,6 +2314,7 @@ export function ContentEditor({
       missingLabel={missingLabel}
       sameLabel={`Same in ${editedLanguageName}`}
       onSame={sameInLanguage}
+      highlight={highlightControl}
     />
   );
 
@@ -2504,7 +2514,7 @@ export function ContentEditor({
             missingPaths={languageView.missingPaths}
             missingLabel={missingLabel}
             onTextFocus={setFocusedText}
-            pendingFocus={pendingFocusControl}
+            missingTextHighlight={highlightControl}
             disabled={editorLocked}
             media={{
               csrfToken: mutationToken,
@@ -2569,6 +2579,7 @@ function EditorFieldGroups({
   missingLabel = "",
   sameLabel = "",
   onSame = () => undefined,
+  highlight,
 }: {
   groups: ReadonlyArray<EditableFieldGroup>;
   collapsed: boolean;
@@ -2584,7 +2595,17 @@ function EditorFieldGroups({
   /** The name of the action that keeps the default text, "Same in French". */
   sameLabel?: string;
   onSame?(path: string): void;
+  /** The text "Next missing text" marks, if it is in this list. */
+  highlight?: MissingTextHighlightControl;
 }) {
+  const highlightedPath = highlight?.highlight?.fieldPath;
+  const { highlighted: hasHighlight, ref: highlightRef } =
+    useMissingTextHighlight(highlight, highlightedPath);
+  /** The mark of "Next missing text" on one field. */
+  const highlightProps = (path: string) =>
+    hasHighlight && path === highlightedPath
+      ? { ref: highlightRef, "aria-current": "true" as const }
+      : {};
   // On a phone each group is a collapsible section, closed by default so the
   // panel is a short list of section names instead of an endless scroll of
   // fields. This holds which groups the owner has opened. On a wide screen the
@@ -2614,7 +2635,11 @@ function EditorFieldGroups({
   const fieldGroups = (
       <div className="editor-groups">
         {cards.map((card) => {
-          const open = openGroups.has(card.key);
+          // A group that holds the marked text shows it, even on a phone.
+          const open =
+            openGroups.has(card.key) ||
+            (highlightedPath !== undefined &&
+              card.fields.some((field) => field.path === highlightedPath));
           return (
           <fieldset
             key={card.key}
@@ -2714,10 +2739,15 @@ function EditorFieldGroups({
                 if (field.format === "richText") {
                   return (
                     <div
-                      className={
-                        missing ? "editor-field editor-field-missing" : "editor-field"
-                      }
+                      className={[
+                        "editor-field",
+                        missing ? "editor-field-missing" : "",
+                        highlightedPath === field.path ? "editor-field-highlight" : "",
+                      ]
+                        .filter((name) => name !== "")
+                        .join(" ")}
                       key={field.path}
+                      {...highlightProps(field.path)}
                       data-field-path={field.path}
                       role="group"
                       aria-labelledby={labelId}
@@ -2749,8 +2779,18 @@ function EditorFieldGroups({
                 return (
                   <label
                     key={field.path}
+                    {...highlightProps(field.path)}
                     data-field-path={field.path}
-                    className={missing ? "editor-field-missing" : undefined}
+                    className={
+                      [
+                        missing ? "editor-field-missing" : "",
+                        highlightedPath === field.path
+                          ? "editor-field-highlight"
+                          : "",
+                      ]
+                        .filter((name) => name !== "")
+                        .join(" ") || undefined
+                    }
                   >
                     {fieldLabel}
                     {fieldHint}
