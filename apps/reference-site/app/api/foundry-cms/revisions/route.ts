@@ -399,8 +399,8 @@ function parseLanguageSettingsChange(value: unknown): LanguageSettingsChange {
     throw new TypeError("language_settings_invalid");
   }
   // A language the owner adds, or makes the default language, must be one
-  // the product ships strings for. Every site language entered this way or
-  // through the 1.8.0 upgrade (`en`), so this refuses none of them.
+  // the product ships strings for. Every site language enters this way or
+  // through the 1.8.0 upgrade (`en`). So this check refuses no site language.
   if (
     change.kind !== "remove_language" &&
     !offeredSiteLanguages.includes(change.language)

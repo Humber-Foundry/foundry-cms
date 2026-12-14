@@ -535,8 +535,9 @@ describe("changing the address mode", () => {
 });
 
 describe("the words for languages", () => {
-  it("names a language in English", () => {
+  it("names a language in English, the dashboard language", () => {
     expect(languageName("fr")).toBe("French");
+    expect(languageName("en")).toBe("English");
     expect(languageName("fr-CA")).toBe("Canadian French");
   });
 

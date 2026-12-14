@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   homePage,
-  languageName,
   referenceSiteDefinition,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -27,14 +26,6 @@ function twoLanguages(definition: SiteDefinition = referenceSiteDefinition): Sit
     },
   };
 }
-
-describe("languageName", () => {
-  it("names a language in English, the dashboard language", () => {
-    expect(languageName("fr")).toBe("French");
-    expect(languageName("en")).toBe("English");
-    expect(languageName("fr-CA")).toBe("Canadian French");
-  });
-});
 
 describe("recoveredLanguagesNote", () => {
   it("says nothing when every recovered text is in the default language", () => {
