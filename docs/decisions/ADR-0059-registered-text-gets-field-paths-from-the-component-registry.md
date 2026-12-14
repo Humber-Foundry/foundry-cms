@@ -1,6 +1,10 @@
 # ADR-0059: The text of a registered section gets its field paths from the installation's component registry
 
 - **Status:** Accepted
+- **Amended:** 2026-12-13 by
+  [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
+  (the translatable field list and the language view take the registry;
+  section 3)
 - **Date:** 2026-12-13
 - **Issue:** [#294](https://github.com/Humber-Foundry/foundry-cms/issues/294)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291),
@@ -134,8 +138,10 @@ factories already follow. The reference installation passes
   registered text in place and saves it through the page composition
   (ADR-0032). Each piece of text has one editing surface, so the side panel
   does not list it a second time.
-- **The translatable field list, the language view and the validator.** No
-  translation of a registered text can be stored yet. The tickets that write
+- **The validator.** No translation of a registered text can be stored yet.
+  ADR-0061 lets the translatable field list and the language view take the
+  registry, so the public site shows a registered translation when one
+  exists, but the validator does not take it yet. The tickets that write
   translations (#298, #299) must pass the registry to
   `listTranslatableSiteFields`, `languageView` and the translation check.
   `isBaseSiteDefinition` has no registry, so that check belongs in

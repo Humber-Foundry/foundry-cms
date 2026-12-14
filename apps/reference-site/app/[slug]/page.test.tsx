@@ -33,6 +33,10 @@ import {
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
+import {
+  heroTitleFrench,
+  twoLanguageSite,
+} from "@/src/test-support/two-language-site";
 import SitePageRoute, { generateStaticParams } from "./page";
 
 const twoPageSite = {
@@ -91,14 +95,14 @@ describe("public page build", () => {
   });
 
   it("lists one home page per language, and no other page, on a prefixed site", async () => {
-    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
     mocks.languages = prefixed;
 
     expect(await generateStaticParams()).toEqual([{ slug: "en" }, { slug: "fr" }]);
   });
 
   it("serves the home page at /<lang> on a prefixed site", async () => {
-    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
     mocks.languages = prefixed;
 
     const element = await route("fr");
@@ -106,11 +110,36 @@ describe("public page build", () => {
   });
 
   it("draws the product strings in the language of the address on a prefixed site", async () => {
-    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
     mocks.languages = prefixed;
 
     expect((await route("fr")).props.language).toBe("fr");
     expect((await route("en")).props.language).toBe("en");
+  });
+
+  it("draws a language home page from the language view, with its language links", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
+    mocks.languages = prefixed;
+
+    const element = (await route("fr")) as unknown as ReactElement<{
+      definition: { pages: ReadonlyArray<{ sections: ReadonlyArray<{ id: string; title?: string }> }> };
+      publicLanguage?: { language: string; homeHref: string };
+    }>;
+    const hero = element.props.definition.pages[0]!.sections.find(
+      ({ id }) => id === "section_hero",
+    );
+    expect(hero?.title).toBe(heroTitleFrench);
+    expect(element.props.publicLanguage?.language).toBe("fr");
+    expect(element.props.publicLanguage?.homeHref).toBe("/fr/");
+  });
+
+  it("gives a page of a single-language site no language links", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    const element = (await route("about")) as unknown as ReactElement<{
+      publicLanguage?: unknown;
+    }>;
+    expect(element.props.publicLanguage).toBeUndefined();
   });
 
   it("draws the product strings in the default language on a single-language site", async () => {
@@ -120,7 +149,7 @@ describe("public page build", () => {
   });
 
   it("serves no page without a language on a prefixed site", async () => {
-    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
     mocks.languages = prefixed;
 
     await expect(route("about")).rejects.toThrow("not_found");

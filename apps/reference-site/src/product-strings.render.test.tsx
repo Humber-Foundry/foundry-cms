@@ -26,6 +26,7 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { LanguageChooser } from "../components/language-chooser";
 import { SiteRenderer } from "../components/site-renderer";
 import { SiteNotFoundPage } from "../components/site-not-found";
 import { BlogFooter, SiteHeader } from "../foundry/site-shell";
@@ -38,6 +39,8 @@ import {
   newsletterUnsubscribeAction,
   newsletterUnsubscribePage,
 } from "./newsletter-unsubscribe-page";
+import { publicLanguageContext } from "./public-language";
+import { untranslatedTwoLanguageSite } from "./test-support/two-language-site";
 import {
   formatProductString,
   shippedProductStrings,
@@ -124,6 +127,7 @@ describe("each product string, rendered in fr", () => {
   it("covers every group of the catalogue in this file or the browser test", () => {
     const groupsRenderedHere = [
       "siteShell",
+      "languageChooser",
       "siteRenderer",
       "proofSection",
       "notFound",
@@ -137,9 +141,18 @@ describe("each product string, rendered in fr", () => {
   });
 
   it("draws the site header and the blog footer in the default language of the site", () => {
+    // A French page of a two-language site draws the language switch too.
+    const twoLanguages = untranslatedTwoLanguageSite();
     const rendered =
       renderToStaticMarkup(<SiteHeader definition={frenchSite} />) +
-      renderToStaticMarkup(<BlogFooter definition={frenchSite} />);
+      renderToStaticMarkup(<BlogFooter definition={frenchSite} />) +
+      renderToStaticMarkup(
+        <SiteHeader
+          definition={twoLanguages}
+          language="fr"
+          publicLanguage={publicLanguageContext(twoLanguages, "fr", homePage(twoLanguages).id)}
+        />,
+      );
     expectEveryString("siteShell", rendered, {
       siteName: frenchSite.site.name,
     });
@@ -163,6 +176,13 @@ describe("each product string, rendered in fr", () => {
       />,
     );
     expect(rendered).toContain(fr.siteShell.skipToContent);
+  });
+
+  it("draws the language chooser", () => {
+    expectEveryString(
+      "languageChooser",
+      renderToStaticMarkup(<LanguageChooser definition={untranslatedTwoLanguageSite()} />),
+    );
   });
 
   it("draws the not-found page", () => {

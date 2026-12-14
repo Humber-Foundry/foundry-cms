@@ -1,4 +1,8 @@
-import { pagePath } from "@humber-foundry/site-definition";
+import {
+  homePageSlug,
+  languageView,
+  pagePath,
+} from "@humber-foundry/site-definition";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
 
@@ -8,6 +12,7 @@ import {
   type AnalyticsEngineDataset,
 } from "./analytics-engine-source";
 import { pageViewBeaconPath } from "./page-view-beacon";
+import { languagesDefaultFirst } from "./site-languages";
 import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
@@ -63,13 +68,35 @@ export function isPublicPagePath(path: string): boolean {
   return !segments.some((segment) => segment.startsWith("_"));
 }
 
-/** One published web address per page and post, keyed by the address. */
+/**
+ * Every published web address of each page and post, keyed by the address.
+ *
+ * On a `prefixed` site, a page has one address in each language that shows
+ * it: `/<lang>` for the home page and `/<lang>/<slug>` for the others, with
+ * the web address in that language. All of them name the one page id, so
+ * every language of a page counts against that page (spec #291 section
+ * 5.10). The default-language addresses come first. `/` is the language
+ * chooser there, not a page.
+ */
 export function publishedContentRoutes(
   definition = installedSiteDefinition,
 ): ReadonlyMap<string, string> {
   const routes = new Map<string, string>();
-  for (const page of definition.pages) {
-    routes.set(pagePath(page), page.id);
+  const languages = definition.site.languages;
+  if (languages.addressMode === "prefixed") {
+    for (const language of languagesDefaultFirst(languages)) {
+      for (const page of languageView(definition, language).definition.pages) {
+        // The address as `readablePath` gives it: no trailing slash.
+        routes.set(
+          page.slug === homePageSlug ? `/${language}` : `/${language}/${page.slug}`,
+          page.id,
+        );
+      }
+    }
+  } else {
+    for (const page of definition.pages) {
+      routes.set(pagePath(page), page.id);
+    }
   }
   for (const post of definition.blog.posts) {
     routes.set(`/blog/${post.slug}`, post.id);

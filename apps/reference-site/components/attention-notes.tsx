@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from "react";
 
-type AttentionNote = Readonly<{ body: string; tone: string }>;
+/**
+ * One note. `lang` is set only when the note shows default-language text on a
+ * page in another language (ADR-0061), so the page data of every other page
+ * stays the same.
+ */
+type AttentionNote = Readonly<{ body: string; tone: string; lang?: string }>;
 type Offset = Readonly<{ x: number; y: number }>;
 type ActiveDrag = Readonly<{
   index: number;
@@ -121,6 +126,7 @@ export function AttentionNotes({
                 "--lh-note-y": `${offset.y}px`,
               } as CSSProperties}
               tabIndex={0}
+              lang={note.lang}
             >
               {note.body}
             </li>

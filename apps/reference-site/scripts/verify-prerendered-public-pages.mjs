@@ -37,15 +37,34 @@ export function publishedSiteLanguages(definition) {
 }
 
 /**
+ * The web address of each page below the home page that is shown in
+ * `language`. It is the page's translated web address, else its stored one
+ * (spec #291 decision 4). This is the rule of `languageView` in
+ * `@humber-foundry/site-definition`. Node runs this file without the
+ * TypeScript loader, so it holds its own copy, and
+ * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
+ */
+function languagePageSlugs(definition, languages, language) {
+  return (definition.pages ?? [])
+    .filter((page) => page.slug !== homePageSlug)
+    .filter((page) => page.languages === undefined || page.languages.includes(language))
+    .map((page) =>
+      language === languages.default
+        ? page.slug
+        : page.translations?.[language]?.[`${page.id}.slug`]?.value ?? page.slug,
+    );
+}
+
+/**
  * Each public HTML file: `source` is the file Next.js writes under
  * `.next/server/app`, and `target` is the static asset path a visitor asks
  * for (ADR-0051). The home page and the post list come first.
  *
  * In `prefixed` mode Next.js writes `/<lang>` as `<lang>.html`. It is served
  * from `<lang>/index.html`, so the address is `/<lang>/` and `/<lang>`
- * redirects to it (ADR-0053). The other pages of a `prefixed` site are served
- * at `/<lang>/<slug>`, which issue #296 adds, so this step lists none of them
- * yet.
+ * redirects to it (ADR-0053). Each other page shown in a language is served
+ * at `/<lang>/<slug>` from `<lang>/<slug>.html`, with its web address in that
+ * language (ADR-0061). `/` is the language chooser.
  */
 export function publicHtmlFiles(definition, languages) {
   const files = [
@@ -55,6 +74,10 @@ export function publicHtmlFiles(definition, languages) {
   if (languages.addressMode === "prefixed") {
     for (const language of languages.available) {
       files.push({ source: `${language}.html`, target: `${language}/index.html` });
+      for (const slug of languagePageSlugs(definition, languages, language)) {
+        const path = `${language}/${slug}.html`;
+        files.push({ source: path, target: path });
+      }
     }
   } else {
     for (const page of definition.pages ?? []) {

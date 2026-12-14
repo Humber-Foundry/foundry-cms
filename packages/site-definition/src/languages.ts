@@ -17,6 +17,7 @@ import {
   type TranslatableSiteField,
 } from "./editable-fields";
 import { homePageSlug, reservedPageSlugs } from "./pages";
+import type { PageComponentRegistry } from "./page-component-registry";
 import { validateRichTextDocument, type RichTextDocument } from "./rich-text";
 import { siteHrefPageId } from "./site-href";
 
@@ -276,10 +277,15 @@ function translatedDefinition(
  *
  * A link inside a section to a page not shown in `language` is kept. The
  * public renderer sends it to the default-language page (decision 8, #296).
+ *
+ * With the installation's component registry, the text props of registered
+ * sections are translated and reported the same way (ADR-0061). Without it,
+ * they keep their stored text and are not reported.
  */
 export function languageView(
   definition: SiteDefinition,
   language: string,
+  pageComponents?: PageComponentRegistry,
 ): LanguageView {
   const { languages } = definition.site;
   if (!languages.available.includes(language)) {
@@ -316,7 +322,7 @@ export function languageView(
   if (language !== languages.default) {
     const stored = translationsInLanguage(filtered, language);
     const values = new Map<string, TranslationText>();
-    for (const field of listTranslatableSiteFields(filtered)) {
+    for (const field of listTranslatableSiteFields(filtered, pageComponents)) {
       const translation = stored.get(field.path);
       if (translation !== undefined) {
         values.set(field.path, translation.value);
@@ -326,7 +332,7 @@ export function languageView(
         defaultTextPaths.add(field.path);
       }
     }
-    translated = withTranslatableFieldValues(filtered, values);
+    translated = withTranslatableFieldValues(filtered, values, pageComponents);
   }
   return {
     definition: {

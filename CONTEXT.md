@@ -249,6 +249,14 @@ today's addresses, with no language in them. `prefixed` puts the language
 first: `/<lang>/` and `/<lang>/<slug>`. The language of the address sets
 `<html lang>` (ADR-0053).
 
+**Language chooser** — The page at `/` of a site with `prefixed` addresses.
+It lists each site language with the site name and the site description in
+that language, linked to that language's home page (ADR-0061).
+
+**Language switch** — The links in the header of a page with a language in its
+address. Each opens the same page in another site language, or that
+language's home page when the page is not shown there (ADR-0061).
+
 **Product string** — Fixed text of the public site that no owner wrote, such
 as the skip link, a form label or the not-found page. The product ships each
 one in `en` and `fr`. An installation can override a single string in

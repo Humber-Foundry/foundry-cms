@@ -19,13 +19,16 @@ import {
   renderHeroPageComponent,
   renderProofPageComponent,
   renderServicesPageComponent,
+  propLanguage,
+  propText,
   sectionOccurrence,
   type InlineImageRenderer,
-  type InlineTextRenderer,
+  type PageComponentRenderContext,
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
-import { clientLanguageProp } from "@/src/product-strings";
+import { clientLanguageProp, type ProductStrings } from "@/src/product-strings";
+import { pageProductStringMarks } from "@/src/public-language";
 import { AttentionNotes } from "../components/attention-notes";
 import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
@@ -196,7 +199,16 @@ export const attentionStoryComponent = createRegisteredPageComponent({
 });
 
 export type InstalledPageComponentRegistration = PageComponentRegistration &
-  Readonly<{ renderer: PageComponentRenderer }>;
+  Readonly<{
+    renderer: PageComponentRenderer;
+    /**
+     * True when the renderer marks each of its own texts that shows
+     * default-language text, with `propText` or `propLanguage` from
+     * `./page-component-renderers`. The public site then never wraps the
+     * section. See `foundry/README.md` and ADR-0061.
+     */
+    marksDefaultText?: boolean;
+  }>;
 
 export type InstalledPageComponentRegistry = Omit<
   PageComponentRegistry,
@@ -236,8 +248,9 @@ export function sectionDrawsPhoto(
 function installPageComponent(
   registration: PageComponentRegistration,
   renderer: PageComponentRenderer,
+  options: Readonly<{ marksDefaultText?: boolean }> = {},
 ): InstalledPageComponentRegistration {
-  return Object.freeze({ ...registration, renderer });
+  return Object.freeze({ ...registration, renderer, ...options });
 }
 
 function registeredProps<
@@ -254,6 +267,49 @@ function registeredProps<
   return section.props as RegisteredPageComponentProps<Fields>;
 }
 
+/**
+ * The `textLanguages` prop of a public form: the language of each named
+ * owner text that shows default-language text (ADR-0061). It is `{}` when
+ * there is none, so the form's page data on every other page stays the same.
+ */
+function formTextLanguages<Key extends string>(
+  context: PageComponentRenderContext,
+  keys: ReadonlyArray<Key>,
+): { textLanguages?: Partial<Record<Key, string>> } {
+  const found: Partial<Record<Key, string>> = {};
+  for (const key of keys) {
+    const lang = propLanguage(context, key);
+    if (lang !== undefined) found[key] = lang;
+  }
+  return propUnlessEmpty("textLanguages", found);
+}
+
+/**
+ * The `stringLanguages` prop of a public form: the language of each product
+ * string that is not in the page language (`pageProductStringMarks`). It is
+ * `{}` when there is none, so the form's page data on every other page stays
+ * the same (ADR-0061).
+ */
+function formStringLanguages<Group extends "contactForm" | "newsletterSignup">(
+  context: PageComponentRenderContext,
+  group: Group,
+): { stringLanguages?: Partial<Record<keyof ProductStrings[Group], string>> } {
+  return propUnlessEmpty("stringLanguages", pageProductStringMarks(context.publicLanguage, group));
+}
+
+/**
+ * The prop `name` with the value `languages`, or no prop when `languages`
+ * is empty. A form prop that is left out adds nothing to the page data.
+ */
+function propUnlessEmpty<Name extends string, Languages extends object>(
+  name: Name,
+  languages: Languages,
+): Partial<Record<Name, Languages>> {
+  return Object.keys(languages).length === 0
+    ? {}
+    : ({ [name]: languages } as Record<Name, Languages>);
+}
+
 function Highlight({ children }: { children: ReactNode }) {
   return <span className="marker-highlight">{children}</span>;
 }
@@ -262,15 +318,19 @@ function Highlight({ children }: { children: ReactNode }) {
  * The renderer's bridge to in-place editing. When the editor supplies an
  * inline-text renderer (the section is selected in the canvas), each wrapped
  * string renders editable where it stands; everywhere else it renders as the
- * plain string it always was. Labels and multiline behaviour come from the
+ * plain string it always was, marked with the default language when it shows
+ * default-language text. Labels and multiline behaviour come from the
  * component's own field registration.
  */
 function inlineTextFor(
-  inlineText: InlineTextRenderer | undefined,
+  context: PageComponentRenderContext,
   registration: Readonly<{ fields: Readonly<Record<string, PageComponentField>> }>,
 ) {
+  const { inlineText } = context;
   return (path: string, value: string): ReactNode => {
-    if (inlineText === undefined) return value;
+    // On the public site, a text that shows default-language text is marked
+    // with that language (ADR-0061).
+    if (inlineText === undefined) return propText(context, path, value);
     const [head, , itemKey] = path.split(".");
     const field = registration.fields[head!];
     const resolved =
@@ -358,7 +418,8 @@ const installedRegistrations = Object.freeze([
    * can see the block while they arrange the page without filling their own
    * inbox. See ADR-0044.
    */
-  installPageComponent(contactFormComponent, ({ section, editingSurface, language }) => {
+  installPageComponent(contactFormComponent, (context) => {
+    const { section, editingSurface, language } = context;
     const props = registeredProps(contactFormComponent, section);
     return (
       <section
@@ -374,10 +435,12 @@ const installedRegistrations = Object.freeze([
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
+          {...formTextLanguages(context, ["title", "body", "actionLabel"])}
+          {...formStringLanguages(context, "contactForm")}
         />
       </section>
     );
-  }),
+  }, { marksDefaultText: true }),
   installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
     const props = registeredProps(imageCopyStoryComponent, section);
     return (
@@ -457,7 +520,8 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(newsletterSignupComponent, ({ section, editingSurface, language }) => {
+  installPageComponent(newsletterSignupComponent, (context) => {
+    const { section, editingSurface, language } = context;
     const props = registeredProps(newsletterSignupComponent, section);
     return (
       <section
@@ -473,13 +537,16 @@ const installedRegistrations = Object.freeze([
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
+          {...formTextLanguages(context, ["title", "body", "actionLabel", "consentNote"])}
+          {...formStringLanguages(context, "newsletterSignup")}
         />
       </section>
     );
-  }),
-  installPageComponent(attentionStoryComponent, ({ section, inlineText, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading }) => {
+  }, { marksDefaultText: true }),
+  installPageComponent(attentionStoryComponent, (context) => {
+    const { section, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading } = context;
     const props = registeredProps(attentionStoryComponent, section);
-    const t = inlineTextFor(inlineText, attentionStoryComponent);
+    const t = inlineTextFor(context, attentionStoryComponent);
     return (
       <section className="lh-section" id={section.id} aria-labelledby={`${section.id}_title`}>
         <div className="lh-contained">
@@ -501,6 +568,7 @@ const installedRegistrations = Object.freeze([
                 accessToken: mediaAccessToken,
                 sizes: photoSizes.halfColumn,
                 loading: photoLoading,
+                lang: propLanguage(context, "imageAlt"),
                 // The size of the bundled default photo. A gallery photo gets
                 // its own size from the static copy step.
                 ...(mediaAssetIdFromPublishedPath(props.imageSrc) === null
@@ -512,13 +580,20 @@ const installedRegistrations = Object.freeze([
           <AttentionNotes
             label={t("attentionLabel", props.attentionLabel)}
             hint={t("attentionHint", props.attentionHint)}
-            notes={props.notes}
+            notes={props.notes.map((note) => {
+              // Every stored list item has an id (ADR-0056 section 2). The
+              // prop type does not name it, because the registry adds it.
+              const { id } = note as typeof note & Readonly<{ id?: string }>;
+              const lang =
+                id === undefined ? undefined : propLanguage(context, `notes.${id}.body`);
+              return lang === undefined ? note : { ...note, lang };
+            })}
           />
           <blockquote>{t("quote", props.quote)}</blockquote>
         </div>
       </section>
     );
-  }),
+  }, { marksDefaultText: true }),
 ]);
 
 export const installedPageComponentRegistry =

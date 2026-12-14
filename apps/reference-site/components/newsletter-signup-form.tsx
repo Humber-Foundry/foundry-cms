@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { languageMarkedText, type TextLanguages } from "./language-text";
+
 import {
   newsletterSignupSchemaVersion,
   newsletterSignupTurnstileAction,
@@ -42,26 +44,31 @@ type Status =
   | { state: "ready"; siteKey: string }
   | { state: "sending"; siteKey: string }
   | { state: "done" }
-  | { state: "error"; siteKey: string; message: string };
+  | { state: "error"; siteKey: string; message: NewsletterSignupErrorKey };
+
+type NewsletterSignupStrings = ProductStrings["newsletterSignup"];
+
+/** The product strings the form shows when a signup fails. */
+type NewsletterSignupErrorKey = keyof Pick<
+  NewsletterSignupStrings,
+  "finishCheck" | "tooManyTries" | "checkAddress" | "serverUnreachable"
+>;
 
 /**
- * The text of the form's one status note in each state. Until something
- * happens, the note is the consent sentence the owner wrote.
+ * The product string of the form's one status note in each state, or
+ * `null` until something happens: then the note is the consent sentence
+ * the owner wrote.
  */
-function noteText(
-  status: Status,
-  consentNote: string,
-  strings: ProductStrings["newsletterSignup"],
-): string {
+function noteKey(status: Status): keyof NewsletterSignupStrings | null {
   switch (status.state) {
     case "done":
-      return strings.confirmationSent;
+      return "confirmationSent";
     case "unavailable":
-      return strings.unavailable;
+      return "unavailable";
     case "error":
       return status.message;
     default:
-      return consentNote;
+      return null;
   }
 }
 
@@ -76,6 +83,14 @@ export type NewsletterSignupFormProps = Readonly<{
   previewOnly?: boolean;
   /** The language of the page, for the form's fixed text. Defaults to `en`. */
   language?: string;
+  /** See `TextLanguages`. Absent on a page in the default language. */
+  textLanguages?: TextLanguages<"title" | "body" | "actionLabel" | "consentNote">;
+  /**
+   * The language of each product string that is not in the page language
+   * (`productStringMarks`). Set only on a page with a language in its
+   * address (ADR-0061).
+   */
+  stringLanguages?: TextLanguages<keyof NewsletterSignupStrings>;
 }>;
 
 export function NewsletterSignupForm({
@@ -86,8 +101,13 @@ export function NewsletterSignupForm({
   titleId,
   previewOnly = false,
   language = fallbackProductLanguage,
+  textLanguages,
+  stringLanguages,
 }: NewsletterSignupFormProps) {
   const strings = productStringsFor(language).newsletterSignup;
+  /** One product string, marked with its language when that is not the page language. */
+  const productText = (key: keyof NewsletterSignupStrings) =>
+    languageMarkedText(stringLanguages?.[key], strings[key]);
   const fieldId = useId();
   const statusId = useId();
   const [status, setStatus] = useState<Status>(
@@ -189,7 +209,7 @@ export function NewsletterSignupForm({
       setStatus({
         state: "error",
         siteKey,
-        message: strings.finishCheck,
+        message: "finishCheck",
       });
       return;
     }
@@ -230,8 +250,8 @@ export function NewsletterSignupForm({
         siteKey,
         message:
           response.status === 429
-            ? strings.tooManyTries
-            : strings.checkAddress,
+            ? "tooManyTries"
+            : "checkAddress",
       });
     } catch {
       window.turnstile?.reset(widgetId.current);
@@ -239,7 +259,7 @@ export function NewsletterSignupForm({
       setStatus({
         state: "error",
         siteKey,
-        message: strings.serverUnreachable,
+        message: "serverUnreachable",
       });
     }
   }
@@ -251,6 +271,8 @@ export function NewsletterSignupForm({
   const busy = previewOnly || !hydrated || status.state === "sending";
   const cannotSend = busy || status.state === "unknown";
 
+  const noteStringKey = noteKey(status);
+
   return (
     <div
       className="newsletter-signup"
@@ -258,15 +280,15 @@ export function NewsletterSignupForm({
       onFocus={firstUse.onFocus}
       onInput={firstUse.onInput}
     >
-      <h2 className="newsletter-signup-title" id={titleId}>
+      <h2 className="newsletter-signup-title" id={titleId} lang={textLanguages?.title}>
         {title}
       </h2>
-      <p className="newsletter-signup-body">{body}</p>
+      <p className="newsletter-signup-body" lang={textLanguages?.body}>{body}</p>
 
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="newsletter-signup-form" onSubmit={submit} noValidate>
           <label className="newsletter-signup-label" htmlFor={fieldId}>
-            {strings.emailLabel}
+            {productText("emailLabel")}
           </label>
           <div className="newsletter-signup-row">
             <input
@@ -287,14 +309,20 @@ export function NewsletterSignupForm({
               type="submit"
               disabled={cannotSend}
             >
-              {status.state === "sending" ? strings.sending : actionLabel}
+              {status.state === "sending" ? (
+                productText("sending")
+              ) : textLanguages?.actionLabel === undefined ? (
+                actionLabel
+              ) : (
+                <span lang={textLanguages.actionLabel}>{actionLabel}</span>
+              )}
             </button>
           </div>
           {previewOnly ? null : (
             <div className="newsletter-signup-check" ref={challenge} />
           )}
           <noscript>
-            <p className="newsletter-signup-note">{strings.needsJavaScript}</p>
+            <p className="newsletter-signup-note">{productText("needsJavaScript")}</p>
           </noscript>
         </form>
       )}
@@ -304,8 +332,10 @@ export function NewsletterSignupForm({
         ref={note}
         role="status"
         tabIndex={-1}
+        // Until something happens, the note is the owner's consent sentence.
+        lang={noteStringKey === null ? textLanguages?.consentNote : stringLanguages?.[noteStringKey]}
       >
-        {noteText(status, consentNote, strings)}
+        {noteStringKey === null ? consentNote : strings[noteStringKey]}
       </p>
     </div>
   );
