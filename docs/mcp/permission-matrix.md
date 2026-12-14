@@ -80,6 +80,7 @@ human authorization decision remains authoritative where it is stricter.
 | `foundry.content.get` | `site.read` | None | None |
 | `foundry.workspace.open` | `content.draft` or `design.draft` | None | Creates/resumes workspace |
 | `foundry.workspace.get` | matching draft scope | None | None |
+| `foundry.translation.list` | `content.draft` | None | None |
 | `foundry.content.patch` | `content.draft` | None | New immutable revision |
 | `foundry.page.create` | `content.draft` | None | New immutable revision holding a new page |
 | `foundry.page.rename` | `content.draft` | None | New immutable revision |

@@ -1,10 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createInMemoryPublishedSiteRepository,
+  createMcpReadApplication,
+  createPublishedSiteBundle,
+  createSiteApplication,
+  mcpInitialScope,
+  type McpConnectionPrincipal,
+} from "@humber-foundry/application";
+import {
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
+  editorLanguageView,
   homePage,
+  listTranslatableSiteFields,
   referenceSiteDefinition,
+  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
 
 import {
   conflictNote,
@@ -195,5 +210,135 @@ describe("the note a conflict shows (#299)", () => {
 
   it("says nothing when every conflict is in the default language", () => {
     expect(conflictNote({ "section_hero.title": "English conflict" })).toBe("");
+  });
+});
+
+/**
+ * Issue #298: the count of missing translations MCP gives for a page is the
+ * count the page editor shows. Both call `editorPageFieldPaths`. Today that
+ * count holds the page's own texts, the texts of the whole site, and the
+ * texts of every post shown in the language; #300 decides whether post texts
+ * stay in it.
+ */
+describe("a page's missing translations in the editor and through MCP", () => {
+  const registry = installedPageComponentRegistry;
+
+  const postId = createBlogPostId("11111111-1111-4111-8111-111111111111");
+  const withPost: SiteDefinition = twoLanguages({
+    ...referenceSiteDefinition,
+    blog: {
+      ...referenceSiteDefinition.blog,
+      posts: [
+        {
+          id: postId,
+          revision: 1,
+          collectionState: "active",
+          targetVisibility: "public",
+          slug: "first-post",
+          title: "First post",
+          excerpt: "A first published post.",
+          seo: {
+            title: "First post",
+            description: "A first published post.",
+            keywords: [],
+            shareImage: null,
+          },
+          mainImage: null,
+          body: createRichTextDocumentFromPlainText("A first post."),
+        },
+      ],
+    },
+  });
+
+  /** Every text translated, except the ones at `untranslated`. */
+  function translatedExcept(untranslated: ReadonlyArray<string>): SiteDefinition {
+    let definition = withPost;
+    for (const field of listTranslatableSiteFields(definition, registry)) {
+      if (untranslated.includes(field.path) || field.value === "") continue;
+      definition = setTranslation(definition, "fr", field.path, field.value, registry);
+    }
+    return definition;
+  }
+
+  function editorCount(definition: SiteDefinition, pageId: string): number {
+    const view = editorLanguageView(definition, "fr", registry);
+    return missingTranslationsInFieldOrder(view.definition, pageId, view.missingPaths)
+      .length;
+  }
+
+  async function mcpCounts(definition: SiteDefinition) {
+    const principal: McpConnectionPrincipal = {
+      connectionId: "connection-counts",
+      actorId: "actor-counts",
+      clientId: "https://client.example/mcp.json",
+      siteId: definition.site.id,
+      scopes: [mcpInitialScope],
+    };
+    const read = createMcpReadApplication({
+      site: createSiteApplication({
+        siteId: definition.site.id,
+        publishedSites: createInMemoryPublishedSiteRepository([
+          createPublishedSiteBundle(definition),
+        ]),
+      }),
+      siteMetadata: {
+        canonicalUrl: "https://foundry.example",
+        locale: "en-CA",
+        timeZone: "America/Vancouver",
+        async getLiveRelease() {
+          return null;
+        },
+      },
+      connections: {
+        async findCurrentConnection() {
+          return { ...principal, status: "active" as const };
+        },
+        async recordInvocation() {},
+      },
+      cursors: {
+        async encode() {
+          return "unused";
+        },
+        async decode() {
+          throw new Error("unused");
+        },
+      },
+      pageComponents: registry,
+      now: () => "2026-12-14T12:00:00.000Z",
+    });
+    const site = (await read.getSite(principal, { language: "fr" })) as {
+      result: {
+        translationCounts: ReadonlyArray<{
+          kind: string;
+          contentId: string;
+          missing: number;
+          outOfDate: number;
+        }>;
+      };
+    };
+    return (kind: string, contentId: string) =>
+      site.result.translationCounts.find(
+        (entry) => entry.kind === kind && entry.contentId === contentId,
+      );
+  }
+
+  it("counts an untranslated site name on the page, the same in both", async () => {
+    const definition = translatedExcept([`${referenceSiteDefinition.site.id}.name`]);
+    const homeId = homePage(definition).id;
+
+    expect(editorCount(definition, homeId)).toBe(1);
+    expect((await mcpCounts(definition))("page", homeId)).toMatchObject({
+      missing: 1,
+    });
+  });
+
+  it("counts an untranslated post title on the page and on the post, as the editor does today", async () => {
+    const definition = translatedExcept([`${postId}.title`]);
+    const homeId = homePage(definition).id;
+    const counts = await mcpCounts(definition);
+
+    expect(editorCount(definition, homeId)).toBe(1);
+    expect(counts("page", homeId)).toMatchObject({ missing: 1 });
+    expect(counts("post", postId)).toMatchObject({ missing: 1 });
   });
 });

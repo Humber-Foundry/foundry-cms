@@ -335,6 +335,25 @@ export function useContentEditorPersistence({
       : controller.saveAttempt(current.baseRevision, current.edits, attempt);
   };
 
+  /**
+   * Counts the writes of the browser recovery record that do not wait for the
+   * workspace lock: the per-edit write and the acknowledgement. A recovery
+   * clear or snapshot that waits for the lock compares this count when it
+   * gets the lock (#373).
+   */
+  const writesWithoutLock = useRef(0);
+  const writeUnlessNewerRecord = (write: () => Promise<void>): Promise<void> => {
+    const writesWhenAsked = writesWithoutLock.current;
+    // A write made without the lock while this one waited already holds the
+    // more recent edits. This write would put older ones back, so it is not
+    // made.
+    return coordinate(() =>
+      writesWithoutLock.current === writesWhenAsked
+        ? write()
+        : Promise.resolve(),
+    );
+  };
+
   // Browser recovery storage holds every pending edit, and the save attempt
   // that has no server answer yet. It is written on every change, also while
   // a save runs: an edit made then is stored as a newer edit beside the
@@ -344,6 +363,7 @@ export function useContentEditorPersistence({
     if (!coordinated || lifecycle.phase === "loading" || recoveryBlocked) {
       return;
     }
+    writesWithoutLock.current += 1;
     const persistence =
       lifecycle.attempt !== null
         ? storeAttempt(lifecycle.attempt)
@@ -425,11 +445,17 @@ export function useContentEditorPersistence({
       remaining: ReadonlyArray<StaleRecoveryEdit>,
     ): Promise<void> {
       transition({ type: "acknowledged" });
+      writesWithoutLock.current += 1;
       return controller.acknowledge(revision, remaining);
     },
-    clear: () => coordinate(() => controller.clear()),
+    /**
+     * A recovery clear or snapshot. It waits for the workspace lock. It is
+     * not made if this tab wrote its record without the lock in that time,
+     * because that write holds more recent edits (#373).
+     */
+    clear: () => writeUnlessNewerRecord(() => controller.clear()),
     snapshot: (snapshotEdits: ReadonlyArray<StaleRecoveryEdit>) =>
-      coordinate(() =>
+      writeUnlessNewerRecord(() =>
         controller.snapshot(baseRevision, snapshotEdits),
       ),
   };

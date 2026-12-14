@@ -1,6 +1,17 @@
 import {
+  applyLanguageViewChange,
+  clearTranslation,
   designContract,
+  editorLanguageView,
+  isTranslationLanguage,
   listEditableSiteFields,
+  listTranslatableSiteFields,
+  setTranslation,
+  translationSaveChanges,
+  translationWork,
+  updateEditableSiteField,
+  type TranslationClear,
+  type TranslationSaveChanges,
   createBlogPostId,
   findPageById,
   foundationPageComponentRegistry,
@@ -35,7 +46,7 @@ import {
   type PageMutationResult,
   type SavedContentRevision,
 } from "./content-revisions";
-import { sha256CanonicalJson } from "./deterministic-hash";
+import { canonicalJson, sha256CanonicalJson } from "./deterministic-hash";
 import {
   McpReadError,
   mcpContentDraftScope,
@@ -201,18 +212,30 @@ export type McpDraftRuntime = Readonly<{
   }): Promise<Readonly<{ previewId: string; replayed: boolean }>>;
 }>;
 
+/**
+ * One content patch operation. A `set` with a `language` that is not the
+ * default language writes a translation. `clear_translation` takes one out,
+ * so the field shows its default-language text again (issue #298).
+ */
 export type McpContentPatchOperation =
   | Readonly<{
       op: "set";
       field: string;
       value: string;
       format?: "plainText";
+      language?: string;
     }>
   | Readonly<{
       op: "set";
       field: string;
       value: RichTextDocument;
       format: "richText";
+      language?: string;
+    }>
+  | Readonly<{
+      op: "clear_translation";
+      field: string;
+      language: string;
     }>;
 
 export type McpDesignPatchOperation =
@@ -438,13 +461,23 @@ export type McpPageMutationInput = Readonly<{
 }>;
 
 export type McpCreatePageInput = McpPageMutationInput &
-  Readonly<{ title: string; slug: string; startingLayout: string }>;
+  Readonly<{
+    title: string;
+    slug: string;
+    startingLayout: string;
+    languages?: ReadonlyArray<string>;
+  }>;
 
 export type McpRenamePageInput = McpPageMutationInput &
   Readonly<{ pageId: string; title: string; slug: string }>;
 
 export type McpDuplicatePageInput = McpPageMutationInput &
-  Readonly<{ pageId: string; title: string; slug: string }>;
+  Readonly<{
+    pageId: string;
+    title: string;
+    slug: string;
+    languages?: ReadonlyArray<string>;
+  }>;
 
 export type McpDeletePageInput = McpPageMutationInput &
   Readonly<{ pageId: string }>;
@@ -521,6 +554,28 @@ const pageSectionsRefusedReason = "page_sections_refused";
 const contentFieldNotEditableReason = "content_field_not_editable";
 const contentFieldFormatReason = "content_field_format_mismatch";
 const designFieldNotContentReason = "design_field_not_content";
+
+/**
+ * The two named reasons a language write is refused for: the field is shared
+ * by every language, such as a link, or the language is not one the site can
+ * hold a translation in (the default language, or a language the site does
+ * not have).
+ */
+const contentFieldNotTranslatableReason = "content_field_not_translatable";
+const translationLanguageInvalidReason = "translation_language_invalid";
+
+function requireTranslationLanguage(
+  definition: SiteDefinition,
+  language: string,
+): void {
+  if (!isTranslationLanguage(definition.site.languages, language)) {
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      `This site holds no translations in ${language}. Read foundry://site for its languages; the default language is written without "language".`,
+      { reason: translationLanguageInvalidReason },
+    );
+  }
+}
 
 /**
  * The two named reasons a design change is refused for: the draft has no
@@ -700,17 +755,177 @@ const blogPostRefusedReason = "blog_post_refused";
  * in the collection and on the site. A
  * post's tags are `seo.keywords`, which is where the blog has always kept
  * them. See ADR-0036.
+ *
+ * `languages` is optional: absent on a create shows the post in every
+ * language, and absent on an update keeps the post's languages. Translations
+ * are written through `language`, never sent, so the field set also omits
+ * `translations`.
  */
 export type McpBlogPostContent = Omit<
   BlogPost,
-  "id" | "revision" | "collectionState" | "targetVisibility"
+  "id" | "revision" | "collectionState" | "targetVisibility" | "translations"
 >;
 
+/**
+ * `language` names the language the post's text is written in. Absent, or
+ * the default language, writes the default-language post.
+ */
 export type McpCreateBlogPostInput = McpPageMutationInput &
-  Readonly<{ post: McpBlogPostContent }>;
+  Readonly<{ post: McpBlogPostContent; language?: string }>;
 
 export type McpUpdateBlogPostInput = McpPageMutationInput &
-  Readonly<{ postId: string; post: McpBlogPostContent }>;
+  Readonly<{ postId: string; post: McpBlogPostContent; language?: string }>;
+
+/**
+ * The named reason a blog write in another language is refused for: it
+ * changes something every language shares, such as the header image address,
+ * the share image address or the post's languages.
+ */
+const postSharedFieldInLanguageReason = "post_shared_field_in_language";
+
+/** Whether a write names a language that is not the site's default. */
+function namesOtherLanguage(
+  definition: SiteDefinition,
+  language: string | undefined,
+): language is string {
+  return language !== undefined && language !== definition.site.languages.default;
+}
+
+/**
+ * A new post written in a language that is not the default (decision 13; see
+ * the #298 update in ADR-0056). The default-language fields hold the given
+ * text, because there is no other text yet. The post is shown in that
+ * language only, and a write that names other `languages` is refused. Each
+ * text is also stored as a translation with the same value, so it is neither
+ * missing nor out of date until the default-language text is written.
+ */
+function postStartedInLanguage(
+  definition: SiteDefinition,
+  post: BlogPost,
+  language: string,
+  pageComponents: PageComponentRegistry,
+): Readonly<{ post: BlogPost; translations: TranslationSaveChanges }> {
+  // In any other language, the post's default-language fields would show
+  // text that is not in that language.
+  if (
+    post.languages !== undefined &&
+    (post.languages.length !== 1 || post.languages[0] !== language)
+  ) {
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      `A post started in ${language} is shown in ${language} only. Write its other text with foundry.blog.update without "language", and give "languages" there.`,
+      { reason: postSharedFieldInLanguageReason },
+    );
+  }
+  const shown: BlogPost = { ...post, languages: [language] };
+  const withPost: SiteDefinition = {
+    ...definition,
+    blog: { ...definition.blog, posts: [...definition.blog.posts, shown] },
+  };
+  let working = withPost;
+  for (const field of listTranslatableSiteFields(withPost, pageComponents)) {
+    if (
+      field.owner.kind !== "post" ||
+      field.owner.postId !== post.id ||
+      field.value === ""
+    ) {
+      continue;
+    }
+    working = setTranslation(working, language, field.path, field.value);
+  }
+  // The same split every other language write uses, so the create stores
+  // these translations exactly as a save would.
+  return {
+    post: shown,
+    translations: translationSaveChanges(withPost, working, pageComponents),
+  };
+}
+
+const englishLanguageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/**
+ * What a post started in another language tells the agent: where the post is
+ * shown, and how to show it in the default language too. The default
+ * language is not known before the draft is read, so the sentence names the
+ * step rather than the language.
+ */
+function startedInLanguageNotice(
+  definition: SiteDefinition,
+  language: string | undefined,
+): string | undefined {
+  if (!namesOtherLanguage(definition, language)) return undefined;
+  const name = (tag: string) => englishLanguageNames.of(tag) ?? tag;
+  const { default: defaultLanguage } = definition.site.languages;
+  return `This post is shown in ${name(language)} only. To show it in ${name(defaultLanguage)} too, write its ${name(defaultLanguage)} text with foundry.blog.update without "language", and give "languages": ${JSON.stringify([defaultLanguage, language]).replaceAll(",", ", ")} in the post.`;
+}
+
+function noticeOf(
+  notice: ((definition: SiteDefinition) => string | undefined) | undefined,
+  definition: SiteDefinition,
+): Readonly<{ notice?: string }> {
+  const sentence = notice?.(definition);
+  return sentence === undefined ? {} : { notice: sentence };
+}
+
+/** A definition with every translation taken out, to compare what is shared. */
+function sharedContent(definition: SiteDefinition): string {
+  const without = <Owner extends Readonly<{ translations?: unknown }>>(
+    owner: Owner,
+  ) => {
+    const { translations: _translations, ...rest } = owner;
+    return rest;
+  };
+  return canonicalJson({
+    ...definition,
+    site: without(definition.site),
+    pages: definition.pages.map(without),
+    blog: { ...definition.blog, posts: definition.blog.posts.map(without) },
+  });
+}
+
+/**
+ * The save of a post rewrite in one language that is not the default. The
+ * agent's post is put into the editor language view, turned back into the
+ * stored draft by `applyLanguageViewChange`, and the save is built by
+ * `translationSaveChanges`: the same split the page editor makes (spec #291
+ * section 4.6). A write that changes a shared field is refused whole.
+ */
+function postTranslationChanges(
+  definition: SiteDefinition,
+  postId: string,
+  post: McpBlogPostContent,
+  language: string,
+  pageComponents: PageComponentRegistry,
+) {
+  requireTranslationLanguage(definition, language);
+  const view = editorLanguageView(definition, language, pageComponents).definition;
+  const shown = view.blog.posts.find(({ id }) => id === postId);
+  if (shown === undefined) return { edits: [], cleared: [] };
+  const after: SiteDefinition = {
+    ...view,
+    blog: {
+      ...view.blog,
+      posts: view.blog.posts.map((candidate) =>
+        candidate.id === postId ? { ...shown, ...post } : candidate,
+      ),
+    },
+  };
+  const working = applyLanguageViewChange(
+    definition,
+    language,
+    view,
+    after,
+    pageComponents,
+  );
+  if (sharedContent(working) !== sharedContent(definition)) {
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      `A write in ${language} changes only ${language} text. Change the header image, the share image and the post's languages without "language".`,
+      { reason: postSharedFieldInLanguageReason },
+    );
+  }
+  return translationSaveChanges(definition, working, pageComponents);
+}
 
 /**
  * Refuse a post that points at a picture this site does not hold.
@@ -829,9 +1044,100 @@ export async function createCanonicalPreviewArtifactHash(
   });
 }
 
-function contentEdits(
+/**
+ * What one content patch saves: the default-language edits, then the
+ * translation edits and the cleared translations.
+ *
+ * A language write is made on a working copy of the draft with
+ * `setTranslation` or `clearTranslation`, and the save is then built by
+ * `translationSaveChanges`, the one function the page editor uses too. So a
+ * French write changes only French text (spec #291 section 4.6).
+ */
+function contentPatch(
   definition: SiteDefinition,
   operations: ReadonlyArray<McpContentPatchOperation>,
+  pageComponents: PageComponentRegistry,
+): Readonly<{
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  clearedTranslations: ReadonlyArray<TranslationClear>;
+}> {
+  const defaultEdits: SiteDefinitionEdit[] = [];
+  let working = definition;
+  const translatablePath = (field: string) => {
+    if (
+      listTranslatableSiteFields(working, pageComponents).some(
+        ({ path }) => path === field,
+      )
+    ) {
+      return;
+    }
+    if (
+      !listEditableSiteFields(working, pageComponents).some(
+        ({ path }) => path === field,
+      )
+    ) {
+      throw missingFieldError(field);
+    }
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      `The field ${field} is shared by every language, so it has no translation. Write it without "language".`,
+      { reason: contentFieldNotTranslatableReason },
+    );
+  };
+  for (const operation of operations) {
+    if (operation.op === "clear_translation") {
+      requireTranslationLanguage(working, operation.language);
+      translatablePath(operation.field);
+      working = clearTranslation(working, operation.language, operation.field);
+      continue;
+    }
+    const [edit] = contentEdits(working, [operation], pageComponents);
+    if (
+      operation.language === undefined ||
+      operation.language === working.site.languages.default
+    ) {
+      defaultEdits.push(edit!);
+      working =
+        updateEditableSiteField(working, edit!, pageComponents) ?? working;
+      continue;
+    }
+    requireTranslationLanguage(working, operation.language);
+    translatablePath(operation.field);
+    // A `set` always writes `basis` again, so the same text confirms a
+    // translation that was out of date (decision 14).
+    working = setTranslation(
+      working,
+      operation.language,
+      operation.field,
+      operation.value,
+      pageComponents,
+    );
+  }
+  const translations = translationSaveChanges(
+    definition,
+    working,
+    pageComponents,
+  );
+  return {
+    edits: [...defaultEdits, ...translations.edits],
+    clearedTranslations: translations.cleared,
+  };
+}
+
+/** The refusal for a path the draft does not hold. */
+function missingFieldError(field: string): McpReadError {
+  return new McpReadError(
+    "VALIDATION_FAILED",
+    `This draft has no field at ${field}.`,
+    { reason: contentFieldNotEditableReason },
+  );
+}
+
+function contentEdits(
+  definition: SiteDefinition,
+  operations: ReadonlyArray<
+    Extract<McpContentPatchOperation, Readonly<{ op: "set" }>>
+  >,
   pageComponents: PageComponentRegistry,
 ): ReadonlyArray<SiteDefinitionEdit> {
   // Every field the draft holds, so a refusal can tell a path that is not
@@ -848,11 +1154,7 @@ function contentEdits(
     if (contract === undefined) {
       // The draft's own field list is the answer, and the tool no longer
       // advertises one, so the refusal names the path it turned down.
-      throw new McpReadError(
-        "VALIDATION_FAILED",
-        `This draft has no field at ${field}.`,
-        { reason: contentFieldNotEditableReason },
-      );
+      throw missingFieldError(field);
     }
     if (contract.group === "Design") {
       throw new McpReadError(
@@ -1016,9 +1318,16 @@ export function createMcpDraftApplication({
     requiredScopes = [mcpContentDraftScope],
     refusalReason = pageFieldsRefusedReason,
     namedRefusal = () => null,
+    notice,
   }: DraftRecordMutation<Input> &
     Readonly<{
       recordKey: "pageId" | "postId" | "occurrenceId";
+      /**
+       * One sentence the result carries for the agent, built from the
+       * request and the saved revision, so a replayed request carries the
+       * same sentence. `undefined` adds nothing.
+       */
+      notice?: (definition: SiteDefinition) => string | undefined;
       run(
         application: ContentRevisionApplication,
         command: PageMutationCommand,
@@ -1081,6 +1390,7 @@ export function createMcpDraftApplication({
             previewArtifact: await execution.run(() =>
               createCanonicalPreviewArtifactHash(replayRevision),
             ),
+            ...noticeOf(notice, replayRevision.definition),
           };
         }
         const application = await execution.run(() =>
@@ -1130,6 +1440,7 @@ export function createMcpDraftApplication({
           previewArtifact: await execution.run(() =>
             createCanonicalPreviewArtifactHash(saved),
           ),
+          ...noticeOf(notice, saved.definition),
         };
       },
     });
@@ -1292,6 +1603,52 @@ export function createMcpDraftApplication({
         },
       });
     },
+    /**
+     * Every text one language still needs in the current draft: each missing
+     * translation, and each out-of-date translation with the old
+     * default-language text from `basis` (decision 14). It reads the draft,
+     * because the agent writes the draft and a person publishes it, so the
+     * list empties as the agent writes (issue #298).
+     */
+    listTranslations(
+      principal: McpConnectionPrincipal,
+      input: Readonly<{ workspaceId: ContentWorkspaceId; language: string }>,
+      context: McpExecutionContext,
+    ) {
+      return base.executeScoped({
+        principal,
+        operation: "foundry.translation.list",
+        auditInput: input,
+        requiredScopes: [mcpContentDraftScope],
+        context,
+        async run(execution) {
+          const application = await execution.run(() =>
+            load(principal, input.workspaceId),
+          );
+          const current = await execution.run(() =>
+            application.queries.getCurrent(),
+          );
+          assertSite(current, principal.siteId);
+          const { definition } = current;
+          requireTranslationLanguage(definition, input.language);
+          const labels = new Map(
+            listEditableSiteFields(definition, pageComponents).map(
+              ({ path, label }) => [path, label],
+            ),
+          );
+          return {
+            workspaceId: current.workspaceId,
+            revision: current.revision,
+            language: input.language,
+            items: translationWork(
+              definition,
+              input.language,
+              pageComponents,
+            ).map((item) => ({ ...item, label: labels.get(item.path) ?? item.path })),
+          };
+        },
+      });
+    },
     getWorkspaceRevision(
       principal: McpConnectionPrincipal,
       workspaceId: ContentWorkspaceId,
@@ -1419,7 +1776,7 @@ export function createMcpDraftApplication({
                 workspaceId: input.workspaceId,
                 schemaVersion: current.definition.schemaVersion,
                 baseRevision: input.expectedRevision,
-                edits: contentEdits(
+                ...contentPatch(
                   current.definition,
                   input.operations,
                   pageComponents,
@@ -1579,6 +1936,9 @@ export function createMcpDraftApplication({
             title: input.title,
             slug: input.slug,
             startingLayout: input.startingLayout,
+            ...(input.languages === undefined
+              ? {}
+              : { languages: input.languages }),
           }),
         replayedPageId: (workspaceId, idempotencyKey) =>
           mintedContentPageId({ workspaceId, idempotencyKey }),
@@ -1620,6 +1980,9 @@ export function createMcpDraftApplication({
             pageId: input.pageId,
             title: input.title,
             slug: input.slug,
+            ...(input.languages === undefined
+              ? {}
+              : { languages: input.languages }),
           }),
         replayedPageId: (workspaceId, idempotencyKey) =>
           mintedContentPageId({ workspaceId, idempotencyKey }),
@@ -1682,22 +2045,47 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
+        notice: (definition) =>
+          startedInLanguageNotice(definition, input.language),
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusal,
         async run(application, command) {
           await requireOwnMediaReferences(input.post, (assetId) =>
             runtime.mediaLibraryHoldsAsset({ principal, assetId }),
           );
+          const post: BlogPost = {
+            ...input.post,
+            id: await mintedContentBlogPostId({
+              workspaceId: command.workspaceId,
+              idempotencyKey: command.idempotencyKey,
+            }),
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+          };
+          const { definition } = await application.queries.getCurrent();
+          const written = namesOtherLanguage(definition, input.language)
+            ? (requireTranslationLanguage(definition, input.language),
+              postStartedInLanguage(
+                definition,
+                post,
+                input.language,
+                pageComponents,
+              ))
+            : { post, translations: undefined };
+          const {
+            revision: _revision,
+            collectionState: _collectionState,
+            targetVisibility: _targetVisibility,
+            ...created
+          } = written.post;
           const saved = await application.commands.createBlogPost({
             ...command,
             siteId: principal.siteId,
-            post: {
-              ...input.post,
-              id: await mintedContentBlogPostId({
-                workspaceId: command.workspaceId,
-                idempotencyKey: command.idempotencyKey,
-              }),
-            },
+            post: created,
+            ...(written.translations === undefined
+              ? {}
+              : { translations: written.translations }),
           });
           return {
             revision: saved,
@@ -1732,11 +2120,22 @@ export function createMcpDraftApplication({
           await requireOwnMediaReferences(input.post, (assetId) =>
             runtime.mediaLibraryHoldsAsset({ principal, assetId }),
           );
+          const { definition } = await application.queries.getCurrent();
           const saved = await application.commands.editBlogPost({
             ...command,
             siteId: principal.siteId,
             postId: createBlogPostId(input.postId),
-            post: input.post,
+            ...(namesOtherLanguage(definition, input.language)
+              ? {
+                  translations: postTranslationChanges(
+                    definition,
+                    input.postId,
+                    input.post,
+                    input.language,
+                    pageComponents,
+                  ),
+                }
+              : { post: input.post }),
           });
           return {
             revision: saved,

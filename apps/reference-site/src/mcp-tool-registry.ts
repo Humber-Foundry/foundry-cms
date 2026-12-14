@@ -456,6 +456,51 @@ const pageMutationResult = {
   required: [...draftMutationResult.required, "pageId", "previewArtifact"],
 } as const;
 /**
+ * A site language as a BCP 47 tag, in the Site Definition's own shape. Which
+ * languages this site has is the application's answer, refused with a named
+ * reason (issue #298).
+ */
+const languageTagSchema = siteDefinitionSchema.$defs.languageTag;
+const languageTagShape = new RegExp(languageTagSchema.pattern, "u");
+
+function isLanguageTag(value: unknown): value is string {
+  return typeof value === "string" && languageTagShape.test(value);
+}
+
+/** The languages a page or a post is shown in. Absent means every one. */
+const languageListSchema = {
+  type: "array",
+  minItems: 1,
+  uniqueItems: true,
+  items: languageTagSchema,
+} as const;
+
+function isLanguageList(value: unknown): value is ReadonlyArray<string> {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    new Set(value).size === value.length &&
+    value.every(isLanguageTag)
+  );
+}
+
+/** How many texts one page or post still needs in one language. */
+const translationCountsSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    missing: { type: "integer", minimum: 0 },
+    outOfDate: { type: "integer", minimum: 0 },
+  },
+  required: ["missing", "outOfDate"],
+} as const;
+
+/** The text of one translatable field: plain text or a rich-text document. */
+const translationTextSchema = {
+  anyOf: [{ type: "string" }, { $ref: "#/$defs/richTextDocument" }],
+} as const;
+
+/**
  * What an agent writes into one blog post. It is the Site Definition's own
  * blog post shape, minus the four fields the blog owns rather than the
  * writer: `id`, `revision`, `collectionState` and `targetVisibility`. A
@@ -475,6 +520,7 @@ const blogPostContentSchema = {
     seo: { $ref: "#/$defs/seoMetadata" },
     mainImage: siteDefinitionSchema.$defs.blogPost.properties.mainImage,
     body: { $ref: "#/$defs/richTextDocument" },
+    languages: languageListSchema,
   },
   required: ["slug", "title", "excerpt", "seo", "mainImage", "body"],
 } as const;
@@ -497,6 +543,7 @@ const blogPostMutationResult = {
     ...draftMutationResult.properties,
     postId: blogPostIdSchema,
     previewArtifact: { type: "string", pattern: "^[0-9a-f]{64}$" },
+    notice: { type: "string", minLength: 1 },
   },
   required: [...draftMutationResult.required, "postId", "previewArtifact"],
 } as const;
@@ -762,16 +809,35 @@ function parsePatchInput(input: unknown) {
   const operations: McpContentPatchOperation[] = [];
   for (const operation of input.operations) {
     if (
+      isRecord(operation) &&
+      operation.op === "clear_translation" &&
+      hasExactKeys(operation, ["op", "field", "language"]) &&
+      isEditableFieldPath(operation.field) &&
+      isLanguageTag(operation.language)
+    ) {
+      operations.push({
+        op: "clear_translation",
+        field: operation.field,
+        language: operation.language,
+      });
+      continue;
+    }
+    if (
       !isRecord(operation) ||
-      !hasExactKeys(operation, ["op", "field", "value"], ["format"]) ||
+      !hasExactKeys(operation, ["op", "field", "value"], ["format", "language"]) ||
       operation.op !== "set" ||
       !isEditableFieldPath(operation.field) ||
       (operation.format !== undefined &&
         operation.format !== "plainText" &&
-        operation.format !== "richText")
+        operation.format !== "richText") ||
+      (operation.language !== undefined && !isLanguageTag(operation.language))
     ) {
       continue;
     }
+    const language =
+      operation.language === undefined
+        ? {}
+        : { language: operation.language as string };
     // The format the caller declared decides how the value is read. The draft
     // then checks that this field really takes that format, and refuses the
     // edit if it does not, so nothing here has to know the field list.
@@ -788,6 +854,7 @@ function parsePatchInput(input: unknown) {
         ...(operation.format === undefined
           ? {}
           : { format: "plainText" as const }),
+        ...language,
       });
       continue;
     }
@@ -797,6 +864,7 @@ function parsePatchInput(input: unknown) {
         field: operation.field,
         value: operation.value as RichTextDocument,
         format: "richText" as const,
+        ...language,
       });
     }
   }
@@ -821,14 +889,12 @@ function parsePatchInput(input: unknown) {
 function parseBlogPostContent(value: unknown): McpBlogPostContent | null {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [
-      "slug",
-      "title",
-      "excerpt",
-      "seo",
-      "mainImage",
-      "body",
-    ]) ||
+    !hasExactKeys(
+      value,
+      ["slug", "title", "excerpt", "seo", "mainImage", "body"],
+      ["languages"],
+    ) ||
+    (value.languages !== undefined && !isLanguageList(value.languages)) ||
     typeof value.slug !== "string" ||
     typeof value.title !== "string" ||
     typeof value.excerpt !== "string" ||
@@ -841,20 +907,34 @@ function parseBlogPostContent(value: unknown): McpBlogPostContent | null {
   return value as unknown as McpBlogPostContent;
 }
 
+/** The optional `language` of a blog write, or `null` when it is malformed. */
+function parseWriteLanguage(
+  input: Readonly<Record<string, unknown>>,
+): Readonly<{ language?: string }> | null {
+  if (input.language === undefined) return {};
+  return isLanguageTag(input.language) ? { language: input.language } : null;
+}
+
 function parseCreateBlogPostInput(input: unknown) {
-  const common = parsePageMutationInput(input, ["post"]);
+  const common = parsePageMutationInput(input, ["post"], ["language"]);
   if (common === null || !isRecord(input)) return null;
   const post = parseBlogPostContent(input.post);
-  return post === null ? null : { ...common, post };
+  const language = parseWriteLanguage(input);
+  return post === null || language === null
+    ? null
+    : { ...common, post, ...language };
 }
 
 function parseUpdateBlogPostInput(input: unknown) {
-  const common = parsePageMutationInput(input, ["postId", "post"]);
+  const common = parsePageMutationInput(input, ["postId", "post"], ["language"]);
   if (common === null || !isRecord(input) || !isBlogPostId(input.postId)) {
     return null;
   }
   const post = parseBlogPostContent(input.post);
-  return post === null ? null : { ...common, postId: input.postId, post };
+  const language = parseWriteLanguage(input);
+  return post === null || language === null
+    ? null
+    : { ...common, postId: input.postId, post, ...language };
 }
 
 function parseBlogPostCommandInput(input: unknown) {
@@ -934,15 +1014,15 @@ function parseCampaignScheduleRequestInput(input: unknown) {
 function parsePageMutationInput(
   input: unknown,
   extraKeys: ReadonlyArray<string>,
+  optionalKeys: ReadonlyArray<string> = [],
 ) {
   if (
     !isRecord(input) ||
-    !hasExactKeys(input, [
-      "workspaceId",
-      "expectedRevision",
-      "idempotencyKey",
-      ...extraKeys,
-    ]) ||
+    !hasExactKeys(
+      input,
+      ["workspaceId", "expectedRevision", "idempotencyKey", ...extraKeys],
+      optionalKeys,
+    ) ||
     typeof input.workspaceId !== "string" ||
     !Number.isSafeInteger(input.expectedRevision) ||
     (input.expectedRevision as number) < 0 ||
@@ -978,18 +1058,19 @@ function isPageSlug(value: unknown): value is string {
 }
 
 function parseCreatePageInput(input: unknown) {
-  const common = parsePageMutationInput(input, [
-    "title",
-    "slug",
-    "startingLayout",
-  ]);
+  const common = parsePageMutationInput(
+    input,
+    ["title", "slug", "startingLayout"],
+    ["languages"],
+  );
   if (
     common === null ||
     !isRecord(input) ||
     !isPageTitle(input.title) ||
     !isPageSlug(input.slug) ||
     typeof input.startingLayout !== "string" ||
-    !pageStartingLayouts.some(({ id }) => id === input.startingLayout)
+    !pageStartingLayouts.some(({ id }) => id === input.startingLayout) ||
+    (input.languages !== undefined && !isLanguageList(input.languages))
   ) {
     return null;
   }
@@ -998,6 +1079,7 @@ function parseCreatePageInput(input: unknown) {
     title: input.title,
     slug: input.slug,
     startingLayout: input.startingLayout,
+    ...(input.languages === undefined ? {} : { languages: input.languages }),
   };
 }
 
@@ -1017,6 +1099,32 @@ function parseNamedPageInput(input: unknown) {
     pageId: input.pageId,
     title: input.title,
     slug: input.slug,
+  };
+}
+
+/** A copy takes the same input as a rename, and may name its languages. */
+function parseDuplicatePageInput(input: unknown) {
+  const common = parsePageMutationInput(
+    input,
+    ["pageId", "title", "slug"],
+    ["languages"],
+  );
+  if (
+    common === null ||
+    !isRecord(input) ||
+    !isDefinitionIdentifier(input.pageId) ||
+    !isPageTitle(input.title) ||
+    !isPageSlug(input.slug) ||
+    (input.languages !== undefined && !isLanguageList(input.languages))
+  ) {
+    return null;
+  }
+  return {
+    ...common,
+    pageId: input.pageId,
+    title: input.title,
+    slug: input.slug,
+    ...(input.languages === undefined ? {} : { languages: input.languages }),
   };
 }
 
@@ -1107,6 +1215,18 @@ function parseSectionOperation(
       op: "set_variant",
       sectionId: operation.sectionId,
       variant: operation.variant,
+    };
+  }
+  if (
+    (operation.op === "show_in" || operation.op === "hide_in") &&
+    hasExactKeys(operation, ["op", "sectionId", "language"]) &&
+    isDefinitionIdentifier(operation.sectionId) &&
+    isLanguageTag(operation.language)
+  ) {
+    return {
+      op: operation.op,
+      sectionId: operation.sectionId,
+      language: operation.language,
     };
   }
   return null;
@@ -1750,7 +1870,10 @@ function parseAnalyticsInput(input: unknown): Readonly<{
  */
 function pageToolInputSchema<
   Extra extends Readonly<Record<string, unknown>>,
->(extraProperties: Extra) {
+  Optional extends Readonly<Record<string, unknown>> = Readonly<
+    Record<never, never>
+  >,
+>(extraProperties: Extra, optionalProperties?: Optional) {
   return {
     type: "object",
     additionalProperties: false,
@@ -1759,6 +1882,7 @@ function pageToolInputSchema<
       expectedRevision: { type: "integer", minimum: 0 },
       idempotencyKey: idempotencyKeySchema,
       ...extraProperties,
+      ...optionalProperties,
     },
     required: [
       "workspaceId",
@@ -1772,11 +1896,12 @@ function pageToolInputSchema<
 const descriptors = {
   "foundry.site.get": {
     name: "foundry.site.get",
-    description: "Read this connection's site metadata.",
+    description:
+      "Read this connection's site metadata and languages. With a language, it also counts each page's and post's missing and out-of-date translations.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: {},
+      properties: { language: languageTagSchema },
     },
     outputSchema: toolOutputSchema({
       type: "object",
@@ -1803,6 +1928,23 @@ const descriptors = {
             { type: "null" },
           ],
         },
+        languages: languageListSchema,
+        defaultLanguage: languageTagSchema,
+        addressMode: { enum: ["single", "prefixed"] },
+        language: languageTagSchema,
+        translationCounts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              kind: { enum: ["page", "post"] },
+              contentId: { type: "string" },
+              ...translationCountsSchema.properties,
+            },
+            required: ["kind", "contentId", ...translationCountsSchema.required],
+          },
+        },
       },
       required: [
         "siteId",
@@ -1812,6 +1954,9 @@ const descriptors = {
         "timeZone",
         "schemaVersion",
         "liveRelease",
+        "languages",
+        "defaultLanguage",
+        "addressMode",
       ],
     }),
     annotations,
@@ -1820,7 +1965,7 @@ const descriptors = {
   "foundry.content.list": {
     name: "foundry.content.list",
     description:
-      "List published page and post documents with bounded pagination.",
+      "List published page and post documents with bounded pagination. With a language, it lists that language view, with each item's missing and out-of-date translations.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1828,6 +1973,7 @@ const descriptors = {
         kind: { anyOf: [{ enum: ["page", "post"] }, { type: "null" }] },
         limit: { type: "integer", minimum: 1, maximum: 100 },
         cursor: { anyOf: [{ type: "string" }, { type: "null" }] },
+        language: languageTagSchema,
       },
       required: ["kind", "limit", "cursor"],
     },
@@ -1866,6 +2012,7 @@ const descriptors = {
                   { type: "null" },
                 ],
               },
+              translations: translationCountsSchema,
             },
             required: [
               "kind",
@@ -1889,13 +2036,15 @@ const descriptors = {
   },
   "foundry.content.get": {
     name: "foundry.content.get",
-    description: "Read one published page or post document.",
+    description:
+      "Read one published page or post document. With a language, it reads that language view, with its missing and out-of-date translations.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         kind: { enum: ["page", "post"] },
         contentId: { type: "string", minLength: 1, maxLength: 200 },
+        language: languageTagSchema,
       },
       required: ["kind", "contentId"],
     },
@@ -1930,6 +2079,7 @@ const descriptors = {
             siteDefinitionSchema.$defs.blogPost,
           ],
         },
+        translations: translationCountsSchema,
       },
       required: [
         "kind",
@@ -1976,10 +2126,89 @@ const descriptors = {
     annotations,
     execution: taskExecution,
   },
+  "foundry.translation.list": {
+    name: "foundry.translation.list",
+    description:
+      "List every missing and out-of-date translation in one language of the draft, with the default-language text to translate.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        workspaceId: workspaceIdSchema,
+        language: languageTagSchema,
+      },
+      required: ["workspaceId", "language"],
+    },
+    outputSchema: toolOutputSchema({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        workspaceId: workspaceIdSchema,
+        revision: { type: "integer", minimum: 0 },
+        language: languageTagSchema,
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              path: { type: "string", minLength: 1 },
+              label: { type: "string" },
+              owner: {
+                oneOf: [
+                  {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: { kind: { const: "site" } },
+                    required: ["kind"],
+                  },
+                  {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      kind: { const: "page" },
+                      pageId: { type: "string" },
+                    },
+                    required: ["kind", "pageId"],
+                  },
+                  {
+                    type: "object",
+                    additionalProperties: false,
+                    properties: {
+                      kind: { const: "post" },
+                      postId: { type: "string" },
+                    },
+                    required: ["kind", "postId"],
+                  },
+                ],
+              },
+              status: { enum: ["missing", "outOfDate"] },
+              format: { enum: ["plainText", "richText"] },
+              defaultValue: translationTextSchema,
+              basis: translationTextSchema,
+              value: translationTextSchema,
+            },
+            required: [
+              "path",
+              "label",
+              "owner",
+              "status",
+              "format",
+              "defaultValue",
+            ],
+          },
+        },
+      },
+      required: ["workspaceId", "revision", "language", "items"],
+      $defs: siteDefinitionSchema.$defs,
+    }),
+    annotations,
+    execution: taskExecution,
+  },
   "foundry.content.patch": {
     name: "foundry.content.patch",
     description:
-      "Edit content fields of any page in the draft, as a new immutable revision.",
+      "Edit content fields of any page in the draft, as a new immutable revision. A set with a language writes that language's translation; clear_translation shows the default text again.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2005,6 +2234,7 @@ const descriptors = {
                     minLength: 1,
                     maxLength: plainTextValueMaxLength,
                   },
+                  language: languageTagSchema,
                 },
                 required: ["op", "field", "value"],
               },
@@ -2016,8 +2246,19 @@ const descriptors = {
                   field: editableFieldPathSchema,
                   format: { const: "richText" },
                   value: { $ref: "#/$defs/richTextDocument" },
+                  language: languageTagSchema,
                 },
                 required: ["op", "field", "format", "value"],
+              },
+              {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  op: { const: "clear_translation" },
+                  field: editableFieldPathSchema,
+                  language: languageTagSchema,
+                },
+                required: ["op", "field", "language"],
               },
             ],
           },
@@ -2049,11 +2290,14 @@ const descriptors = {
     name: "foundry.page.create",
     description:
       "Add a page to the draft from one of the starting points, as a new immutable revision.",
-    inputSchema: pageToolInputSchema({
-      title: pageTitleSchema,
-      slug: pageSlugSchema,
-      startingLayout: pageStartingLayoutSchema,
-    }),
+    inputSchema: pageToolInputSchema(
+      {
+        title: pageTitleSchema,
+        slug: pageSlugSchema,
+        startingLayout: pageStartingLayoutSchema,
+      },
+      { languages: languageListSchema },
+    ),
     outputSchema: toolOutputSchema(pageMutationResult),
     annotations: nonDestructiveMutationAnnotations,
     execution: taskExecution,
@@ -2075,11 +2319,14 @@ const descriptors = {
     name: "foundry.page.duplicate",
     description:
       "Copy one page in the draft under a new name and web address, as a new immutable revision.",
-    inputSchema: pageToolInputSchema({
-      pageId: pageIdSchema,
-      title: pageTitleSchema,
-      slug: pageSlugSchema,
-    }),
+    inputSchema: pageToolInputSchema(
+      {
+        pageId: pageIdSchema,
+        title: pageTitleSchema,
+        slug: pageSlugSchema,
+      },
+      { languages: languageListSchema },
+    ),
     outputSchema: toolOutputSchema(pageMutationResult),
     annotations: nonDestructiveMutationAnnotations,
     execution: taskExecution,
@@ -2096,7 +2343,7 @@ const descriptors = {
   "foundry.page.restructure": {
     name: "foundry.page.restructure",
     description:
-      "Add, remove, move and copy the sections of one page in the draft, and choose their section styles, as a new immutable revision.",
+      "Add, remove, move and copy the sections of one page in the draft, choose their section styles, and show or hide them in one language, as a new immutable revision.",
     inputSchema: pageToolInputSchema({
       pageId: pageIdSchema,
       operations: {
@@ -2153,6 +2400,16 @@ const descriptors = {
                 variant: sectionVariantSchema,
               },
               required: ["op", "sectionId", "variant"],
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                op: { enum: ["show_in", "hide_in"] },
+                sectionId: sectionIdSchema,
+                language: languageTagSchema,
+              },
+              required: ["op", "sectionId", "language"],
             },
           ],
         },
@@ -2382,6 +2639,7 @@ const descriptors = {
         expectedRevision: { type: "integer", minimum: 0 },
         idempotencyKey: idempotencyKeySchema,
         post: blogPostContentSchema,
+        language: languageTagSchema,
       },
       required: [
         "workspaceId",
@@ -2408,6 +2666,7 @@ const descriptors = {
         idempotencyKey: idempotencyKeySchema,
         postId: blogPostIdSchema,
         post: blogPostContentSchema,
+        language: languageTagSchema,
       },
       required: [
         "workspaceId",
@@ -2900,7 +3159,11 @@ export function createMcpToolRegistry(application: McpReadApplication) {
       input: unknown,
       context: McpExecutionContext,
     ) => {
-      if (!isRecord(input) || !hasExactKeys(input, [])) {
+      if (
+        !isRecord(input) ||
+        !hasExactKeys(input, [], ["language"]) ||
+        (input.language !== undefined && !isLanguageTag(input.language))
+      ) {
         return application.rejectInvalidInput(
           principal,
           "foundry.site.get",
@@ -2908,7 +3171,11 @@ export function createMcpToolRegistry(application: McpReadApplication) {
           context,
         );
       }
-      return application.getSite(principal, context);
+      return application.getSite(
+        principal,
+        input.language === undefined ? {} : { language: input.language },
+        context,
+      );
     },
     "foundry.content.list": async (
       principal: McpConnectionPrincipal,
@@ -2917,12 +3184,13 @@ export function createMcpToolRegistry(application: McpReadApplication) {
     ) => {
       if (
         !isRecord(input) ||
-        !hasExactKeys(input, ["kind", "limit", "cursor"]) ||
+        !hasExactKeys(input, ["kind", "limit", "cursor"], ["language"]) ||
         (input.kind !== null &&
           input.kind !== "page" &&
           input.kind !== "post") ||
         typeof input.limit !== "number" ||
-        (input.cursor !== null && typeof input.cursor !== "string")
+        (input.cursor !== null && typeof input.cursor !== "string") ||
+        (input.language !== undefined && !isLanguageTag(input.language))
       ) {
         return application.rejectInvalidInput(
           principal,
@@ -2935,6 +3203,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
         kind: input.kind,
         limit: input.limit,
         cursor: input.cursor,
+        ...(input.language === undefined ? {} : { language: input.language }),
       }, context);
     },
     "foundry.content.get": async (
@@ -2944,11 +3213,12 @@ export function createMcpToolRegistry(application: McpReadApplication) {
     ) => {
       if (
         !isRecord(input) ||
-        !hasExactKeys(input, ["kind", "contentId"]) ||
+        !hasExactKeys(input, ["kind", "contentId"], ["language"]) ||
         (input.kind !== "page" && input.kind !== "post") ||
         typeof input.contentId !== "string" ||
         input.contentId.length < 1 ||
-        input.contentId.length > 200
+        input.contentId.length > 200 ||
+        (input.language !== undefined && !isLanguageTag(input.language))
       ) {
         return application.rejectInvalidInput(
           principal,
@@ -2960,6 +3230,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
       return application.getContent(principal, {
         kind: input.kind,
         contentId: input.contentId,
+        ...(input.language === undefined ? {} : { language: input.language }),
       }, context);
     },
     "foundry.workspace.open": async (principal, input, context) => {
@@ -3022,6 +3293,34 @@ export function createMcpToolRegistry(application: McpReadApplication) {
       }
       return application.getWorkspace!(principal, workspaceId, context);
     },
+    "foundry.translation.list": async (principal, input, context) => {
+      let workspaceId;
+      try {
+        workspaceId =
+          isRecord(input) &&
+          hasExactKeys(input, ["workspaceId", "language"]) &&
+          typeof input.workspaceId === "string" &&
+          isLanguageTag(input.language)
+            ? createContentWorkspaceId(input.workspaceId)
+            : null;
+      } catch {
+        workspaceId = null;
+      }
+      if (workspaceId === null || !isRecord(input)) {
+        return application.rejectInvalidInput(
+          principal,
+          "foundry.translation.list",
+          input,
+          context,
+          [mcpContentDraftScope],
+        );
+      }
+      return application.listTranslations!(
+        principal,
+        { workspaceId, language: input.language as string },
+        context,
+      );
+    },
     "foundry.content.patch": async (principal, input, context) => {
       const parsed = parsePatchInput(input);
       if (parsed === null) {
@@ -3062,7 +3361,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
       return application.renamePage!(principal, parsed, context);
     },
     "foundry.page.duplicate": async (principal, input, context) => {
-      const parsed = parseNamedPageInput(input);
+      const parsed = parseDuplicatePageInput(input);
       if (parsed === null) {
         return application.rejectInvalidInput(
           principal,
@@ -3584,6 +3883,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
             name.startsWith("foundry.workspace.") ||
             name.startsWith("foundry.page.") ||
             name === "foundry.content.patch" ||
+            name === "foundry.translation.list" ||
             name === "foundry.design.patch" ||
             name === "foundry.preview.prepare"
           ) {
@@ -3672,9 +3972,11 @@ export function createMcpToolRegistry(application: McpReadApplication) {
             );
           }
           // A page operation writes content, so it needs the content draft
-          // scope, exactly as a content field edit does.
+          // scope, exactly as a content field edit does. The translation list
+          // reads the draft the agent translates, with the same scope.
           if (
             name === "foundry.content.patch" ||
+            name === "foundry.translation.list" ||
             name.startsWith("foundry.page.")
           ) {
             return principal.scopes.includes(mcpContentDraftScope);
@@ -3695,6 +3997,7 @@ export function createMcpToolRegistry(application: McpReadApplication) {
           name.startsWith("foundry.page.") ||
           name.startsWith("foundry.media.") ||
           name === "foundry.content.patch" ||
+          name === "foundry.translation.list" ||
           name === "foundry.design.patch" ||
           name === "foundry.preview.prepare"
         )

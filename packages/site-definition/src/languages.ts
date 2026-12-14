@@ -9,6 +9,7 @@ import type {
   Translations,
 } from "./index";
 import {
+  listEditableSiteFields,
   listTranslatableSiteFields,
   serializeSiteDefinitionRichTextForPublication,
   withTranslatableFieldValues,
@@ -834,6 +835,92 @@ export function editorLanguageView(
   };
 }
 
+/** One text a translator must write or check in one language. */
+export type TranslationWorkItem = Readonly<{
+  path: string;
+  format: TranslatableSiteField["format"];
+  owner: TranslatableFieldOwner;
+  defaultValue: TranslationText;
+}> &
+  (
+    | Readonly<{ status: "missing" }>
+    | Readonly<{
+        status: "outOfDate";
+        /** The default-language text when the translation was written. */
+        basis: TranslationText;
+        /** The translation as it is stored. */
+        value: TranslationText;
+      }>
+  );
+
+/**
+ * The field paths of one page in field-list order, as the page editor lists
+ * them: every field whose page is this page, and every field that names no
+ * page. The fields that name no page are the texts of the whole site and the
+ * texts of every post, so a page's count of missing translations includes
+ * them. The page editor's count and the MCP page count both use this list
+ * (issue #298). Issue #300 decides whether post texts stay in a page's count.
+ */
+export function editorPageFieldPaths(
+  definition: SiteDefinition,
+  pageId: string,
+  pageComponents?: PageComponentRegistry,
+): string[] {
+  return listEditableSiteFields(definition, pageComponents)
+    .filter((field) => field.pageId === undefined || field.pageId === pageId)
+    .map(({ path }) => path);
+}
+
+/**
+ * Every text one language still needs, in field-list order (spec #291
+ * section 5.9). A missing text is a path the editor marks as missing
+ * (`editorLanguageView`). An out-of-date text is a stored translation whose
+ * `basis` is not the current default-language text (decision 14). A field
+ * not shown in the language is not listed. Empty in the default language.
+ */
+export function translationWork(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents?: PageComponentRegistry,
+): ReadonlyArray<TranslationWorkItem> {
+  if (language === definition.site.languages.default) return [];
+  const { missingPaths } = editorLanguageView(definition, language, pageComponents);
+  const shownPaths = new Set(
+    listTranslatableSiteFields(
+      languageView(definition, language, pageComponents).definition,
+      pageComponents,
+    ).map(({ path }) => path),
+  );
+  const stored = translationsInLanguage(definition, language);
+  return listTranslatableSiteFields(definition, pageComponents).flatMap(
+    (field): TranslationWorkItem[] => {
+      const base = {
+        path: field.path,
+        format: field.format,
+        owner: field.owner,
+        defaultValue: field.value,
+      };
+      if (missingPaths.has(field.path)) return [{ ...base, status: "missing" }];
+      const translation = stored.get(field.path);
+      if (
+        translation === undefined ||
+        !shownPaths.has(field.path) ||
+        !isTranslationOutOfDate(translation, field.value)
+      ) {
+        return [];
+      }
+      return [
+        {
+          ...base,
+          status: "outOfDate",
+          basis: translation.basis,
+          value: translation.value,
+        },
+      ];
+    },
+  );
+}
+
 function translatableValues(
   definition: SiteDefinition,
   pageComponents: PageComponentRegistry | undefined,
@@ -952,6 +1039,15 @@ export function translationChanges(
 }
 
 /**
+ * The translation part of one save: each translation to write, and each
+ * translation to clear.
+ */
+export type TranslationSaveChanges = Readonly<{
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  cleared: ReadonlyArray<TranslationClear>;
+}>;
+
+/**
  * The translations a save must carry, as the save command takes them. Each
  * translation `working` writes becomes a field edit that names its language,
  * with rich text serialized. Each translation it takes out from a stored
@@ -969,10 +1065,7 @@ export function translationSaveChanges(
   persisted: SiteDefinition,
   working: SiteDefinition,
   pageComponents: PageComponentRegistry | undefined,
-): Readonly<{
-  edits: ReadonlyArray<SiteDefinitionEdit>;
-  cleared: ReadonlyArray<TranslationClear>;
-}> {
+): TranslationSaveChanges {
   const formats = new Map(
     listTranslatableSiteFields(working, pageComponents).map((field) => [
       field.path,

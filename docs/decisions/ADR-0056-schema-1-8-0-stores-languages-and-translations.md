@@ -317,6 +317,68 @@ copies of the text, plus about 45 bytes for each entry's path key and
   client that writes a page in another language, such as the MCP tools of
   #298, must send the same split.
 
+  Update for #298: the MCP tools write every language.
+
+  - `foundry.content.patch` makes a language write on a copy of the draft
+    (`setTranslation`, `clearTranslation`) and builds the save with
+    `translationSaveChanges`. `foundry.blog.update` in another language puts
+    the post into the editor language view, turns it back with
+    `applyLanguageViewChange`, and builds the save with
+    `translationSaveChanges`. No MCP tool has its own copy of the split.
+  - A section remove takes its translations with it, as above. A page copy
+    takes no translation, because its sections have new ids. A blog update
+    with no language keeps every translation and `languages`, and takes out a
+    translation whose field is gone (`pruneTranslations`). This closes the
+    blog part left for #302.
+  - A page composition may change a section's `hiddenIn`. It is a layout
+    choice, like the section's place on the page, so `foundry.page.restructure`
+    `show_in` and `hide_in` go through the composition boundary.
+
+  Five choices the spec did not make were decided for #298:
+
+  1. `foundry.translation.list` reads the current revision of a draft, with
+     `content.draft`, the same scope as `foundry.workspace.get`. An agent
+     writes the draft and a person approves and publishes it, so the agent's
+     list of work is the draft, and it empties as the agent writes. Rejected:
+     reading the published site with `site.read`, because then the list
+     empties only after a publish.
+  2. `foundry.blog.create` in a language that is not the default follows
+     decision 13. The default-language fields hold the given text, because
+     there is no other text. `languages` is that one language, so the post is
+     not shown in the default language. Each text is also stored as a
+     translation with the same value and `basis`, so it is neither missing
+     nor out of date. When the owner writes the default-language text later,
+     those translations are out of date, so the translator is told to check
+     them. The result's `notice` says the post is shown in that language
+     only and how to show it in the default language. A create that gives
+     any other `languages` is refused with `post_shared_field_in_language`,
+     because the default-language fields would then show text in the wrong
+     language. Rejected: refusing a create in another language, because then
+     a post cannot start in French.
+  3. `foundry.blog.update` in a language that is not the default refuses the
+     whole write, with `post_shared_field_in_language`, when it changes
+     anything every language shares: the image addresses, the post's
+     `languages`, or any other field that is not translatable text, such as
+     the visibility and the dates. Nothing is written. The translatable post
+     fields are the ones spec #291 section 2.2 names: the slug, title,
+     summary, body, SEO texts and the share image description
+     (`seo.shareImage.alt`). A translated slug must be unique among posts in
+     its language (section 2.3), and a slug with no translation is not a
+     missing translation. The header image description is not yet a field,
+     so a change to it in another language is refused the same way; it
+     waits for #374. Rejected: ignoring the shared field without telling the
+     agent.
+  4. The MCP count for a page is the page editor's count, from one function,
+     `editorPageFieldPaths`: the page's own texts, the texts of the whole
+     site, and the texts of every post shown in the language. Rejected for
+     now: leaving post texts out of a page's count, because that changes the
+     editor in an MCP ticket. #300 owns the page counts and decides it.
+  5. `foundry://site` keeps `locale` for older clients as the default
+     language. The installation's locale stays when its language is the
+     default language; otherwise `locale` is the default language tag.
+     Rejected: always the installation's locale, because a site whose default
+     is French would then report an English locale.
+
 ## Alternatives considered
 
 - **A new serialization version for the `_<lang>` files** — rejected

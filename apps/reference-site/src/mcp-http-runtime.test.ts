@@ -358,10 +358,11 @@ function fixture(
           ...readApplication,
           async getSite(
             principal: Parameters<typeof readApplication.getSite>[0],
-            context: Parameters<typeof readApplication.getSite>[1],
+            input: Parameters<typeof readApplication.getSite>[1],
+            context: Parameters<typeof readApplication.getSite>[2],
           ) {
             options.observeApplicationPrincipal?.(principal);
-            return readApplication.getSite(principal, context);
+            return readApplication.getSite(principal, input, context);
           },
         };
   const application =
