@@ -369,6 +369,8 @@ async function typeOnCanvas(host: HTMLElement, fieldPath: string, next: string) 
   expect(target).not.toBeNull();
   target!.focus();
   target!.textContent = next;
+  // Typing sends an input event; setting the text directly does not.
+  target!.dispatchEvent(new InputEvent("input", { bubbles: true }));
   target!.blur();
   await new Promise((resolve) => window.setTimeout(resolve, 20));
 }
