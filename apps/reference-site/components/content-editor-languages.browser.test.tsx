@@ -1377,11 +1377,16 @@ describe("a text styled in capitals in the French view (#349)", () => {
         french.toUpperCase(),
       "the French eyebrow in capitals",
     );
+    // Every save holds only the French eyebrow. Any other edit is named.
     expect(
-      route.saves.flatMap(({ edits }) => edits).every(
-        ({ path, language }) => path === eyebrowPath && language === "fr",
-      ),
-    ).toBe(true);
+      route.saves
+        .flatMap(({ workspaceId: saved, edits }) =>
+          edits.map((edit) => ({ workspaceId: saved, ...edit })),
+        )
+        .filter(
+          ({ path, language }) => path !== eyebrowPath || language !== "fr",
+        ),
+    ).toEqual([]);
     await clearContentEditorOutbox(workspaceId);
   });
 });
