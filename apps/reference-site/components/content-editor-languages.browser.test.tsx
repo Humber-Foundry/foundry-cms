@@ -43,6 +43,7 @@ import {
 } from "../src/test-support/two-page-site-definition";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
 
 /**
  * Issue #299 in a real browser: the editor on a site in English and French.
@@ -528,12 +529,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // One test slows the browser; the next test runs at full speed.
-  await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
-  while (mounted.length > 0) unmount(mounted[0]!);
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  window.history.replaceState(null, "", addressBefore);
+  try {
+    // One test slows the browser; the next test runs at full speed.
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    while (mounted.length > 0) unmount(mounted[0]!);
+    // A save that started before unmount must finish while this test's
+    // fetch stand-in is still in place (#338).
+    await waitForSavesInFlight();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", addressBefore);
+  }
 });
 
 describe("editing a two-language site (#299)", () => {
