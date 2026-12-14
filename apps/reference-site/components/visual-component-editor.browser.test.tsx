@@ -1783,3 +1783,214 @@ describe("editing a page below the home page", () => {
     );
   });
 });
+
+describe("editing a text styled in capitals (#349)", () => {
+  const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
+  const eyebrow = "Independent work, thoughtfully made";
+
+  afterEach(async () => {
+    while (mountedRoots.length > 0) {
+      const root = mountedRoots.pop()!;
+      flushSync(() => root.unmount());
+    }
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  });
+
+  /** A save request: a revisions POST that is not a preview or other operation. */
+  function isSave([input, init]: [RequestInfo | URL, RequestInit?]): boolean {
+    return (
+      String(input).includes("/api/foundry-cms/revisions") &&
+      init?.method === "POST" &&
+      typeof init.body === "string" &&
+      !("operation" in (JSON.parse(init.body) as object))
+    );
+  }
+
+  /**
+   * Mounts the editor with the hero eyebrow styled in capitals, as the public
+   * stylesheet styles it. Every request hangs except the publication lookup, so
+   * a save that starts is seen and never finishes.
+   */
+  async function mountCapitalsEditor(workspaceId: string) {
+    await clearContentEditorOutbox(workspaceId);
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (
+          String(input).includes("/api/foundry-cms/publications?") &&
+          init?.method === undefined
+        ) {
+          return new Response(JSON.stringify({ publication: null }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Promise<Response>(() => undefined);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    mountedRoots.push(root);
+    flushSync(() => {
+      root.render(
+        createElement(ContentEditor, {
+          csrfToken: "csrf-browser-test",
+          initialRevision: browserRevision(workspaceId),
+          initialPreviewUrl: "/preview/browser",
+          activeWorkspaceUrl: "/dash?workspace=browser",
+        }),
+      );
+    });
+    await enterEditMode(host);
+    const canvasDocument = await editorCanvasDocument(host);
+    const style = canvasDocument.createElement("style");
+    style.textContent =
+      ".eyebrow, .section-heading p { text-transform: uppercase; }";
+    canvasDocument.head.append(style);
+    let target: HTMLElement | null = null;
+    for (let index = 0; index < 100 && target === null; index += 1) {
+      target = canvasDocument.querySelector<HTMLElement>(
+        '#section_hero [data-inline-edit="eyebrow"]',
+      );
+      if (target === null) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+    }
+    expect(target).not.toBeNull();
+    // The test is only meaningful while the text really shows in capitals.
+    expect(canvasDocument.defaultView!.getComputedStyle(target!).textTransform)
+      .toBe("uppercase");
+    expect(target!.innerText).toBe(eyebrow.toUpperCase());
+    return { host, canvasDocument, target: target!, fetchMock };
+  }
+
+  /** Replaces the whole text by typing, the way the owner does. */
+  async function typeOver(target: HTMLElement, next: string): Promise<void> {
+    target.focus();
+    target.ownerDocument.getSelection()!.selectAllChildren(target);
+    await userEvent.keyboard(next);
+    target.blur();
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+
+  /**
+   * The value the editor recorded for one section field, such as
+   * "section_hero.eyebrow", or undefined when it recorded none within a short
+   * wait.
+   */
+  async function outboxValue(
+    workspaceId: string,
+    field = "section_hero.eyebrow",
+  ): Promise<unknown> {
+    for (let index = 0; index < 20; index += 1) {
+      const record = await readContentEditorOutbox(workspaceId);
+      const edit = record?.edits.find(({ path }) => path === field);
+      if (edit !== undefined) return edit.value;
+      await new Promise((resolve) => window.setTimeout(resolve, 10));
+    }
+    return undefined;
+  }
+
+  it("stores nothing and starts no save when the caret only visits the text", async () => {
+    const workspaceId = "workspace_browser_capitals_visit";
+    const { target, fetchMock } = await mountCapitalsEditor(workspaceId);
+
+    target.focus();
+    expect(target.ownerDocument.activeElement).toBe(target);
+    target.blur();
+    // Longer than the autosave delay after an edit.
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+
+    expect(target.textContent).toBe(eyebrow);
+    expect(await readContentEditorOutbox(workspaceId)).toBeNull();
+    expect(fetchMock.mock.calls.some(isSave)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores an edit that only changes the text to capitals", async () => {
+    // The text reads the same before and after on screen; the stored value
+    // still changes, because the owner typed it.
+    const workspaceId = "workspace_browser_capitals_upper";
+    const { target } = await mountCapitalsEditor(workspaceId);
+
+    await typeOver(target, eyebrow.toUpperCase());
+
+    expect(await outboxValue(workspaceId)).toBe(eyebrow.toUpperCase());
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores an edit that only changes the text to small letters", async () => {
+    const workspaceId = "workspace_browser_capitals_lower";
+    const { target } = await mountCapitalsEditor(workspaceId);
+
+    await typeOver(target, eyebrow.toLowerCase());
+
+    expect(await outboxValue(workspaceId)).toBe(eyebrow.toLowerCase());
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores a normal edit as typed and Undo brings the old text back", async () => {
+    const workspaceId = "workspace_browser_capitals_undo";
+    const { host, target, fetchMock } = await mountCapitalsEditor(workspaceId);
+
+    await typeOver(target, "A small studio");
+
+    expect(await outboxValue(workspaceId)).toBe("A small studio");
+    let saveStarted = false;
+    for (let index = 0; index < 50 && !saveStarted; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      saveStarted = fetchMock.mock.calls.some(isSave);
+    }
+    expect(saveStarted).toBe(true);
+
+    const undo = Array.from(
+      host.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent === "Undo");
+    expect(undo).toBeDefined();
+    await userEvent.click(undo!);
+    const canvasDocument = await editorCanvasDocument(host);
+    let shown: string | null | undefined = null;
+    for (let index = 0; index < 100 && shown !== eyebrow; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      shown = canvasDocument.querySelector<HTMLElement>(
+        '#section_hero [data-inline-edit="eyebrow"]',
+      )?.textContent;
+    }
+    expect(shown).toBe(eyebrow);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a typed line break in a multiline text and none in a single-line text", async () => {
+    const workspaceId = "workspace_browser_capitals_lines";
+    const { canvasDocument, target } = await mountCapitalsEditor(workspaceId);
+    const introduction = canvasDocument.querySelector<HTMLElement>(
+      '#section_services [data-inline-edit="introduction"]',
+    );
+    expect(introduction).not.toBeNull();
+    expect(
+      canvasDocument.defaultView!.getComputedStyle(introduction!).textTransform,
+    ).toBe("uppercase");
+
+    introduction!.focus();
+    canvasDocument.getSelection()!.selectAllChildren(introduction!);
+    await userEvent.keyboard("First line{Enter}second line");
+    introduction!.blur();
+    expect(await outboxValue(
+      workspaceId,
+      "section_services.introduction",
+    )).toBe(
+      "First line\nsecond line",
+    );
+
+    // Enter ends a single-line text; it never becomes part of the value.
+    target.focus();
+    canvasDocument.getSelection()!.selectAllChildren(target);
+    await userEvent.keyboard("One line{Enter}");
+    expect(canvasDocument.activeElement).not.toBe(target);
+    expect(await outboxValue(workspaceId)).toBe("One line");
+    await clearContentEditorOutbox(workspaceId);
+  });
+});

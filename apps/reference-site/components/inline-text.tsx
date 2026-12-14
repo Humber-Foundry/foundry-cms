@@ -81,7 +81,18 @@ export function InlineText({
   }, []);
 
   const readValue = (): string => {
-    const text = ref.current?.innerText ?? "";
+    const element = ref.current;
+    if (element === null) return "";
+    // innerText keeps the line breaks the owner typed, but it also follows
+    // CSS text-transform: a text styled in capitals reads in capitals. The
+    // transform is turned off for the read, so the value is the text as it
+    // was typed and stored, never as it is displayed (#349).
+    const previous = element.style.getPropertyValue("text-transform");
+    const previousPriority =
+      element.style.getPropertyPriority("text-transform");
+    element.style.setProperty("text-transform", "none", "important");
+    const text = element.innerText;
+    element.style.setProperty("text-transform", previous, previousPriority);
     // innerText represents trailing block boundaries as a newline.
     const trimmed = text.replace(/\n+$/u, "");
     return multiline ? trimmed : trimmed.replaceAll("\n", " ");
