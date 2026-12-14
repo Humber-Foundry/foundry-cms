@@ -59,6 +59,25 @@ draft**; "workspace" names the stored record and the API operations. The page
 editor still says "workspace" to the owner in several places, which is a gap
 to close rather than the pattern to copy.
 
+**Confirmed revision** — The last draft-workspace revision that the server
+confirmed to the page editor. The editor compares the working draft with it.
+In code it is `persistedRevision` and `persistedDefinition`.
+
+**Pending edits** — The differences between the working draft and the
+confirmed revision. The editor always calculates them again from those two
+drafts. It never collects them from a list of past edits. Autosave sends them,
+and browser recovery storage holds them.
+
+**Save attempt** — One save request from the page editor. It holds the base
+revision, the request body and an idempotency key, and it never changes after
+it is sent. It ends in one outcome: success, a known failure, a conflict, a
+stale workspace, or unknown, when the answer is lost. A save attempt with an
+unknown outcome is sent again with the same key and the same body before any
+other save, because the server may already hold it. Until then the editor
+shows unsaved work, and browser recovery storage keeps the attempt. The full
+rules and their tests are in the header comment of
+`apps/reference-site/components/content-editor-autosave.browser.test.tsx`.
+
 **Rendered artifact** — The immutable output produced from one revision by one
 schema and renderer version for a specific channel.
 
