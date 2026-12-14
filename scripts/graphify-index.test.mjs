@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +14,7 @@ import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
@@ -27,11 +28,19 @@ const refreshLockRef = "refs/graphify/refresh-lock";
 
 let emptyRepository;
 
+afterAll(() => {
+  if (emptyRepository !== undefined) {
+    rmSync(emptyRepository, { recursive: true, force: true });
+  }
+});
+
 // Check the path against .graphifyignore alone. The check runs in an empty
 // repository, so no .gitignore file and no .git/info/exclude file can match.
 function isGraphifyIgnored(path) {
   if (emptyRepository === undefined) {
-    emptyRepository = mkdtempSync(join(tmpdir(), "graphify-ignore-check-"));
+    emptyRepository = mkdtempSync(
+      join(tmpdir(), "foundry-graphify-ignore-check-"),
+    );
     git(emptyRepository, "init", "--quiet");
   }
   return (
