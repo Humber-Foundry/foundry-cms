@@ -182,14 +182,16 @@ function contentTitlesFor(
 /**
  * The web address of every page and post the site currently has. It is the
  * same map the Worker counts against, read the other way round, so the screen
- * and the counter can never disagree about which address a page has.
+ * and the counter can never disagree about which address a page has. A page
+ * with an address in each language is named by its first one, the
+ * default-language address.
  */
 function contentPathsFor(
   definition: SiteDefinition,
 ): Readonly<Record<string, string>> {
   const paths: Record<string, string> = {};
   for (const [path, contentId] of publishedContentRoutes(definition)) {
-    paths[contentId] = path;
+    paths[contentId] ??= path;
   }
   return paths;
 }

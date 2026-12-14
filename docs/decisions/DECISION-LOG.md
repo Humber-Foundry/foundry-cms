@@ -53,13 +53,14 @@
 | [ADR-0048](ADR-0048-sender-details-are-a-stored-site-setting.md) | The sender details are a stored site setting an Owner edits in Settings, with the environment variables as the per-value fallback | Accepted | 2026-09-22 |
 | [ADR-0049](ADR-0049-dashboard-documents-carry-a-content-security-policy.md) | Every dashboard document carries a Content Security Policy that admits the site's own origin only | Accepted | 2026-09-22 |
 | [ADR-0050](ADR-0050-whole-path-checks-sign-in-through-a-per-run-access-team.md) | Whole-path browser checks run against the built Worker and sign in through an Access team that exists for one run | Accepted | 2026-11-07 |
-| [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) | Public visitors are served static files; the Worker serves only the dashboard, preview, forms, MCP, the beacon and cron | Accepted, amended 2026-12-12 | 2026-12-12 |
+| [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) | Public visitors are served static files; the Worker serves only the dashboard, preview, forms, MCP, the beacon and cron | Accepted, amended 2026-12-12 and 2026-12-13 | 2026-12-12 |
 | [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md) | A multi-language site shares one layout, and only its text is translated | Accepted | 2026-12-12 |
-| [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted | 2026-12-12 |
+| [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted, amended 2026-12-13 | 2026-12-12 |
 | [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) | The design projection covers the site languages and where each page and section is shown | Accepted | 2026-12-12 |
 | [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) | Page views are counted by a same-origin beacon that writes the same point as before, with no cookie and no identifier | Accepted | 2026-12-12 |
 | [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md) | Schema 1.8.0 stores the languages and the translations, with no new serialization version | Accepted | 2026-12-12 |
 | [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) | Responsive photo copies are made at build time by the static copy step | Accepted | 2026-12-12 |
 | [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md) | Publication dates feed the static sitemap | Accepted | 2026-12-13 |
-| [ADR-0059](ADR-0059-registered-text-gets-field-paths-from-the-component-registry.md) | The text of a registered section gets its field paths from the installation's component registry | Accepted | 2026-12-13 |
+| [ADR-0059](ADR-0059-registered-text-gets-field-paths-from-the-component-registry.md) | The text of a registered section gets its field paths from the installation's component registry | Accepted, amended 2026-12-13 | 2026-12-13 |
 | [ADR-0060](ADR-0060-product-strings-are-a-catalogue-an-installation-can-override.md) | Product strings are a catalogue in `en` and `fr`, and an installation overrides single strings in `foundry/` | Accepted | 2026-12-13 |
+| [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md) | A `prefixed` site serves each page at `/<lang>/<slug>` from its language view, and `/` is a language chooser | Accepted | 2026-12-13 |

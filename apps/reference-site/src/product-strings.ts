@@ -24,6 +24,11 @@ const en = {
     primaryNavigation: "Primary navigation",
     blogLink: "Blog",
     backToSite: "Back to the main site",
+    languageSwitch: "Language",
+  },
+  /** `components/language-chooser.tsx`: the chooser at `/` of a `prefixed` site. */
+  languageChooser: {
+    title: "Choose a language",
   },
   /** `components/site-renderer.tsx`: the post list on the home page. */
   siteRenderer: {
@@ -131,6 +136,10 @@ const fr: ProductStrings = {
     primaryNavigation: "Navigation principale",
     blogLink: "Blogue",
     backToSite: "Retour au site principal",
+    languageSwitch: "Langue",
+  },
+  languageChooser: {
+    title: "Choisissez une langue",
   },
   siteRenderer: {
     latestPostsEyebrow: "Journal",
@@ -283,6 +292,49 @@ export function shippedLanguageFor(
     }
   }
   return fallbackProductLanguage;
+}
+
+/**
+ * The language that one string of `language` is written in. An element that
+ * shows the string on a page in another language carries it as `lang`.
+ *
+ * It follows the order of `resolveProductStrings`: an override for the full
+ * tag, else an override for the base language, else the shipped language
+ * (which is `en` for a language the product does not ship).
+ */
+export function productStringLanguage<Group extends keyof ProductStrings>(
+  language: string,
+  group: Group,
+  key: keyof ProductStrings[Group],
+  overrides: ProductStringOverrides = productStringOverrides,
+): string {
+  const base = baseLanguage(language);
+  for (const candidate of base === language ? [language] : [language, base]) {
+    if (overrides[candidate]?.[group]?.[key] !== undefined) return candidate;
+  }
+  return shippedLanguageFor(language);
+}
+
+/**
+ * The strings of `group` that are not in the language `language`, each with
+ * the language it is in. A page in a language that the product does not ship
+ * shows the English strings, so each one needs a `lang` mark. A string in
+ * the same base language needs no mark: `fr` text on an `fr-CA` page is
+ * French.
+ */
+export function productStringMarks<Group extends keyof ProductStrings>(
+  language: string,
+  group: Group,
+  overrides: ProductStringOverrides = productStringOverrides,
+): Partial<Record<keyof ProductStrings[Group], string>> {
+  const marks: Partial<Record<keyof ProductStrings[Group], string>> = {};
+  for (const key of Object.keys(shippedProductStrings.en[group]) as Array<
+    keyof ProductStrings[Group]
+  >) {
+    const lang = productStringLanguage(language, group, key, overrides);
+    if (baseLanguage(lang) !== baseLanguage(language)) marks[key] = lang;
+  }
+  return marks;
 }
 
 /** The language subtag of a tag: `fr` for `fr-CA`. */

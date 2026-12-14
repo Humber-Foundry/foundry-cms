@@ -10,6 +10,12 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { findPublicPage, pageRouteMetadata } from "./public-page";
+import {
+  aboutPageId,
+  aboutQuoteFrench,
+  teamPageId,
+  twoLanguageSite,
+} from "./test-support/two-language-site";
 
 /**
  * The reference definition, plus a second page. The published reference
@@ -98,5 +104,23 @@ describe("pageRouteMetadata", () => {
     expect(metadata.alternates?.canonical).toBe(
       `${definition.site.canonicalOrigin}/about`,
     );
+  });
+});
+
+describe("findPublicPage in a language", () => {
+  it("finds a page by its web address in that language, with that language's text", () => {
+    const page = findPublicPage(twoLanguageSite(), "a-propos", "fr");
+    expect(page?.id).toBe(aboutPageId);
+    const [section] = page!.sections;
+    expect(section?.type === "proof" && section.quote).toBe(aboutQuoteFrench);
+  });
+
+  it("does not find a page that is not shown in that language", () => {
+    expect(findPublicPage(twoLanguageSite(), "team", "fr")).toBeNull();
+    expect(findPublicPage(twoLanguageSite(), "team", "en")?.id).toBe(teamPageId);
+  });
+
+  it("does not find a page by its web address in another language", () => {
+    expect(findPublicPage(twoLanguageSite(), "about", "fr")).toBeNull();
   });
 });

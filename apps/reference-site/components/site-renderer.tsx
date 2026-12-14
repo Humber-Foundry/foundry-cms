@@ -1,6 +1,8 @@
 import {
   defaultPageHref,
+  homePage,
   homePageSlug,
+  pageFieldPath,
   type PageHrefBuilder,
   type PageSection,
   type SiteDefinition,
@@ -15,9 +17,14 @@ import type { PageComponentRenderContext } from "@/foundry/page-component-render
 import { SiteHeader } from "@/foundry/site-shell";
 import { productStringsFor } from "@/src/product-strings";
 import {
+  pageProductStringMarks,
+  type PublicLanguageContext,
+} from "@/src/public-language";
+import {
   PublicBlogPostList,
   publicBlogPosts,
 } from "./blog-index";
+import { languageMarkedText } from "./language-text";
 
 export function SiteSection(context: PageComponentRenderContext) {
   const validation = installedPageComponentRegistry.validate(context.section);
@@ -31,7 +38,50 @@ export function SiteSection(context: PageComponentRenderContext) {
         : `page_component_renderer_unregistered:${JSON.stringify(validation.errors)}`,
     );
   }
-  return registration.renderer(context);
+  const drawn = registration.renderer(context);
+  const wrapperLanguage = sectionDefaultTextLanguage(
+    context,
+    registration.marksDefaultText === true,
+  );
+  return wrapperLanguage === undefined ? (
+    drawn
+  ) : (
+    <div className="lh-default-language-text" lang={wrapperLanguage}>
+      {drawn}
+    </div>
+  );
+}
+
+/**
+ * The language to wrap a registered section in, or `undefined` for no
+ * wrapper. See ADR-0061.
+ *
+ * A registered component draws its own markup, so the renderer cannot mark
+ * one of its texts by itself. A component that marks its own text
+ * (`marksDefaultText`) gets no wrapper. For any other component, the section
+ * is wrapped in the default language only when every text it shows is
+ * default-language text. A section with some translated text stays in the
+ * page language, so a translated text never gets a wrong mark.
+ */
+function sectionDefaultTextLanguage(
+  context: PageComponentRenderContext,
+  marksDefaultText: boolean,
+): string | undefined {
+  const defaultText = context.publicLanguage?.defaultText;
+  const { section, definition } = context;
+  if (
+    marksDefaultText ||
+    defaultText === undefined ||
+    defaultText === null ||
+    section.type !== "registered" ||
+    definition === undefined
+  ) {
+    return undefined;
+  }
+  const page = context.currentPage ?? homePage(definition);
+  return defaultText.defaultLanguageSections.has(pageFieldPath(page, section.id))
+    ? defaultText.language
+    : undefined;
 }
 
 /**
@@ -70,9 +120,10 @@ export function SiteRenderer({
   mediaDelivery = "published",
   mediaAccessToken,
   blogPostHref = (slug) => `/blog/${slug}`,
-  homeHref = "/",
-  blogHref = "/blog",
-  pageHref,
+  publicLanguage,
+  homeHref = publicLanguage?.homeHref ?? "/",
+  blogHref = publicLanguage?.blog.href ?? "/blog",
+  pageHref = publicLanguage?.pageHref,
   editingSurface = false,
   language = definition.site.languages.default,
 }: {
@@ -98,6 +149,14 @@ export function SiteRenderer({
    * Defaults to the default language.
    */
   language?: string;
+  /**
+   * The links and default-language text of a page with a language in its
+   * address (`/<lang>/…`, ADR-0061). `definition` is then the language view.
+   * It sets the default `homeHref`, `blogHref` and `pageHref`, draws the
+   * language switch, and marks default-language text. Absent on a `single`
+   * site and in a preview, which render as before.
+   */
+  publicLanguage?: PublicLanguageContext;
 }) {
   // Inside the editor the host page owns the main landmark; the site's
   // wrapper becomes a plain region so landmarks do not nest.
@@ -112,6 +171,7 @@ export function SiteRenderer({
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const photoLoading = photoLoadingFor(page.sections, definition);
   const strings = productStringsFor(language).siteRenderer;
+  const marks = pageProductStringMarks(publicLanguage, "siteRenderer");
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader
@@ -121,6 +181,7 @@ export function SiteRenderer({
         currentPage={page}
         pageHref={pageHref}
         language={language}
+        publicLanguage={publicLanguage}
       />
       <Landmark id="main-content" tabIndex={-1}>
         {page.sections.map((section, index) => (
@@ -136,12 +197,17 @@ export function SiteRenderer({
             blogHref={blogHref}
             photoLoading={photoLoading.sections[index]}
             language={language}
+            publicLanguage={publicLanguage}
           />
         ))}
         {posts.length === 0 ? null : (
           <section className="blog-index" aria-labelledby="blog_index_title">
-            <p className="eyebrow">{strings.latestPostsEyebrow}</p>
-            <h2 id="blog_index_title">{strings.latestPostsTitle}</h2>
+            <p className="eyebrow">
+              {languageMarkedText(marks.latestPostsEyebrow, strings.latestPostsEyebrow)}
+            </p>
+            <h2 id="blog_index_title">
+              {languageMarkedText(marks.latestPostsTitle, strings.latestPostsTitle)}
+            </h2>
             <PublicBlogPostList
               posts={posts}
               postHref={(post) => blogPostHref(post.slug)}
@@ -150,6 +216,7 @@ export function SiteRenderer({
               mediaAccessToken={mediaAccessToken}
               layout="homeGrid"
               firstPhotoLoading={photoLoading.postListFirstPhoto}
+              publicLanguage={publicLanguage}
             />
           </section>
         )}

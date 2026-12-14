@@ -5,6 +5,8 @@ import {
 } from "@humber-foundry/site-definition";
 import type { CSSProperties } from "react";
 
+import { langAttribute } from "./language-text";
+
 /**
  * `sizes` values that more than one renderer uses. Each matches a layout in
  * `app/public.css`.
@@ -47,6 +49,7 @@ export function SitePhoto({
   style,
   width,
   height,
+  lang,
 }: Readonly<{
   src: string;
   alt: string;
@@ -58,6 +61,11 @@ export function SitePhoto({
   style?: CSSProperties;
   width?: number;
   height?: number;
+  /**
+   * The language of `alt`, when it is not the page language: the default
+   * language, when the image description is a missing translation (ADR-0061).
+   */
+  lang?: string;
 }>) {
   const resolvedSrc = resolveMediaImageSrc(src, delivery, accessToken);
   const image = (
@@ -70,6 +78,7 @@ export function SitePhoto({
       decoding="async"
       width={width}
       height={height}
+      {...langAttribute(lang)}
     />
   );
   if (delivery !== "published" || mediaAssetIdFromPublishedPath(src) === null) {

@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { homePage, homePageSlug } from "@humber-foundry/site-definition";
+import { homePageSlug } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
+import { publicLanguageRoutePage } from "@/src/public-language";
 import {
   addressLanguage,
-  documentLanguage,
   languageHomeSegments,
   siteLanguages,
 } from "@/src/site-languages";
@@ -20,25 +20,39 @@ type SitePageRouteProps = {
   params: Promise<{ slug: string }>;
 };
 
+/**
+ * The page at `/<segment>`. See ADR-0053 and ADR-0061.
+ *
+ * On a `single` site the segment is a page slug. On a `prefixed` site it is
+ * a language, and the route serves that language's home page, drawn from
+ * the language view. A `prefixed` site has no page without a language.
+ */
 async function loadSitePage(props: SitePageRouteProps) {
-  const definition =
-    await installedSite.application.queries.getPublishedSite();
+  const stored = await installedSite.application.queries.getPublishedSite();
   const { slug } = await props.params;
-  const languages = siteLanguages(definition);
-  // In `prefixed` mode this segment is a language, and the route serves that
-  // language's home page (ADR-0053). The language view of #293 and the
-  // `/<lang>/<slug>` route of #296 are not built yet, so a language home page
-  // shows the home page's stored text, and other pages have no address.
-  const language = documentLanguage(languages, slug);
-  if (addressLanguage(languages, slug) !== null) {
-    return { definition, page: homePage(definition), language };
+  const languages = siteLanguages(stored);
+  const language = addressLanguage(languages, slug);
+  if (language !== null) {
+    const found = publicLanguageRoutePage(
+      stored,
+      language,
+      homePageSlug,
+      installedSite.pageComponents,
+    );
+    if (found === null) notFound();
+    return found;
   }
   const page =
-    languages.addressMode === "single" ? findPublicPage(definition, slug) : null;
+    languages.addressMode === "single" ? findPublicPage(stored, slug) : null;
   if (page === null) {
     notFound();
   }
-  return { definition, page, language };
+  return {
+    definition: stored,
+    page,
+    language: languages.default,
+    publicLanguage: undefined,
+  };
 }
 
 export async function generateMetadata(
@@ -61,13 +75,19 @@ export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
 }
 
 export default async function SitePageRoute(props: SitePageRouteProps) {
-  const { definition, page, language } = await loadSitePage(props);
+  const { definition, page, language, publicLanguage } =
+    await loadSitePage(props);
   return (
     <>
       <PhotoFallback />
       {/* The product strings follow the language of the address, as
           `<html lang>` does (ADR-0053). */}
-      <SiteRenderer definition={definition} page={page} language={language} />
+      <SiteRenderer
+        definition={definition}
+        page={page}
+        language={language}
+        publicLanguage={publicLanguage}
+      />
       <PageViewBeacon />
     </>
   );

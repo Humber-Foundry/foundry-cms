@@ -9,9 +9,15 @@ import {
   isPublicPagePath,
   publishedContentRoutes,
   receivePageViewBeacon,
+  webTrafficPointFromBeacon,
   writeWebTrafficPoint,
   type WebTrafficPoint,
 } from "./web-traffic-collector";
+import {
+  aboutPageId,
+  teamPageId,
+  twoLanguageSite,
+} from "./test-support/two-language-site";
 
 type WrittenPoint = {
   blobs: ReadonlyArray<string>;
@@ -362,5 +368,34 @@ describe("the published addresses the counter knows", () => {
       true,
     );
     expect([...new Set(published.values())].length).toBe(published.size);
+  });
+
+  it("counts every language address of a page against its one page id on a prefixed site", () => {
+    const site = twoLanguageSite();
+    const homeId = site.pages[0]!.id;
+    const published = publishedContentRoutes(site);
+
+    expect(published.get("/en")).toBe(homeId);
+    expect(published.get("/fr")).toBe(homeId);
+    expect(published.get("/en/about")).toBe(aboutPageId);
+    expect(published.get("/fr/a-propos")).toBe(aboutPageId);
+    expect(published.get("/en/team")).toBe(teamPageId);
+    expect(published.has("/fr/team")).toBe(false);
+    // `/` is the language chooser, not a page, and no page has an address
+    // without a language.
+    expect(published.has("/")).toBe(false);
+    expect(published.has("/about")).toBe(false);
+    // The default-language address comes first, so the Visitors screen names
+    // a page by it.
+    expect([...published].find(([, id]) => id === aboutPageId)?.[0]).toBe("/en/about");
+  });
+
+  it("reads a beacon from a French page as a view of its page", () => {
+    const point = webTrafficPointFromBeacon({
+      payload: { path: "/fr/a-propos", referrerHost: "" },
+      siteHost: "example.org",
+      routes: publishedContentRoutes(twoLanguageSite()),
+    });
+    expect(point?.contentId).toBe(aboutPageId);
   });
 });

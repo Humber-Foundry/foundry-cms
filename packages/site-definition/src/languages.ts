@@ -300,8 +300,9 @@ function translatedDefinition(
  * A link inside a section to a page not shown in `language` is kept. The
  * public renderer sends it to the default-language page (decision 8, #296).
  *
- * Give `pageComponents` to put the translations of registered section text in
- * too. Without it, a registered section shows its default-language text.
+ * With the installation's component registry, the text props of registered
+ * sections are translated and reported the same way (ADR-0061). Without it,
+ * they keep their stored text and are not reported.
  */
 export function languageView(
   definition: SiteDefinition,

@@ -419,9 +419,28 @@ describe("static public output", () => {
     );
   });
 
-  it("copies each language home page to /<lang>/index.html in prefixed mode", async () => {
+  it("copies each language home page to /<lang>/index.html and each page to /<lang>/<slug> in prefixed mode", async () => {
     const root = await fixture({
-      files: [...builtFiles, "en.html", "fr.html"],
+      pages: [
+        { slug: "" },
+        {
+          id: "page_about",
+          slug: "about",
+          translations: { fr: { "page_about.slug": { value: "a-propos", basis: "about" } } },
+        },
+        { id: "page_team", slug: "team", languages: ["en"] },
+      ],
+      files: [
+        "index.html",
+        "blog.html",
+        "blog/first-post.html",
+        "_not-found.html",
+        "en.html",
+        "en/about.html",
+        "en/team.html",
+        "fr.html",
+        "fr/a-propos.html",
+      ],
     });
     const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
 
@@ -429,7 +448,10 @@ describe("static public output", () => {
       "index.html",
       "blog.html",
       "en/index.html",
+      "en/about.html",
+      "en/team.html",
       "fr/index.html",
+      "fr/a-propos.html",
       "blog/first-post.html",
       "404.html",
       "sitemap.xml",
@@ -437,7 +459,21 @@ describe("static public output", () => {
     ]);
     expect(await asset(root, "en/index.html")).toBe("<html>en.html</html>");
     expect(await asset(root, "fr/index.html")).toBe("<html>fr.html</html>");
+    expect(await asset(root, "fr/a-propos.html")).toBe("<html>fr/a-propos.html</html>");
     await expect(asset(root, "about.html")).rejects.toThrow();
+    await expect(asset(root, "fr/team.html")).rejects.toThrow();
+  });
+
+  it("fails and writes nothing when a published language page has no HTML file", async () => {
+    const root = await fixture({
+      pages: [{ slug: "" }, { id: "page_about", slug: "about" }],
+      files: ["index.html", "blog.html", "blog/first-post.html", "_not-found.html", "en.html", "en/about.html", "fr.html"],
+    });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow(
+      "Missing prerendered public HTML: fr/about.html",
+    );
+    await expect(asset(root, "en/about.html")).rejects.toThrow();
   });
 
   it("rewrites a published photo in each prefixed language home page", async () => {
@@ -463,7 +499,7 @@ describe("static public output", () => {
   });
 
   it("fails and writes nothing when a language home page has no HTML file", async () => {
-    const root = await fixture({ files: [...builtFiles, "en.html"] });
+    const root = await fixture({ pages: [{ slug: "" }], files: [...builtFiles, "en.html"] });
     const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
     await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow("fr.html");
     await expect(asset(root, "en/index.html")).rejects.toThrow();

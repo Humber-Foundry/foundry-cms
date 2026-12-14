@@ -1,6 +1,9 @@
 # ADR-0053: Each top-level route has its own root layout, so the address language sets `<html lang>`
 
 - **Status:** Accepted
+- **Amended:** 2026-12-13 by
+  [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
+  (the language pages replace the temporary language home page of section 2)
 - **Date:** 2026-12-12
 - **Issue:** [#292](https://github.com/Humber-Foundry/foundry-cms/issues/292)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -67,11 +70,11 @@ The route `app/[slug]/[page]` for `/<lang>/<slug>` comes with issue #296.
 The language blog routes come with #302. Each sits below `app/[slug]`, so it
 gets the language from the same root layout.
 
-Until #296, a language home page shows the stored default-language text of
-the home page under the address language, and `/` still shows the home page.
-This is spike scaffolding. #296 replaces it: the page then shows the language
-view, default-language text is marked with its own `lang` (decision 6), and
-`/` becomes the language chooser (decision 3).
+Until #296, a language home page showed the stored default-language text of
+the home page under the address language, and `/` still showed the home page.
+This was a temporary page. ADR-0061 (#296) replaced it: the page shows the
+language view, default-language text is marked with its own `lang`
+(decision 6), and `/` is the language chooser (decision 3).
 
 Language tags become reserved first segments, beside `__foundry`, `api`,
 `blog`, `dash` and `newsletter`. Schema 1.8.0 (#293) enforces it.

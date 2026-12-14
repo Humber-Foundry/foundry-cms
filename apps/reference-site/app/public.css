@@ -1074,3 +1074,59 @@
     width: 100%;
   }
 }
+
+/* Languages (ADR-0061). */
+
+/* The wrapper that marks a registered section's text with the default
+   language. It adds no box, so the section keeps its layout. */
+.lh-default-language-text {
+  display: contents;
+}
+
+.lh-language-switch {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.lh-language-switch a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.lh-language-chooser {
+  width: min(100%, 40rem);
+  margin: 0 auto;
+  padding: var(--design-section-padding) var(--page-gutter);
+}
+
+.lh-language-chooser h1 {
+  font-family: var(--design-heading-font);
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  line-height: 1.2;
+}
+
+.lh-language-chooser ul {
+  display: grid;
+  gap: 1.5rem;
+  margin: 2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lh-language-chooser li {
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--design-line);
+  border-radius: 0.5rem;
+}
+
+.lh-language-choice-name {
+  font-family: var(--design-heading-font);
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+.lh-language-choice-line {
+  margin: 0.5rem 0 0;
+  color: var(--design-ink-soft);
+}

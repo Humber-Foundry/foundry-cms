@@ -1247,8 +1247,21 @@ function translatableBindings(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): Array<Readonly<{ binding: EditableFieldBinding; field: TranslatableSiteField }>> {
+  // With the registry, the text props of registered sections are here too
+  // (ADR-0059). Each one is text: a registered prop is never a link, a web
+  // address or an SEO field, whatever its key is called.
+  const builtInPaths =
+    pageComponents === undefined
+      ? null
+      : new Set(editableFieldBindings(definition).map(({ field }) => field.path));
+  const isRegistered = (path: string) =>
+    builtInPaths !== null && !builtInPaths.has(path);
   return editableFieldBindings(definition, pageComponents)
-    .filter((binding) => isTranslatableBinding(definition, binding))
+    .filter(
+      (binding) =>
+        isRegistered(binding.field.path) ||
+        isTranslatableBinding(definition, binding),
+    )
     .map((binding) => {
       const { field } = binding;
       const owner: TranslatableFieldOwner =
@@ -1257,8 +1270,9 @@ function translatableBindings(
           : field.pageId !== undefined
             ? { kind: "page", pageId: field.pageId }
             : { kind: "site" };
-      const role =
-        field.path.endsWith(".slug")
+      const role = isRegistered(field.path)
+        ? "text"
+        : field.path.endsWith(".slug")
           ? "slug"
           : field.path.endsWith(".seo.title") ||
               field.path.endsWith(".seo.description")
@@ -1285,18 +1299,19 @@ function translatableBindings(
  *
  * The path is the full editable field path, exactly as
  * `listEditableSiteFields` builds it, and it is the key of the field's
- * translation on its owner. Give `pageComponents`, the installation's
- * component registry, to include the text of installation-registered
- * sections. Without it, a registered section has no translatable fields,
- * because only the registry knows which of its props are text (ADR-0059).
+ * translation on its owner.
+ *
+ * The text props of an installation-registered section are here only when
+ * the caller gives the component registry, because only the registry says
+ * which props are text (ADR-0059). The public renderer, the editor and the
+ * validator give it, so a registered translation is written, checked and
+ * shown on the site (ADR-0061).
  */
 export function listTranslatableSiteFields(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<TranslatableSiteField> {
-  return translatableBindings(definition, pageComponents).map(
-    ({ field }) => field,
-  );
+  return translatableBindings(definition, pageComponents).map(({ field }) => field);
 }
 
 /**
@@ -1327,8 +1342,7 @@ export function requireUniqueSiteFieldPaths(
  * so a web address is trimmed and a keyword list is parsed the same way. The
  * language view uses this to put a language's translations into the fields.
  * A path that is not a translatable field is ignored, so a caller checks the
- * paths first. Give `pageComponents` to write the text of registered
- * sections too.
+ * paths first. With the component registry, registered text is written too.
  */
 export function withTranslatableFieldValues(
   definition: SiteDefinition,
@@ -1336,10 +1350,7 @@ export function withTranslatableFieldValues(
   pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const draft = structuredClone(definition) as MutableSiteDefinition;
-  for (const { binding, field } of translatableBindings(
-    definition,
-    pageComponents,
-  )) {
+  for (const { binding, field } of translatableBindings(definition, pageComponents)) {
     const value = values.get(field.path);
     if (value === undefined) continue;
     binding.write(
