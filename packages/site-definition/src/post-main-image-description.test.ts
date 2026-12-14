@@ -397,11 +397,18 @@ describe("another post's stored French main image description", () => {
   it("is kept by a French language view save of a page", () => {
     const stored = siteWithOtherOrphan();
     const view = editorLanguageView(stored, "fr").definition;
+    const page = view.pages[0]!;
     const after: SiteDefinition = {
       ...view,
-      site: { ...view.site, name: "Référence" },
+      pages: view.pages.map((candidate) =>
+        candidate.id === page.id
+          ? { ...candidate, seo: { ...candidate.seo, title: "Accueil" } }
+          : candidate,
+      ),
     };
     const saved = applyLanguageViewChange(stored, "fr", view, after);
+    const savedPage = saved.pages.find(({ id }) => id === page.id)!;
+    expect(savedPage.translations?.fr?.[`${page.id}.seo.title`]?.value).toBe("Accueil");
     expect(otherPost(saved)).toEqual(otherPost(stored));
   });
 

@@ -390,12 +390,13 @@ copies of the text, plus about 45 bytes for each entry's path key and
   text. A refusal there would refuse a read. Only a default-language save of
   its own post (`editBlogPostDefinition`) takes it out, through
   `prunePostTranslations`. That save prunes the stored post before it
-  applies the edit and the new post after, so an old translation cannot come
-  back with a later, different picture, and a save that takes the main image
-  out also takes out its translations. Every other write keeps it:
-  `pruneTranslations` over the whole definition leaves it in place, so a
-  write to another post or to a page changes no post it does not write, and
-  no post's content hash changes without a new revision of that post. The main image address stays shared, so
+  applies the edit. It prunes the new post after the edit. So an old
+  translation cannot come back with a later, different picture. And a save
+  that takes the main image out also takes out its translations. Every other
+  write keeps it: `pruneTranslations` over the whole definition leaves it in
+  place. So a write to another post or to a page changes no post it does not
+  write, and no post's content hash changes without a new revision of that
+  post. The main image address stays shared, so
   `foundry.blog.update` in another language may change the description and
   is still refused for a change to the picture. The share image description
   keeps its field when the share image is removed, so its translation is

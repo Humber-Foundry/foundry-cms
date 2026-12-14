@@ -854,8 +854,9 @@ export function pruneTranslations(
 /**
  * The definition with every translation of one post taken out whose field
  * the post no longer has, including the main image description of a post
- * with no main image (#374). Nothing outside that post changes. A save of
- * the post calls this, so the save changes no other post.
+ * with no main image (#374). Nothing outside that post changes. Only the
+ * default-language save of the post (`editBlogPostDefinition`) calls this,
+ * so that save changes no other post.
  */
 export function prunePostTranslations(
   definition: SiteDefinition,
