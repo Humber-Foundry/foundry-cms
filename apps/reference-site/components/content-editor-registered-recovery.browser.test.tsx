@@ -28,6 +28,7 @@ import "@puckeditor/core/no-external.css";
 import { ContentEditor } from "./content-editor";
 import {
   clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
   readContentEditorOutbox,
   writeContentEditorOutbox,
 } from "../src/content-editor-outbox";
@@ -782,3 +783,42 @@ describe("recovering a record written before #343", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+describe("a browser recovery record at the size limit (#343)", () => {
+  it("keeps a stored record with more than 500 edits, says so, and still saves new edits", async () => {
+    const workspaceId = "workspace_registered_full_record";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = startSite(false);
+    // A tab that closed left a record with more edits than recovery reads.
+    const full = Array.from({ length: 501 }, (_, index) => ({
+      path: `section_hero.title_${index}`,
+      baseValue: "Base",
+      value: `Value ${index}`,
+    }));
+    await writeContentEditorOutbox({
+      workspaceId: `${workspaceId}::closed_tab`,
+      baseRevision: 2,
+      edits: full,
+    });
+
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    // The owner can still edit, and the edit still reaches the server.
+    await enterEditMode(reopened.host);
+    await typeTitle(reopened.host, ownerTitle);
+    await waitFor(
+      () => newsletterTitle(route.stored()) === ownerTitle,
+      "the owner's title to be saved",
+    );
+    expect(reopened.host.textContent).toContain(
+      "Browser recovery storage is unavailable. Keep this tab open until your edits are saved.",
+    );
+    const stored = await listContentEditorOutboxRecords(workspaceId);
+    expect(
+      stored.find(({ workspaceId: id }) => id === `${workspaceId}::closed_tab`)
+        ?.edits,
+    ).toHaveLength(501);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+

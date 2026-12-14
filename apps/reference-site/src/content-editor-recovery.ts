@@ -27,7 +27,13 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import { pageCompositionChanged } from "./page-composition-puck";
 
 const staleEditRecoveryPrefix = "foundry-cms:stale-edit-recovery";
-const maximumRecoveredEdits = 500;
+/**
+ * The most edits one browser recovery record holds: a "Reload latest"
+ * record or a browser outbox record. No write stores more. A stored record
+ * with more is kept and is not read, so recovery stops and the edits stay
+ * in storage (#343).
+ */
+export const maximumRecoveryEdits = 500;
 
 type RecoveryStorage = Pick<Storage, "getItem" | "removeItem" | "setItem">;
 
@@ -949,13 +955,21 @@ function parseRecovery(encoded: string | null) {
   try {
     const parsed: unknown = JSON.parse(encoded);
     if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "edits" in parsed &&
+      Array.isArray(parsed.edits) &&
+      parsed.edits.length > maximumRecoveryEdits
+    ) {
+      return "too_large" as const;
+    }
+    if (
       typeof parsed !== "object" ||
       parsed === null ||
       !("sourceWorkspaceId" in parsed) ||
       typeof parsed.sourceWorkspaceId !== "string" ||
       !("edits" in parsed) ||
       !Array.isArray(parsed.edits) ||
-      parsed.edits.length > maximumRecoveredEdits ||
       !parsed.edits.every(isStaleRecoveryEdit) ||
       new Set(
         (parsed.edits as StaleRecoveryEdit[]).map((edit) =>
@@ -980,6 +994,11 @@ export function preserveStaleEdits(
   sourceWorkspaceId: string,
   edits: ReadonlyArray<StaleRecoveryEdit>,
 ): boolean {
+  // A record with more edits could not be read back, so the write is refused
+  // and the record already stored stays.
+  if (edits.length > maximumRecoveryEdits) {
+    return false;
+  }
   try {
     storage.setItem(
       recoveryKey(sourceWorkspaceId, recoveryId),
@@ -1008,6 +1027,11 @@ export function recoverStaleEdits(
   try {
     const key = recoveryKey(sourceWorkspaceId, recoveryId);
     const recovery = parseRecovery(storage.getItem(key));
+    // A record with too many edits is kept, and recovery stops, so its edits
+    // are not deleted.
+    if (recovery === "too_large") {
+      return { available: false, recovered: [], conflicts: [] };
+    }
     if (
       recovery === null ||
       recovery.sourceWorkspaceId !== sourceWorkspaceId

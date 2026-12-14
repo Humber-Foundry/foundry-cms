@@ -1409,3 +1409,47 @@ describe("the text of a registered section (#343)", () => {
     return toPageComposition(homePage(start)).slotId;
   }
 });
+
+describe("a stored recovery record at the size limit (#343)", () => {
+  const edits = (count: number, prefix = "Value") =>
+    Array.from({ length: count }, (_, index) => ({
+      path: `section_hero.title_${index}`,
+      baseValue: "Base",
+      value: `${prefix} ${index}`,
+    }));
+
+  it("refuses to store more than 500 edits and keeps the record it holds", () => {
+    const storage = createStorage();
+    expect(preserveStaleEdits(storage, "recovery-limit", "workspace-limit", edits(500))).toBe(
+      true,
+    );
+    expect(
+      preserveStaleEdits(storage, "recovery-limit", "workspace-limit", edits(501, "Newer")),
+    ).toBe(false);
+    expect(
+      synchronizeStaleEdits(storage, "recovery-limit", "workspace-limit", edits(501, "Newer")),
+    ).toBe(false);
+    const kept = recoverStaleEdits(
+      storage,
+      "recovery-limit",
+      "workspace-limit",
+      new Map(edits(500).map(({ path }) => [path, "Base"] as const)),
+    );
+    expect(kept.recovered).toEqual(edits(500));
+  });
+
+  it("stops recovery from a stored record with more than 500 edits, and keeps it", () => {
+    const storage = createStorage();
+    const key = "foundry-cms:stale-edit-recovery:workspace-limit:recovery-limit";
+    const stored = JSON.stringify({
+      sourceWorkspaceId: "workspace-limit",
+      edits: edits(501),
+    });
+    storage.setItem(key, stored);
+    expect(
+      recoverStaleEdits(storage, "recovery-limit", "workspace-limit", new Map()),
+    ).toEqual({ available: false, recovered: [], conflicts: [] });
+    expect(storage.getItem(key)).toBe(stored);
+  });
+});
+

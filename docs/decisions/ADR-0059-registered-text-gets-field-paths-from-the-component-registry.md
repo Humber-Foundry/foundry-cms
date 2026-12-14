@@ -185,6 +185,13 @@ factories already follow. The reference installation passes
   recovery (`durableSchemaRecoveryEdits`) also carries each translation, with
   `translationRecoveryEdits`, in the record shape #299 uses.
 
+  Field records make a stored record longer. Both stores now use one limit,
+  `maximumRecoveryEdits` (500 edits). No write stores a record over the
+  limit: the write is refused, the older record stays, and the edit still
+  goes to the server save. A stored record over the limit is not deleted
+  when it is read. Recovery stops, and the editor shows the existing
+  "recovery storage is unavailable" message.
+
 ### 4. A registered rich-text prop is a published rich-text file
 
 Spec #291 section 7 says registered rich-text props become published
