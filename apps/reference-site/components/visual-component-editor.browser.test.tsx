@@ -187,7 +187,7 @@ async function waitForSavesInFlight() {
     }
     if (performance.now() > deadline) {
       throw new Error(
-        `A save did not finish after its editor unmounted. Web Locks still held or requested: ${locks
+        `Web Locks were still held or requested 5 s after the editors unmounted. A save may not have finished: ${locks
           .map((lock) => lock.name)
           .join(", ")}`,
       );
@@ -986,9 +986,9 @@ describe("visual component editor browser acceptance", () => {
   it("shows verified publication evidence with a restore-as-draft action", async () => {
     const publicationId = `publish_${"2".repeat(32)}`;
     const restoreKeys: string[] = [];
-    // Every POST this test receives, with its URL and body. Only restore
-    // requests are counted. Any other POST came from somewhere else, and the
-    // check at the end of the test names it (#338).
+    // Only restore requests are counted. Each other POST is kept with its
+    // URL and body. It came from somewhere else, and the check at the end of
+    // the test names it (#338).
     const otherPosts: Array<{ url: string; body: unknown }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
