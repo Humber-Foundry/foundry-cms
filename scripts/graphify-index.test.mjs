@@ -25,7 +25,15 @@ const graphifyIndexScript = join(
 );
 const refreshLockRef = "refs/graphify/refresh-lock";
 
+let emptyRepository;
+
+// Check the path against .graphifyignore alone. The check runs in an empty
+// repository, so no .gitignore file and no .git/info/exclude file can match.
 function isGraphifyIgnored(path) {
+  if (emptyRepository === undefined) {
+    emptyRepository = mkdtempSync(join(tmpdir(), "graphify-ignore-check-"));
+    git(emptyRepository, "init", "--quiet");
+  }
   return (
     spawnSync(
       "git",
@@ -37,7 +45,7 @@ function isGraphifyIgnored(path) {
         "--quiet",
         path,
       ],
-      { cwd: repositoryRoot },
+      { cwd: emptyRepository },
     ).status === 0
   );
 }
