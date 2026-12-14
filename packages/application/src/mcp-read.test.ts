@@ -6,9 +6,14 @@ import {
   createSiteId,
   duplicatePageInDefinition,
   homePage,
+  languageView,
   mintedPageId,
   referenceSiteDefinition,
   resolvePageSeo,
+  setTranslation,
+  editorPageFieldPaths,
+  translationWork,
+  updateEditableSiteField,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -109,6 +114,7 @@ function activeConnection(
 function fixture(overrides: {
   connection?: McpConnectionGrant | null;
   definition?: SiteDefinition;
+  locale?: string;
   onFind?: () => void;
   resolveConnection?: () => McpConnectionGrant | null;
 } = {}) {
@@ -127,7 +133,7 @@ function fixture(overrides: {
       }),
       siteMetadata: {
         canonicalUrl: "https://foundry.example",
-        locale: "en-CA",
+        locale: overrides.locale ?? "en-CA",
         timeZone: "America/Vancouver",
         async getLiveRelease() {
           return {
@@ -179,6 +185,9 @@ describe("site-scoped MCP read application", () => {
           releaseId: "release-1",
           observedAt: "2026-07-29T17:59:00.000Z",
         },
+        languages: ["en"],
+        defaultLanguage: "en",
+        addressMode: "single",
       },
       meta: {
         observedAt: "2026-07-29T18:00:00.000Z",
@@ -829,5 +838,254 @@ describe("site-scoped MCP read application", () => {
       auditRecorded: true,
     });
     expect(audit).toEqual([]);
+  });
+});
+
+/**
+ * Issue #298: the read tools report the site's languages, and each read can
+ * take one language and return that language view with the count of texts
+ * the language still needs.
+ */
+describe("MCP reads in one language", () => {
+  // Two languages. The second page is shown in English only. The home page
+  // has one French text that is up to date and one that is out of date, and
+  // the post has none.
+  const twoLanguages = (() => {
+    let definition: SiteDefinition = {
+      ...twoPageDefinition,
+      site: {
+        ...twoPageDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+      pages: twoPageDefinition.pages.map((page) =>
+        page.id === secondPageId ? { ...page, languages: ["en"] } : page,
+      ),
+    };
+    definition = setTranslation(
+      definition,
+      "fr",
+      `${siteId}.name`,
+      "Le site de référence",
+    );
+    definition = setTranslation(definition, "fr", "section_hero.title", "Bonjour");
+    definition = setTranslation(
+      definition,
+      "fr",
+      "section_hero.summary",
+      "Ancien texte",
+    );
+    const changed = updateEditableSiteField(definition, {
+      path: "section_hero.summary",
+      value: "New English text",
+    });
+    if (changed === null) throw new Error("no hero summary");
+    return changed;
+  })();
+  const homeId = homePage(twoLanguages).id;
+  const postId = twoLanguages.blog.posts[0]!.id;
+  // A page counts what the page editor counts for it: its own texts, the
+  // texts of the whole site and of every post shown in French (#298; #300
+  // decides whether post texts stay). A post counts its own texts.
+  const counts = (kind: "page" | "post", contentId: string) => {
+    const pagePaths = new Set(editorPageFieldPaths(twoLanguages, contentId));
+    const work = translationWork(twoLanguages, "fr").filter(({ owner, path }) =>
+      kind === "page"
+        ? pagePaths.has(path)
+        : owner.kind === "post" && owner.postId === contentId,
+    );
+    return {
+      missing: work.filter(({ status }) => status === "missing").length,
+      outOfDate: work.filter(({ status }) => status === "outOfDate").length,
+    };
+  };
+
+  it("reports the site's languages, and keeps the locale for older clients", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    const site = await application.getSite(principal);
+
+    expect(site.result).toEqual(
+      expect.objectContaining({
+        locale: "en-CA",
+        displayName: twoLanguages.site.name,
+        languages: ["en", "fr"],
+        defaultLanguage: "en",
+        addressMode: "prefixed",
+      }),
+    );
+    expect(site.result).not.toHaveProperty("translationCounts");
+  });
+
+  it("reports the default language as the locale when the installation locale names another language", async () => {
+    const french: SiteDefinition = {
+      ...twoPageDefinition,
+      site: {
+        ...twoPageDefinition.site,
+        languages: { default: "fr", available: ["fr"], addressMode: "single" },
+      },
+    };
+    const { application } = fixture({ definition: french });
+
+    const site = await application.getSite(principal);
+
+    // The installation locale is en-CA, which is not French, so an older
+    // client that reads `locale` is told the site's own default.
+    expect(site.result).toEqual(
+      expect.objectContaining({ locale: "fr", defaultLanguage: "fr" }),
+    );
+  });
+
+  it.each([
+    ["en", "en-CA", "en-CA"],
+    ["en", "en", "en"],
+    ["en", "fr", "en"],
+    ["en", "fr-CA", "en"],
+    ["en", "en-@@@", "en"],
+    ["en", "", "en"],
+    ["fr", "fr-CA", "fr-CA"],
+    ["fr", "fr", "fr"],
+    ["fr", "en-CA", "fr"],
+  ])(
+    "reports the locale for default %s with the installation locale %j as %s",
+    async (defaultLanguage, installed, expected) => {
+      const definition: SiteDefinition = {
+        ...twoPageDefinition,
+        site: {
+          ...twoPageDefinition.site,
+          languages: {
+            default: defaultLanguage,
+            available: [defaultLanguage],
+            addressMode: "single",
+          },
+        },
+      };
+      const { application } = fixture({ definition, locale: installed });
+
+      const site = await application.getSite(principal);
+
+      expect(site.result).toEqual(
+        expect.objectContaining({ locale: expected }),
+      );
+    },
+  );
+
+  it("reads the site in French with the counts of every page and post", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    const site = await application.getSite(principal, { language: "fr" });
+
+    expect(counts("page", homeId).outOfDate).toBe(1);
+    expect(counts("page", homeId).missing).toBeGreaterThan(0);
+    expect(site.result).toEqual(
+      expect.objectContaining({
+        language: "fr",
+        displayName: "Le site de référence",
+        translationCounts: [
+          { kind: "page", contentId: homeId, ...counts("page", homeId) },
+          { kind: "post", contentId: postId, ...counts("post", postId) },
+        ],
+      }),
+    );
+  });
+
+  it("lists only the content shown in French, with its French title and counts", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    const listed = await application.listContent(principal, {
+      kind: null,
+      limit: 100,
+      cursor: null,
+      language: "fr",
+    });
+
+    expect(
+      listed.result.items.map(({ kind, contentId, translations }) => ({
+        kind,
+        contentId,
+        translations,
+      })),
+    ).toEqual([
+      { kind: "page", contentId: homeId, translations: counts("page", homeId) },
+      { kind: "post", contentId: postId, translations: counts("post", postId) },
+    ]);
+    const english = await application.listContent(principal, {
+      kind: null,
+      limit: 100,
+      cursor: null,
+    });
+    expect(english.result.items).toHaveLength(3);
+    expect(english.result.items[0]).not.toHaveProperty("translations");
+  });
+
+  it("binds a page cursor to its language", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    const first = await application.listContent(principal, {
+      kind: null,
+      limit: 1,
+      cursor: null,
+      language: "fr",
+    });
+    await expect(
+      application.listContent(principal, {
+        kind: null,
+        limit: 1,
+        cursor: first.result.nextCursor,
+      }),
+    ).rejects.toEqual(expect.objectContaining({ code: "VALIDATION_FAILED" }));
+  });
+
+  it("reads one page in French, and does not find a page not shown in French", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    const home = await application.getContent(principal, {
+      kind: "page",
+      contentId: homeId,
+      language: "fr",
+    });
+
+    expect(home.result.document).toEqual(
+      homePage(languageView(twoLanguages, "fr").definition),
+    );
+    expect(home.result.translations).toEqual(counts("page", homeId));
+    await expect(
+      application.getContent(principal, {
+        kind: "page",
+        contentId: secondPageId,
+        language: "fr",
+      }),
+    ).rejects.toEqual(expect.objectContaining({ code: "OBJECT_NOT_FOUND" }));
+  });
+
+  it("refuses a language the site does not have, with a named reason", async () => {
+    const { application } = fixture({ definition: twoLanguages });
+
+    for (const read of [
+      () => application.getSite(principal, { language: "de" }),
+      () =>
+        application.listContent(principal, {
+          kind: null,
+          limit: 1,
+          cursor: null,
+          language: "de",
+        }),
+      () =>
+        application.getContent(principal, {
+          kind: "page",
+          contentId: homeId,
+          language: "de",
+        }),
+    ]) {
+      await expect(read()).rejects.toEqual(
+        expect.objectContaining({
+          code: "VALIDATION_FAILED",
+          reason: "language_not_on_site",
+        }),
+      );
+    }
   });
 });

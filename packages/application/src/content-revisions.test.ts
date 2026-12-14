@@ -197,6 +197,92 @@ describe("content revision application", () => {
     ).rejects.toBeInstanceOf(ContentRevisionConflictError);
   });
 
+  it("raises a post's revision once for each translation write: set, clear only, and both", async () => {
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    const store = createInMemoryContentRevisionStore();
+    const application = createContentRevisionApplication({
+      siteDefinition: twoLanguages,
+      store,
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "translated-blog-workspace-0001");
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000298");
+    await application.commands.createBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 0,
+      post: {
+        id: postId,
+        slug: "first-post",
+        title: "First post",
+        excerpt: "The first post excerpt.",
+        seo: {
+          title: "First post | Foundry",
+          description: "The first post from Foundry.",
+          keywords: [],
+          shareImage: null,
+        },
+        mainImage: null,
+        body: createRichTextDocumentFromPlainText("Original body."),
+      },
+      idempotencyKey: "create-translated-blog-post-0001",
+    });
+    const translate = (
+      baseRevision: number,
+      key: string,
+      translations: Parameters<
+        typeof application.commands.editBlogPost
+      >[0] extends infer Command
+        ? Command extends { translations: infer T }
+          ? T
+          : never
+        : never,
+    ) =>
+      application.commands.editBlogPost({
+        actorId: editorActorId,
+        ...commandInputs,
+        siteId: twoLanguages.site.id,
+        baseRevision,
+        postId,
+        translations,
+        idempotencyKey: key,
+      });
+    const postOf = (saved: Awaited<ReturnType<typeof translate>>) =>
+      saved.definition.blog.posts.find(({ id }) => id === postId)!;
+
+    const set = await translate(1, "translate-blog-post-set", {
+      edits: [
+        { path: `${postId}.title`, value: "Premier article", language: "fr" },
+        { path: `${postId}.excerpt`, value: "Le résumé.", language: "fr" },
+      ],
+      cleared: [],
+    });
+    expect(postOf(set).revision).toBe(2);
+
+    const clearedOnly = await translate(2, "translate-blog-post-clear", {
+      edits: [],
+      cleared: [{ language: "fr", path: `${postId}.title` }],
+    });
+    expect(postOf(clearedOnly).revision).toBe(3);
+    expect(postOf(clearedOnly).translations?.fr?.[`${postId}.title`]).toBeUndefined();
+
+    const both = await translate(3, "translate-blog-post-both", {
+      edits: [{ path: `${postId}.title`, value: "Un article", language: "fr" }],
+      cleared: [{ language: "fr", path: `${postId}.excerpt` }],
+    });
+    expect(postOf(both).revision).toBe(4);
+    expect(postOf(both).translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Un article", basis: "First post" },
+    });
+  });
+
   it("creates and edits a first-class post through immutable site revisions", async () => {
     const store = createInMemoryContentRevisionStore();
     const application = createContentRevisionApplication({

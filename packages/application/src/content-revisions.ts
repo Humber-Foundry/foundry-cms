@@ -23,6 +23,7 @@ import {
   isTranslationLanguage,
   pruneTranslations,
   type TranslationClear,
+  type TranslationSaveChanges,
   foundationPageComponentRegistry,
   findPageByCompositionSlotId,
   homePage,
@@ -39,6 +40,7 @@ import {
   type SiteDefinition,
   siteDefinitionReferencedMediaAssetIds,
   type SiteDefinitionEdit,
+  type SiteId,
   type SitePage,
   type StoredSiteDefinitionSchemaVersion,
   type SiteMediaOccurrence,
@@ -156,22 +158,40 @@ type BlogPostMutationCommand = Readonly<{
   idempotencyKey: string;
 }>;
 
+/**
+ * Start one post. `translations` is optional: the edits and cleared
+ * translations `translationSaveChanges` built for a post started in another
+ * language (issue #298). They are written after the post, in the same
+ * revision.
+ */
 export type CreateBlogPostCommand = BlogPostMutationCommand &
   Readonly<{
     post: Omit<
       BlogPost,
       "revision" | "collectionState" | "targetVisibility"
     >;
+    translations?: TranslationSaveChanges;
   }>;
 
+/**
+ * Rewrite one post. `post` is the whole default-language post, and every
+ * translation is kept. `translations` is a write in one other language
+ * instead: the edits and cleared translations `translationSaveChanges`
+ * built, so the default-language post stays as it is (issue #298).
+ */
 export type EditBlogPostCommand = BlogPostMutationCommand &
-  Readonly<{
-    postId: BlogPostId;
-    post: Omit<
-      BlogPost,
-      "id" | "revision" | "collectionState" | "targetVisibility"
-    >;
-  }>;
+  Readonly<{ postId: BlogPostId }> &
+  (
+    | Readonly<{
+        post: Omit<
+          BlogPost,
+          "id" | "revision" | "collectionState" | "targetVisibility"
+        >;
+      }>
+    | Readonly<{
+        translations: TranslationSaveChanges;
+      }>
+  );
 
 /**
  * What a blog post write gives back: the new revision, the post it acted on,
@@ -304,13 +324,21 @@ export type CreatePageCommand = PageMutationCommand &
     slug: string;
     /** One of the ids in `pageStartingLayouts`, such as `blank`. */
     startingLayout: string;
+    /** The languages the page is shown in. Absent means every one. */
+    languages?: ReadonlyArray<string>;
   }>;
 
 export type RenamePageCommand = PageMutationCommand &
   Readonly<{ pageId: string; title: string; slug: string }>;
 
 export type DuplicatePageCommand = PageMutationCommand &
-  Readonly<{ pageId: string; title: string; slug: string }>;
+  Readonly<{
+    pageId: string;
+    title: string;
+    slug: string;
+    /** The languages the copy is shown in. Absent keeps the source's. */
+    languages?: ReadonlyArray<string>;
+  }>;
 
 export type DeletePageCommand = PageMutationCommand &
   Readonly<{ pageId: string }>;
@@ -1171,6 +1199,72 @@ export function createContentRevisionApplication({
   }
 
   /**
+   * The definition with a new post's first translations written. They are
+   * part of the post's first revision, so its revision stays as the create
+   * set it.
+   */
+  function startedBlogPostDefinition(
+    created: SiteDefinition,
+    postId: BlogPostId,
+    translations: TranslationSaveChanges,
+  ): SiteDefinition {
+    const before = created.blog.posts.find(({ id }) => id === postId)!;
+    const translated = composedAndEditedDefinition(
+      created,
+      [],
+      translations.edits,
+      translations.cleared,
+    );
+    return {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((post) =>
+          post.id === postId ? { ...post, revision: before.revision } : post,
+        ),
+      },
+    };
+  }
+
+  /**
+   * The definition with one post's translations written, and the post's
+   * revision raised once, as any edit of the post raises it.
+   */
+  function translatedBlogPostDefinition(
+    definition: SiteDefinition,
+    siteId: SiteId,
+    postId: BlogPostId,
+    translations: TranslationSaveChanges,
+  ): SiteDefinition {
+    if (definition.site.id !== siteId) {
+      throw new BlogPostSchemaError("cross_site_identifier");
+    }
+    if (!definition.blog.posts.some(({ id }) => id === postId)) {
+      throw new BlogPostSchemaError("post_not_found");
+    }
+    const translated = composedAndEditedDefinition(
+      definition,
+      [],
+      translations.edits,
+      translations.cleared,
+    );
+    // A field edit raises the post's revision already. A write that only
+    // clears translations does not, so it is raised here, once.
+    const before = definition.blog.posts.find(({ id }) => id === postId)!;
+    return {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((post) =>
+          post.id === postId && post.revision === before.revision
+            ? { ...post, revision: post.revision + 1 }
+            : post,
+        ),
+      },
+    };
+  }
+
+  /**
    * One base definition with every submitted page composition written onto its
    * own page, and then every field edit applied.
    *
@@ -1538,6 +1632,9 @@ export function createContentRevisionApplication({
             title: command.title,
             slug: command.slug,
             startingLayout: command.startingLayout,
+            ...(command.languages === undefined
+              ? {}
+              : { languages: command.languages }),
           },
           (base) =>
             addPageToDefinition(
@@ -1547,6 +1644,9 @@ export function createContentRevisionApplication({
                 title: command.title,
                 slug: command.slug,
                 startingLayout: command.startingLayout,
+                ...(command.languages === undefined
+                  ? {}
+                  : { languages: command.languages }),
               },
               isDefinition,
               pageComponents,
@@ -1582,6 +1682,9 @@ export function createContentRevisionApplication({
             pageId: command.pageId,
             title: command.title,
             slug: command.slug,
+            ...(command.languages === undefined
+              ? {}
+              : { languages: command.languages }),
           },
           (base) =>
             duplicatePageInDefinition(
@@ -1591,6 +1694,9 @@ export function createContentRevisionApplication({
                 pageId,
                 title: command.title,
                 slug: command.slug,
+                ...(command.languages === undefined
+                  ? {}
+                  : { languages: command.languages }),
               },
               isDefinition,
               pageComponents,
@@ -1660,13 +1766,21 @@ export function createContentRevisionApplication({
             const persisted = await persistDefinitionMutationWithReplay({
               command,
               requestIdentity: { operation: "create_blog_post", ...command },
-              mutate: (definition) =>
-                createBlogPostDefinition(
+              mutate: (definition) => {
+                const created = createBlogPostDefinition(
                   definition,
                   command.siteId,
                   command.post,
                   isDefinition,
-                ),
+                );
+                return command.translations === undefined
+                  ? created
+                  : startedBlogPostDefinition(
+                      created,
+                      command.post.id,
+                      command.translations,
+                    );
+              },
               blogTransitions: [
                 {
                   commandType: "blog.post.create",
@@ -1694,13 +1808,20 @@ export function createContentRevisionApplication({
               command,
               requestIdentity: { operation: "edit_blog_post", ...command },
               mutate: (definition) =>
-                editBlogPostDefinition(
-                  definition,
-                  command.siteId,
-                  command.postId,
-                  command.post,
-                  isDefinition,
-                ),
+                "post" in command
+                  ? editBlogPostDefinition(
+                      definition,
+                      command.siteId,
+                      command.postId,
+                      command.post,
+                      isDefinition,
+                    )
+                  : translatedBlogPostDefinition(
+                      definition,
+                      command.siteId,
+                      command.postId,
+                      command.translations,
+                    ),
               blogTransitions: [
                 {
                   commandType: "blog.post.edit",

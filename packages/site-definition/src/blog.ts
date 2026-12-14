@@ -5,6 +5,7 @@ import {
   type SiteDefinition,
   type SiteId,
 } from "./index";
+import { pruneTranslations } from "./languages";
 
 export class BlogPostSchemaError extends Error {
   constructor(
@@ -96,6 +97,12 @@ export function editBlogPostDefinition(
   }
   const current = definition.blog.posts[index]!;
   const posts = [...definition.blog.posts];
+  // The replacement is the default-language post. Every translation is kept,
+  // so an older client that names no language deletes no French text (spec
+  // #291 section 4.6). A translation whose field the replacement no longer
+  // has, such as the description of a removed header image, is taken out.
+  // `languages` is kept unless the replacement names it.
+  const languages = replacement.languages ?? current.languages;
   posts[index] = {
     id: current.id,
     revision: current.revision + 1,
@@ -107,11 +114,18 @@ export function editBlogPostDefinition(
     seo: replacement.seo,
     mainImage: replacement.mainImage,
     body: replacement.body,
+    ...(languages === undefined ? {} : { languages }),
+    ...(current.translations === undefined
+      ? {}
+      : { translations: current.translations }),
   };
-  return requireValid({
-    ...definition,
-    blog: { ...definition.blog, posts },
-  }, isDefinition);
+  return requireValid(
+    pruneTranslations({
+      ...definition,
+      blog: { ...definition.blog, posts },
+    }),
+    isDefinition,
+  );
 }
 
 export function unpublishBlogPostDefinition(

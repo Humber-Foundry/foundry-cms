@@ -19,6 +19,7 @@ import {
   type McpConnectionPrincipal,
 } from "@humber-foundry/application";
 import {
+  createRichTextDocumentFromPlainText,
   homePage,
   referenceSiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -88,6 +89,18 @@ const results: Record<string, unknown> = {
     timeZone: "America/Vancouver",
     schemaVersion: referenceSiteDefinition.schemaVersion,
     liveRelease: null,
+    languages: ["en", "fr"],
+    defaultLanguage: "en",
+    addressMode: "prefixed",
+    language: "fr",
+    translationCounts: [
+      {
+        kind: "page",
+        contentId: homePage(referenceSiteDefinition).id,
+        missing: 2,
+        outOfDate: 1,
+      },
+    ],
   },
   "foundry.content.list": { items: [], nextCursor: null },
   "foundry.content.get": {
@@ -116,6 +129,31 @@ const results: Record<string, unknown> = {
       currentRevision: 1,
       contentHash,
     },
+  },
+  "foundry.translation.list": {
+    workspaceId,
+    revision: 1,
+    language: "fr",
+    items: [
+      {
+        path: "section_hero.title",
+        label: "Hero title",
+        owner: { kind: "page", pageId: homePage(referenceSiteDefinition).id },
+        status: "outOfDate",
+        format: "plainText",
+        defaultValue: "A new title",
+        basis: "An old title",
+        value: "Un titre",
+      },
+      {
+        path: "section_contact.body",
+        label: "Contact text",
+        owner: { kind: "page", pageId: homePage(referenceSiteDefinition).id },
+        status: "missing",
+        format: "richText",
+        defaultValue: createRichTextDocumentFromPlainText("Write to us."),
+      },
+    ],
   },
   "foundry.content.patch": {
     ...draftResult,
@@ -292,7 +330,7 @@ const campaignInput = {
   emailContent: { version: "1.0.0", type: "document", children: [] },
 };
 const inputs: Record<string, unknown> = {
-  "foundry.site.get": {},
+  "foundry.site.get": { language: "fr" },
   "foundry.content.list": { kind: null, limit: 10, cursor: null },
   "foundry.content.get": {
     kind: "page",
@@ -300,6 +338,7 @@ const inputs: Record<string, unknown> = {
   },
   "foundry.workspace.open": { expectedRevision: 0, idempotencyKey },
   "foundry.workspace.get": { workspaceId },
+  "foundry.translation.list": { workspaceId, language: "fr" },
   "foundry.content.patch": {
     workspaceId,
     expectedRevision: 0,
@@ -427,7 +466,7 @@ const inputs: Record<string, unknown> = {
 };
 
 describe("MCP protocol-wrapper emission conformance", () => {
-  it("independently validates protocol-wrapper success and business-error emissions for all 35 descriptors", async () => {
+  it("independently validates protocol-wrapper success and business-error emissions for all 36 descriptors", async () => {
     let failingTool: string | null = null;
     const emit = (name: string) => async () => {
       if (failingTool === name) {
@@ -444,6 +483,7 @@ describe("MCP protocol-wrapper emission conformance", () => {
       getContent: emit("foundry.content.get"),
       openWorkspace: emit("foundry.workspace.open"),
       getWorkspace: emit("foundry.workspace.get"),
+      listTranslations: emit("foundry.translation.list"),
       patchContent: emit("foundry.content.patch"),
       createPage: emit("foundry.page.create"),
       renamePage: emit("foundry.page.rename"),

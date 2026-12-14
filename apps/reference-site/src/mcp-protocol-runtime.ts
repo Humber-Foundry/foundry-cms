@@ -407,7 +407,7 @@ export function createMcpProtocolRuntime({
       return {
         uri,
         mimeType: "application/json",
-        text: JSON.stringify(await readApplication.getSite(principal, context)),
+        text: JSON.stringify(await readApplication.getSite(principal, {}, context)),
       };
     }
     if (uri === "foundry://schemas/content") {
@@ -750,7 +750,7 @@ export function createMcpProtocolRuntime({
       if (cursor === undefined) {
         return rpcError(rpc.id, -32602, "Invalid pagination cursor");
       }
-      const site = await readApplication.getSite(principal, context);
+      const site = await readApplication.getSite(principal, {}, context);
       const content = await readApplication.listContent(
         principal,
         {
@@ -806,7 +806,7 @@ export function createMcpProtocolRuntime({
       });
     }
     if (rpc.method === "resources/templates/list") {
-      const site = await readApplication.getSite(principal, context);
+      const site = await readApplication.getSite(principal, {}, context);
       const canReadDraftResources =
         readApplication.getWorkspace !== undefined &&
         (principal.scopes.includes(mcpContentDraftScope) ||
