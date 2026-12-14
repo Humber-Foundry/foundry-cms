@@ -876,6 +876,45 @@ describe("content editor edits made while a save is running", () => {
     expect(conflicted.status).toBe("conflict");
   });
 
+  it("keeps an undo made during a save when a newer revision holds the sent value", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const undone = contentEditorReducer(saving, { type: "undo" });
+
+    const merged = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: sent,
+      revision: 5,
+      sent,
+    });
+
+    expect(merged.workingDefinition).toEqual(referenceSiteDefinition);
+    expect(merged.persistedRevision).toBe(5);
+    expect(merged.status).toBe("saving");
+  });
+
+  it("reports a conflict when a newer revision holds another value than an undo made during a save", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const undone = contentEditorReducer(saving, { type: "undo" });
+    const elsewhere = contentEditorReducer(undone, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Headline from another editor",
+    }).workingDefinition;
+
+    const merged = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 5,
+      sent,
+    });
+
+    expect(merged.workingDefinition).toEqual(referenceSiteDefinition);
+    expect(merged.status).toBe("conflict");
+    expect(Object.keys(merged.errors)).toContain("section_hero.title");
+  });
+
   it("keeps a recovered newer draft when a save restored after a reload ends", () => {
     // After a reload the editor knows the stored attempt only by its key, not
     // the draft it was built from. The working draft holds newer recovered

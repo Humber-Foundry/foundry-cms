@@ -230,6 +230,11 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
   return {
     saves,
     stored: () => stored,
+    /** Stores a revision saved somewhere else, such as another editor. */
+    storeElsewhere(definition: SiteDefinition) {
+      stored = { revision: stored.revision + 1, definition };
+      return stored;
+    },
   };
 }
 
@@ -250,21 +255,40 @@ async function quietPeriod(): Promise<void> {
   await new Promise((resolve) => window.setTimeout(resolve, 600));
 }
 
-function mountEditor(workspaceId: string, { design }: { design: boolean }) {
+type MountOptions = Readonly<{
+  design: boolean;
+  /** The revision the page loads. Revision 4, the start draft, by default. */
+  initial?: Readonly<{ revision: number; definition: SiteDefinition }>;
+  /** A fresh workspace opened to carry edits from a stale one. */
+  staleRecovery?: Readonly<{ id: string; sourceWorkspaceId: string }>;
+}>;
+
+function mountEditor(
+  workspaceId: string,
+  {
+    design,
+    initial = { revision: 4, definition: referenceSiteDefinition },
+    staleRecovery,
+  }: MountOptions,
+) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = () =>
+  const initialRevision = revisionRecord(
+    workspaceId,
+    initial.revision,
+    initial.definition,
+  );
+  const render = (head = initialRevision) =>
     root.render(
       createElement(ContentEditor, {
         csrfToken: "csrf-autosave",
-        initialRevision: revisionRecord(
-          workspaceId,
-          4,
-          referenceSiteDefinition,
-        ) as never,
+        initialRevision: initialRevision as never,
         initialPreviewUrl: "/preview/autosave",
         activeWorkspaceUrl: `/dash/design?workspace=${workspaceId}`,
+        revisionHead: head as never,
+        revisionHeadPreviewUrl: `/preview/autosave/${head.revision}`,
+        ...(staleRecovery === undefined ? {} : { staleRecovery }),
         ...(design
           ? {
               heading: "Design",
@@ -277,7 +301,10 @@ function mountEditor(workspaceId: string, { design }: { design: boolean }) {
       }),
     );
   flushSync(() => render());
-  return { host, root };
+  /** A newer revision reaches this page, as another editor's save does. */
+  const setHead = (revision: number, definition: SiteDefinition) =>
+    flushSync(() => render(revisionRecord(workspaceId, revision, definition)));
+  return { host, root, setHead };
 }
 
 const accentInput = (host: HTMLElement, value: string) =>
@@ -318,6 +345,14 @@ const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
 const startName = referenceSiteDefinition.site.name;
 const nameA = "Name sent first";
 const nameB = "Name typed during the save";
+const nameX = "Name saved in another editor";
+
+function withSiteName(name: string): SiteDefinition {
+  return {
+    ...referenceSiteDefinition,
+    site: { ...referenceSiteDefinition.site, name },
+  };
+}
 
 /** Switches the page editor to Edit and returns a getter for the site name field. */
 async function siteNameField(page: HTMLElement) {
@@ -383,25 +418,33 @@ describe("editing while an autosave runs", () => {
   const workspaces: string[] = [];
 
   async function open(workspaceId: string, design = true) {
+    return (await openEditor(workspaceId, { design })).host;
+  }
+
+  async function openEditor(workspaceId: string, options: MountOptions) {
     await clearContentEditorOutbox(workspaceId);
     workspaces.push(workspaceId);
-    return reopen(workspaceId, design);
+    return mount(workspaceId, options);
   }
 
   /** Opens the editor again without clearing browser recovery storage, as a reload does. */
   async function reopen(workspaceId: string, design = true) {
-    const editor = mountEditor(workspaceId, { design });
+    return (await mount(workspaceId, { design })).host;
+  }
+
+  async function mount(workspaceId: string, options: MountOptions) {
+    const editor = mountEditor(workspaceId, options);
     mounted.push(editor.root);
     await waitFor(
       () =>
         editor.host.querySelector(
-          design
+          options.design
             ? ".design-option input:not([disabled])"
             : ".mode-toggle button",
         ) !== null,
       "editor_not_ready",
     );
-    return editor.host;
+    return editor;
   }
 
   afterEach(async () => {
@@ -410,6 +453,9 @@ describe("editing while an autosave runs", () => {
     }
     vi.restoreAllMocks();
     document.body.replaceChildren();
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.includes("workspace_kept_")) window.localStorage.removeItem(key);
+    }
     for (const workspaceId of workspaces.splice(0)) {
       await clearContentEditorOutbox(workspaceId);
     }
@@ -688,6 +734,9 @@ describe("editing while an autosave runs", () => {
       ["acknowledged stale", "acknowledged stale"],
       ["idempotency_key_conflict", "key conflict"],
       ["422", "invalid"],
+      ["network failure", "network"],
+      ["external revision with the sent value", "external sent"],
+      ["external revision with another value", "external other"],
     ] as const;
     // "nothing" shows each outcome is the same as before #326.
     const actions = ["nothing", "edit", "undo to start"] as const;
@@ -726,12 +775,42 @@ describe("editing while an autosave runs", () => {
         "_",
       );
       const route = standInRevisionsRoute(workspaceId);
-      const host = await open(workspaceId, false);
+      const editor = await openEditor(workspaceId, { design: false });
+      const host = editor.host;
       const name = await siteNameField(host);
       await userEvent.fill(name(), nameA);
       await waitFor(() => route.saves.length === 1, "first_save_not_sent");
       const finalName = await doOwnerAction(host, name, action);
       expect(statusLabel(host)).toBe("Saving…");
+
+      if (outcome === "external sent" || outcome === "external other") {
+        // Another editor of this workspace saves revision 5 while this save
+        // runs, so this save is refused as out of date when it ends.
+        const elsewhere = route.storeElsewhere(
+          withSiteName(outcome === "external sent" ? nameA : nameX),
+        );
+        editor.setHead(elsewhere.revision, elsewhere.definition);
+        expect(name().value).toBe(finalName);
+        route.saves[0]!.finish("ok");
+        await waitFor(
+          () => host.textContent?.includes(conflictMessage) === true,
+          "conflict_message_not_shown",
+        );
+        expect(name().value).toBe(finalName);
+        // Browser recovery storage keeps the value on screen as a change
+        // against revision 5, or nothing when the two are the same.
+        await waitForRecord(
+          workspaceId,
+          (record) =>
+            finalName === elsewhere.definition.site.name
+              ? record === null
+              : record?.baseRevision === 5 &&
+                storedName(record) === finalName,
+          "edit_not_stored_against_the_newer_revision",
+        );
+        expect(route.saves).toHaveLength(1);
+        return;
+      }
 
       route.saves[0]!.finish(outcome);
 
@@ -750,7 +829,7 @@ describe("editing while an autosave runs", () => {
         expect(route.stored().definition.site.name).toBe(finalName);
         return;
       }
-      if (outcome === "lost") {
+      if (outcome === "lost" || outcome === "network") {
         if (action === "nothing") {
           // As before #326, the owner presses Save to send it again.
           await waitFor(
@@ -825,6 +904,32 @@ describe("editing while an autosave runs", () => {
             record.edits.find((edit) => edit.path === siteNamePath)?.baseValue,
           ).toBe(startName);
         }
+        // The owner starts a fresh workspace. The stand-in route does not
+        // create one, so the page stays here after it writes the edits it
+        // carries; the fresh workspace is then opened on production.
+        await userEvent.click(toolbarButton(host, "Start a fresh draft"));
+        const recoveryPrefix = `foundry-cms:stale-edit-recovery:${workspaceId}:`;
+        let recoveryKey: string | undefined;
+        await waitFor(() => {
+          recoveryKey = Object.keys(window.localStorage).find((key) =>
+            key.startsWith(recoveryPrefix),
+          );
+          return recoveryKey !== undefined;
+        }, "edits_not_carried_to_a_fresh_workspace");
+        const freshWorkspaceId = `${workspaceId}_fresh`;
+        const fresh = await openEditor(freshWorkspaceId, {
+          design: false,
+          initial: { revision: 1, definition: referenceSiteDefinition },
+          staleRecovery: {
+            id: recoveryKey!.slice(recoveryPrefix.length),
+            sourceWorkspaceId: workspaceId,
+          },
+        });
+        const freshName = await siteNameField(fresh.host);
+        await waitFor(
+          () => freshName().value === finalName,
+          "fresh_workspace_does_not_hold_the_owner_value",
+        );
         return;
       }
       // idempotency_key_conflict and 422: the save was not applied.

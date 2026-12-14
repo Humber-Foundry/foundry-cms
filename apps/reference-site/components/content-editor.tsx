@@ -494,11 +494,20 @@ export function ContentEditor({
 
   useEffect(() => {
     if (revisionHead.revision > state.persistedRevision) {
+      // The draft an attempt that has not ended was sent from, if this page
+      // built it. Read before the attempt is discarded.
+      const sent =
+        attemptDraft.current !== null &&
+        attemptDraft.current.idempotencyKey ===
+          persistence.attempt?.idempotencyKey
+          ? attemptDraft.current.definition
+          : undefined;
       persistence.discardAttempt();
       dispatch({
         type: "externalRevision",
         definition: revisionHead.definition,
         revision: revisionHead.revision,
+        ...(sent === undefined ? {} : { sent }),
       });
       setApprovalId(null);
       setPublication((current) =>
