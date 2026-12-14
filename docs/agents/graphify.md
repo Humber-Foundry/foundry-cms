@@ -77,8 +77,10 @@ exits successfully. The wrapper rejects an empty graph and rejects extraction
 diagnostics that prove skipped files, failed workers, missing extractors or
 dependencies, or incomplete relationship resolution. A source that legitimately
 produces no graph nodes must be excluded explicitly in `.graphifyignore`;
-Foundry's published Site Definition JSON is excluded there because it is data,
-not code. If the refresh reports an AST permission error, incomplete result, or
+Foundry's Site Definition JSON, published files and test fixtures alike, is
+excluded there because it is data, not code. List each file by its exact path.
+A test in `scripts/graphify-index.test.mjs` fails when a tracked Site
+Definition JSON file is not listed. If the refresh reports an AST permission error, incomplete result, or
 empty graph, rerun the same command with approved local execution; never publish
 or rely on the incomplete result.
 

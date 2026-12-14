@@ -421,6 +421,51 @@ describe("commit-pinned Graphify index", () => {
     ).toBe(false);
   });
 
+  it("excludes every tracked Site Definition JSON file from code extraction", () => {
+    // Graphify gets no nodes from Site Definition JSON, and one such file
+    // that is not ignored stops every refresh (#346).
+    const graphifyIgnore = join(repositoryRoot, ".graphifyignore");
+    const trackedJson = execFileSync("git", ["ls-files", "-z", "--", "*.json"], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter((path) => path.length > 0);
+    const siteDefinitions = trackedJson.filter((path) => {
+      let value;
+      try {
+        value = JSON.parse(readFileSync(join(repositoryRoot, path), "utf8"));
+      } catch {
+        return false;
+      }
+      return (
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        "definitionVersion" in value &&
+        "schemaVersion" in value
+      );
+    });
+    const notIgnored = siteDefinitions.filter(
+      (path) =>
+        spawnSync(
+          "git",
+          [
+            "-c",
+            `core.excludesFile=${graphifyIgnore}`,
+            "check-ignore",
+            "--no-index",
+            "--quiet",
+            path,
+          ],
+          { cwd: repositoryRoot },
+        ).status !== 0,
+    );
+
+    expect(siteDefinitions.length).toBeGreaterThan(0);
+    expect(notIgnored).toEqual([]);
+  });
+
   it("excludes the data-only MCP evidence manifest from code extraction", () => {
     const ignoredPaths = readFileSync(
       join(repositoryRoot, ".graphifyignore"),
