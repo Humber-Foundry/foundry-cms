@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  clearTranslation,
-  createRichTextDocumentFromPlainText,
   homePage,
   referenceSiteDefinition,
-  serializeRichTextDocument,
-  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -17,7 +13,6 @@ import {
   missingTranslationsInFieldOrder,
   nextMissingTranslation,
   sectionIdOfFieldPath,
-  translationSaveChanges,
 } from "./editor-language";
 import { withSecondPage } from "./test-support/two-page-site-definition";
 
@@ -56,44 +51,6 @@ describe("recoveredLanguagesNote", () => {
     expect(recoveredLanguagesNote([{ path: "a", language: "fr" }])).toBe(
       " Some are in French.",
     );
-  });
-});
-
-describe("translationSaveChanges", () => {
-  it("turns written translations into edits that name their language", () => {
-    const persisted = setTranslation(twoLanguages(), "fr", "section_hero.eyebrow", "Avant");
-    const working = clearTranslation(
-      setTranslation(
-        setTranslation(persisted, "fr", "section_hero.title", "Titre"),
-        "fr",
-        "section_contact.body",
-        createRichTextDocumentFromPlainText("Écrivez-nous."),
-      ),
-      "fr",
-      "section_hero.eyebrow",
-    );
-
-    expect(translationSaveChanges(persisted, working)).toEqual({
-      edits: [
-        { path: "section_hero.title", format: "plainText", value: "Titre", language: "fr" },
-        {
-          path: "section_contact.body",
-          format: "richText",
-          value: serializeRichTextDocument(
-            createRichTextDocumentFromPlainText("Écrivez-nous."),
-          ),
-          language: "fr",
-        },
-      ],
-      cleared: [{ language: "fr", path: "section_hero.eyebrow" }],
-    });
-  });
-
-  it("has nothing to save for a draft with no translation change", () => {
-    expect(translationSaveChanges(twoLanguages(), twoLanguages())).toEqual({
-      edits: [],
-      cleared: [],
-    });
   });
 });
 

@@ -1,15 +1,9 @@
 import {
   listEditableSiteFields,
-  listTranslatableSiteFields,
   pageFieldPath,
-  serializeRichTextDocument,
-  translationChanges,
   type PageSection,
-  type RichTextDocument,
   type SiteDefinition,
-  type SiteDefinitionEdit,
   type SitePage,
-  type TranslationClear,
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
@@ -17,10 +11,10 @@ import { fieldsForEditorPage } from "./editor-page-selection";
 
 /**
  * The editor's rules for working in a site language (spec #291 sections 4.1,
- * 4.2 and 4.6). The language view itself, and the rule that turns a change
- * made in a language back into the stored draft, are in the
- * `site-definition` package (`editorLanguageView`,
- * `applyLanguageViewChange`).
+ * 4.2 and 4.6). The language view itself, the rule that turns a change made
+ * in a language back into the stored draft, and the translations a save
+ * carries are in the `site-definition` package (`editorLanguageView`,
+ * `applyLanguageViewChange`, `translationSaveChanges`).
  */
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
@@ -49,44 +43,6 @@ export function recoveredLanguagesNote(
   return languages.length === 0
     ? ""
     : ` Some are in ${languageList.format(languages.map(languageName))}.`;
-}
-
-/**
- * The translations a save must carry. The ordinary field edits carry only
- * default-language text, so each translation `working` writes becomes an edit
- * that names its language, and each translation it takes out is listed in
- * `cleared`. The server sets each `basis` again when it writes.
- */
-export function translationSaveChanges(
-  persisted: SiteDefinition,
-  working: SiteDefinition,
-): Readonly<{
-  edits: ReadonlyArray<SiteDefinitionEdit>;
-  cleared: ReadonlyArray<TranslationClear>;
-}> {
-  const formats = new Map(
-    listTranslatableSiteFields(working, installedPageComponentRegistry).map(
-      (field) => [field.path, field.format],
-    ),
-  );
-  const { written, cleared } = translationChanges(persisted, working);
-  return {
-    edits: written.flatMap(({ language, path, value }): SiteDefinitionEdit[] => {
-      const format = formats.get(path);
-      if (format === undefined) return [];
-      return [
-        format === "richText"
-          ? {
-              path,
-              format,
-              value: serializeRichTextDocument(value as RichTextDocument),
-              language,
-            }
-          : { path, format, value: value as string, language },
-      ];
-    }),
-    cleared,
-  };
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   listTranslatableSiteFields,
   setTranslation,
   pageCompositionSlotId,
+  translationSaveChanges,
   toPageComposition,
   toPageCompositionIdentity,
   updateEditableSiteField,
@@ -86,7 +87,6 @@ import {
   missingTranslationsInFieldOrder,
   nextMissingTranslation,
   sectionIdOfFieldPath,
-  translationSaveChanges,
 } from "../src/editor-language";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
@@ -485,6 +485,7 @@ export function ContentEditor({
       translationSaveChanges(
         state.persistedDefinition,
         state.workingDefinition,
+        installedPageComponentRegistry,
       ),
     [state.persistedDefinition, state.workingDefinition],
   );

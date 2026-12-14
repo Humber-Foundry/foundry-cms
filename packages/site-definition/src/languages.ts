@@ -13,12 +13,17 @@ import {
   serializeSiteDefinitionRichTextForPublication,
   withTranslatableFieldValues,
   type PublishedRichTextArtifact,
+  type SiteDefinitionEdit,
   type TranslatableFieldOwner,
   type TranslatableSiteField,
 } from "./editable-fields";
 import type { PageComponentRegistry } from "./page-component-registry";
 import { homePageSlug, pageFieldPath, reservedPageSlugs } from "./pages";
-import { validateRichTextDocument, type RichTextDocument } from "./rich-text";
+import {
+  serializeRichTextDocument,
+  validateRichTextDocument,
+  type RichTextDocument,
+} from "./rich-text";
 import { siteHrefPageId } from "./site-href";
 
 /**
@@ -916,4 +921,49 @@ export function translationChanges(
     if (!next.has(key)) cleared.push({ language, path });
   }
   return { written, cleared };
+}
+
+/**
+ * The translations a save must carry, as the save command takes them. Each
+ * translation `working` writes becomes a field edit that names its language,
+ * with rich text serialized. Each translation it takes out is listed in
+ * `cleared`. The server sets each `basis` again when it writes.
+ *
+ * This is the one split of a language write into the save. The page editor
+ * and the MCP write tools (#298) both call it, with the component registry
+ * of the site. Without the registry, the text of a registered section has
+ * no field, so its translation is not carried (ADR-0059 section 3).
+ */
+export function translationSaveChanges(
+  persisted: SiteDefinition,
+  working: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): Readonly<{
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  cleared: ReadonlyArray<TranslationClear>;
+}> {
+  const formats = new Map(
+    listTranslatableSiteFields(working, pageComponents).map((field) => [
+      field.path,
+      field.format,
+    ]),
+  );
+  const { written, cleared } = translationChanges(persisted, working);
+  return {
+    edits: written.flatMap(({ language, path, value }): SiteDefinitionEdit[] => {
+      const format = formats.get(path);
+      if (format === undefined) return [];
+      return [
+        format === "richText"
+          ? {
+              path,
+              format,
+              value: serializeRichTextDocument(value as RichTextDocument),
+              language,
+            }
+          : { path, format, value: value as string, language },
+      ];
+    }),
+    cleared,
+  };
 }
