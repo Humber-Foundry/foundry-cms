@@ -1810,11 +1810,29 @@ describe("editing a text styled in capitals (#349)", () => {
   }
 
   /**
-   * Mounts the editor with two texts styled in capitals: the hero eyebrow, as
-   * the public stylesheet styles every eyebrow, and the services introduction,
-   * which only this test styles so that a multiline text is covered too.
-   * Every request hangs except the publication lookup, so a save that starts
-   * is seen and never finishes.
+   * Finds a text on the editor canvas. The editor can draw a new canvas
+   * document, so the canvas is found again on each try.
+   */
+  async function findOnCanvas(
+    host: HTMLElement,
+    selector: string,
+  ): Promise<HTMLElement> {
+    for (let index = 0; index < 100; index += 1) {
+      const found = (await editorCanvasDocument(host))
+        .querySelector<HTMLElement>(selector);
+      if (found !== null) return found;
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    throw new Error(`canvas_text_not_found:${selector}`);
+  }
+
+  /**
+   * Mounts the editor and adds a style rule to its canvas that shows two texts
+   * in capitals: the hero eyebrow and the services introduction. The public
+   * stylesheet shows every eyebrow in capitals; the test adds the rule itself
+   * so the test does not depend on that stylesheet. The introduction is a
+   * multiline text. Every request hangs except the publication lookup, so a
+   * save that starts is seen and never finishes.
    */
   async function mountCapitalsEditor(workspaceId: string) {
     await clearContentEditorOutbox(workspaceId);
@@ -1853,19 +1871,12 @@ describe("editing a text styled in capitals (#349)", () => {
     style.textContent =
       ".eyebrow, .section-heading p { text-transform: uppercase; }";
     canvasDocument.head.append(style);
-    let target: HTMLElement | null = null;
-    for (let index = 0; index < 100 && target === null; index += 1) {
-      target = canvasDocument.querySelector<HTMLElement>(eyebrowSelector);
-      if (target === null) {
-        await new Promise((resolve) => window.setTimeout(resolve, 20));
-      }
-    }
-    expect(target).not.toBeNull();
+    const target = await findOnCanvas(host, eyebrowSelector);
     // The test is only meaningful while the text really shows in capitals.
-    expect(canvasDocument.defaultView!.getComputedStyle(target!).textTransform)
+    expect(target.ownerDocument.defaultView!.getComputedStyle(target).textTransform)
       .toBe("uppercase");
-    expect(target!.innerText).toBe(eyebrow.toUpperCase());
-    return { host, canvasDocument, target: target!, fetchMock };
+    expect(target.innerText).toBe(eyebrow.toUpperCase());
+    return { host, target, fetchMock };
   }
 
   /** Selects the whole text and types over it, the way the owner does. */
@@ -1922,7 +1933,9 @@ describe("editing a text styled in capitals (#349)", () => {
 
   it("stores an edit that only changes the text to capitals", async () => {
     // The text reads the same before and after on screen; the stored value
-    // still changes, because the owner typed it.
+    // still changes, because the owner typed it. Main passes this test too,
+    // because it stored capitals anyway. It fails on a fix that compares the
+    // text as displayed, such as the one tried in 42f42bd1.
     const workspaceId = "workspace_browser_capitals_upper";
     const { target } = await mountCapitalsEditor(workspaceId);
 
@@ -1964,9 +1977,7 @@ describe("editing a text styled in capitals (#349)", () => {
     let shown: string | null | undefined = null;
     for (let index = 0; index < 100 && shown !== eyebrow; index += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 20));
-      // The editor can draw a new canvas document, so it is found again.
-      shown = (await editorCanvasDocument(host))
-        .querySelector<HTMLElement>(eyebrowSelector)?.textContent;
+      shown = (await findOnCanvas(host, eyebrowSelector)).textContent;
     }
     expect(shown).toBe(eyebrow);
     await clearContentEditorOutbox(workspaceId);
@@ -1974,23 +1985,26 @@ describe("editing a text styled in capitals (#349)", () => {
 
   it("keeps a typed line break in a multiline text and none in a single-line text", async () => {
     const workspaceId = "workspace_browser_capitals_lines";
-    const { canvasDocument, target } = await mountCapitalsEditor(workspaceId);
-    const introduction = canvasDocument.querySelector<HTMLElement>(
+    const { host } = await mountCapitalsEditor(workspaceId);
+    const introduction = await findOnCanvas(
+      host,
       '#section_services [data-inline-edit="introduction"]',
     );
-    expect(introduction).not.toBeNull();
     expect(
-      canvasDocument.defaultView!.getComputedStyle(introduction!).textTransform,
+      introduction.ownerDocument.defaultView!.getComputedStyle(introduction)
+        .textTransform,
     ).toBe("uppercase");
 
-    await typeOverAndLeave(introduction!, "First line{Enter}second line");
+    await typeOverAndLeave(introduction, "First line{Enter}second line");
     expect(
       await outboxValue(workspaceId, "section_services.introduction"),
     ).toBe("First line\nsecond line");
 
     // Enter ends a single-line text; it never becomes part of the value.
+    const target = await findOnCanvas(host, eyebrowSelector);
     await typeOver(target, "One line{Enter}");
-    expect(canvasDocument.activeElement).not.toBe(target);
+    expect(target.isConnected).toBe(true);
+    expect(target.ownerDocument.activeElement).not.toBe(target);
     expect(await outboxValue(workspaceId)).toBe("One line");
     await clearContentEditorOutbox(workspaceId);
   });
