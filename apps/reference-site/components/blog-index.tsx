@@ -74,7 +74,7 @@ export function PublicBlogPostList({
    * On a page with a language in its address: the posts are in the default
    * language's blog, so each link carries `hreflang` like the header Blog
    * link, and each missing translation is marked (ADR-0061). Absent
-   * elsewhere, so those cards are drawn as before.
+   * elsewhere: then the cards have no `lang` and no `hreflang`.
    */
   publicLanguage?: PublicLanguageContext;
 }) {
@@ -84,14 +84,13 @@ export function PublicBlogPostList({
     <ul>
       {posts.map((post, index) => {
         const thumbnail = blogPostThumbnail(post);
-        const textLanguages =
+        const { link, textLanguages } =
           publicLanguage === undefined
-            ? {}
-            : postCardTextLanguages(publicLanguage, post, thumbnail);
-        const link =
-          publicLanguage === undefined
-            ? { href: postHref(post) }
-            : { ...publicLanguage.blog, href: postHref(post) };
+            ? { link: { href: postHref(post) }, textLanguages: {} }
+            : {
+                link: { ...publicLanguage.blog, href: postHref(post) },
+                textLanguages: postCardTextLanguages(publicLanguage, post, thumbnail),
+              };
         return (
           <li key={post.id}>
             {thumbnail === null ? null : (

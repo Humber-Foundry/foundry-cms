@@ -74,7 +74,7 @@ language (decision 3).
 The page is in the default language (`<html lang>`). Each item carries the
 `lang` of its own language, and the heading asks for a language in every
 site language. Each part of the heading carries the language its text is
-really in (`productStringLanguage`). For a language that the product does
+in (`productStringLanguage`). For a language that the product does
 not ship and the installation does not override, that is the English text,
 so the part says `en`. The heading shows each text once.
 
@@ -111,7 +111,7 @@ it with the right voice. A translated text never carries it.
 - **Built-in sections, the site name and navigation labels.** The renderers
   mark each such text. A plain text gets a `<span lang>`. Rich text gets the
   `lang` on its existing container.
-- **The post cards on the home page.** A post title, summary and share image
+- **The post cards on the home page.** A post title, excerpt and share image
   description that have no translation are marked in the same way. A main
   image description is not a translatable field, so on a page in another
   language it is always marked with the default language.
@@ -162,6 +162,13 @@ static copy step and `npm run build` fail if one is missing. Node runs the
 script without the TypeScript loader, so it holds its own copy of the slug
 rule. A test checks that it lists the same pages the app prerenders.
 
+`scripts/language-pages-static-routing.test.mjs` proves the other half: a
+file in that list is served at its address with no Worker run. It lays out
+the files that `publicHtmlFiles` lists for a two-language fixture, runs
+Wrangler with the `assets` settings of `wrangler.jsonc` and a stub Worker
+that marks each response it makes, and fails if a language page comes back
+with the mark. It also fails if `run_worker_first` is set.
+
 This adds a row to the table in ADR-0051 section 1:
 
 | Public path | Built file | Static file |
@@ -182,7 +189,11 @@ run the Worker and count nothing. Issue #305 adds the language label.
 
 - A `prefixed` site serves every page in every language that shows it, as
   static files with no Worker run.
-- A `single` site renders the same HTML, page data included. The stylesheet
+- A `single` site renders the same HTML, page data included. To check it,
+  build `main` and the branch with
+  `src/test-support/single-language-site-with-posts.json` as the published
+  site, and compare the HTML files after removing the build id and the asset
+  file hashes. The pull request of #296 lists the commands. The stylesheet
   has new rules, so its file name (a hash of its content) changes, and so
   does the build id.
 - Not done here: the head of each language page (`hreflang` alternates,

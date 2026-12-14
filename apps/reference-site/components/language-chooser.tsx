@@ -7,6 +7,25 @@ import { Fragment } from "react";
 import { productStringLanguage, productStringsFor } from "@/src/product-strings";
 import { languageChooser } from "@/src/public-language";
 
+/** One part of the chooser heading: a text and the language it is in. */
+type HeadingPart = Readonly<{ text: string; lang: string }>;
+
+/**
+ * The parts of the chooser heading: the heading in each site language, with
+ * the language its text is in. A language that the product does not
+ * ship, and that the installation does not override, gets the English text,
+ * so its part says `en`. A text is shown once.
+ */
+function headingParts(languages: readonly string[]): ReadonlyArray<HeadingPart> {
+  const parts: HeadingPart[] = [];
+  for (const language of languages) {
+    const text = productStringsFor(language).languageChooser.title;
+    if (parts.some((part) => part.text === text)) continue;
+    parts.push({ text, lang: productStringLanguage(language, "languageChooser", "title") });
+  }
+  return parts;
+}
+
 /**
  * The page at `/` of a `prefixed` site: a language chooser drawn by the
  * product (spec #291 decision 3, ADR-0061).
@@ -20,24 +39,6 @@ import { languageChooser } from "@/src/public-language";
  * The page is in the default language (`<html lang>`), so each item names
  * its own language, and the heading asks in every language.
  */
-/**
- * The parts of the chooser heading: the heading in each site language, with
- * the language its text is really in. A language that the product does not
- * ship, and that the installation does not override, gets the English text,
- * so its part says `en`. A text is shown once.
- */
-function headingParts(
-  languages: readonly string[],
-): ReadonlyArray<Readonly<{ text: string; lang: string }>> {
-  const parts: Array<Readonly<{ text: string; lang: string }>> = [];
-  for (const language of languages) {
-    const text = productStringsFor(language).languageChooser.title;
-    if (parts.some((part) => part.text === text)) continue;
-    parts.push({ text, lang: productStringLanguage(language, "languageChooser", "title") });
-  }
-  return parts;
-}
-
 export function LanguageChooser({ definition }: Readonly<{ definition: SiteDefinition }>) {
   const choices = languageChooser(definition);
   return (
