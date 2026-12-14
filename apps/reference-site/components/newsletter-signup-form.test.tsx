@@ -49,8 +49,12 @@ describe("the newsletter signup form, before any JavaScript runs", () => {
     expect(html).toContain('autoComplete="email"');
   });
 
-  it("starts with the field locked until the server answers", () => {
-    expect(markup()).toContain("disabled");
+  it("starts with the field and the button locked until the page hydrates", () => {
+    // Text typed before hydration would not reach React's state, so the form
+    // would send an empty address.
+    const html = markup();
+    expect(/<input[^>]*disabled/u.test(html)).toBe(true);
+    expect(/<button[^>]*disabled/u.test(html)).toBe(true);
   });
 
   it("carries no address and no site key in the first response", () => {

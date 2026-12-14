@@ -4,6 +4,9 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  * A visitor's contact message, followed from the public home page to the
  * Messages screen, against the built Worker and a local D1 database.
  *
+ * The page asks the Worker whether a form works only when the visitor starts
+ * to use it (#284): the check counts the status requests and their answers.
+ *
  * The visitor uses the real Turnstile widget with Cloudflare's test site key,
  * and the Worker's siteverify call reaches Cloudflare with the test secret.
  * The owner is signed in through the harness's Access stand-in (ADR-0050).
@@ -21,9 +24,25 @@ const visitorFillTimeMs = 3_000;
 
 async function sendTheContactForm(harness) {
   const page = await harness.newVisitorPage();
-  await page.goto(`${harness.origin}/`, { waitUntil: "domcontentloaded" });
+  const statusAnswers = [];
+  page.on("response", (response) => {
+    const { pathname } = new URL(response.url());
+    if (
+      response.request().method() === "GET" &&
+      (pathname === "/api/forms/contact/submissions" ||
+        pathname === "/api/newsletter/signup")
+    ) {
+      statusAnswers.push({ pathname, status: response.status() });
+    }
+  });
+  await page.goto(`${harness.origin}/`, { waitUntil: "load" });
   const form = page.locator(".contact-form-section");
   await form.waitFor();
+  // Time for any status request made at load to show up. None must come.
+  await page.waitForTimeout(1_500);
+  if (statusAnswers.length !== 0) {
+    throw new Error(`form_status_on_load:${JSON.stringify(statusAnswers)}`);
+  }
 
   const name = form.locator('[name="name"]');
   await name.waitFor();
@@ -49,6 +68,19 @@ async function sendTheContactForm(harness) {
     undefined,
     { timeout: 30_000 },
   );
+  // The first use asked the Worker one time, and the Worker said the contact
+  // form works. Filling three fields asked nothing more. Focusing the field
+  // scrolls the page, so the signup form may also have asked one time.
+  const contactAnswers = statusAnswers.filter(
+    (answer) => answer.pathname === "/api/forms/contact/submissions",
+  );
+  if (
+    contactAnswers.length !== 1 ||
+    contactAnswers[0].status !== 200 ||
+    statusAnswers.length - contactAnswers.length > 1
+  ) {
+    throw new Error(`form_status_on_first_use:${JSON.stringify(statusAnswers)}`);
+  }
   const waited = Date.now() - ready;
   if (waited < visitorFillTimeMs) {
     await new Promise((wait) => setTimeout(wait, visitorFillTimeMs - waited));

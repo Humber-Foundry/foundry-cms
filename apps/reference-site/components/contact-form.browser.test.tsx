@@ -62,13 +62,31 @@ function type(name: string, value: string) {
   element.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+/**
+ * A visitor scroll: a wheel turn, then the scroll it causes. A scroll with no
+ * visitor input before it does not count as a use of the form.
+ */
+function visitorScrollsTo(target: HTMLElement) {
+  document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  target.scrollIntoView();
+}
+
+/** Waits long enough for a request the form should not make to show up. */
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+}
+
 describe("the public contact form", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   let host: HTMLElement | undefined;
+  /** Every status request the form made. */
+  let statusRequests: Request[] = [];
 
   beforeEach(() => {
     vi.restoreAllMocks();
     delete window.turnstile;
+    statusRequests = [];
+    window.scrollTo(0, 0);
   });
 
   afterEach(() => {
@@ -79,7 +97,12 @@ describe("the public contact form", () => {
     delete window.turnstile;
   });
 
-  function render(extra: Record<string, unknown> = {}) {
+  function render(extra: Record<string, unknown> = {}, spaceAbove = 0) {
+    if (spaceAbove > 0) {
+      const space = document.createElement("div");
+      space.style.height = `${spaceAbove}px`;
+      document.body.append(space);
+    }
     host = document.createElement("div");
     host.className = "site-canvas";
     document.body.append(host);
@@ -102,6 +125,7 @@ describe("the public contact form", () => {
       async (input, init) => {
         const request = new Request(input as RequestInfo, init);
         if (request.method === "GET") {
+          statusRequests.push(request);
           return new Response(JSON.stringify(value), {
             headers: { "content-type": "application/json" },
           });
@@ -113,10 +137,21 @@ describe("the public contact form", () => {
     return sends;
   }
 
+  /** The visitor starts to use the form: the first focus in it. */
+  function startUsing() {
+    field("name")!.focus();
+  }
+
+  function sendButton() {
+    return document.querySelector<HTMLButtonElement>(".contact-form-button");
+  }
+
+  /** Starts to use the form, then waits until the server says it works. */
   async function readyForm() {
+    startUsing();
     return waitFor(() => {
-      const found = field("name");
-      return found !== null && !found.disabled ? found : undefined;
+      const found = sendButton();
+      return found !== null && !found.disabled ? field("name")! : undefined;
     });
   }
 
@@ -138,22 +173,192 @@ describe("the public contact form", () => {
       turnstileSiteKey: null,
     });
     render();
+    startUsing();
     const note = await waitFor(() => noteContaining("not ready yet"));
     expect(note.textContent).toContain("cannot take your message");
     expect(document.querySelector("input")).toBeNull();
+    expect(statusRequests).toHaveLength(1);
   });
 
-  it("lets nothing be typed before the server says the form works", () => {
+  it("asks the server nothing when it first appears", async () => {
+    answerStatus(workingStatus);
+    render();
+    await settle();
+    expect(statusRequests).toHaveLength(0);
+    // The fields are there to be used. Only the send waits for the answer.
+    expect(field("name")!.disabled).toBe(false);
+    expect(field("message")!.disabled).toBe(false);
+    expect(sendButton()!.disabled).toBe(true);
+  });
+
+  it("asks once, at the first focus in the form", async () => {
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    render();
+    startUsing();
+    await waitFor(() => statusRequests[0]);
+    expect(new URL(statusRequests[0]!.url).pathname).toBe(
+      "/api/forms/contact/submissions",
+    );
+    await readyForm();
+    field("email")!.focus();
+    type("message", "Hello.");
+    await settle();
+    expect(statusRequests).toHaveLength(1);
+  });
+
+  it("asks once, at the first input in the form", async () => {
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    render();
+    type("message", "Hello.");
+    await waitFor(() => statusRequests[0]);
+    type("message", "Hello again.");
+    await settle();
+    expect(statusRequests).toHaveLength(1);
+  });
+
+  it("asks nothing when the page scrolls with no visitor input", async () => {
+    // For example, the browser scrolls to a #fragment in the address, or back
+    // to the old position on a reload.
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    render({}, 3_000);
+    host!.scrollIntoView();
+    await settle();
+    expect(statusRequests).toHaveLength(0);
+  });
+
+  it("asks once, when the visitor scrolls the form into view", async () => {
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    render({}, 3_000);
+    await settle();
+    expect(statusRequests).toHaveLength(0);
+    visitorScrollsTo(host!);
+    await waitFor(() => statusRequests[0]);
+    window.scrollTo(0, 0);
+    await settle();
+    visitorScrollsTo(host!);
+    field("name")!.focus();
+    await settle();
+    expect(statusRequests).toHaveLength(1);
+  });
+
+  it("keeps what the visitor typed while the answer is on its way", async () => {
     // The status request is left unanswered, so the form stays waiting.
     vi.spyOn(globalThis, "fetch").mockImplementation(
       () => new Promise(() => {}),
     );
     render();
-    expect(field("name")!.disabled).toBe(true);
-    expect(field("message")!.disabled).toBe(true);
-    expect(document.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
-      true,
+    type("name", "Ada");
+    type("message", "Please call me back.");
+    await settle();
+    expect(field("name")!.disabled).toBe(false);
+    expect(field("name")!.value).toBe("Ada");
+    expect(field("message")!.value).toBe("Please call me back.");
+    expect(sendButton()!.disabled).toBe(true);
+  });
+
+  it("says the form is not ready when the status cannot be read", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    render();
+    startUsing();
+    await waitFor(() => noteContaining("not ready yet"));
+    expect(document.querySelector("input")).toBeNull();
+  });
+
+  /** The one note the form keeps from its first render. */
+  function statusNote() {
+    return document.querySelector<HTMLElement>('.contact-form-note[role="status"]');
+  }
+
+  for (const [answer, setUp] of [
+    [
+      "a not-available answer",
+      () =>
+        answerStatus({
+          available: false,
+          schemaVersion: null,
+          turnstileAction: null,
+          turnstileSiteKey: null,
+        }),
+    ],
+    [
+      "a failed status request",
+      () =>
+        vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline")),
+    ],
+  ] as const) {
+    it(`keeps one status note and moves focus to it after ${answer}`, async () => {
+      setUp();
+      render();
+      const note = statusNote()!;
+      expect(note).not.toBeNull();
+      expect(note.textContent).toContain("only to reply to you");
+      startUsing();
+      expect(document.activeElement).toBe(field("name"));
+      await waitFor(() => noteContaining("not ready yet"));
+      // The same element changes its text, so a screen reader announces it.
+      expect(statusNote()).toBe(note);
+      expect(note.textContent).toContain("cannot take your message");
+      // The focused field is gone, so focus moves to the note that says why.
+      expect(document.activeElement).toBe(note);
+      expect(note.tabIndex).toBe(-1);
+    });
+  }
+
+  it("leaves focus alone when the form was not in use", async () => {
+    answerStatus({
+      available: false,
+      schemaVersion: null,
+      turnstileAction: null,
+      turnstileSiteKey: null,
+    });
+    render({}, 3_000);
+    const outside = document.createElement("button");
+    document.body.prepend(outside);
+    outside.focus();
+    visitorScrollsTo(host!);
+    await waitFor(() => noteContaining("not ready yet"));
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("asks once per form when two contact forms share a page", async () => {
+    answerStatus(workingStatus);
+    acceptTheCheck();
+    host = document.createElement("div");
+    host.className = "site-canvas";
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => {
+      root!.render(
+        createElement("div", null, [
+          createElement(ContactForm, { ...props, key: "a", titleId: "a" }),
+          createElement(ContactForm, { ...props, key: "b", titleId: "b" }),
+        ]),
+      );
+    });
+    const names = document.querySelectorAll<HTMLInputElement>('[name="name"]');
+    expect(names).toHaveLength(2);
+    names[0]!.focus();
+    await waitFor(() => statusRequests[0]);
+    names[1]!.focus();
+    await waitFor(() => statusRequests[1]);
+    names[0]!.focus();
+    names[1]!.focus();
+    await settle();
+    expect(statusRequests).toHaveLength(2);
+  });
+
+  it("says the form is not ready when the status answer is not JSON", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("<html>Server error</html>", { status: 500 }),
     );
+    render();
+    startUsing();
+    await waitFor(() => noteContaining("not ready yet"));
+    expect(document.querySelector("input")).toBeNull();
   });
 
   it("shows the three fields of the contact form once it works", async () => {
@@ -284,12 +489,14 @@ describe("the public contact form", () => {
     const fetcher = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response("{}"));
-    render({ previewOnly: true });
+    render({ previewOnly: true }, 3_000);
+    visitorScrollsTo(host!);
     expect(field("name")!.disabled).toBe(true);
     expect(document.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
       true,
     );
     document.querySelector("form")!.requestSubmit();
+    await settle();
     expect(fetcher).not.toHaveBeenCalled();
     // No automated-traffic widget is drawn on an editing surface either.
     expect(document.querySelector(".contact-form-check")).toBeNull();
