@@ -15,6 +15,7 @@ import { createD1NewsletterSignupStore } from "./d1-newsletter-signup-store";
 import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
 import { createSignedNewsletterConfirmationLinks } from "./newsletter-confirmation-token";
 import { createBrevoNewsletterConfirmationSender } from "./brevo-newsletter-confirmation-sender";
+import { newsletterLanguage } from "./newsletter-language";
 import {
   readNewsletterConfirmationDelivery,
   readNewsletterSignupReadiness,
@@ -77,6 +78,7 @@ function confirmationSender(
   return createBrevoNewsletterConfirmationSender({
     apiKey,
     senders,
+    language: newsletterLanguage,
     ...(fetcher === undefined ? {} : { fetcher }),
   });
 }

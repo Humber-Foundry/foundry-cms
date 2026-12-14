@@ -1,7 +1,9 @@
 import type { HumanAccessEnvironment } from "./human-access-configuration";
+import { newsletterLanguage } from "./newsletter-language";
 import {
   newsletterConfirmAction,
   newsletterConfirmPage,
+  type NewsletterConfirmPageDependencies,
 } from "./newsletter-confirm-page";
 import {
   newsletterSignupResponse,
@@ -103,6 +105,16 @@ function signupDependencies(
   };
 }
 
+function confirmDependencies(
+  environment: PublicWorkerRouteEnvironment,
+): NewsletterConfirmPageDependencies {
+  return {
+    loadApplication: async () =>
+      newsletterSignupApplicationFromBindings(environment),
+    language: newsletterLanguage,
+  };
+}
+
 function unsubscribeDependencies(
   environment: PublicWorkerRouteEnvironment,
 ): NewsletterUnsubscribePageDependencies {
@@ -110,6 +122,7 @@ function unsubscribeDependencies(
     loadEnvironment: async () => environment,
     loadApplication: async () =>
       subscriberLedgerIntegrationApplicationFromBindings(environment),
+    language: newsletterLanguage,
   };
 }
 
@@ -137,9 +150,10 @@ const routes: ReadonlyArray<RouteEntry> = [
   {
     name: "/newsletter/confirm",
     match: exactPath("/newsletter/confirm"),
-    GET: (request) => newsletterConfirmPage(request),
+    GET: (request, environment) =>
+      newsletterConfirmPage(request, confirmDependencies(environment)),
     POST: (request, environment) =>
-      newsletterConfirmAction(request, signupDependencies(environment)),
+      newsletterConfirmAction(request, confirmDependencies(environment)),
   },
   {
     name: "/newsletter/unsubscribe",

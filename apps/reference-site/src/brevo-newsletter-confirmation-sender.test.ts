@@ -26,14 +26,20 @@ function okResponse() {
 
 describe("newsletter confirmation message", () => {
   it("carries the link and the same legal footer a campaign carries", () => {
-    const email = newsletterConfirmationEmail(message);
+    const email = newsletterConfirmationEmail(message, "en");
     expect(email.text).toContain(message.confirmationUrl);
     expect(email.text).toContain(message.legalFooter);
     expect(email.subject).toBe("Please confirm your newsletter signup");
   });
 
+  it("says in English when the link stops working, in the same form as before", () => {
+    expect(newsletterConfirmationEmail(message, "en").text).toContain(
+      "The link works until Mon, 02 Mar 2026 10:00:00 GMT.",
+    );
+  });
+
   it("says plainly that nothing happens without the link", () => {
-    expect(newsletterConfirmationEmail(message).text).toContain(
+    expect(newsletterConfirmationEmail(message, "en").text).toContain(
       "Nothing happens without the link.",
     );
   });
@@ -44,6 +50,7 @@ describe("brevo newsletter confirmation sender", () => {
     const fetcher = vi.fn(async () => okResponse());
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
+      language: "en",
       senders,
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -66,6 +73,7 @@ describe("brevo newsletter confirmation sender", () => {
     const fetcher = vi.fn(async () => okResponse());
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
+      language: "en",
       senders: {},
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -80,6 +88,7 @@ describe("brevo newsletter confirmation sender", () => {
       const sender = createBrevoNewsletterConfirmationSender({
         apiKey: "api-key",
         senders,
+        language: "en",
         fetcher: (async () =>
           new Response("", { status })) as unknown as typeof fetch,
       });
@@ -90,6 +99,7 @@ describe("brevo newsletter confirmation sender", () => {
   it("asks to retry when the request never completes", async () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
+      language: "en",
       senders,
       fetcher: (async () => {
         throw new Error("network");
@@ -101,6 +111,7 @@ describe("brevo newsletter confirmation sender", () => {
   it("gives up on a refusal the provider will repeat", async () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
+      language: "en",
       senders,
       fetcher: (async () =>
         new Response("", { status: 400 })) as unknown as typeof fetch,
@@ -112,7 +123,11 @@ describe("brevo newsletter confirmation sender", () => {
 
   it("refuses to start without a provider key", () => {
     expect(() =>
-      createBrevoNewsletterConfirmationSender({ apiKey: "  ", senders }),
+      createBrevoNewsletterConfirmationSender({
+        apiKey: "  ",
+        senders,
+        language: "en",
+      }),
     ).toThrow("brevo_api_key_missing");
   });
 
@@ -121,6 +136,7 @@ describe("brevo newsletter confirmation sender", () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "a-secret-api-key",
       senders,
+      language: "en",
       fetcher: fetcher as unknown as typeof fetch,
     });
     await sender.send(message);

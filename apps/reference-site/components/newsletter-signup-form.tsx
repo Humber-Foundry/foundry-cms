@@ -6,6 +6,11 @@ import {
   newsletterSignupSchemaVersion,
   newsletterSignupTurnstileAction,
 } from "../foundry/newsletter-signup-contract";
+import {
+  fallbackProductLanguage,
+  productStringsFor,
+  type ProductStrings,
+} from "../src/product-strings";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
 import { useStatusNote } from "./use-status-note";
@@ -43,12 +48,16 @@ type Status =
  * The text of the form's one status note in each state. Until something
  * happens, the note is the consent sentence the owner wrote.
  */
-function noteText(status: Status, consentNote: string): string {
+function noteText(
+  status: Status,
+  consentNote: string,
+  strings: ProductStrings["newsletterSignup"],
+): string {
   switch (status.state) {
     case "done":
-      return "Check your inbox. Open the link in the message to join the list. Nothing is added until you do.";
+      return strings.confirmationSent;
     case "unavailable":
-      return "Signup is not available yet. This site cannot send the confirmation message, so it will not take your address.";
+      return strings.unavailable;
     case "error":
       return status.message;
     default:
@@ -65,6 +74,8 @@ export type NewsletterSignupFormProps = Readonly<{
   titleId?: string;
   /** True inside the dashboard editor, where the form must not send anything. */
   previewOnly?: boolean;
+  /** The language of the page, for the form's fixed text. Defaults to `en`. */
+  language?: string;
 }>;
 
 export function NewsletterSignupForm({
@@ -74,7 +85,9 @@ export function NewsletterSignupForm({
   actionLabel,
   titleId,
   previewOnly = false,
+  language = fallbackProductLanguage,
 }: NewsletterSignupFormProps) {
+  const strings = productStringsFor(language).newsletterSignup;
   const fieldId = useId();
   const statusId = useId();
   const [status, setStatus] = useState<Status>(
@@ -176,7 +189,7 @@ export function NewsletterSignupForm({
       setStatus({
         state: "error",
         siteKey,
-        message: "Please finish the check above, then try again.",
+        message: strings.finishCheck,
       });
       return;
     }
@@ -217,8 +230,8 @@ export function NewsletterSignupForm({
         siteKey,
         message:
           response.status === 429
-            ? "Too many tries just now. Please wait a minute and try again."
-            : "Please check the address and try again.",
+            ? strings.tooManyTries
+            : strings.checkAddress,
       });
     } catch {
       window.turnstile?.reset(widgetId.current);
@@ -226,7 +239,7 @@ export function NewsletterSignupForm({
       setStatus({
         state: "error",
         siteKey,
-        message: "We could not reach the server. Please try again.",
+        message: strings.serverUnreachable,
       });
     }
   }
@@ -253,7 +266,7 @@ export function NewsletterSignupForm({
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="newsletter-signup-form" onSubmit={submit} noValidate>
           <label className="newsletter-signup-label" htmlFor={fieldId}>
-            Email address
+            {strings.emailLabel}
           </label>
           <div className="newsletter-signup-row">
             <input
@@ -274,17 +287,14 @@ export function NewsletterSignupForm({
               type="submit"
               disabled={cannotSend}
             >
-              {status.state === "sending" ? "Sending…" : actionLabel}
+              {status.state === "sending" ? strings.sending : actionLabel}
             </button>
           </div>
           {previewOnly ? null : (
             <div className="newsletter-signup-check" ref={challenge} />
           )}
           <noscript>
-            <p className="newsletter-signup-note">
-              Signup needs JavaScript turned on, because every signup is checked
-              for automated traffic before it is accepted.
-            </p>
+            <p className="newsletter-signup-note">{strings.needsJavaScript}</p>
           </noscript>
         </form>
       )}
@@ -295,7 +305,7 @@ export function NewsletterSignupForm({
         role="status"
         tabIndex={-1}
       >
-        {noteText(status, consentNote)}
+        {noteText(status, consentNote, strings)}
       </p>
     </div>
   );

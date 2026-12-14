@@ -249,6 +249,12 @@ today's addresses, with no language in them. `prefixed` puts the language
 first: `/<lang>/` and `/<lang>/<slug>`. The language of the address sets
 `<html lang>` (ADR-0053).
 
+**Product string** — Fixed text of the public site that no owner wrote, such
+as the skip link, a form label or the not-found page. The product ships each
+one in `en` and `fr`. An installation can override a single string in
+`foundry/product-strings.ts` (ADR-0060). The owner's own words are content,
+not product strings.
+
 ## Blog
 
 **Post** — A stable blog-content identity with zero or more immutable post

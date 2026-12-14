@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { MediaOccurrence } from "@/components/media-occurrence";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import { sectionAnchor } from "@/src/section-anchor";
+import { fallbackProductLanguage, productStringsFor } from "@/src/product-strings";
 
 /**
  * Renders one field's text editable in place inside the section's own markup.
@@ -72,6 +73,14 @@ export type PageComponentRenderContext = Readonly<{
    * `"lazy"`.
    */
   photoLoading?: "lazy" | "eager";
+  /**
+   * The language of the page, for the product strings a component shows
+   * (`src/product-strings.ts`). `SiteRenderer` passes it. When it is absent,
+   * a server-drawn section uses the default language of `definition`, as the
+   * site header does. A public form is a client component and uses `en`
+   * (ADR-0060, section 5).
+   */
+  language?: string;
 }>;
 
 export type PageComponentRenderer = (
@@ -192,11 +201,11 @@ export const renderServicesPageComponent: PageComponentRenderer = ({
   );
 };
 
-export const renderProofPageComponent: PageComponentRenderer = ({ section, inlineText }) => {
+export const renderProofPageComponent: PageComponentRenderer = ({ section, definition, inlineText, language = definition?.site.languages.default ?? fallbackProductLanguage }) => {
   if (section.type !== "proof") throw new TypeError("proof_page_component_required");
   const t = inlineOr(inlineText);
   return (
-    <section className="proof" data-component-variant={section.variant} id={sectionAnchor(section)} aria-label="Foundry principle and outcomes">
+    <section className="proof" data-component-variant={section.variant} id={sectionAnchor(section)} aria-label={productStringsFor(language).proofSection.label}>
       <figure><blockquote>“{t("quote", section.quote, { multiline: true, label: "Quote" })}”</blockquote><figcaption>{t("attribution", section.attribution, { label: "Attribution" })}</figcaption></figure>
       <dl className="metrics">{section.metrics.map((metric) => <div key={metric.id}><dt>{metric.label}</dt><dd>{metric.value}</dd></div>)}</dl>
     </section>

@@ -9,6 +9,7 @@ import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
 import {
   addressLanguage,
+  documentLanguage,
   languageHomeSegments,
   siteLanguages,
 } from "@/src/site-languages";
@@ -28,15 +29,16 @@ async function loadSitePage(props: SitePageRouteProps) {
   // language's home page (ADR-0053). The language view of #293 and the
   // `/<lang>/<slug>` route of #296 are not built yet, so a language home page
   // shows the home page's stored text, and other pages have no address.
+  const language = documentLanguage(languages, slug);
   if (addressLanguage(languages, slug) !== null) {
-    return { definition, page: homePage(definition) };
+    return { definition, page: homePage(definition), language };
   }
   const page =
     languages.addressMode === "single" ? findPublicPage(definition, slug) : null;
   if (page === null) {
     notFound();
   }
-  return { definition, page };
+  return { definition, page, language };
 }
 
 export async function generateMetadata(
@@ -59,11 +61,13 @@ export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
 }
 
 export default async function SitePageRoute(props: SitePageRouteProps) {
-  const { definition, page } = await loadSitePage(props);
+  const { definition, page, language } = await loadSitePage(props);
   return (
     <>
       <PhotoFallback />
-      <SiteRenderer definition={definition} page={page} />
+      {/* The product strings follow the language of the address, as
+          `<html lang>` does (ADR-0053). */}
+      <SiteRenderer definition={definition} page={page} language={language} />
       <PageViewBeacon />
     </>
   );
