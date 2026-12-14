@@ -190,7 +190,8 @@ with the registry, and the restore is refused.
   characters. The Site Definition does not limit the length of an id or a
   field key, so a very long path can be listed and then refused. This was
   already true for fields of built-in sections before this change. A
-  separate ticket must decide it.
+  separate ticket must decide it:
+  [#332](https://github.com/Humber-Foundry/foundry-cms/issues/332).
 
 ## Alternatives considered
 
