@@ -1,6 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Component,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   createUsePuck,
   Puck,
@@ -21,6 +31,7 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
+import { inlineFieldPath } from "../src/editor-language";
 import { pageCompositionFailureMessage } from "../src/page-composition-failure-message";
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
@@ -42,6 +53,129 @@ import {
   installedPageComponentRegistry,
   type InstalledPageComponentRegistration,
 } from "../foundry/page-components";
+
+/**
+ * What every text on the canvas needs to know about the language the owner
+ * edits in (#299). It reaches the sections through context, so a change to
+ * the missing texts redraws their marks without rebuilding the canvas.
+ */
+type CanvasTextContext = Readonly<{
+  page: SitePage | undefined;
+  /** The field paths that have no translation in the language shown. */
+  missingPaths: ReadonlySet<string>;
+  /** The mark beside a missing text, such as "needs French". */
+  missingLabel: string;
+  onTextFocus(fieldPath: string): void;
+}>;
+
+const CanvasText = createContext<CanvasTextContext>({
+  page: undefined,
+  missingPaths: new Set(),
+  missingLabel: "",
+  onTextFocus: () => undefined,
+});
+
+/**
+ * The props every in-place text on the canvas shares: its field path, and
+ * its "needs French" mark when it has no translation.
+ */
+function useCanvasTextProps(section: PageSection) {
+  const context = useContext(CanvasText);
+  return (placeInSection: string) => {
+    const fieldPath =
+      context.page === undefined
+        ? undefined
+        : inlineFieldPath(context.page, section, placeInSection);
+    return {
+      fieldPath,
+      needsTranslation:
+        fieldPath !== undefined && context.missingPaths.has(fieldPath)
+          ? context.missingLabel
+          : undefined,
+      onFocusText: () => {
+        if (fieldPath !== undefined) context.onTextFocus(fieldPath);
+      },
+    };
+  };
+}
+
+/**
+ * A text that is not an in-place canvas text: a field in the side panel, or
+ * the rich-text body on the canvas. It carries its field path, so "Next
+ * missing text" can find it. With no translation it shows its text dimmed
+ * and the "needs French" mark. When the owner puts the caret in it, the
+ * editor hears which text it is, so the toolbar can offer "Same in French".
+ */
+function TranslatableTextHolder({
+  fieldPath,
+  onFocusText,
+  children,
+}: {
+  fieldPath: string | undefined;
+  onFocusText?(): void;
+  children: ReactNode;
+}) {
+  const context = useContext(CanvasText);
+  const { highlighted, ref } = useMissingTextHighlight(
+    useContext(HighlightContext),
+    fieldPath,
+  );
+  if (fieldPath === undefined) return <>{children}</>;
+  const missing = context.missingPaths.has(fieldPath);
+  const className = [
+    missing ? "editor-field-missing" : "",
+    highlighted ? "editor-field-highlight" : "",
+  ]
+    .filter((name) => name !== "")
+    .join(" ");
+  return (
+    <div
+      ref={ref}
+      data-field-path={fieldPath}
+      className={className === "" ? undefined : className}
+      aria-current={highlighted ? "true" : undefined}
+      onFocusCapture={() => {
+        onFocusText?.();
+        context.onTextFocus(fieldPath);
+      }}
+    >
+      {missing ? (
+        <span className="needs-translation-mark">{context.missingLabel}</span>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The field path of a side-panel field of the selected section. Puck names a
+ * nested field such as `cards[1].title`; the canvas names it `cards.1.title`.
+ */
+function useSelectedSectionFieldPath(name: string): string | undefined {
+  const { page } = useContext(CanvasText);
+  const sectionId = useVisualPuck((state) => {
+    const id = state.selectedItem?.props.id;
+    return typeof id === "string" ? id : undefined;
+  });
+  const section = page?.sections.find(({ id }) => id === sectionId);
+  if (page === undefined || section === undefined) return undefined;
+  return inlineFieldPath(page, section, name.replace(/\[(\d+)\]/gu, ".$1"));
+}
+
+/** A plain text field of the selected section, in the side panel. */
+function PanelTextField({
+  name,
+  children,
+}: {
+  name: string;
+  children: ReactNode;
+}) {
+  return (
+    <TranslatableTextHolder fieldPath={useSelectedSectionFieldPath(name)}>
+      {children}
+    </TranslatableTextHolder>
+  );
+}
 
 /**
  * A typed foundation section on the canvas — hero, services, proof. While it is
@@ -68,6 +202,7 @@ function EditableTypedSection({
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
+  const textProps = useCanvasTextProps(section);
 
   const selector = getSelectorForId(section.id);
   const isSelected =
@@ -111,17 +246,25 @@ function EditableTypedSection({
 
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
-  const inlineText: InlineTextRenderer = (path, value, options) => (
-    <InlineText
-      key={path}
-      path={path}
-      value={value}
-      multiline={options?.multiline ?? false}
-      label={options?.label ?? path}
-      onCommit={(next) => commitField(path, next)}
-      onSelectSection={selectSection}
-    />
-  );
+  const inlineText: InlineTextRenderer = (path, value, options) => {
+    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    return (
+      <InlineText
+        key={path}
+        path={path}
+        value={value}
+        multiline={options?.multiline ?? false}
+        label={options?.label ?? path}
+        fieldPath={fieldPath}
+        needsTranslation={needsTranslation}
+        onCommit={(next) => commitField(path, next)}
+        onSelectSection={() => {
+          selectSection();
+          onFocusText();
+        }}
+      />
+    );
+  };
 
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
@@ -180,6 +323,7 @@ function EditableRegisteredSection({
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
+  const textProps = useCanvasTextProps(section);
 
   const selector = getSelectorForId(section.id);
   const isSelected =
@@ -238,17 +382,25 @@ function EditableRegisteredSection({
 
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
-  const inlineText: InlineTextRenderer = (path, value, options) => (
-    <InlineText
-      key={path}
-      path={path}
-      value={value}
-      multiline={options?.multiline ?? false}
-      label={options?.label ?? path}
-      onCommit={(next) => commitField(path, next)}
-      onSelectSection={selectSection}
-    />
-  );
+  const inlineText: InlineTextRenderer = (path, value, options) => {
+    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    return (
+      <InlineText
+        key={path}
+        path={path}
+        value={value}
+        multiline={options?.multiline ?? false}
+        label={options?.label ?? path}
+        fieldPath={fieldPath}
+        needsTranslation={needsTranslation}
+        onCommit={(next) => commitField(path, next)}
+        onSelectSection={() => {
+          selectSection();
+          onFocusText();
+        }}
+      />
+    );
+  };
 
   // A photo is changed on the image itself, not in the side panel. The control
   // appears only while the section is selected and the picker's site context is
@@ -286,6 +438,16 @@ function newStableComponentId(type: string): string {
 
 const useVisualPuck = createUsePuck();
 const ignoreRichTextValidation = () => undefined;
+const ignoreTextFocus = () => undefined;
+const noMissingPaths: ReadonlySet<string> = new Set();
+/**
+ * Every plain text field in the side panel shows its translation state, the
+ * same way a text on the canvas does (spec #291 section 4.2).
+ */
+const panelFieldOverrides = {
+  fieldTypes: { text: PanelTextField, textarea: PanelTextField },
+  iframe: CanvasFrame,
+};
 const hiddenField = Object.freeze({
   type: "custom" as const,
   visible: false,
@@ -306,6 +468,8 @@ function RenderedCallToActionSection({
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
+  const textProps = useCanvasTextProps(section);
+  const bodyText = textProps("body");
   const portalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -354,17 +518,25 @@ function RenderedCallToActionSection({
 
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
-  const inlineText: InlineTextRenderer = (path, value, options) => (
-    <InlineText
-      key={path}
-      path={path}
-      value={value}
-      multiline={options?.multiline ?? false}
-      label={options?.label ?? path}
-      onCommit={(next) => commitField(path, next)}
-      onSelectSection={selectSection}
-    />
-  );
+  const inlineText: InlineTextRenderer = (path, value, options) => {
+    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    return (
+      <InlineText
+        key={path}
+        path={path}
+        value={value}
+        multiline={options?.multiline ?? false}
+        label={options?.label ?? path}
+        fieldPath={fieldPath}
+        needsTranslation={needsTranslation}
+        onCommit={(next) => commitField(path, next)}
+        onSelectSection={() => {
+          selectSection();
+          onFocusText();
+        }}
+      />
+    );
+  };
 
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
@@ -373,40 +545,45 @@ function RenderedCallToActionSection({
         definition={definition}
         inlineText={inlineText}
         callToActionBody={
-          <div
-            ref={portalRef}
-            data-rendered-rich-text-editor={section.id}
-            onClick={(event) => event.stopPropagation()}
+          <TranslatableTextHolder
+            fieldPath={bodyText.fieldPath}
+            onFocusText={selectSection}
           >
-            <RichTextEditor
-              id={`${section.id}-rendered-body-editor`}
-              value={serializeRichTextDocument(section.body)}
-              disabled={disabled}
-              invalid={false}
-              describedBy={`${section.id}_title`}
-              label="Body"
-              onChange={(nextValue) => {
-                const selector = getSelectorForId(section.id);
-                if (selector === undefined) return;
-                dispatch({
-                  type: "replace",
-                  destinationIndex: selector.index,
-                  destinationZone: selector.zone,
-                  data: {
-                    type: "callToAction",
-                    props: {
-                      ...section,
-                      body: parseSerializedRichTextDocument(nextValue),
+            <div
+              ref={portalRef}
+              data-rendered-rich-text-editor={section.id}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <RichTextEditor
+                id={`${section.id}-rendered-body-editor`}
+                value={serializeRichTextDocument(section.body)}
+                disabled={disabled}
+                invalid={false}
+                describedBy={`${section.id}_title`}
+                label="Body"
+                onChange={(nextValue) => {
+                  const selector = getSelectorForId(section.id);
+                  if (selector === undefined) return;
+                  dispatch({
+                    type: "replace",
+                    destinationIndex: selector.index,
+                    destinationZone: selector.zone,
+                    data: {
+                      type: "callToAction",
+                      props: {
+                        ...section,
+                        body: parseSerializedRichTextDocument(nextValue),
+                      },
                     },
-                  },
-                  recordHistory: true,
-                });
-              }}
-              onValidationChange={(invalid) =>
-                onValidationChange(`${section.id}.body.rendered`, invalid)
-              }
-            />
-          </div>
+                    recordHistory: true,
+                  });
+                }}
+                onValidationChange={(invalid) =>
+                  onValidationChange(`${section.id}.body.rendered`, invalid)
+                }
+              />
+            </div>
+          </TranslatableTextHolder>
         }
       />
     </div>
@@ -653,16 +830,18 @@ function editorField(
       onChange(value: unknown): void;
       value: CallToActionSection["body"];
     }) => (
-      <RichTextEditor
-        id={`${name}-editor`}
-        value={serializeRichTextDocument(value)}
-        disabled={false}
-        invalid={false}
-        describedBy={`${name}-help`}
-        label={field.label}
-        onChange={(nextValue) => onChange(parseSerializedRichTextDocument(nextValue))}
-        onValidationChange={(invalid) => onValidationChange(name, invalid)}
-      />
+      <PanelTextField name={name}>
+        <RichTextEditor
+          id={`${name}-editor`}
+          value={serializeRichTextDocument(value)}
+          disabled={false}
+          invalid={false}
+          describedBy={`${name}-help`}
+          label={field.label}
+          onChange={(nextValue) => onChange(parseSerializedRichTextDocument(nextValue))}
+          onValidationChange={(invalid) => onValidationChange(name, invalid)}
+        />
+      </PanelTextField>
     ),
   };
 }
@@ -779,6 +958,326 @@ export function createVisualComponentConfig(
   } as Config;
 }
 
+/**
+ * Draws the canvas again in another language without rebuilding it.
+ *
+ * A language switch changes the text on the page and nothing else, so the
+ * canvas keeps the selected section and the owner's place on the page (spec
+ * #291 section 4.1). The new text is given to the canvas as data, the way an edit
+ * would give it. The first draw already has the right text.
+ */
+function LanguageSync({
+  language,
+  getPage,
+  canvasLanguage,
+}: {
+  language: string | undefined;
+  getPage(): SitePage;
+  /** The language of the text the canvas holds now. Set at each redraw. */
+  canvasLanguage: { current: string | undefined };
+}) {
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
+  const content = useVisualPuck((state) => state.appState.data.content);
+  const selectedId =
+    selected?.index === undefined
+      ? undefined
+      : (content[selected.index]?.props as { id?: unknown } | undefined)?.id;
+  const redraw = useCallback(() => {
+    canvasLanguage.current = language;
+    dispatch({
+      type: "setData",
+      data: definitionToPuckData(getPage(), installedPageComponentRegistry) as Data,
+    });
+  }, [canvasLanguage, dispatch, getPage, language]);
+  return (
+    <PlaceKeeper
+      language={language}
+      selectedId={typeof selectedId === "string" ? selectedId : undefined}
+      onLanguageChange={redraw}
+    />
+  );
+}
+
+/**
+ * Notes the owner's place on the canvas before a language switch changes the
+ * page, and puts it back after.
+ *
+ * This is a class component for `getSnapshotBeforeUpdate`: it runs before
+ * React writes the new language to the page. An effect runs after, when the
+ * "needs French" marks have already moved the sections.
+ */
+class PlaceKeeper extends Component<
+  Readonly<{
+    language: string | undefined;
+    selectedId: string | undefined;
+    onLanguageChange(): void;
+  }>
+> {
+  override getSnapshotBeforeUpdate(
+    previous: Readonly<{ language: string | undefined }>,
+  ): ScreenAnchor | null {
+    return previous.language === this.props.language
+      ? null
+      : (screenAnchor(this.props.selectedId) ?? null);
+  }
+
+  override componentDidUpdate(
+    previous: Readonly<{ language: string | undefined }>,
+    _state: unknown,
+    anchor: ScreenAnchor | null,
+  ): void {
+    if (previous.language === this.props.language) return;
+    this.props.onLanguageChange();
+    if (anchor !== null) keepOnScreen(anchor);
+  }
+
+  override render(): null {
+    return null;
+  }
+}
+
+/** A section and where its top was in the canvas window. */
+type ScreenAnchor = Readonly<{ sectionId: string; top: number; view: Window }>;
+
+/**
+ * The section that marks the owner's place on the canvas: the selected
+ * section when it is in view, otherwise the first section in view.
+ */
+function screenAnchor(selectedId: string | undefined): ScreenAnchor | undefined {
+  for (const candidate of editorDocuments()) {
+    const view = candidate.defaultView;
+    const canvas = candidate.querySelector(".site-canvas");
+    if (view === null || canvas === null) continue;
+    const inView = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.bottom > 0 && box.top < view.innerHeight;
+    };
+    const chosen = selectedId === undefined
+      ? null
+      : candidate.getElementById(selectedId);
+    const element =
+      chosen !== null && inView(chosen)
+        ? chosen
+        : [...canvas.querySelectorAll("section[id]")].find(inView);
+    if (element === undefined) return undefined;
+    return {
+      sectionId: element.id,
+      top: element.getBoundingClientRect().top,
+      view,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Scrolls the canvas so the anchor section is where it was. Text in another
+ * language can be longer or shorter, which moves every section below it; the
+ * owner keeps their place instead (spec #291 section 4.1).
+ */
+function keepOnScreen({ sectionId, top, view }: ScreenAnchor): void {
+  // The new text and its "needs French" marks reach the canvas over a few
+  // frames, so the place is put back on each of the next frames. A scroll by
+  // the owner in that time stops it.
+  let framesLeft = 12;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+  };
+  view.addEventListener("wheel", stop, { once: true, passive: true });
+  view.addEventListener("touchstart", stop, { once: true, passive: true });
+  view.addEventListener("keydown", stop, { once: true });
+  const correct = () => {
+    const element = view.document.getElementById(sectionId);
+    if (stopped || element === null) return;
+    const moved = element.getBoundingClientRect().top - top;
+    if (moved !== 0) view.scrollBy({ top: moved, behavior: "instant" });
+    framesLeft -= 1;
+    if (framesLeft > 0) view.requestAnimationFrame(correct);
+    else {
+      view.removeEventListener("wheel", stop);
+      view.removeEventListener("touchstart", stop);
+      view.removeEventListener("keydown", stop);
+    }
+  };
+  view.requestAnimationFrame(correct);
+}
+
+/**
+ * "Next missing text" (spec #291 section 4.2): the text the owner asked to
+ * see. The editor selects the place that holds it, scrolls it into view and
+ * marks it. It never puts the caret in it: the owner clicks to edit (#350).
+ */
+export type MissingTextHighlight = Readonly<{
+  /** A new number for each press of "Next missing text". */
+  id: number;
+  /** The field path of the text. */
+  fieldPath: string;
+  /** The section that holds it, or `undefined` for a page or site field. */
+  sectionId: string | undefined;
+  /**
+   * Whether the page's field list shows the text. That list shows when no
+   * section is selected. A registered section's text is not in it; it is in
+   * the section's own fields, which show when the section is selected.
+   */
+  inPageList: boolean;
+  /**
+   * Whether the selection for this text is made. The host keeps it, so a
+   * rebuilt editor does not select again.
+   */
+  selected: boolean;
+}>;
+
+/** The marked text and what the host does with it. */
+export type MissingTextHighlightControl = Readonly<{
+  highlight: MissingTextHighlight | undefined;
+  /** The selection for this text is made. */
+  selected(id: number): void;
+  /** The owner acted: the mark ends. */
+  end(id: number): void;
+}>;
+
+const HighlightContext = createContext<MissingTextHighlightControl | undefined>(
+  undefined,
+);
+
+/** The editor's own document and the canvas documents inside it. */
+function editorDocuments(): Document[] {
+  return [
+    document,
+    ...[...document.querySelectorAll("iframe")].flatMap((frame) => {
+      try {
+        return frame.contentDocument === null ? [] : [frame.contentDocument];
+      } catch {
+        return [];
+      }
+    }),
+  ];
+}
+
+/**
+ * Whether one field is the marked text, and a ref that scrolls the field
+ * into view when it is drawn as the marked text. The ref changes with each
+ * press of "Next missing text", so each press scrolls once.
+ */
+export function useMissingTextHighlight(
+  control: MissingTextHighlightControl | undefined,
+  fieldPath: string | undefined,
+): Readonly<{
+  highlighted: boolean;
+  ref: (element: HTMLElement | null) => void;
+}> {
+  const highlight = control?.highlight;
+  const highlighted =
+    highlight !== undefined &&
+    fieldPath !== undefined &&
+    highlight.fieldPath === fieldPath;
+  const id = highlighted ? highlight.id : undefined;
+  const ref = useCallback(
+    (element: HTMLElement | null) => {
+      if (element !== null && id !== undefined) {
+        element.scrollIntoView({ block: "nearest" });
+      }
+    },
+    [id],
+  );
+  return { highlighted, ref };
+}
+
+/**
+ * Selects the place that holds the marked text, once for each press: the
+ * text's section for a registered text, or no section for the page's field
+ * list. A text on the canvas is scrolled into view; a field in the side
+ * panel scrolls itself when it is drawn (`useMissingTextHighlight`).
+ */
+function MissingTextSelection() {
+  const control = useContext(HighlightContext);
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
+  const highlight = control?.highlight;
+  useEffect(() => {
+    if (control === undefined || highlight === undefined) return;
+    if (highlight.selected) return;
+    control.selected(highlight.id);
+    const selector =
+      highlight.inPageList || highlight.sectionId === undefined
+        ? undefined
+        : getSelectorForId(highlight.sectionId);
+    dispatch({
+      type: "setUi",
+      ui: {
+        itemSelector:
+          selector === undefined
+            ? null
+            : { index: selector.index, zone: selector.zone },
+      },
+    });
+    const fieldSelector = `[data-field-path="${CSS.escape(highlight.fieldPath)}"]`;
+    for (const candidate of editorDocuments()) {
+      if (candidate === document) continue;
+      candidate.querySelector(fieldSelector)?.scrollIntoView({ block: "center" });
+    }
+    // Only a new press selects. The getters are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight?.id]);
+  return null;
+}
+
+/**
+ * Ends the mark when the owner acts in one document: any pointer press or
+ * key press. The editor's document has one, and each canvas document has its
+ * own, drawn inside it.
+ */
+function EndHighlightOnAction({ doc }: { doc: Document }) {
+  const control = useContext(HighlightContext);
+  const id = control?.highlight?.id;
+  useEffect(() => {
+    if (control === undefined || id === undefined) return;
+    const end = () => control.end(id);
+    doc.addEventListener("pointerdown", end, true);
+    doc.addEventListener("keydown", end, true);
+    return () => {
+      doc.removeEventListener("pointerdown", end, true);
+      doc.removeEventListener("keydown", end, true);
+    };
+    // The control's functions are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, doc]);
+  return null;
+}
+
+/**
+ * Inside each canvas document: ends the mark on the owner's action, and
+ * marks the text on the canvas. A canvas text is an `InlineText`, which
+ * carries its field path, so one rule finds it. On the canvas the mark is
+ * the site's own focus ring, white with a dark edge, which shows on every
+ * section background; the dashboard accent would vanish on a dark section.
+ */
+function CanvasFrame({
+  children,
+  document: frameDocument,
+}: {
+  children: ReactNode;
+  document?: Document;
+}) {
+  const control = useContext(HighlightContext);
+  const fieldPath = control?.highlight?.fieldPath;
+  return (
+    <>
+      {frameDocument === undefined ? null : (
+        <EndHighlightOnAction doc={frameDocument} />
+      )}
+      {fieldPath === undefined ? null : (
+        <style>{`[data-inline-edit][data-field-path="${CSS.escape(fieldPath)}"] {
+  outline: 3px solid #fff;
+  box-shadow: 0 0 0 6px #101820;
+}`}</style>
+      )}
+      {children}
+    </>
+  );
+}
+
 /** The side panel body when no section is selected. */
 function PanelWhenEmpty({ children }: { children?: ReactNode }) {
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
@@ -837,6 +1336,11 @@ export function VisualComponentEditor({
   iframeEnabled = true,
   panelWhenEmpty,
   media,
+  language,
+  missingPaths = noMissingPaths,
+  missingLabel = "",
+  onTextFocus = ignoreTextFocus,
+  missingTextHighlight,
 }: {
   definition: SiteDefinition;
   /**
@@ -871,7 +1375,32 @@ export function VisualComponentEditor({
    * surfaces, where image fields fall back to a plain address field.
    */
   media?: EditorMediaContext;
+  /**
+   * The language the canvas shows. `definition` and `page` are already the
+   * editor's view of this language; when it changes, the canvas draws the new
+   * text and keeps the selection and the scroll position.
+   */
+  language?: string;
+  /** The field paths with no translation in the language shown. */
+  missingPaths?: ReadonlySet<string>;
+  /** The mark beside a text with no translation, such as "needs French". */
+  missingLabel?: string;
+  /** Called when the owner puts the caret in a text on the canvas. */
+  onTextFocus?(fieldPath: string): void;
+  /** Brings one text in front of the owner ("Next missing text"). */
+  missingTextHighlight?: MissingTextHighlightControl;
 }) {
+  const textFocusRef = useRef(onTextFocus);
+  textFocusRef.current = onTextFocus;
+  const canvasText = useMemo<CanvasTextContext>(
+    () => ({
+      page,
+      missingPaths,
+      missingLabel,
+      onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),
+    }),
+    [page, missingPaths, missingLabel],
+  );
   const initialData = useMemo(
     () => definitionToPuckData(page, installedPageComponentRegistry),
     [],
@@ -882,6 +1411,8 @@ export function VisualComponentEditor({
   definitionRef.current = definition;
   const pageRef = useRef(page);
   pageRef.current = page;
+  const getPage = useCallback(() => pageRef.current, []);
+  const canvasLanguage = useRef(language);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
   const validationRef = useRef(onValidationChange);
@@ -950,6 +1481,12 @@ export function VisualComponentEditor({
 
   function accept(data: Data) {
     if (!active.current || disabled) return;
+    // The canvas reports the redraw of a language switch as a change. That
+    // report can reach a handler from the render before the switch, which
+    // would read the new language's text as the old language's text and
+    // write French into the English field. A change is taken only when its
+    // text is in the language of this render.
+    if (canvasLanguage.current !== language) return;
     const result = puckDataToDefinition(
       definition,
       page,
@@ -980,16 +1517,26 @@ export function VisualComponentEditor({
         <p className="editor-message" role="status" aria-live="polite">{message}</p>
       ) : null}
       <div className="puck-editor-frame" aria-disabled={disabled} inert={disabled ? true : undefined}>
+        <CanvasText.Provider value={canvasText}>
+        <HighlightContext.Provider value={missingTextHighlight}>
         <Puck
           config={config as Config}
           data={initialData as Data}
           iframe={{ enabled: iframeEnabled, syncHostStyles: iframeEnabled }}
           height="46rem"
           permissions={{ insert: !disabled, drag: !disabled, duplicate: !disabled, delete: !disabled, edit: !disabled }}
+          overrides={panelFieldOverrides}
           onChange={(data) => accept(data as Data)}
         >
           <Puck.Layout>
             <PermissionRefresher definition={definition} />
+            <LanguageSync
+              language={language}
+              getPage={getPage}
+              canvasLanguage={canvasLanguage}
+            />
+            <MissingTextSelection />
+            <EndHighlightOnAction doc={document} />
             {/* The page is the editing surface: the live preview dominates,
               * and everything about the selected section sits beside it. */}
             <div className="editor-workbench">
@@ -1025,6 +1572,8 @@ export function VisualComponentEditor({
             </div>
           </Puck.Layout>
         </Puck>
+        </HighlightContext.Provider>
+        </CanvasText.Provider>
       </div>
       {media !== undefined ? (
         <MediaPicker

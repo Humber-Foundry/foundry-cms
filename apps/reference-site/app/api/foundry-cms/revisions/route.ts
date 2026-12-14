@@ -27,6 +27,7 @@ import {
   type SeoMetadata,
   type SiteDefinition,
   type SiteDefinitionEdit,
+  type TranslationClear,
   homePage,
 } from "@humber-foundry/site-definition";
 
@@ -65,6 +66,7 @@ type SaveBody = {
   baseRevision: number;
   edits: SiteDefinitionEdit[];
   compositions?: PageComposition[];
+  clearedTranslations?: TranslationClear[];
 };
 
 type BlogMutationBody =
@@ -618,9 +620,30 @@ function parseSaveBody(
           ).size === submitted.length
         ? (submitted as PageComposition[])
         : undefined;
+  // Translations an Undo took back out (#299). The shape is checked here;
+  // whether the language is a site language is the domain's decision.
+  const clearedTranslations =
+    candidate.clearedTranslations === undefined
+      ? undefined
+      : Array.isArray(candidate.clearedTranslations) &&
+          candidate.clearedTranslations.every(
+            (entry: unknown) =>
+              typeof entry === "object" &&
+              entry !== null &&
+              "language" in entry &&
+              typeof entry.language === "string" &&
+              "path" in entry &&
+              typeof entry.path === "string",
+          )
+        ? (candidate.clearedTranslations as TranslationClear[]).map(
+            ({ language, path }) => ({ language, path }),
+          )
+        : null;
+  const hasClearedTranslations = (clearedTranslations?.length ?? 0) > 0;
   if (
     candidate.edits.length === 0 &&
-    (compositions === undefined || compositions.length === 0)
+    (compositions === undefined || compositions.length === 0) &&
+    !hasClearedTranslations
   ) {
     return { ok: false };
   }
@@ -634,6 +657,10 @@ function parseSaveBody(
     };
   }
   const errors = Object.create(null) as Record<string, string>;
+  if (clearedTranslations === null) {
+    errors.clearedTranslations =
+      "Provide a language and a field path for each translation to clear.";
+  }
   const edits: SiteDefinitionEdit[] = [];
   candidate.edits.forEach((edit, index) => {
     if (typeof edit !== "object" || edit === null) {
@@ -643,8 +670,19 @@ function parseSaveBody(
     const entry = edit as Record<string, unknown>;
     const path =
       typeof entry.path === "string" ? entry.path : `edits.${index}.path`;
+    // A language names the site language the text is in (#299). It is
+    // carried on as written, so the request stays the same for a retry.
+    const language =
+      typeof entry.language === "string"
+        ? { language: entry.language }
+        : {};
     if (typeof entry.path !== "string") {
       errors[path] = "Provide a stable Site Definition field path.";
+    } else if (
+      entry.language !== undefined &&
+      typeof entry.language !== "string"
+    ) {
+      errors[path] = "Provide a site language tag.";
     } else if (typeof entry.value !== "string") {
       errors[path] = "Enter a text value.";
     } else if (
@@ -659,6 +697,7 @@ function parseSaveBody(
           path: entry.path,
           format: "richText",
           value: createSerializedRichTextDocument(entry.value),
+          ...language,
         });
       } catch {
         errors[path] =
@@ -671,10 +710,12 @@ function parseSaveBody(
               path: entry.path,
               format: "plainText",
               value: entry.value,
+              ...language,
             }
           : {
               path: entry.path,
               value: entry.value,
+              ...language,
             },
       );
     }
@@ -692,6 +733,9 @@ function parseSaveBody(
         baseRevision: candidate.baseRevision as number,
         edits,
         ...(compositions === undefined ? {} : { compositions }),
+        ...(hasClearedTranslations && clearedTranslations !== null
+          ? { clearedTranslations }
+          : {}),
       },
     };
   } catch {
@@ -982,6 +1026,9 @@ export async function POST(request: Request) {
       ...(body.compositions === undefined
         ? {}
         : { compositions: body.compositions }),
+      ...(body.clearedTranslations === undefined
+        ? {}
+        : { clearedTranslations: body.clearedTranslations }),
       idempotencyKey,
     });
     return Response.json(

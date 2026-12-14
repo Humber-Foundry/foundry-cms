@@ -241,6 +241,12 @@ default-language text differs from the current default-language text.
 translations put into the fields, and the content hidden in that language
 taken out. It is built when the site is read and never stored.
 
+**Editor language view** — The Site Definition as the page editor shows it
+in one language: the translations put into the fields, with nothing taken
+out, and the list of its missing translations. Hidden content stays, because
+the owner still edits the layout every language shares. It is built in the
+browser and never stored (#299).
+
 **Language settings** — The default language, the site languages and the
 address mode of a site, held together.
 
@@ -665,6 +671,12 @@ value.
 **Active / Suspended / Revoked** — The three states a user's access can be
 in, shown capitalized (`Active`, `Suspended`, `Revoked`), matching the
 capitalized action buttons that change them (Activate, Suspend, Revoke).
+
+**Missing text / needs French** — The dashboard's words for a **missing
+translation**. The page editor marks each one "needs French" (the language's
+name), counts them as "texts need French", and goes to the next one with
+"Next missing text". "Same in French" stores a translation equal to the
+default-language text. Code says "missing translation".
 
 **Revision** — Kept as a word, because support and an agent both refer to an
 exact revision number. The dashboard never shows a bare number; a help tip

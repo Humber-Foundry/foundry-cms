@@ -1,9 +1,17 @@
 import {
   applyPageComposition,
+  clearTranslation,
+  findTranslation,
+  listTranslatableSiteFields,
+  translationChanges,
+  updateEditableSiteField,
   createRichTextDocumentFromPlainText,
   createSerializedRichTextDocument,
   findPageByCompositionSlotId,
+  findPageById,
   listEditableSiteFields,
+  toPageComposition,
+  type EditableSiteField,
   isPageCompositionSlotId,
   pageCompositionSlotId,
   pageFieldPath,
@@ -16,14 +24,278 @@ import {
 } from "@humber-foundry/site-definition";
 import { canonicalJson } from "@humber-foundry/application";
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { pageCompositionChanged } from "./page-composition-puck";
 
 const staleEditRecoveryPrefix = "foundry-cms:stale-edit-recovery";
 const maximumRecoveredEdits = 500;
 
 type RecoveryStorage = Pick<Storage, "getItem" | "removeItem" | "setItem">;
 
+/**
+ * One unsaved edit kept in browser storage until the server has it.
+ *
+ * `language` is absent for default-language text, as in every record written
+ * before #299, so an old record still reads as default-language edits. A
+ * French edit carries `language: "fr"`, and `value` and `baseValue` are the
+ * French text after and before. `noTranslation` in either one means "no
+ * translation", so a record can also say that a translation was taken out.
+ */
 export type StaleRecoveryEdit = SiteDefinitionEdit &
   Readonly<{ baseValue: string }>;
+
+/**
+ * The value that stands for "this field has no translation" in a recovery
+ * edit. No text the owner types can hold a NUL character.
+ */
+export const noTranslation = "\u0000no-translation";
+
+/**
+ * The key of a recovery edit: its path, and its language when it is not the
+ * default language. An English and a French edit at one path are two edits,
+ * so every merge and every conflict check uses this key, never the path
+ * alone. An edit with no language is a default-language edit. The editor
+ * never puts the default language on an edit, so a record holds one form.
+ */
+export function recoveryEditKey(
+  edit: Readonly<{ path: string; language?: string }>,
+): string {
+  return edit.language === undefined
+    ? edit.path
+    : JSON.stringify([edit.language, edit.path]);
+}
+
+/** The path and language a `recoveryEditKey` key names. */
+export function parseRecoveryEditKey(
+  key: string,
+): Readonly<{ path: string; language?: string }> {
+  // A field path never starts with "[", so only a language key does.
+  if (!key.startsWith("[")) return { path: key };
+  const [language, path] = JSON.parse(key) as [string, string];
+  return { language, path };
+}
+
+/**
+ * Put one recovered edit back into a draft, or `null` when it no longer fits.
+ * A translation edit writes or takes out a translation and never changes the
+ * default-language text.
+ */
+export function applyRecoveryEdit(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): SiteDefinition | null {
+  if (
+    edit.language !== undefined &&
+    edit.language !== definition.site.languages.default &&
+    edit.value === noTranslation
+  ) {
+    return clearTranslation(definition, edit.language, edit.path);
+  }
+  return updateEditableSiteField(
+    definition,
+    edit,
+    installedPageComponentRegistry,
+  );
+}
+
+function translationText(value: unknown): string {
+  return typeof value === "string"
+    ? value
+    : serializeRichTextDocument(value as Parameters<typeof serializeRichTextDocument>[0]);
+}
+
+/**
+ * The current value of every translation a recovery edit can name: for each
+ * non-default language and each translatable field, the translation's text,
+ * or `noTranslation`. A field that no longer exists has no entry, so its
+ * edit reads as "missing".
+ */
+export function translationRecoveryValues(
+  definition: SiteDefinition,
+): Array<readonly [string, string]> {
+  const { languages } = definition.site;
+  const fields = listTranslatableSiteFields(
+    definition,
+    installedPageComponentRegistry,
+  );
+  return languages.available
+    .filter((language) => language !== languages.default)
+    .flatMap((language) =>
+      fields.map((field) => {
+        const translation = findTranslation(
+          definition,
+          language,
+          field.path,
+          installedPageComponentRegistry,
+        );
+        return [
+          recoveryEditKey({ path: field.path, language }),
+          translation === undefined
+            ? noTranslation
+            : translationText(translation.value),
+        ] as const;
+      }),
+    );
+}
+
+/**
+ * The translations `working` writes or takes out compared with `persisted`,
+ * as recovery edits. The ordinary field edits carry only default-language
+ * text, so without these a crash would lose the owner's French text.
+ */
+export function translationRecoveryEdits(
+  persisted: SiteDefinition,
+  working: SiteDefinition,
+  base: SiteDefinition = persisted,
+): StaleRecoveryEdit[] {
+  const fields = new Map(
+    listTranslatableSiteFields(working, installedPageComponentRegistry).map(
+      (field) => [field.path, field],
+    ),
+  );
+  const persistedFields = new Map(
+    listTranslatableSiteFields(persisted, installedPageComponentRegistry).map(
+      (field) => [field.path, field],
+    ),
+  );
+  const earlier = (language: string, path: string): string => {
+    const translation = findTranslation(
+      base,
+      language,
+      path,
+      installedPageComponentRegistry,
+    );
+    return translation === undefined
+      ? noTranslation
+      : translationText(translation.value);
+  };
+  const { written, cleared } = translationChanges(persisted, working);
+  return [
+    ...written.flatMap(({ language, path, value }): StaleRecoveryEdit[] => {
+      const field = fields.get(path);
+      if (field === undefined) return [];
+      return [
+        field.format === "richText"
+          ? {
+              path,
+              language,
+              format: "richText",
+              value: translationText(value) as never,
+              baseValue: earlier(language, path),
+            }
+          : {
+              path,
+              language,
+              format: "plainText",
+              value: value as string,
+              baseValue: earlier(language, path),
+            },
+      ];
+    }),
+    ...cleared.map(({ language, path }): StaleRecoveryEdit => ({
+      path,
+      language,
+      format:
+        persistedFields.get(path)?.format === "richText"
+          ? ("richText" as never)
+          : "plainText",
+      baseValue: earlier(language, path),
+      value: noTranslation,
+    }) as StaleRecoveryEdit),
+  ];
+}
+
+/** The default-language field edits that turn `persisted` into `working`. */
+export function changedFieldEdits(
+  persisted: ReadonlyArray<EditableSiteField>,
+  working: ReadonlyArray<EditableSiteField>,
+): SiteDefinitionEdit[] {
+  const persistedValues = new Map(
+    persisted.map((field) => [field.path, field.value]),
+  );
+  return working
+    .filter(
+      (field) =>
+        JSON.stringify(persistedValues.get(field.path)) !==
+        JSON.stringify(field.value),
+    )
+    .map((field): SiteDefinitionEdit =>
+      field.format === "richText"
+        ? { path: field.path, format: "richText", value: field.value }
+        : { path: field.path, format: "plainText", value: field.value },
+    );
+}
+
+/**
+ * The recovery edits that hold every unsaved change in `working`: one
+ * structural record per changed page, the field edits those records do not
+ * already carry, and each translation under its language and path.
+ *
+ * The editor keeps these in the browser, so a crash or "Reload latest" does
+ * not lose the owner's work.
+ *
+ * `base` is the stored draft the owner started from. It is `persisted`
+ * except during a conflict: then `persisted` is the draft saved elsewhere,
+ * and the base must stay the draft from before it. Recovery offers a choice
+ * only when the latest value differs from the base, so a base taken from
+ * the draft saved elsewhere would put the owner's value back with no choice.
+ */
+export function draftRecoveryEdits(
+  persisted: SiteDefinition,
+  working: SiteDefinition,
+  base: SiteDefinition = persisted,
+): StaleRecoveryEdit[] {
+  const persistedFields = listEditableSiteFields(persisted);
+  const baseFields = new Map(
+    listEditableSiteFields(base).map((field) => [field.path, field.value]),
+  );
+  const fieldEdits = changedFieldEdits(
+    persistedFields,
+    listEditableSiteFields(working),
+  ).map(
+    (edit): StaleRecoveryEdit => ({
+      ...edit,
+      baseValue: baseFields.get(edit.path) ?? "",
+    }),
+  );
+  // One structural record per changed page, written under that page's own
+  // slot id. A crash recovery reads the slot id back and restores each
+  // change to the page it was made on.
+  const compositionEdits: StaleRecoveryEdit[] = [];
+  let keptFieldEdits = fieldEdits;
+  for (const page of working.pages) {
+    const persistedPage = findPageById(persisted, page.id);
+    if (!pageCompositionChanged(persistedPage, page)) continue;
+    const composition = toPageComposition(page);
+    const basePage = findPageById(base, page.id);
+    compositionEdits.push({
+      path: composition.slotId,
+      value: JSON.stringify(composition),
+      baseValue: JSON.stringify(
+        // A page this draft has but the stored one does not started empty,
+        // so its whole structure is the change.
+        basePage === undefined
+          ? { slotId: composition.slotId, components: [] }
+          : toPageComposition(basePage),
+      ),
+    });
+    keptFieldEdits = excludeCompositionOwnedEdits(
+      keptFieldEdits,
+      page,
+      composition.components.filter(
+        (component) =>
+          persistedPage === undefined ||
+          !persistedPage.sections.some(({ id }) => id === component.id),
+      ),
+    );
+  }
+  return [
+    ...compositionEdits,
+    ...keptFieldEdits,
+    // Each translation is kept under its language and path, so a crash
+    // before the save does not lose the owner's French text (#299).
+    ...translationRecoveryEdits(persisted, working, base),
+  ];
+}
 
 export type StaleRecoveryConflict = StaleRecoveryEdit &
   Readonly<{
@@ -96,7 +368,13 @@ export function upgradeLegacyRichTextRecoveryEdit(
   if (structuralEdit !== edit) {
     return structuralEdit;
   }
-  if (!richTextPaths.has(edit.path) || edit.format !== undefined) {
+  // An edit with a language is newer than every legacy record, and its
+  // value can be the "no translation" mark, which is not rich text.
+  if (
+    !richTextPaths.has(edit.path) ||
+    edit.format !== undefined ||
+    edit.language !== undefined
+  ) {
     return edit;
   }
   const normalizeValue = (value: string) => {
@@ -345,6 +623,7 @@ export function planStructuralFirstRecovery(
       ...listEditableSiteFields(projectedDefinition).map(
         (field) => [field.path, field.value] as const,
       ),
+      ...translationRecoveryValues(projectedDefinition),
       ...definition.pages.map(
         (page) =>
           [
@@ -390,7 +669,10 @@ export function excludeCompositionOwnedEdits(
     }
   };
   visit(components);
-  return edits.filter(({ path }) => {
+  return edits.filter(({ path, language }) => {
+    // A structural record carries default-language text only. A translation
+    // of a new section's text is its own record.
+    if (language !== undefined) return true;
     for (const id of componentIds) {
       if (path.startsWith(pageFieldPath(page, `${id}.`))) {
         return false;
@@ -425,30 +707,54 @@ export function mergeRecoverySources(
   const merged = new Map<string, StaleRecoveryEdit>();
   for (const source of sources) {
     for (const edit of source) {
-      const earlier = merged.get(edit.path);
-      merged.set(edit.path, chainRecoveryEdit(earlier, edit));
+      const key = recoveryEditKey(edit);
+      const earlier = merged.get(key);
+      merged.set(key, chainRecoveryEdit(earlier, edit));
     }
   }
   return [...merged.values()];
 }
 
+/**
+ * The conflicts the owner must settle, after a recovery source adds its own.
+ * The editor reads two sources after a reload, the browser outbox and the
+ * "Reload latest" record, so one source must not replace the other's
+ * conflicts. A conflict both report is listed once, as the later one says.
+ */
+export function addRecoveryConflicts(
+  current: ReadonlyArray<StaleRecoveryConflict>,
+  added: ReadonlyArray<StaleRecoveryConflict>,
+): StaleRecoveryConflict[] {
+  const addedKeys = new Set(added.map((conflict) => recoveryEditKey(conflict)));
+  return [
+    ...current.filter((conflict) => !addedKeys.has(recoveryEditKey(conflict))),
+    ...added,
+  ];
+}
+
+/**
+ * `unresolvedKeys` holds the `recoveryEditKey` of each edit still in
+ * conflict.
+ */
 export function mergeStaleRecoveryEdits(
   pending: ReadonlyArray<StaleRecoveryEdit>,
   current: ReadonlyArray<StaleRecoveryEdit>,
-  unresolvedPaths: ReadonlySet<string>,
+  unresolvedKeys: ReadonlySet<string>,
 ): StaleRecoveryEdit[] {
-  const currentPaths = new Set(current.map((edit) => edit.path));
+  const currentKeys = new Set(current.map((edit) => recoveryEditKey(edit)));
   const merged = new Map(
     pending
       .filter(
         (edit) =>
-          currentPaths.has(edit.path) || unresolvedPaths.has(edit.path),
+          currentKeys.has(recoveryEditKey(edit)) ||
+          unresolvedKeys.has(recoveryEditKey(edit)),
       )
-      .map((edit) => [edit.path, edit] as const),
+      .map((edit) => [recoveryEditKey(edit), edit] as const),
   );
   for (const edit of current) {
-    const earlier = merged.get(edit.path);
-    merged.set(edit.path, chainRecoveryEdit(earlier, edit));
+    const key = recoveryEditKey(edit);
+    const earlier = merged.get(key);
+    merged.set(key, chainRecoveryEdit(earlier, edit));
   }
   return [...merged.values()];
 }
@@ -466,7 +772,8 @@ function isStaleRecoveryEdit(value: unknown): value is StaleRecoveryEdit {
     "value" in value &&
     typeof value.value === "string" &&
     "baseValue" in value &&
-    typeof value.baseValue === "string"
+    typeof value.baseValue === "string" &&
+    (!("language" in value) || typeof value.language === "string")
   );
 }
 
@@ -485,8 +792,11 @@ function parseRecovery(encoded: string | null) {
       !Array.isArray(parsed.edits) ||
       parsed.edits.length > maximumRecoveredEdits ||
       !parsed.edits.every(isStaleRecoveryEdit) ||
-      new Set(parsed.edits.map((edit) => edit.path)).size !==
-        parsed.edits.length
+      new Set(
+        (parsed.edits as StaleRecoveryEdit[]).map((edit) =>
+          recoveryEditKey(edit),
+        ),
+      ).size !== parsed.edits.length
     ) {
       return null;
     }
@@ -544,7 +854,7 @@ export function recoverStaleEdits(
         persistedEdit,
         richTextPaths,
       );
-      const currentValue = destinationValues.get(edit.path);
+      const currentValue = destinationValues.get(recoveryEditKey(edit));
       if (currentValue === undefined) {
         conflicts.push({ ...edit, currentValue: null, reason: "missing" });
       } else if (currentValue === comparableRecoveryValue(edit)) {

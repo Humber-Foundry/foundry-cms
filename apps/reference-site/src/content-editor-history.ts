@@ -1,5 +1,9 @@
 import {
+  clearTranslation,
   findPageById,
+  listTranslatableSiteFields,
+  setTranslation,
+  translationChanges,
   listEditableSiteFields,
   pageCompositionSlotId,
   toPageCompositionIdentity,
@@ -9,6 +13,32 @@ import {
   type SitePage,
   replacePage,
 } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  parseRecoveryEditKey,
+  recoveryEditKey,
+  translationRecoveryValues,
+} from "./content-editor-recovery";
+import { languageName } from "./editor-language";
+
+/**
+ * Every default-language field of a draft, registered-section text
+ * included. Each merge step uses this one list, so none of them misses a
+ * registered field.
+ */
+function editableFields(definition: SiteDefinition) {
+  return listEditableSiteFields(definition, installedPageComponentRegistry);
+}
+
+/** One default-language field edit, registered-section text included. */
+function applyFieldEdit(definition: SiteDefinition, edit: SiteDefinitionEdit) {
+  return updateEditableSiteField(
+    definition,
+    edit,
+    installedPageComponentRegistry,
+  );
+}
 
 /**
  * The structure of one page of a draft, as a comparable value. A page the
@@ -22,7 +52,9 @@ function pageCompositionIdentity(
   const page = findPageById(definition, pageId);
   return page === undefined
     ? ""
-    : JSON.stringify(toPageCompositionIdentity(page));
+    : JSON.stringify(
+        toPageCompositionIdentity(page, installedPageComponentRegistry),
+      );
 }
 
 /** Every page id either of the two drafts holds, without repeats. */
@@ -57,6 +89,34 @@ function withOnlySection(
 }
 
 /**
+ * Whether the owner and a revision saved elsewhere both changed one value, in
+ * different ways. `sent` is the value in the draft a running save was sent
+ * from, or the confirmed value when no save runs. A working value that
+ * differs from either is a local change: the owner may have put back the
+ * confirmed value during the save. An incoming value equal to either is not
+ * a change made elsewhere (#326). Page structure, default-language text and
+ * translations all use this one rule.
+ */
+function changedOnBothSides<Value>({
+  baseline,
+  sent,
+  working,
+  incoming,
+}: Readonly<{
+  baseline: Value;
+  sent: Value;
+  working: Value;
+  incoming: Value;
+}>): boolean {
+  return (
+    (working !== baseline || working !== sent) &&
+    incoming !== baseline &&
+    incoming !== sent &&
+    working !== incoming
+  );
+}
+
+/**
  * The pages whose structure this editor and a revision saved elsewhere both
  * changed, in different ways.
  *
@@ -76,13 +136,13 @@ function concurrentCompositionConflicts(
     );
     const working = pageCompositionIdentity(state.workingDefinition, pageId);
     const external = pageCompositionIdentity(incoming, pageId);
-    const sentIdentity =
-      sent === undefined ? persisted : pageCompositionIdentity(sent, pageId);
-    const conflicted =
-      (working !== persisted || working !== sentIdentity) &&
-      external !== persisted &&
-      external !== sentIdentity &&
-      working !== external;
+    const conflicted = changedOnBothSides({
+      baseline: persisted,
+      sent:
+        sent === undefined ? persisted : pageCompositionIdentity(sent, pageId),
+      working,
+      incoming: external,
+    });
     const page = findPageById(state.workingDefinition, pageId);
     return conflicted && page !== undefined ? [page] : [];
   });
@@ -95,19 +155,19 @@ function concurrentFieldConflicts(
 ): ReadonlyArray<string> {
   const sentFields = fieldValues(sent);
   const persisted = new Map(
-    listEditableSiteFields(state.persistedDefinition).map((field) => [
+    editableFields(state.persistedDefinition).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const external = new Map(
-    listEditableSiteFields(incoming).map((field) => [
+    editableFields(incoming).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const working = new Map(
-    listEditableSiteFields(state.workingDefinition).map((field) => [
+    editableFields(state.workingDefinition).map((field) => [
       field.path,
       field.value,
     ]),
@@ -119,17 +179,59 @@ function concurrentFieldConflicts(
   ])]
     .filter((path) => {
       const baseline = persisted.get(path);
-      const sentValue = sentFields === null ? baseline : sentFields.get(path);
-      const workingValue = working.get(path);
-      const incomingValue = external.get(path);
-      return (
-        (workingValue !== baseline || workingValue !== sentValue) &&
-        incomingValue !== baseline &&
-        incomingValue !== sentValue &&
-        workingValue !== incomingValue
-      );
+      return changedOnBothSides({
+        baseline,
+        sent: sentFields === null ? baseline : sentFields.get(path),
+        working: working.get(path),
+        incoming: external.get(path),
+      });
     })
     .sort();
+}
+
+type TranslationConflict = Readonly<{
+  language: string;
+  path: string;
+  key: string;
+}>;
+
+/**
+ * The translations this editor and a revision saved elsewhere both changed,
+ * in different ways. Each is judged by its language and path, the same way
+ * `concurrentFieldConflicts` judges default-language text.
+ *
+ * A field with no translation reads as the "no translation" mark, and a field
+ * a draft does not hold has no value at all. So a French text the owner took
+ * out, and a field another tab removed, both count as changes.
+ */
+function concurrentTranslationConflicts(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+  sent?: SiteDefinition,
+): ReadonlyArray<TranslationConflict> {
+  const persisted = new Map(
+    translationRecoveryValues(state.persistedDefinition),
+  );
+  const sentValues =
+    sent === undefined ? null : new Map(translationRecoveryValues(sent));
+  const working = new Map(translationRecoveryValues(state.workingDefinition));
+  const external = new Map(translationRecoveryValues(incoming));
+  return [...new Set([...persisted.keys(), ...working.keys(), ...external.keys()])]
+    .filter((key) => {
+      const baseline = persisted.get(key);
+      return changedOnBothSides({
+        baseline,
+        sent: sentValues === null ? baseline : sentValues.get(key),
+        working: working.get(key),
+        incoming: external.get(key),
+      });
+    })
+    .sort()
+    .flatMap((key) => {
+      const { language, path } = parseRecoveryEditKey(key);
+      // Every key here is a translation key, so each names a language.
+      return language === undefined ? [] : [{ language, path, key }];
+    });
 }
 
 /**
@@ -144,17 +246,16 @@ function restoreLocalEditableOwner(
   definition: SiteDefinition,
   working: SiteDefinition,
   path: string,
+  listFields: (
+    definition: SiteDefinition,
+  ) => ReadonlyArray<Readonly<{ path: string }>> = editableFields,
 ): SiteDefinition | null {
   const baseFieldPaths = new Set(
-    listEditableSiteFields(withoutAnySections(working)).map(
-      (field) => field.path,
-    ),
+    listFields(withoutAnySections(working)).map((field) => field.path),
   );
   for (const workingPage of working.pages) {
     const localSectionIndex = workingPage.sections.findIndex((_section, at) =>
-      listEditableSiteFields(
-        withOnlySection(working, workingPage, at),
-      ).some(
+      listFields(withOnlySection(working, workingPage, at)).some(
         (field) => field.path === path && !baseFieldPaths.has(field.path),
       ),
     );
@@ -215,11 +316,42 @@ function fieldValues(
   return definition === undefined
     ? null
     : new Map(
-        listEditableSiteFields(definition).map((field) => [
+        editableFields(definition).map((field) => [
           field.path,
           field.value,
         ]),
       );
+}
+
+/**
+ * The translations the working draft changed against the confirmed draft,
+ * and against the draft a running save was sent from. Each language and path
+ * is listed once.
+ */
+function localTranslationChanges(
+  state: ContentEditorState,
+  sent: SiteDefinition | undefined,
+): ReturnType<typeof translationChanges> {
+  const changes = [
+    translationChanges(state.persistedDefinition, state.workingDefinition),
+    ...(sent === undefined
+      ? []
+      : [translationChanges(sent, state.workingDefinition)]),
+  ];
+  const once = <Change extends Readonly<{ language: string; path: string }>>(
+    list: ReadonlyArray<Change>,
+  ) => [
+    ...new Map(
+      list.map((change) => [
+        recoveryEditKey({ language: change.language, path: change.path }),
+        change,
+      ]),
+    ).values(),
+  ];
+  return {
+    written: once(changes.flatMap((change) => change.written)),
+    cleared: once(changes.flatMap((change) => change.cleared)),
+  };
 }
 
 function mergeExternalRevision(
@@ -229,12 +361,12 @@ function mergeExternalRevision(
 ) {
   const sentFields = fieldValues(sent);
   const persisted = new Map(
-    listEditableSiteFields(state.persistedDefinition).map((field) => [
+    editableFields(state.persistedDefinition).map((field) => [
       field.path,
       field.value,
     ]),
   );
-  const workingFields = listEditableSiteFields(state.workingDefinition);
+  const workingFields = editableFields(state.workingDefinition);
   // A value that differs from the draft a running save was sent from is a
   // local change too: the owner may have put back the confirmed value.
   const locallyDirtyPaths = new Set(
@@ -262,7 +394,7 @@ function mergeExternalRevision(
   const incomingFields =
     concurrentCompositionConflicts(state, incoming, sent).length > 0
       ? []
-      : listEditableSiteFields(incoming);
+      : editableFields(incoming);
   // An unsaved structural change is kept on whichever page it was made on.
   // Each page's sections are matched within that page alone, so the order the
   // owner set on one page is never written onto another.
@@ -291,7 +423,7 @@ function mergeExternalRevision(
   );
   for (const field of workingFields) {
     if (!locallyDirtyPaths.has(field.path)) continue;
-    const updated = updateEditableSiteField(merged, field);
+    const updated = applyFieldEdit(merged, field);
     if (updated === null) {
       const restored = restoreLocalEditableOwner(
         merged,
@@ -305,14 +437,55 @@ function mergeExternalRevision(
         (definition, incomingField) =>
           locallyDirtyPaths.has(incomingField.path)
             ? definition
-            : (updateEditableSiteField(definition, incomingField) ??
+            : (applyFieldEdit(definition, incomingField) ??
               definition),
         restored,
       );
-      merged = updateEditableSiteField(merged, field) ?? merged;
+      merged =
+        applyFieldEdit(merged, field) ??
+        merged;
       continue;
     }
     merged = updated;
+  }
+  // An unsaved translation is kept too. The field list above holds only
+  // default-language text, so the French text the owner typed would
+  // otherwise be lost when another tab saves (#299). As for that text, a
+  // translation that differs from the draft a running save was sent from is
+  // a local change too (#326).
+  const { written, cleared } = localTranslationChanges(state, sent);
+  for (const { language, path, value } of written) {
+    const translate = (definition: SiteDefinition) =>
+      setTranslation(
+        definition,
+        language,
+        path,
+        value,
+        installedPageComponentRegistry,
+      );
+    try {
+      merged = translate(merged);
+    } catch {
+      // The incoming revision removed the field. Put its section back, the
+      // same way an unsaved default-language edit is kept, so the owner still
+      // sees the French text. The reducer reports the field as a conflict.
+      const restored = restoreLocalEditableOwner(
+        merged,
+        state.workingDefinition,
+        path,
+        (definition) =>
+          listTranslatableSiteFields(definition, installedPageComponentRegistry),
+      );
+      try {
+        if (restored !== null) merged = translate(restored);
+      } catch {
+        // The language is gone too. The text stays in browser recovery,
+        // which the conflict keeps unchanged until the owner reloads.
+      }
+    }
+  }
+  for (const { language, path } of cleared) {
+    merged = clearTranslation(merged, language, path);
   }
   return merged;
 }
@@ -320,6 +493,13 @@ function mergeExternalRevision(
 export type ContentEditorState = Readonly<{
   persistedRevision: number;
   persistedDefinition: SiteDefinition;
+  /**
+   * During a conflict: the stored draft from before the revision saved
+   * elsewhere. Browser recovery keeps each unsaved value with its value in
+   * this draft, so "Reload latest" still offers "Keep latest" or "Use my
+   * value". Outside a conflict it is `undefined`.
+   */
+  conflictBaseDefinition?: SiteDefinition;
   workingDefinition: SiteDefinition;
   past: ReadonlyArray<SiteDefinition>;
   future: ReadonlyArray<SiteDefinition>;
@@ -451,10 +631,9 @@ export function contentEditorReducer(
   }
   switch (action.type) {
     case "edit": {
-      const workingDefinition = updateEditableSiteField(
-        state.workingDefinition,
-        action,
-      );
+      // The registry lets an edit that names a language translate the text
+      // of a registered section (ADR-0059 section 3).
+      const workingDefinition = applyFieldEdit(state.workingDefinition, action);
       if (workingDefinition === null) {
         return state;
       }
@@ -610,12 +789,24 @@ export function contentEditorReducer(
         compositionConflicts.length > 0
           ? []
           : concurrentFieldConflicts(state, action.definition, action.sent);
+      const translationConflicts =
+        compositionConflicts.length > 0
+          ? []
+          : concurrentTranslationConflicts(state, action.definition, action.sent);
       const hasConflict =
-        compositionConflicts.length > 0 || fieldConflicts.length > 0;
+        compositionConflicts.length > 0 ||
+        fieldConflicts.length > 0 ||
+        translationConflicts.length > 0;
+      const status = hasConflict ? "conflict" : state.status;
       return {
         ...state,
         persistedDefinition: action.definition,
         persistedRevision: action.revision,
+        // The first conflict's base is kept through any later revision.
+        conflictBaseDefinition:
+          status === "conflict"
+            ? (state.conflictBaseDefinition ?? state.persistedDefinition)
+            : undefined,
         workingDefinition: mergeExternalRevision(
           state,
           action.definition,
@@ -623,12 +814,7 @@ export function contentEditorReducer(
         ),
         past: [],
         future: [],
-        status:
-          hasConflict
-            ? "conflict"
-            : state.status === "saved"
-              ? "saved"
-              : state.status,
+        status,
         errors: {
           // Keyed by the slot of the page that actually changed, so the
           // record says which page is in trouble. The editor renders errors by
@@ -644,6 +830,14 @@ export function contentEditorReducer(
             fieldConflicts.map((path) => [
               path,
               "This field changed elsewhere. Reload latest to reconcile your unsaved value.",
+            ]),
+          ),
+          // Keyed by language and path, as browser recovery keys them, so a
+          // French conflict never hides an English one at the same field.
+          ...Object.fromEntries(
+            translationConflicts.map(({ language, key }) => [
+              key,
+              `The ${languageName(language)} text of this field changed elsewhere. Reload latest to reconcile your unsaved ${languageName(language)} text.`,
             ]),
           ),
         },

@@ -13,6 +13,7 @@ import {
 import { formatDashboardMoment } from "@/src/dashboard-time";
 import {
   listEditorPages,
+  readEditorLanguage,
   readEditorPageId,
   resolveEditorPage,
 } from "@/src/editor-page-selection";
@@ -46,6 +47,9 @@ export async function DashboardWorkspacePage({
   const { workspace, staleRecovery } =
     await readWorkspaceSearchParams(searchParams);
   const requestedPageId = readEditorPageId(await searchParams);
+  // The language the owner edits in, so a reload keeps it (#299). The editor
+  // resolves it against the draft's languages.
+  const requestedLanguage = readEditorLanguage(await searchParams);
   const dashboardWorkspace = await loadDashboardWorkspace(
     workspace,
     config.route,
@@ -121,6 +125,9 @@ export async function DashboardWorkspacePage({
             destination === "pages"
               ? selection?.page.id
               : undefined
+          }
+          selectedLanguage={
+            destination === "pages" ? requestedLanguage : undefined
           }
           pages={
             destination === "pages"

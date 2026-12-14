@@ -165,16 +165,55 @@ async function openPublishingHistory(host: HTMLElement): Promise<void> {
   ).toBe(true);
 }
 
+/**
+ * Waits until no unmounted editor is still part of the way through a save,
+ * and fails if one does not finish.
+ *
+ * Unmount stops the autosave timer, but not a save that has already started.
+ * That save writes browser recovery storage under the workspace Web Lock and
+ * then sends its POST. If the test's fetch stand-in is removed first, the
+ * POST goes to the next test's fetch stand-in (#338).
+ *
+ * After unmount, the editor's tab leases are released too. So the wait ends
+ * when no Web Lock is held or requested at all.
+ */
+async function waitForSavesInFlight() {
+  const deadline = performance.now() + 5_000;
+  for (;;) {
+    const { held = [], pending = [] } = await navigator.locks.query();
+    const locks = [...held, ...pending];
+    if (locks.length === 0) {
+      break;
+    }
+    if (performance.now() > deadline) {
+      throw new Error(
+        `Web Locks were still held or requested 5 s after the editors unmounted. A save may not have finished: ${locks
+          .map((lock) => lock.name)
+          .join(", ")}`,
+      );
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  }
+  // A lock is released in the same step that settles its request. After
+  // that, only promise steps run until the POST. One timer turn lets them
+  // all run.
+  await new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
 describe("visual component editor browser acceptance", () => {
   const mounted: Array<ReturnType<typeof createRoot>> = [];
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    for (const root of mounted.splice(0)) {
-      flushSync(() => root.unmount());
+  afterEach(async () => {
+    try {
+      for (const root of mounted.splice(0)) {
+        flushSync(() => root.unmount());
+      }
+      await waitForSavesInFlight();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      document.body.replaceChildren();
     }
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
   });
 
   it("keeps Shift+Enter inside the supported rich-text schema without crashing", async () => {
@@ -909,16 +948,16 @@ describe("visual component editor browser acceptance", () => {
     expect(saveButton?.disabled).toBe(true);
     expect(blockedPreviewButton?.disabled).toBe(true);
     expect(publishButton!.disabled).toBe(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    expect(
-      fetchMock.mock.calls.some(
+    const saveRequests = () =>
+      fetchMock.mock.calls.filter(
         ([input, init]) =>
           String(input).includes("/api/foundry-cms/revisions") &&
           init?.method === "POST" &&
           typeof init.body === "string" &&
           !("operation" in (JSON.parse(init.body) as object)),
-      ),
-    ).toBe(false);
+      );
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    expect(saveRequests()).toHaveLength(0);
 
     const editable = canvasDocument.querySelector<HTMLElement>(
       "#section_contact-rendered-body-editor",
@@ -934,18 +973,43 @@ describe("visual component editor browser acceptance", () => {
     }
     expect(saveButton?.disabled).toBe(false);
     expect(editable.getAttribute("aria-invalid")).toBe("false");
+    // The valid edit starts an autosave. Its POST must reach this test's
+    // fetch stand-in. If the test ended first, the POST could reach the
+    // next test's fetch stand-in instead (#338). The wait covers the
+    // autosave delay (250 ms) and the browser recovery storage write.
+    await expect
+      .poll(() => saveRequests().length, { timeout: 5_000 })
+      .toBe(1);
     await clearContentEditorOutbox(workspaceId);
   });
 
   it("shows verified publication evidence with a restore-as-draft action", async () => {
     const publicationId = `publish_${"2".repeat(32)}`;
     const restoreKeys: string[] = [];
+    const restoreBodies: unknown[] = [];
+    // Only restore requests are counted. Each other POST is kept with its
+    // URL and body. It came from somewhere else, and the check at the end of
+    // the test names it (#338).
+    const otherPosts: Array<{ url: string; body: unknown }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (init?.method === "POST") {
+        const body: unknown =
+          typeof init.body === "string" ? JSON.parse(init.body) : init.body;
+        if (
+          !url.endsWith("/api/foundry-cms/publications") ||
+          typeof body !== "object" ||
+          body === null ||
+          !("operation" in body) ||
+          body.operation !== "restore"
+        ) {
+          otherPosts.push({ url, body });
+          return new Promise<Response>(() => undefined);
+        }
         restoreKeys.push(
           new Headers(init.headers).get("idempotency-key") ?? "",
         );
+        restoreBodies.push(body);
         if (restoreKeys.length > 2 && restoreKeys.length <= 4) {
           throw new Error("transport_response_lost");
         }
@@ -1097,6 +1161,7 @@ describe("visual component editor browser acceptance", () => {
     ) {
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
+    expect(restoreKeys).toHaveLength(4);
     expect(restoreKeys[3]).toBe(restoreKeys[2]);
     await userEvent.click(restoreButton);
     for (
@@ -1114,7 +1179,16 @@ describe("visual component editor browser acceptance", () => {
     ) {
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
+    expect(restoreKeys).toHaveLength(6);
     expect(restoreKeys[5]).toBe(restoreKeys[4]);
+    expect(restoreKeys.filter((key) => key === "")).toEqual([]);
+    expect(restoreBodies).toEqual(
+      Array.from({ length: 6 }, () => ({
+        operation: "restore",
+        sourcePublicationId: publicationId,
+      })),
+    );
+    expect(otherPosts).toEqual([]);
   });
 
   it("sends the next save with a fresh key after a refused idempotency key", async () => {

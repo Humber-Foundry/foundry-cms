@@ -19,6 +19,10 @@ import {
   republishBlogPostDefinition,
   unpublishBlogPostDefinition,
   BlogPostSchemaError,
+  clearTranslation,
+  isTranslationLanguage,
+  pruneTranslations,
+  type TranslationClear,
   foundationPageComponentRegistry,
   findPageByCompositionSlotId,
   homePage,
@@ -132,6 +136,13 @@ export type SaveContentRevisionCommand = Readonly<{
    * that carries several pages writes each one onto the page it belongs to.
    */
   compositions?: ReadonlyArray<PageComposition>;
+  /**
+   * Translations this save takes out, so each field shows its
+   * default-language text again. The editor sends one when Undo goes back
+   * past a saved translation (spec #291 section 4.1). A translation the draft
+   * does not hold is no change.
+   */
+  clearedTranslations?: ReadonlyArray<TranslationClear>;
   idempotencyKey: string;
   joinedAudit?: JoinedMcpMutationAudit;
 }>;
@@ -1176,6 +1187,7 @@ export function createContentRevisionApplication({
     baseDefinition: SiteDefinition,
     compositions: ReadonlyArray<PageComposition>,
     edits: ReadonlyArray<SiteDefinitionEdit>,
+    clearedTranslations: ReadonlyArray<TranslationClear> = [],
   ): SiteDefinition {
     let composedDefinition = baseDefinition;
     for (const composition of compositions) {
@@ -1203,6 +1215,20 @@ export function createContentRevisionApplication({
         throw new ContentRevisionValidationError(composed.errors);
       }
       composedDefinition = composed.definition;
+    }
+    // The layout is shared by every language, so a section or a list item a
+    // composition removed takes its translations with it (ADR-0056).
+    if (compositions.length > 0) {
+      composedDefinition = pruneTranslations(composedDefinition, pageComponents);
+    }
+    const { languages } = composedDefinition.site;
+    for (const { language, path } of clearedTranslations) {
+      if (!isTranslationLanguage(languages, language)) {
+        throw new ContentRevisionValidationError({
+          [path]: `This site has no other language ${language}.`,
+        });
+      }
+      composedDefinition = clearTranslation(composedDefinition, language, path);
     }
     // The registry gives the text of an installation-registered section its
     // field paths, so an edit can name that text by path (ADR-0052 section 2).
@@ -1258,12 +1284,17 @@ export function createContentRevisionApplication({
           command.compositions.length === 0
             ? {}
             : { compositions: command.compositions }),
+          ...(command.clearedTranslations === undefined ||
+          command.clearedTranslations.length === 0
+            ? {}
+            : { clearedTranslations: command.clearedTranslations }),
         },
         mutate: (baseDefinition) =>
           composedAndEditedDefinition(
             baseDefinition,
             command.compositions ?? [],
             command.edits,
+            command.clearedTranslations,
           ),
         ...(blogPostIds.length === 0
           ? {}
