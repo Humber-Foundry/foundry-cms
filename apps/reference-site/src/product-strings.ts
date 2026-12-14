@@ -142,7 +142,7 @@ const fr: ProductStrings = {
   notFound: {
     eyebrow: "Indisponible",
     title: "Cette page n’est pas disponible.",
-    body: "L’adresse demandée n’existe pas, ou la protection qu’elle exige n’a pas été configurée.",
+    body: "L’adresse demandée n’existe pas ou la protection qu’elle exige n’a pas été configurée.",
     returnLink: "Retour au site public",
   },
   contactForm: {
@@ -223,7 +223,7 @@ export const shippedProductStrings: Readonly<{
 }> = deepFreeze({ en, fr });
 
 /** The language the strings fall back to when the product does not ship one. */
-export const fallbackProductLanguage = "en";
+export const fallbackProductLanguage = "en" satisfies keyof typeof shippedProductStrings;
 
 /**
  * The strings an installation changes. It is keyed by language tag, then by
@@ -252,7 +252,7 @@ export function resolveProductStrings(
   language: string,
   overrides: ProductStringOverrides,
 ): ProductStrings {
-  const base = language.split("-")[0]!;
+  const base = baseLanguage(language);
   const product = shippedProductStrings[shippedLanguageFor(language)];
   const layers = [base === language ? undefined : overrides[base], overrides[language]];
   const strings = Object.fromEntries(
@@ -277,13 +277,17 @@ export function resolveProductStrings(
 export function shippedLanguageFor(
   language: string,
 ): keyof typeof shippedProductStrings {
-  const base = language.split("-")[0]!;
-  for (const candidate of [language, base]) {
+  for (const candidate of [language, baseLanguage(language)]) {
     if (Object.hasOwn(shippedProductStrings, candidate)) {
       return candidate as keyof typeof shippedProductStrings;
     }
   }
-  return "en";
+  return fallbackProductLanguage;
+}
+
+/** The language subtag of a tag: `fr` for `fr-CA`. */
+function baseLanguage(language: string) {
+  return language.split("-")[0]!;
 }
 
 /** The strings of one language on this installation. */

@@ -53,8 +53,7 @@ export function newsletterPublicPage({
   );
 }
 
-/** Makes a value safe to place in HTML text. */
-export function escapeText(value: string) {
+function escapeText(value: string) {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

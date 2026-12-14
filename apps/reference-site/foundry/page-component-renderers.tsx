@@ -76,7 +76,9 @@ export type PageComponentRenderContext = Readonly<{
   /**
    * The language of the page, for the product strings a component shows
    * (`src/product-strings.ts`). `SiteRenderer` passes it. When it is absent,
-   * a component uses `en`.
+   * a server-drawn section uses the default language of `definition`, as the
+   * site header does. A public form is a client component and uses `en`
+   * (ADR-0060, section 5).
    */
   language?: string;
 }>;
@@ -199,7 +201,7 @@ export const renderServicesPageComponent: PageComponentRenderer = ({
   );
 };
 
-export const renderProofPageComponent: PageComponentRenderer = ({ section, inlineText, language = fallbackProductLanguage }) => {
+export const renderProofPageComponent: PageComponentRenderer = ({ section, definition, inlineText, language = definition?.site.languages.default ?? fallbackProductLanguage }) => {
   if (section.type !== "proof") throw new TypeError("proof_page_component_required");
   const t = inlineOr(inlineText);
   return (
