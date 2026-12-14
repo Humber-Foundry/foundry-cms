@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContactForm } from "../components/contact-form";
 import { NewsletterSignupForm } from "../components/newsletter-signup-form";
-import { productPublicStrings, type PublicStrings } from "./public-strings";
+import { shippedProductStrings, type ProductStrings } from "./product-strings";
 
 /**
  * Renders the strings of the two public forms in `fr` (#295). Most of them
@@ -14,12 +14,12 @@ import { productPublicStrings, type PublicStrings } from "./public-strings";
  * through every state: not ready, the check not finished, each refused send,
  * no answer from the server, a send on its way, and a send that worked.
  *
- * `public-strings.render.test.tsx` renders the other groups.
+ * `product-strings.render.test.tsx` renders the other groups.
  */
-const fr = productPublicStrings.fr;
+const fr = shippedProductStrings.fr;
 
 type FormCase = Readonly<{
-  group: keyof PublicStrings;
+  group: keyof ProductStrings;
   component: ComponentType<Record<string, unknown>>;
   props: Record<string, unknown>;
   status: unknown;

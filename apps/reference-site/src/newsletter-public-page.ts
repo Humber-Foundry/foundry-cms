@@ -1,4 +1,21 @@
 /**
+ * The text helpers of one newsletter page in one language.
+ *
+ * - `text(key)` is one product string of the page, made safe for HTML text.
+ * - `html(body, status)` is the whole page, with the page title of the
+ *   group and the `lang` of the language.
+ */
+export function newsletterPageText<
+  Strings extends Readonly<{ title: string }>,
+>(language: string, strings: Strings) {
+  return {
+    text: (key: keyof Strings & string) => escapeText(String(strings[key])),
+    html: (body: string, status = 200) =>
+      newsletterPublicPage({ language, title: strings.title, body, status }),
+  };
+}
+
+/**
  * The plain pages a member of the public reaches from a newsletter message.
  *
  * Unsubscribing and confirming a signup both answer with a small HTML page and

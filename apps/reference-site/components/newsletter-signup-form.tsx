@@ -7,10 +7,10 @@ import {
   newsletterSignupTurnstileAction,
 } from "../foundry/newsletter-signup-contract";
 import {
-  fallbackPublicLanguage,
-  publicStringsFor,
-  type PublicStrings,
-} from "../src/public-strings";
+  fallbackProductLanguage,
+  productStringsFor,
+  type ProductStrings,
+} from "../src/product-strings";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
 import { useStatusNote } from "./use-status-note";
@@ -51,7 +51,7 @@ type Status =
 function noteText(
   status: Status,
   consentNote: string,
-  strings: PublicStrings["newsletterSignup"],
+  strings: ProductStrings["newsletterSignup"],
 ): string {
   switch (status.state) {
     case "done":
@@ -85,9 +85,9 @@ export function NewsletterSignupForm({
   actionLabel,
   titleId,
   previewOnly = false,
-  language = fallbackPublicLanguage,
+  language = fallbackProductLanguage,
 }: NewsletterSignupFormProps) {
-  const strings = publicStringsFor(language).newsletterSignup;
+  const strings = productStringsFor(language).newsletterSignup;
   const fieldId = useId();
   const statusId = useId();
   const [status, setStatus] = useState<Status>(

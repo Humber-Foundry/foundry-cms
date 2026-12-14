@@ -1,5 +1,5 @@
 import { installedSiteDefinition } from "@/foundry/site-definition";
-import { publicStringsFor } from "@/src/public-strings";
+import { productStringsFor } from "@/src/product-strings";
 
 /**
  * The site's not-found page. Every root layout has a `not-found.tsx` that
@@ -22,7 +22,7 @@ export default function SiteNotFound() {
 
 /** The not-found page in one language. */
 export function SiteNotFoundPage({ language }: Readonly<{ language: string }>) {
-  const strings = publicStringsFor(language).notFound;
+  const strings = productStringsFor(language).notFound;
   return (
     <main className="not-found">
       <p className="eyebrow">{strings.eyebrow}</p>

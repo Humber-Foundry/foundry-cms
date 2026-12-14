@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
-  fallbackPublicLanguage,
-  publicStringsFor,
-  type PublicStrings,
-} from "../src/public-strings";
+  fallbackProductLanguage,
+  productStringsFor,
+  type ProductStrings,
+} from "../src/product-strings";
 import { contactFormEnvelope } from "./contact-form-envelope";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
@@ -59,7 +59,7 @@ type Status =
 /** The text of the form's one status note in each state. */
 function noteText(
   status: Status,
-  strings: PublicStrings["contactForm"],
+  strings: ProductStrings["contactForm"],
 ): string {
   switch (status.state) {
     case "done":
@@ -94,9 +94,9 @@ export function ContactForm({
   actionLabel,
   titleId,
   previewOnly = false,
-  language = fallbackPublicLanguage,
+  language = fallbackProductLanguage,
 }: ContactFormProps) {
-  const strings = publicStringsFor(language).contactForm;
+  const strings = productStringsFor(language).contactForm;
   const nameId = useId();
   const emailId = useId();
   const messageId = useId();

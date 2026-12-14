@@ -1,8 +1,9 @@
-import { installedSiteDefinition } from "../foundry/site-definition";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
+import { newsletterLanguage } from "./newsletter-language";
 import {
   newsletterConfirmAction,
   newsletterConfirmPage,
+  type NewsletterConfirmPageDependencies,
 } from "./newsletter-confirm-page";
 import {
   newsletterSignupResponse,
@@ -104,6 +105,16 @@ function signupDependencies(
   };
 }
 
+function confirmDependencies(
+  environment: PublicWorkerRouteEnvironment,
+): NewsletterConfirmPageDependencies {
+  return {
+    loadApplication: async () =>
+      newsletterSignupApplicationFromBindings(environment),
+    language: newsletterLanguage,
+  };
+}
+
 function unsubscribeDependencies(
   environment: PublicWorkerRouteEnvironment,
 ): NewsletterUnsubscribePageDependencies {
@@ -111,15 +122,9 @@ function unsubscribeDependencies(
     loadEnvironment: async () => environment,
     loadApplication: async () =>
       subscriberLedgerIntegrationApplicationFromBindings(environment),
-    language: defaultLanguage,
+    language: newsletterLanguage,
   };
 }
-
-/**
- * The language of the newsletter pages: the default language of the site.
- * The address of these pages names no language.
- */
-const defaultLanguage = installedSiteDefinition.site.languages.default;
 
 const routes: ReadonlyArray<RouteEntry> = [
   {
@@ -145,13 +150,10 @@ const routes: ReadonlyArray<RouteEntry> = [
   {
     name: "/newsletter/confirm",
     match: exactPath("/newsletter/confirm"),
-    GET: (request) =>
-      newsletterConfirmPage(request, { language: defaultLanguage }),
+    GET: (request, environment) =>
+      newsletterConfirmPage(request, confirmDependencies(environment)),
     POST: (request, environment) =>
-      newsletterConfirmAction(request, {
-        ...signupDependencies(environment),
-        language: defaultLanguage,
-      }),
+      newsletterConfirmAction(request, confirmDependencies(environment)),
   },
   {
     name: "/newsletter/unsubscribe",

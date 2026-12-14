@@ -39,10 +39,10 @@ import {
   newsletterUnsubscribePage,
 } from "./newsletter-unsubscribe-page";
 import {
-  formatPublicString,
-  productPublicStrings,
-  type PublicStrings,
-} from "./public-strings";
+  formatProductString,
+  shippedProductStrings,
+  type ProductStrings,
+} from "./product-strings";
 
 /**
  * Renders each product string in `fr` (#295). Each group of the catalogue is
@@ -50,20 +50,20 @@ import {
  * group must be in what that part drew.
  *
  * The two form groups need a browser, because their strings appear only after
- * the visitor uses the form. `public-strings.browser.test.tsx` renders them.
+ * the visitor uses the form. `product-strings.browser.test.tsx` renders them.
  */
-const fr = productPublicStrings.fr;
+const fr = shippedProductStrings.fr;
 
 const groupsRenderedInTheBrowser = ["contactForm", "newsletterSignup"];
 
 function expectEveryString(
-  group: keyof PublicStrings,
+  group: keyof ProductStrings,
   rendered: string,
   values: Readonly<Record<string, string>> = {},
 ) {
   for (const [key, text] of Object.entries(fr[group])) {
     expect(rendered, `${group}.${key}`).toContain(
-      formatPublicString(text, values),
+      formatProductString(text, values),
     );
   }
 }
@@ -110,11 +110,22 @@ function postWithToken(path: string, token: string) {
   });
 }
 
+describe("the French confirmation email", () => {
+  it("writes the first day of a month as 1er", () => {
+    const email = newsletterConfirmationEmail(
+      { ...message, expiresAt: "2026-03-01T09:05:00.000Z" },
+      "fr",
+    );
+    expect(email.text).toMatch(/jusqu’au 1er\smars\s2026\sà\s9\sh\s05 \(UTC\)\./u);
+  });
+});
+
 describe("each product string, rendered in fr", () => {
   it("covers every group of the catalogue in this file or the browser test", () => {
     const groupsRenderedHere = [
       "siteShell",
       "siteRenderer",
+      "proofSection",
       "notFound",
       "newsletterConfirmPage",
       "newsletterUnsubscribePage",
@@ -139,6 +150,7 @@ describe("each product string, rendered in fr", () => {
       <SiteRenderer definition={frenchSite} page={homePage(frenchSite)} />,
     );
     expectEveryString("siteRenderer", rendered);
+    expectEveryString("proofSection", rendered);
     expect(rendered).toContain(fr.siteShell.skipToContent);
   });
 
@@ -161,7 +173,7 @@ describe("each product string, rendered in fr", () => {
   });
 
   it("draws every state of the confirmation page", async () => {
-    const options = { language: "fr" };
+    const options = { language: "fr", loadApplication: async () => { throw new Error("not_used"); } };
     const pages = [
       newsletterConfirmPage(
         new Request("https://example.test/newsletter/confirm"),
@@ -252,10 +264,10 @@ describe("each product string, rendered in fr", () => {
 
   it("writes the confirmation email", () => {
     const email = newsletterConfirmationEmail(message, "fr");
-    // The date comes from the runtime's own French date format, so the test
-    // reads it back and checks its parts.
-    const expires = /jusqu’au (.+)\.\n/u.exec(email.text)?.[1] ?? "";
-    expect(expires).toMatch(/^2 mars 2026 à 10(:| h )00 (UTC|TU)$/u);
+    // The runtime's date data writes the spaces, so the test reads the date
+    // back and checks its parts.
+    const expires = /jusqu’au (.+) \(UTC\)\.\n/u.exec(email.text)?.[1] ?? "";
+    expect(expires).toMatch(/^2\smars\s2026\sà\s10\sh\s00$/u);
     expectEveryString(
       "newsletterConfirmationEmail",
       `${email.subject}\n${email.text}`,

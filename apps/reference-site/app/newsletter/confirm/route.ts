@@ -4,7 +4,7 @@ import {
   type NewsletterConfirmPageDependencies,
 } from "../../../src/newsletter-confirm-page";
 import { loadNewsletterSignupApplication } from "../../../src/newsletter-signup-runtime";
-import { installedSiteDefinition } from "../../../foundry/site-definition";
+import { newsletterLanguage } from "../../../src/newsletter-language";
 
 /**
  * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
@@ -13,7 +13,7 @@ import { installedSiteDefinition } from "../../../foundry/site-definition";
  */
 const dependencies: NewsletterConfirmPageDependencies = {
   loadApplication: loadNewsletterSignupApplication,
-  language: installedSiteDefinition.site.languages.default,
+  language: newsletterLanguage,
 };
 
 export async function GET(request: Request) {

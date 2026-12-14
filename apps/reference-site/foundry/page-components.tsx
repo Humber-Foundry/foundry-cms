@@ -25,7 +25,7 @@ import {
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
-import { clientLanguageProp } from "@/src/public-strings";
+import { clientLanguageProp } from "@/src/product-strings";
 import { AttentionNotes } from "../components/attention-notes";
 import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";

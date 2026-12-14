@@ -32,9 +32,9 @@ describe("newsletter confirmation message", () => {
     expect(email.subject).toBe("Please confirm your newsletter signup");
   });
 
-  it("says in English when the link stops working, in UTC", () => {
-    expect(newsletterConfirmationEmail(message, "en").text).toMatch(
-      /The link works until March 2, 2026 at 10:00\sAM UTC\./u,
+  it("says in English when the link stops working, in the same form as before", () => {
+    expect(newsletterConfirmationEmail(message, "en").text).toContain(
+      "The link works until Mon, 02 Mar 2026 10:00:00 GMT.",
     );
   });
 

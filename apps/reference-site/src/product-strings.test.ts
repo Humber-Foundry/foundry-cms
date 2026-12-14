@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { publicStringOverrides } from "../foundry/public-strings";
+import { productStringOverrides } from "../foundry/product-strings";
 import {
-  formatPublicString,
-  productPublicStrings,
-  resolvePublicStrings,
-} from "./public-strings";
+  formatProductString,
+  shippedProductStrings,
+  resolveProductStrings,
+  shippedLanguageFor,
+} from "./product-strings";
 
 const placeholders = (text: string) =>
   [...text.matchAll(/\{([a-zA-Z]+)\}/gu)].map((match) => match[1]).sort();
 
 describe("the product string catalogue", () => {
-  const { en, fr } = productPublicStrings;
+  const { en, fr } = shippedProductStrings;
 
   it("has the same groups and the same keys in en and fr", () => {
     expect(Object.keys(fr).sort()).toEqual(Object.keys(en).sort());
@@ -36,67 +37,76 @@ describe("the product string catalogue", () => {
   });
 });
 
-describe("resolvePublicStrings", () => {
+describe("resolveProductStrings", () => {
   it("gives the product strings of a language the product ships", () => {
-    expect(resolvePublicStrings("fr", {})).toEqual(productPublicStrings.fr);
-    expect(resolvePublicStrings("en", {})).toEqual(productPublicStrings.en);
+    expect(resolveProductStrings("fr", {})).toEqual(shippedProductStrings.fr);
+    expect(resolveProductStrings("en", {})).toEqual(shippedProductStrings.en);
   });
 
   it("gives a regional language the strings of its base language", () => {
-    expect(resolvePublicStrings("fr-CA", {})).toEqual(productPublicStrings.fr);
+    expect(resolveProductStrings("fr-CA", {})).toEqual(shippedProductStrings.fr);
   });
 
   it("gives a language the product does not ship the en strings", () => {
-    expect(resolvePublicStrings("de", {})).toEqual(productPublicStrings.en);
+    expect(resolveProductStrings("de", {})).toEqual(shippedProductStrings.en);
   });
 
   it("uses an installation override of one string in place of the product string", () => {
-    const strings = resolvePublicStrings("fr", {
+    const strings = resolveProductStrings("fr", {
       fr: { siteShell: { blogLink: "Carnet" } },
     });
     expect(strings.siteShell.blogLink).toBe("Carnet");
     expect(strings.siteShell.skipToContent).toBe(
-      productPublicStrings.fr.siteShell.skipToContent,
+      shippedProductStrings.fr.siteShell.skipToContent,
     );
-    expect(strings.contactForm).toEqual(productPublicStrings.fr.contactForm);
+    expect(strings.contactForm).toEqual(shippedProductStrings.fr.contactForm);
   });
 
   it("applies an override for a regional language after one for its base language", () => {
-    const strings = resolvePublicStrings("fr-CA", {
+    const strings = resolveProductStrings("fr-CA", {
       fr: { siteShell: { blogLink: "Carnet", backToSite: "Retour" } },
-      "fr-CA": { siteShell: { blogLink: "Blogue" } },
+      "fr-CA": { siteShell: { blogLink: "Carnet de route" } },
     });
-    expect(strings.siteShell.blogLink).toBe("Blogue");
+    expect(strings.siteShell.blogLink).toBe("Carnet de route");
     expect(strings.siteShell.backToSite).toBe("Retour");
   });
 
   it("does not use an override made for another language", () => {
-    const strings = resolvePublicStrings("en", {
+    const strings = resolveProductStrings("en", {
       fr: { siteShell: { blogLink: "Carnet" } },
     });
     expect(strings.siteShell.blogLink).toBe("Blog");
   });
 
   it("does not change the product catalogue when it applies an override", () => {
-    resolvePublicStrings("en", { en: { siteShell: { blogLink: "Journal" } } });
-    expect(productPublicStrings.en.siteShell.blogLink).toBe("Blog");
+    resolveProductStrings("en", { en: { siteShell: { blogLink: "Journal" } } });
+    expect(shippedProductStrings.en.siteShell.blogLink).toBe("Blog");
   });
 });
 
-describe("formatPublicString", () => {
+describe("shippedLanguageFor", () => {
+  it("names the shipped language whose strings a language gets", () => {
+    expect(shippedLanguageFor("fr")).toBe("fr");
+    expect(shippedLanguageFor("fr-CA")).toBe("fr");
+    expect(shippedLanguageFor("en-GB")).toBe("en");
+    expect(shippedLanguageFor("de")).toBe("en");
+  });
+});
+
+describe("formatProductString", () => {
   it("puts each value in place of its placeholder", () => {
-    expect(formatPublicString("{siteName} home", { siteName: "Foundry" })).toBe(
+    expect(formatProductString("{siteName} home", { siteName: "Foundry" })).toBe(
       "Foundry home",
     );
   });
 
   it("leaves a placeholder with no value as it is", () => {
-    expect(formatPublicString("{siteName} home", {})).toBe("{siteName} home");
+    expect(formatProductString("{siteName} home", {})).toBe("{siteName} home");
   });
 });
 
 describe("the reference installation", () => {
   it("overrides no product string", () => {
-    expect(publicStringOverrides).toEqual({});
+    expect(productStringOverrides).toEqual({});
   });
 });

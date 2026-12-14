@@ -6,10 +6,9 @@ import {
 
 import {
   escapeHtmlAttribute,
-  escapeText,
-  newsletterPublicPage,
+  newsletterPageText,
 } from "./newsletter-public-page";
-import { publicStringsFor, type PublicStrings } from "./public-strings";
+import { productStringsFor } from "./product-strings";
 
 /**
  * The page a person reaches from the confirmation message,
@@ -31,22 +30,18 @@ import { publicStringsFor, type PublicStrings } from "./public-strings";
  * No browser code imports it.
  */
 
-/** The language of the page. The caller passes the default language. */
-export type NewsletterConfirmPageOptions = Readonly<{ language: string }>;
-
 /** How the caller builds the signup application, and the page language. */
-export type NewsletterConfirmPageDependencies = NewsletterConfirmPageOptions &
-  Readonly<{
-    loadApplication(): Promise<NewsletterSignupApplication>;
-  }>;
-
-type ConfirmStrings = PublicStrings["newsletterConfirmPage"];
+export type NewsletterConfirmPageDependencies = Readonly<{
+  loadApplication(): Promise<NewsletterSignupApplication>;
+  /** The language of the page. See `newsletter-language.ts`. */
+  language: string;
+}>;
 
 function pageFor(language: string) {
-  const strings = publicStringsFor(language).newsletterConfirmPage;
-  const text = (key: keyof ConfirmStrings) => escapeText(strings[key]);
-  const html = (body: string, status = 200) =>
-    newsletterPublicPage({ language, title: strings.title, body, status });
+  const { text, html } = newsletterPageText(
+    language,
+    productStringsFor(language).newsletterConfirmPage,
+  );
   const expiredPage = () =>
     html(
       `<main><h1>${text("expiredTitle")}</h1>` +
@@ -58,9 +53,9 @@ function pageFor(language: string) {
 
 export function newsletterConfirmPage(
   request: Request,
-  { language }: NewsletterConfirmPageOptions,
+  dependencies: NewsletterConfirmPageDependencies,
 ): Response {
-  const { text, html } = pageFor(language);
+  const { text, html } = pageFor(dependencies.language);
   const token = new URL(request.url).searchParams.get("token") ?? "";
   if (token === "") {
     return html(`<main><h1>${text("linkRequired")}</h1></main>`, 400);

@@ -5,7 +5,7 @@ import {
   type NewsletterUnsubscribePageDependencies,
 } from "../../../src/newsletter-unsubscribe-page";
 import { loadSubscriberLedgerIntegrationApplication } from "../../../src/subscriber-ledger-runtime";
-import { installedSiteDefinition } from "../../../foundry/site-definition";
+import { newsletterLanguage } from "../../../src/newsletter-language";
 
 /**
  * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
@@ -15,7 +15,7 @@ import { installedSiteDefinition } from "../../../foundry/site-definition";
 const dependencies: NewsletterUnsubscribePageDependencies = {
   loadEnvironment: loadHumanAccessEnvironment,
   loadApplication: loadSubscriberLedgerIntegrationApplication,
-  language: installedSiteDefinition.site.languages.default,
+  language: newsletterLanguage,
 };
 
 export async function GET(request: Request) {

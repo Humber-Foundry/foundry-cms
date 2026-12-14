@@ -9,10 +9,9 @@ import {
 } from "./human-access-configuration";
 import {
   escapeHtmlAttribute,
-  escapeText,
-  newsletterPublicPage,
+  newsletterPageText,
 } from "./newsletter-public-page";
-import { publicStringsFor, type PublicStrings } from "./public-strings";
+import { productStringsFor } from "./product-strings";
 import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-token";
 
 /**
@@ -39,17 +38,15 @@ import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-
 export type NewsletterUnsubscribePageDependencies = Readonly<{
   loadEnvironment(): Promise<HumanAccessEnvironment>;
   loadApplication(): Promise<SubscriberLedgerApplication>;
-  /** The language of the page. The caller passes the default language. */
+  /** The language of the page. See `newsletter-language.ts`. */
   language: string;
 }>;
 
-type UnsubscribeStrings = PublicStrings["newsletterUnsubscribePage"];
-
 function pageFor(language: string) {
-  const strings = publicStringsFor(language).newsletterUnsubscribePage;
-  const text = (key: keyof UnsubscribeStrings) => escapeText(strings[key]);
-  const html = (body: string, status = 200) =>
-    newsletterPublicPage({ language, title: strings.title, body, status });
+  const { text, html } = newsletterPageText(
+    language,
+    productStringsFor(language).newsletterUnsubscribePage,
+  );
   const invalidPage = () =>
     html(`<main><h1>${text("linkInvalid")}</h1></main>`, 400);
   return { text, html, invalidPage };

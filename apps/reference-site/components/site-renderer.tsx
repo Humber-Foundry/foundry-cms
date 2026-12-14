@@ -13,7 +13,7 @@ import {
 } from "@/foundry/page-components";
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
-import { publicStringsFor } from "@/src/public-strings";
+import { productStringsFor } from "@/src/product-strings";
 import {
   PublicBlogPostList,
   publicBlogPosts,
@@ -94,7 +94,7 @@ export function SiteRenderer({
   /** Set inside the editor: embeds sandbox and the main landmark defers. */
   editingSurface?: boolean;
   /**
-   * The language of the page, for the product strings (`src/public-strings.ts`).
+   * The language of the page, for the product strings (`src/product-strings.ts`).
    * Defaults to the default language.
    */
   language?: string;
@@ -111,7 +111,7 @@ export function SiteRenderer({
   // Neither prints a raw stored href; both call `resolveSiteHref` with this.
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const photoLoading = photoLoadingFor(page.sections, definition);
-  const strings = publicStringsFor(language).siteRenderer;
+  const strings = productStringsFor(language).siteRenderer;
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader

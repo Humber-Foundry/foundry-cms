@@ -6,7 +6,7 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
-import { formatPublicString, publicStringsFor } from "../src/public-strings";
+import { formatProductString, productStringsFor } from "../src/product-strings";
 
 export function SiteHeader({
   definition,
@@ -31,14 +31,14 @@ export function SiteHeader({
   language?: string;
 }) {
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
-  const strings = publicStringsFor(language).siteShell;
+  const strings = productStringsFor(language).siteShell;
   return (
     <header className="lh-site-header">
       <a className="lh-skip-link" href="#main-content">{strings.skipToContent}</a>
       <a
         className="lh-wordmark"
         href={homeHref}
-        aria-label={formatPublicString(strings.homeLinkLabel, {
+        aria-label={formatProductString(strings.homeLinkLabel, {
           siteName: definition.site.name,
         })}
       >
@@ -76,7 +76,7 @@ export function BlogFooter({
   return (
     <footer className="lh-blog-footer">
       <p>{definition.site.footer}</p>
-      <a href={homeHref}>{publicStringsFor(language).siteShell.backToSite}</a>
+      <a href={homeHref}>{productStringsFor(language).siteShell.backToSite}</a>
     </footer>
   );
 }

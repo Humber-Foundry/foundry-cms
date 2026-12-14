@@ -3,7 +3,11 @@ import type {
   NewsletterConfirmationSender,
 } from "@humber-foundry/application";
 
-import { formatPublicString, publicStringsFor } from "./public-strings";
+import {
+  formatProductString,
+  productStringsFor,
+  shippedLanguageFor,
+} from "./product-strings";
 
 const defaultBaseUrl = "https://api.brevo.com/v3";
 
@@ -30,7 +34,7 @@ export function newsletterConfirmationEmail(
   message: NewsletterConfirmationMessage,
   language: string,
 ) {
-  const strings = publicStringsFor(language).newsletterConfirmationEmail;
+  const strings = productStringsFor(language).newsletterConfirmationEmail;
   const expires = linkExpiry(message.expiresAt, language);
   const text = [
     strings.intro,
@@ -38,7 +42,7 @@ export function newsletterConfirmationEmail(
     strings.openLink,
     message.confirmationUrl,
     "",
-    formatPublicString(strings.expiry, { expires }),
+    formatProductString(strings.expiry, { expires }),
     strings.notYou,
     "",
     message.legalFooter,
@@ -47,20 +51,29 @@ export function newsletterConfirmationEmail(
 }
 
 /**
- * The time a confirmation link stops working, written in the language of the
- * message, in UTC. For example "March 2, 2026 at 10:00 AM UTC" in `en` and
- * "2 mars 2026 à 10:00 TU" in `fr`. The exact form comes from the runtime.
+ * The time a confirmation link stops working, in UTC, written for the
+ * language of the product strings the message uses.
+ *
+ * - `en` keeps the `toUTCString()` form: "Mon, 02 Mar 2026 10:00:00 GMT".
+ * - `fr` uses the French date: "2 mars 2026 à 10 h 00", and "1er" for the
+ *   first day of a month. The `fr` string says "(UTC)" after it.
  */
 function linkExpiry(expiresAt: string, language: string) {
-  return new Intl.DateTimeFormat(language, {
-    year: "numeric",
-    month: "long",
+  const date = new Date(expiresAt);
+  if (shippedLanguageFor(language) !== "fr") return date.toUTCString();
+  return new Intl.DateTimeFormat("fr-CA", {
     day: "numeric",
+    month: "long",
+    year: "numeric",
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
-    timeZoneName: "short",
-  }).format(new Date(expiresAt));
+  })
+    .formatToParts(date)
+    .map((part) =>
+      part.type === "day" && part.value === "1" ? "1er" : part.value,
+    )
+    .join("");
 }
 
 function retryableStatus(status: number) {

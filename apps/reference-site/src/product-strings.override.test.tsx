@@ -6,15 +6,15 @@ import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 vi.mock("server-only", () => ({}));
 
 // An installation that changes one product string, in its own
-// `foundry/public-strings.ts`.
-vi.mock("../foundry/public-strings", () => ({
-  publicStringOverrides: {
+// `foundry/product-strings.ts`.
+vi.mock("../foundry/product-strings", () => ({
+  productStringOverrides: {
     en: { siteShell: { blogLink: "Journal" } },
   },
 }));
 
 import { BlogFooter, SiteHeader } from "../foundry/site-shell";
-import { productPublicStrings } from "./public-strings";
+import { shippedProductStrings } from "./product-strings";
 
 describe("an installation override of one product string", () => {
   it("is used in place of the product string", () => {
@@ -32,7 +32,7 @@ describe("an installation override of one product string", () => {
     const footer = renderToStaticMarkup(
       <BlogFooter definition={referenceSiteDefinition} />,
     );
-    expect(header).toContain(productPublicStrings.en.siteShell.skipToContent);
-    expect(footer).toContain(productPublicStrings.en.siteShell.backToSite);
+    expect(header).toContain(shippedProductStrings.en.siteShell.skipToContent);
+    expect(footer).toContain(shippedProductStrings.en.siteShell.backToSite);
   });
 });

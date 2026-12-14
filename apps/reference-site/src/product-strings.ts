@@ -1,14 +1,14 @@
-import { publicStringOverrides } from "../foundry/public-strings";
+import { productStringOverrides } from "../foundry/product-strings";
 
 /**
  * The fixed text of the public site: the words a visitor reads that no owner
  * wrote. The product ships them in `en` and `fr`. An installation can change
- * a single string in `foundry/public-strings.ts` (spec #291, section 5.8 and
+ * a single string in `foundry/product-strings.ts` (spec #291, section 5.8 and
  * decision 11).
  *
  * The strings are in groups, one group for each part of the public site that
  * shows them. A string can hold a placeholder such as `{siteName}`.
- * `formatPublicString` puts the value in its place.
+ * `formatProductString` puts the value in its place.
  *
  * The owner's own words (a section title, a button label, the consent
  * sentence) are content, not product strings. They are not in this file.
@@ -29,6 +29,10 @@ const en = {
   siteRenderer: {
     latestPostsEyebrow: "Journal",
     latestPostsTitle: "Latest posts",
+  },
+  /** `foundry/page-component-renderers.tsx`: the built-in proof section. */
+  proofSection: {
+    label: "Foundry principle and outcomes",
   },
   /** `components/site-not-found.tsx`: the not-found page. */
   notFound: {
@@ -109,27 +113,31 @@ const en = {
 };
 
 /** Every product string, in groups. Each language has every string. */
-export type PublicStrings = {
+export type ProductStrings = {
   readonly [Group in keyof typeof en]: {
     readonly [Key in keyof (typeof en)[Group]]: string;
   };
 };
 
 /**
- * French. It uses the Canadian French words `courriel` and `infolettre`, and
- * no space before `?`. An installation in France can override single strings.
+ * French. It uses the Canadian French words `blogue`, `courriel` and
+ * `infolettre`, and no space before `?`. An installation in France can
+ * override single strings.
  */
-const fr: PublicStrings = {
+const fr: ProductStrings = {
   siteShell: {
     skipToContent: "Passer au contenu principal",
     homeLinkLabel: "{siteName} – page d’accueil",
     primaryNavigation: "Navigation principale",
-    blogLink: "Blog",
+    blogLink: "Blogue",
     backToSite: "Retour au site principal",
   },
   siteRenderer: {
     latestPostsEyebrow: "Journal",
     latestPostsTitle: "Derniers articles",
+  },
+  proofSection: {
+    label: "Principe Foundry et résultats",
   },
   notFound: {
     eyebrow: "Indisponible",
@@ -144,7 +152,7 @@ const fr: PublicStrings = {
     privacyNote:
       "Nous utilisons votre message et votre adresse uniquement pour vous répondre.",
     sending: "Envoi en cours…",
-    sent: "Merci. Votre message a bien été envoyé, et nous allons le lire.",
+    sent: "Merci. Votre message a bien été envoyé. Nous le lirons.",
     unavailable:
       "Ce formulaire n’est pas encore prêt et ne peut pas recevoir votre message. Veuillez réessayer plus tard.",
     finishCheck: "Veuillez terminer la vérification ci-dessus, puis réessayer.",
@@ -156,15 +164,15 @@ const fr: PublicStrings = {
     serverUnreachable:
       "Nous n’avons pas pu joindre le serveur. Veuillez réessayer.",
     needsJavaScript:
-      "Ce formulaire a besoin de JavaScript, car chaque message est contrôlé pour écarter le trafic automatisé avant d’être accepté.",
+      "Ce formulaire exige que JavaScript soit activé, car chaque message est vérifié pour écarter le trafic automatisé avant d’être accepté.",
   },
   newsletterSignup: {
     emailLabel: "Adresse courriel",
     sending: "Envoi en cours…",
     confirmationSent:
-      "Consultez votre boîte de réception. Ouvrez le lien du message pour vous inscrire à la liste. Rien n’est ajouté avant que vous le fassiez.",
+      "Consultez votre boîte de réception. Ouvrez le lien du message pour vous inscrire à la liste. Rien n’est ajouté tant que vous ne l’avez pas fait.",
     unavailable:
-      "L’inscription n’est pas encore possible. Ce site ne peut pas envoyer le message de confirmation, il ne prend donc pas votre adresse.",
+      "L’inscription n’est pas encore possible. Ce site ne peut pas envoyer le message de confirmation. Votre adresse n’est donc pas enregistrée.",
     finishCheck: "Veuillez terminer la vérification ci-dessus, puis réessayer.",
     tooManyTries:
       "Trop de tentatives pour le moment. Veuillez patienter une minute, puis réessayer.",
@@ -172,19 +180,19 @@ const fr: PublicStrings = {
     serverUnreachable:
       "Nous n’avons pas pu joindre le serveur. Veuillez réessayer.",
     needsJavaScript:
-      "L’inscription a besoin de JavaScript, car chaque inscription est contrôlée pour écarter le trafic automatisé avant d’être acceptée.",
+      "L’inscription exige que JavaScript soit activé, car chaque inscription est vérifiée pour écarter le trafic automatisé avant d’être acceptée.",
   },
   newsletterConfirmPage: {
     title: "Confirmez votre inscription à l’infolettre",
     linkRequired: "Lien de confirmation requis",
     confirmBody:
-      "Appuyez sur le bouton pour vous inscrire à la liste. Rien n’est ajouté avant que vous le fassiez.",
+      "Appuyez sur le bouton pour vous inscrire à la liste. Rien n’est ajouté tant que vous ne l’avez pas fait.",
     confirmButton: "Confirmer l’inscription",
     expiredTitle: "Ce lien de confirmation n’est plus valide",
     expiredBody:
       "Les liens cessent de fonctionner après une journée. Inscrivez-vous de nouveau pour en recevoir un autre.",
     failedTitle: "Nous n’avons pas pu confirmer votre inscription pour le moment",
-    failedBody: "Veuillez ouvrir le lien de nouveau dans quelques minutes.",
+    failedBody: "Veuillez rouvrir le lien dans quelques minutes.",
     confirmedTitle: "Votre inscription est confirmée",
     confirmedBody:
       "Chaque message que nous envoyons contient un lien de désabonnement au bas du message.",
@@ -201,32 +209,32 @@ const fr: PublicStrings = {
   newsletterConfirmationEmail: {
     subject: "Veuillez confirmer votre inscription à l’infolettre",
     intro: "Quelqu’un a demandé d’ajouter cette adresse à notre infolettre.",
-    openLink: "Si c’est bien vous, ouvrez ce lien pour confirmer :",
-    expiry: "Le lien fonctionne jusqu’au {expires}.",
-    notYou:
-      "Si ce n’est pas vous, ignorez ce message. Rien ne se passe sans le lien.",
+    openLink:
+      "Si vous êtes à l’origine de cette demande, ouvrez ce lien pour confirmer\u00a0:",
+    expiry: "Le lien est valide jusqu’au {expires} (UTC).",
+    notYou: "Sinon, ignorez ce message. Rien ne se passera sans le lien.",
   },
 };
 
 /** The strings the product ships, by language. */
-export const productPublicStrings: Readonly<{
-  en: PublicStrings;
-  fr: PublicStrings;
+export const shippedProductStrings: Readonly<{
+  en: ProductStrings;
+  fr: ProductStrings;
 }> = deepFreeze({ en, fr });
 
 /** The language the strings fall back to when the product does not ship one. */
-export const fallbackPublicLanguage = "en";
+export const fallbackProductLanguage = "en";
 
 /**
  * The strings an installation changes. It is keyed by language tag, then by
  * group, then by string. Every part is optional, so an installation names
  * only the strings it changes.
  */
-export type PublicStringOverrides = Readonly<
+export type ProductStringOverrides = Readonly<
   Record<
     string,
     {
-      readonly [Group in keyof PublicStrings]?: Partial<PublicStrings[Group]>;
+      readonly [Group in keyof ProductStrings]?: Partial<ProductStrings[Group]>;
     }
   >
 >;
@@ -240,16 +248,12 @@ export type PublicStringOverrides = Readonly<
  *   overrides for the full tag. So an override for `fr-CA` wins over one for
  *   `fr`.
  */
-export function resolvePublicStrings(
+export function resolveProductStrings(
   language: string,
-  overrides: PublicStringOverrides,
-): PublicStrings {
+  overrides: ProductStringOverrides,
+): ProductStrings {
   const base = language.split("-")[0]!;
-  const shipped = productPublicStrings as Readonly<
-    Record<string, PublicStrings>
-  >;
-  const product =
-    shipped[language] ?? shipped[base] ?? productPublicStrings.en;
+  const product = shippedProductStrings[shippedLanguageFor(language)];
   const layers = [base === language ? undefined : overrides[base], overrides[language]];
   const strings = Object.fromEntries(
     Object.entries(product).map(([group, groupStrings]) => [
@@ -258,17 +262,33 @@ export function resolvePublicStrings(
         {},
         groupStrings,
         ...layers.map(
-          (layer) => layer?.[group as keyof PublicStrings] ?? {},
+          (layer) => layer?.[group as keyof ProductStrings] ?? {},
         ),
       ),
     ]),
   );
-  return strings as PublicStrings;
+  return strings as ProductStrings;
+}
+
+/**
+ * The shipped language whose product strings a language gets: the full tag,
+ * else its base language, else `en`.
+ */
+export function shippedLanguageFor(
+  language: string,
+): keyof typeof shippedProductStrings {
+  const base = language.split("-")[0]!;
+  for (const candidate of [language, base]) {
+    if (Object.hasOwn(shippedProductStrings, candidate)) {
+      return candidate as keyof typeof shippedProductStrings;
+    }
+  }
+  return "en";
 }
 
 /** The strings of one language on this installation. */
-export function publicStringsFor(language: string): PublicStrings {
-  return resolvePublicStrings(language, publicStringOverrides);
+export function productStringsFor(language: string): ProductStrings {
+  return resolveProductStrings(language, productStringOverrides);
 }
 
 /**
@@ -280,13 +300,13 @@ export function publicStringsFor(language: string): PublicStrings {
 export function clientLanguageProp(
   language: string | undefined,
 ): { language?: string } {
-  return language === undefined || language === fallbackPublicLanguage
+  return language === undefined || language === fallbackProductLanguage
     ? {}
     : { language };
 }
 
 /** Puts each value in place of its `{name}` placeholder. */
-export function formatPublicString(
+export function formatProductString(
   template: string,
   values: Readonly<Record<string, string>>,
 ): string {
