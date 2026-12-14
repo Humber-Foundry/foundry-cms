@@ -2353,9 +2353,8 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     });
 
     it(`stores the removal of one space of a double space (${modeName})`, async () => {
-      // The page shows one space either way, so the text reads the same before
-      // and after on screen. The stored value still changes, because the owner
-      // deleted a space.
+      // The published page shows one space either way. The stored value
+      // still changes, because the owner deleted a space.
       const workspaceId = `workspace_browser_spaces_remove_${modeName}`;
       const { host } = await mountInlineTextEditor(
         workspaceId,
