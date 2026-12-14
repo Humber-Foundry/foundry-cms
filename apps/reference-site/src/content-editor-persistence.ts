@@ -411,6 +411,14 @@ export function useContentEditorPersistence({
      * write replaces the record with `remaining`, the edits still to save on
      * that revision. The write is queued at once, before the editor renders
      * the new revision, so it lands before any later write (#335).
+     *
+     * It does not wait for the workspace lock. The record it writes belongs
+     * to this tab alone: its key is the workspace id plus this tab's own
+     * random id (`tabId` above). No other tab writes that key. Another tab
+     * reads it only to claim it, under the lock, and only once this tab's
+     * lease is released, so never while this tab is open. Taking the lock
+     * here would let a change written after it (the record effect does not
+     * take the lock either) land before it and be overwritten.
      */
     acknowledge(
       revision: number,

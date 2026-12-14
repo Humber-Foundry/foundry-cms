@@ -1301,6 +1301,51 @@ describe("editing while an autosave runs", () => {
       expect(homePage(route.stored().definition).title).toBe(titleA);
     }, 60_000);
 
+    it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
+      const workspaceId = "workspace_two_tabs_acknowledge";
+      const typedInB = "Name typed in tab B during its save";
+      const route = standInRevisionsRoute(workspaceId);
+      // Two tabs open on one workspace. Each has its own recovery record.
+      const tabA = await openEditor(workspaceId, { design: false });
+      const tabB = await mount(workspaceId, { design: false });
+      const nameInA = await siteNameField(tabA.host);
+      const nameInB = await siteNameField(tabB.host);
+
+      await userEvent.fill(nameInB(), nameB);
+      await waitFor(() => route.saves.length === 1, "tab_b_save_not_sent");
+      const saveB = route.saves[0]!;
+      await userEvent.fill(nameInA(), nameA);
+      await waitFor(() => route.saves.length === 2, "tab_a_save_not_sent");
+      const saveA = route.saves[1]!;
+      // Tab B makes a newer edit while its own save runs.
+      await userEvent.fill(nameInB(), typedInB);
+      const tabBRecord = async () =>
+        (await listContentEditorOutboxRecords(workspaceId)).find(
+          (record) => record.attempt?.idempotencyKey === saveB.key,
+        ) ?? null;
+      for (
+        let attempt = 0;
+        attempt < 200 &&
+        recordedValue(await tabBRecord(), siteNamePath) !== typedInB;
+        attempt += 1
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 10));
+      }
+      expect(recordedValue(await tabBRecord(), siteNamePath)).toBe(typedInB);
+
+      // Tab A's save succeeds, and tab A writes its own record once.
+      saveA.finish("ok");
+      await waitFor(
+        () => statusLabel(tabA.host) === "Saved",
+        "tab_a_not_saved",
+      );
+      await quietPeriod();
+      const records = await listContentEditorOutboxRecords(workspaceId);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.attempt?.idempotencyKey).toBe(saveB.key);
+      expect(recordedValue(records[0]!, siteNamePath)).toBe(typedInB);
+    }, 60_000);
+
     it("recovers a record in main's shape, with its attempt and no newer edits, and resends that attempt unchanged", async () => {
       const workspaceId = "workspace_closed_old_record";
       const route = standInRevisionsRoute(workspaceId);
