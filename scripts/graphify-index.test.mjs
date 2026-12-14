@@ -143,9 +143,11 @@ function createTraceFile() {
 // first update of the lock ref, which is this refresher's compare-and-swap.
 // When Git reports that update as aborted, the hook writes the other
 // refresher's lock. The hook's own update runs the hook again; the marker
-// files make that second run do nothing. Git ignores the hook's early exit
-// from grep. The hook needs Git 2.28 or later. The returned env sets
-// core.hooksPath, so a global core.hooksPath cannot hide the hook.
+// files make that second run do nothing. "grep -q" can stop reading the
+// hook's input early; Git ignores the SIGPIPE that this causes. The hook
+// needs Git 2.28 or later. The returned env adds core.hooksPath after any
+// GIT_CONFIG_* entries that the test process already has, so a global
+// core.hooksPath cannot hide the hook and no inherited entry is lost.
 function installLockRaceHook(otherOwnerOid) {
   const hooks = mkdtempSync(join(tmpdir(), "foundry-graphify-hooks-"));
   const markers = mkdtempSync(join(tmpdir(), "foundry-graphify-hook-state-"));
@@ -168,11 +170,12 @@ exit 0
 `,
   );
   chmodSync(hook, 0o755);
+  const inheritedCount = Number(process.env.GIT_CONFIG_COUNT ?? "0");
   return {
     env: {
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "core.hooksPath",
-      GIT_CONFIG_VALUE_0: hooks,
+      GIT_CONFIG_COUNT: String(inheritedCount + 1),
+      [`GIT_CONFIG_KEY_${inheritedCount}`]: "core.hooksPath",
+      [`GIT_CONFIG_VALUE_${inheritedCount}`]: hooks,
     },
     otherRefresherWon: () => existsSync(join(markers, "won")),
   };
