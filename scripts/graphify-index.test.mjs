@@ -914,8 +914,9 @@ describe("commit-pinned Graphify index", () => {
       expect(query.get(command), command).toBe(2);
     }
 
-    // The counts before #356 were 40 for the refresh and 31 for the query.
-    // A change may lower these counts, but never raise them.
+    // Before #356, the refresh started 40 Git processes and the query 31.
+    // After #356, the refresh starts 31 and the query 18. A change may lower
+    // these counts, but never raise them.
     expect(totalCount(refresh)).toBeLessThanOrEqual(31);
     expect(totalCount(query)).toBeLessThanOrEqual(18);
   });
