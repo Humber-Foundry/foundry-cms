@@ -1204,10 +1204,13 @@ export function createContentRevisionApplication({
       }
       composedDefinition = composed.definition;
     }
+    // The registry gives the text of an installation-registered section its
+    // field paths, so an edit can name that text by path (ADR-0052 section 2).
     const edited = applySiteDefinitionEdits(
       composedDefinition,
       edits,
       isDefinition,
+      pageComponents,
     );
     if (!edited.ok) {
       throw new ContentRevisionValidationError(edited.errors);

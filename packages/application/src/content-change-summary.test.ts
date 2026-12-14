@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   createBlogPostId,
+  createPageComponentRegistry,
+  createRegisteredPageComponent,
   createRichTextDocumentFromPlainText,
+  foundationPageComponentRegistry,
   homePage,
   referenceSiteDefinition,
   type SiteDefinition,
@@ -405,5 +408,113 @@ describe("content change summary", () => {
       "Foundry Reference — Hero: Hero title",
       "About us — page removed",
     ]);
+  });
+});
+
+describe("content change summary for an installation-registered section", () => {
+  const cardGridComponent = createRegisteredPageComponent({
+    type: "cardGrid",
+    label: "Card grid",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Our work" },
+      imageSrc: { control: "image", label: "Image", defaultValue: "/foundry-workshop.svg" },
+      cards: {
+        control: "array",
+        label: "Cards",
+        fields: {
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+          body: { control: "textarea", label: "Body", defaultValue: "A card body." },
+        },
+        defaultValue: [
+          { title: "First card", body: "First body." },
+          { title: "Second card", body: "Second body." },
+        ],
+      },
+    },
+  });
+  const pageComponents = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [cardGridComponent],
+  );
+  const withGrid: SiteDefinition = {
+    ...twoPages,
+    pages: twoPages.pages.map((page) =>
+      page.id !== "page_about"
+        ? page
+        : {
+            ...page,
+            sections: [
+              ...page.sections,
+              cardGridComponent.createDefault("section_about_cards"),
+            ],
+          },
+    ),
+  };
+
+  function editGrid(
+    change: (props: Record<string, unknown>) => Record<string, unknown>,
+  ): SiteDefinition {
+    return {
+      ...withGrid,
+      pages: withGrid.pages.map((page) =>
+        page.id !== "page_about"
+          ? page
+          : {
+              ...page,
+              sections: page.sections.map((section) =>
+                section.type !== "registered"
+                  ? section
+                  : { ...section, props: change(structuredClone(section.props)) },
+              ),
+            },
+      ),
+    };
+  }
+
+  it("names a changed registered title and a changed card body", () => {
+    const draft = editGrid((props) => {
+      const cards = props.cards as Array<Record<string, unknown>>;
+      cards[1]!.body = "A rewritten second body.";
+      return { ...props, title: "Our new work" };
+    });
+    const summary = createContentChangeSummary({
+      base: withGrid,
+      draft,
+      pageComponents,
+    });
+
+    expect(summary.changedDocuments).toEqual([
+      "About us — Card grid: Title, Card grid: Cards 2: Body",
+    ]);
+    expect(summary.pages).toEqual([
+      expect.objectContaining({
+        pageId: "page_about",
+        changedFields: ["Card grid: Title", "Card grid: Cards 2: Body"],
+      }),
+    ]);
+  });
+
+  it("does not report reordered cards as changed text", () => {
+    const draft = editGrid((props) => ({
+      ...props,
+      cards: [...(props.cards as unknown[])].reverse(),
+    }));
+    const summary = createContentChangeSummary({
+      base: withGrid,
+      draft,
+      pageComponents,
+    });
+
+    expect(summary.changedDocuments).toEqual([]);
+  });
+
+  it("names a removed registered section once, by its label", () => {
+    const summary = createContentChangeSummary({
+      base: withGrid,
+      draft: twoPages,
+      pageComponents,
+    });
+
+    expect(summary.changedDocuments).toEqual(["About us — Card grid removed"]);
   });
 });

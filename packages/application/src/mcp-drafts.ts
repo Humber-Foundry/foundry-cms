@@ -3,10 +3,12 @@ import {
   listEditableSiteFields,
   createBlogPostId,
   findPageById,
+  foundationPageComponentRegistry,
   mediaAssetIdFromPublishedPath,
   pageMediaOccurrenceId,
   serializeRichTextDocument,
   type BlogPost,
+  type PageComponentRegistry,
   type PageMediaSlot,
   type SiteMediaOccurrence,
   type BlogPostSchemaError,
@@ -315,8 +317,14 @@ export function mcpRevisionScopes(
   base: ContentRevision,
   revision: ContentRevision,
   fallback: typeof mcpContentDraftScope | typeof mcpDesignDraftScope,
+  pageComponents?: PageComponentRegistry,
 ) {
-  return mcpDefinitionScopes(base.definition, revision.definition, fallback);
+  return mcpDefinitionScopes(
+    base.definition,
+    revision.definition,
+    fallback,
+    pageComponents,
+  );
 }
 
 /**
@@ -337,9 +345,12 @@ function mcpDefinitionScopes(
   base: SiteDefinition,
   revision: SiteDefinition,
   fallback: typeof mcpContentDraftScope | typeof mcpDesignDraftScope,
+  pageComponents?: PageComponentRegistry,
 ) {
+  // The registry adds the text of installation-registered sections, so a
+  // changed registered text counts as a content change.
   const baseFields = new Map(
-    listEditableSiteFields(base).map(({ path, value }) => [
+    listEditableSiteFields(base, pageComponents).map(({ path, value }) => [
       path,
       JSON.stringify(value),
     ]),
@@ -347,7 +358,7 @@ function mcpDefinitionScopes(
   let contentChanged = false;
   let designChanged = false;
   const revisionPaths = new Set<string>();
-  for (const field of listEditableSiteFields(revision)) {
+  for (const field of listEditableSiteFields(revision, pageComponents)) {
     revisionPaths.add(field.path);
     const before = baseFields.get(field.path);
     if (before === JSON.stringify(field.value)) continue;
@@ -821,11 +832,16 @@ export async function createCanonicalPreviewArtifactHash(
 function contentEdits(
   definition: SiteDefinition,
   operations: ReadonlyArray<McpContentPatchOperation>,
+  pageComponents: PageComponentRegistry,
 ): ReadonlyArray<SiteDefinitionEdit> {
   // Every field the draft holds, so a refusal can tell a path that is not
-  // there from a path that is there but is a design setting.
+  // there from a path that is there but is a design setting. The registry
+  // adds the text of installation-registered sections.
   const draftFields = new Map(
-    listEditableSiteFields(definition).map((field) => [field.path, field]),
+    listEditableSiteFields(definition, pageComponents).map((field) => [
+      field.path,
+      field,
+    ]),
   );
   return operations.map(({ field, value, format }) => {
     const contract = draftFields.get(field);
@@ -914,9 +930,17 @@ function designEdits(
 export function createMcpDraftApplication({
   base,
   runtime,
+  pageComponents = foundationPageComponentRegistry,
 }: {
   base: McpDraftApplicationBase;
   runtime: McpDraftRuntime;
+  /**
+   * The section types this installation registers. `foundry.content.patch`
+   * reads it to accept the text of an installation-registered section by
+   * path. Pass the same registry as the read application, so
+   * `foundry.section.list` lists only paths this accepts.
+   */
+  pageComponents?: PageComponentRegistry;
 }) {
   async function load(
     principal: McpConnectionPrincipal,
@@ -1260,6 +1284,7 @@ export function createMcpDraftApplication({
             baseRevision,
             currentRevision,
             draftScope,
+            pageComponents,
           );
           requireMcpRevisionScopes(principal, requiredScopes);
           successfulScopesEvaluated = requiredScopes;
@@ -1312,6 +1337,7 @@ export function createMcpDraftApplication({
             baseRevision,
             revision,
             draftScope,
+            pageComponents,
           );
           requireMcpRevisionScopes(principal, requiredScopes);
           successfulScopesEvaluated = requiredScopes;
@@ -1393,7 +1419,11 @@ export function createMcpDraftApplication({
                 workspaceId: input.workspaceId,
                 schemaVersion: current.definition.schemaVersion,
                 baseRevision: input.expectedRevision,
-                edits: contentEdits(current.definition, input.operations),
+                edits: contentEdits(
+                  current.definition,
+                  input.operations,
+                  pageComponents,
+                ),
                 idempotencyKey: storageKey,
                 joinedAudit,
               }),
@@ -1980,6 +2010,7 @@ export function createMcpDraftApplication({
             baseRevision,
             revision,
             draftScope,
+            pageComponents,
           );
           requireMcpRevisionScopes(principal, requiredScopes);
           const previewAudit = {

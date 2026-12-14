@@ -1,6 +1,7 @@
 import {
   serializeSiteDefinitionRichTextForPublication,
   serializeTranslatedRichTextForPublication,
+  type PageComponentRegistry,
   type PublishedRichTextArtifact,
   type SiteDefinition,
   type SiteId,
@@ -121,13 +122,21 @@ export function createInMemoryPublishedSiteRepository(
   });
 }
 
+/**
+ * The published site. Give the installation's component registry to include
+ * the rich text of registered sections (ADR-0059).
+ */
 export function createPublishedSiteBundle(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): PublishedSiteBundle {
   return Object.freeze({
     definition,
     richTextArtifacts: [
-      ...serializeSiteDefinitionRichTextForPublication(definition),
+      ...serializeSiteDefinitionRichTextForPublication(
+        definition,
+        pageComponents,
+      ),
       ...serializeTranslatedRichTextForPublication(definition),
     ],
   });

@@ -186,8 +186,9 @@ over all the languages. So:
 
 There is no second rule about which section holds a translated field.
 `languageView` removes hidden sections before it applies the translations, so
-the set always matches what the site shows. When #294 makes registered fields
-translatable, the set follows with no change here.
+the set always matches what the site shows. #294 gave registered text field
+paths, but not translations (ADR-0059). When a later ticket makes registered
+text translatable, the set follows with no change here.
 
 If a language view cannot be made, for example because two shown sections
 give one field path, the function throws and names the reason. It never

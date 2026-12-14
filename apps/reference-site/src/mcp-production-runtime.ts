@@ -373,7 +373,10 @@ export function createProductionMcpRuntime(
   const site = createSiteApplication({
     siteId: installedSiteDefinition.site.id,
     publishedSites: createInMemoryPublishedSiteRepository([
-      createPublishedSiteBundle(installedSiteDefinition),
+      createPublishedSiteBundle(
+        installedSiteDefinition,
+        installedPageComponentRegistry,
+      ),
     ]),
   });
   const readApplication = createMcpReadApplication({
@@ -391,6 +394,7 @@ export function createProductionMcpRuntime(
   });
   const draftApplication = createMcpDraftApplication({
     base: readApplication,
+    pageComponents: installedPageComponentRegistry,
     runtime: {
       ...createD1McpPreviewStore(database),
       async open({ actorId, idempotencyKey }) {
@@ -545,6 +549,7 @@ export function createProductionMcpRuntime(
   });
   const publicationApplication = createMcpPublicationApplication({
     base: readApplication,
+    pageComponents: installedPageComponentRegistry,
     runtime: {
       loadPreviewReview({ principal, previewId }) {
         return store.findPreviewReview({

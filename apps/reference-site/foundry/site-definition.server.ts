@@ -33,7 +33,7 @@ export function createSiteInstallation(
     application: createSiteApplication({
       siteId: definition.site.id,
       publishedSites: createInMemoryPublishedSiteRepository([
-        createPublishedSiteBundle(definition),
+        createPublishedSiteBundle(definition, pageComponents),
       ]),
     }),
   });

@@ -334,9 +334,11 @@ function emptySeo() {
 function requireValid(
   definition: SiteDefinition,
   isDefinition: (value: unknown) => value is SiteDefinition,
+  registry?: PageComponentRegistry,
 ): SiteDefinition {
   // A duplicate field path is refused with its name (ADR-0056 section 9).
-  requireUniqueSiteFieldPaths(definition);
+  // The registry adds the field paths of installation-registered sections.
+  requireUniqueSiteFieldPaths(definition, registry);
   if (!isDefinition(definition)) {
     throw new PageLifecycleError("schema_invalid", {
       page: "This page does not match the current Site Definition.",
@@ -411,6 +413,7 @@ export function addPageToDefinition(
   return requireValid(
     { ...definition, pages: [...definition.pages, page] },
     isDefinition,
+    registry,
   );
 }
 
@@ -578,7 +581,7 @@ export function duplicatePageInDefinition(
   );
   const pages = [...definition.pages];
   pages.splice(sourceIndex + 1, 0, withMedia);
-  return requireValid({ ...definition, pages }, isDefinition);
+  return requireValid({ ...definition, pages }, isDefinition, registry);
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 } from "@humber-foundry/application";
 import type { SiteId } from "@humber-foundry/site-definition";
 
+import { installedPageComponentRegistry } from "../foundry/page-components";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import { mcpConnectionDisplayName } from "./mcp-connection-display";
@@ -126,6 +127,7 @@ export async function loadMcpPreviewForHuman(input: {
   const summary = createContentChangeSummary({
     base: base.definition,
     draft: revision.definition,
+    pageComponents: installedPageComponentRegistry,
   });
   return {
     revision,
