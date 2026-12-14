@@ -20,7 +20,6 @@ import {
   type TranslatableSiteField,
 } from "./editable-fields";
 import type { PageComponentRegistry } from "./page-component-registry";
-import { withSectionHiddenIn } from "./page-lifecycle";
 import { homePageSlug, pageFieldPath, reservedPageSlugs } from "./pages";
 import {
   serializeRichTextDocument,
@@ -779,6 +778,25 @@ export function pruneTranslations(
     (result, { language, path }) => clearTranslation(result, language, path),
     definition,
   );
+}
+
+/**
+ * The section with `language` added to or taken out of its `hiddenIn` list.
+ * An empty list is taken out, because "shown everywhere" has one stored form.
+ * The page's section operations (`hide_in`, `show_in`) and the editor's
+ * "Hide in French" (`setSectionHiddenIn`) both use it.
+ */
+export function withSectionHiddenIn(
+  section: PageSection,
+  hidden: boolean,
+  language: string,
+): PageSection {
+  const others = (section.hiddenIn ?? []).filter((tag) => tag !== language);
+  const hiddenIn = hidden ? [...others, language] : others;
+  const { hiddenIn: _previous, ...rest } = section;
+  return (
+    hiddenIn.length === 0 ? rest : { ...rest, hiddenIn }
+  ) as PageSection;
 }
 
 /**

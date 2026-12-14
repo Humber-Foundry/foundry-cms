@@ -27,6 +27,7 @@ import {
 import { findPageHrefReferences, parseSiteHref } from "./site-href";
 import { pagePath } from "./seo";
 import { designContract } from "./design-tokens";
+import { withSectionHiddenIn } from "./languages";
 
 /**
  * Why a page operation was refused.
@@ -814,25 +815,6 @@ export function setPageLanguages(
       candidate.id === pageId ? next : candidate,
     ),
   };
-}
-
-/**
- * The section with `language` added to or taken out of its `hiddenIn` list.
- * An empty list is taken out, because "shown everywhere" has one stored form.
- * The section's own operation and the editor's "Hide in French"
- * (`setSectionHiddenIn`) both use it.
- */
-export function withSectionHiddenIn(
-  section: PageSection,
-  hidden: boolean,
-  language: string,
-): PageSection {
-  const others = (section.hiddenIn ?? []).filter((tag) => tag !== language);
-  const hiddenIn = hidden ? [...others, language] : others;
-  const { hiddenIn: _previous, ...rest } = section;
-  return (
-    hiddenIn.length === 0 ? rest : { ...rest, hiddenIn }
-  ) as PageSection;
 }
 
 /**

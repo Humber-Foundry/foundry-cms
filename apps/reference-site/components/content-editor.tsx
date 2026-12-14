@@ -12,6 +12,7 @@ import {
 
 import type { ContentRevision } from "@humber-foundry/application";
 import {
+  languageName,
   applyLanguageViewChange,
   editorLanguageView,
   findPageById,
@@ -93,7 +94,6 @@ import {
 import {
   conflictNote,
   errorsInLanguage,
-  languageName,
   recoveredLanguagesNote,
   hideOutsideLanguage,
   listOfLanguageNames,
@@ -2580,7 +2580,7 @@ export function ContentEditor({
         // The text the caret is in changed in the default language: its old
         // and new text, next to it on the strip (decision 14).
         <div className="language-strip-check">
-          <OutOfDateMark label={outOfDateMarkLabel} hidden />
+          <OutOfDateMark label={outOfDateMarkLabel} labelledElsewhere />
           <TranslationCheck
             check={focusedOutOfDate}
             defaultLanguageName={defaultLanguageName}

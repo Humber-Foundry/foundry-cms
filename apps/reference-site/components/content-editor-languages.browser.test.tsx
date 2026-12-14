@@ -11,6 +11,7 @@ import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   editorLanguageView,
+  pageTranslationTexts,
   findPageByCompositionSlotId,
   findTranslation,
   homePage,
@@ -38,7 +39,6 @@ import {
   clearContentEditorOutbox,
   readContentEditorOutbox,
 } from "../src/content-editor-outbox";
-import { missingTranslationsInFieldOrder } from "../src/editor-language";
 import { listEditorPages } from "../src/editor-page-selection";
 import {
   secondPageId,
@@ -481,11 +481,12 @@ async function walkTo(
   site: SiteDefinition,
   fieldPath: string,
 ): Promise<void> {
-  const order = missingTranslationsInFieldOrder(
+  const order = pageTranslationTexts(
     site,
+    editorLanguageView(site, "fr", registry),
     homePage(site).id,
-    editorLanguageView(site, "fr", registry).missingPaths,
-  );
+    registry,
+  ).missing;
   const stop = order.indexOf(fieldPath);
   expect(stop, `${fieldPath} in the missing texts`).toBeGreaterThanOrEqual(0);
   const next = buttonNamed(host, "Next missing text →")!;
@@ -653,11 +654,12 @@ describe("editing a two-language site (#299)", () => {
 
     // The editor's own order of the missing texts: the field list's order.
     const site = twoLanguageSite();
-    const missingInOrder = missingTranslationsInFieldOrder(
+    const missingInOrder = pageTranslationTexts(
       site,
+      editorLanguageView(site, "fr", registry),
       homePage(site).id,
-      editorLanguageView(site, "fr", registry).missingPaths,
-    );
+      registry,
+    ).missing;
     const missingCount = missingInOrder.length;
     expect(missingCount).toBeGreaterThan(1);
     expect(missingInOrder).toContain("section_proof.quote");
@@ -768,11 +770,12 @@ describe("editing a two-language site (#299)", () => {
     );
 
     const site = twoLanguageSite();
-    const missingInOrder = missingTranslationsInFieldOrder(
+    const missingInOrder = pageTranslationTexts(
       site,
+      editorLanguageView(site, "fr", registry),
       homePage(site).id,
-      editorLanguageView(site, "fr", registry).missingPaths,
-    );
+      registry,
+    ).missing;
     // The call-to-action body is rich text. The action labels and the
     // service and metric texts are only in the side panel: in the page's
     // field list, which has a card for each section.

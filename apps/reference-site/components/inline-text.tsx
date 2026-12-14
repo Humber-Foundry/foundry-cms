@@ -259,7 +259,7 @@ export function InlineText({
         </span>
       )}
       {outOfDateMark === undefined ? null : (
-        <OutOfDateMark label={outOfDateMark} hidden />
+        <OutOfDateMark label={outOfDateMark} labelledElsewhere />
       )}
     </>
   );
@@ -301,18 +301,21 @@ export function MissingTranslationText({
 
 /**
  * The out-of-date mark, such as "↻ English changed — check this" (decision
- * 14). `hidden` keeps it from screen readers when the text it marks already
- * says it in its own label.
+ * 14). `labelledElsewhere` keeps it from screen readers when the text it
+ * marks already says it in its own label.
  */
 export function OutOfDateMark({
   label,
-  hidden = false,
+  labelledElsewhere = false,
 }: {
   label: string;
-  hidden?: boolean;
+  labelledElsewhere?: boolean;
 }) {
   return (
-    <span className="check-translation-mark" aria-hidden={hidden || undefined}>
+    <span
+      className="check-translation-mark"
+      aria-hidden={labelledElsewhere || undefined}
+    >
       <span aria-hidden="true">↻</span> {label}
     </span>
   );

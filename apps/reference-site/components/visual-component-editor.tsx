@@ -20,6 +20,7 @@ import {
 } from "@puckeditor/core";
 
 import {
+  languageName,
   parseSerializedRichTextDocument,
   referencedPageComponentIds,
   serializeRichTextDocument,
@@ -34,7 +35,6 @@ import {
 
 import {
   inlineFieldPath,
-  languageName,
   sectionShownOnlyNote,
 } from "../src/editor-language";
 import { pageCompositionFailureMessage } from "../src/page-composition-failure-message";

@@ -9,9 +9,11 @@ import {
   type McpConnectionPrincipal,
 } from "@humber-foundry/application";
 import {
+  languageName,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   editorLanguageView,
+  pageTranslationTexts,
   homePage,
   listTranslatableSiteFields,
   referenceSiteDefinition,
@@ -25,9 +27,7 @@ import {
   conflictNote,
   errorsInLanguage,
   inlineFieldPath,
-  languageName,
   recoveredLanguagesNote,
-  missingTranslationsInFieldOrder,
   nextMissingTranslation,
   hideOutsideLanguage,
   sectionIdOfFieldPath,
@@ -143,7 +143,7 @@ describe("sectionIdOfFieldPath", () => {
   });
 });
 
-describe("missingTranslationsInFieldOrder", () => {
+describe("pageTranslationTexts", () => {
   it("lists this page's missing texts and the site's own, in field-list order", () => {
     const definition = withSecondPage();
     const missing = new Set([
@@ -152,7 +152,13 @@ describe("missingTranslationsInFieldOrder", () => {
       `${definition.site.id}.footer`,
       `${definition.pages[1]!.id}.title`,
     ]);
-    expect(missingTranslationsInFieldOrder(definition, homePage(definition).id, missing)).toEqual([
+    const texts = pageTranslationTexts(
+      definition,
+      { missingPaths: missing, outOfDate: new Map() },
+      homePage(definition).id,
+      installedPageComponentRegistry,
+    );
+    expect(texts.missing).toEqual([
       `${definition.site.id}.footer`,
       "section_hero.title",
       "section_proof.quote",
@@ -274,8 +280,7 @@ describe("a page's missing translations in the editor and through MCP", () => {
 
   function editorCount(definition: SiteDefinition, pageId: string): number {
     const view = editorLanguageView(definition, "fr", registry);
-    return missingTranslationsInFieldOrder(view.definition, pageId, view.missingPaths)
-      .length;
+    return pageTranslationTexts(definition, view, pageId, registry).missing.length;
   }
 
   async function mcpCounts(definition: SiteDefinition) {

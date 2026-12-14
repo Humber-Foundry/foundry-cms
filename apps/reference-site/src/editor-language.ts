@@ -21,9 +21,6 @@ import { parseRecoveryEditKey } from "./content-editor-recovery";
  * `applyLanguageViewChange`, `translationSaveChanges`).
  */
 
-/** The English name of a language, such as "French" for `fr`. */
-export { languageName };
-
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** The English names of some languages as one list, such as "English and French". */
@@ -192,23 +189,6 @@ export function sectionIdOfFieldPath(
  */
 function pageFieldOrder(definition: SiteDefinition, pageId: string): string[] {
   return editorPageFieldPaths(definition, pageId, installedPageComponentRegistry);
-}
-
-/**
- * The texts that need a translation on one page, in the order the field list
- * shows them: the page's own texts and the texts of the whole site. This is
- * the page's count. A post's texts are not in it: the Pages editor does not
- * show the post fields (`pageFieldGroups` has no Blog group), so a post counts
- * its own texts.
- */
-export function missingTranslationsInFieldOrder(
-  definition: SiteDefinition,
-  pageId: string,
-  missingPaths: ReadonlySet<string>,
-): string[] {
-  return pageFieldOrder(definition, pageId).filter((path) =>
-    missingPaths.has(path),
-  );
 }
 
 /**

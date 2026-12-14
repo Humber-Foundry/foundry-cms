@@ -1,4 +1,5 @@
 import {
+  languageName,
   findPageById,
   findPageHrefReferences,
   homePage,
@@ -11,7 +12,6 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
-import { languageName } from "./editor-language";
 
 import {
   editorPageHref,
