@@ -1237,6 +1237,9 @@ describe("editing while an autosave runs", () => {
       );
       closeTab();
 
+      // Counted before the reload: the restored attempt can leave while the
+      // page is still drawing its fields.
+      const sentBefore = route.saves.length;
       const second = await reload(workspaceId);
       const secondName = await siteNameField(second.host);
       const secondTitle = textField(second.host, pageTitlePath);
@@ -1247,7 +1250,6 @@ describe("editing while an autosave runs", () => {
       );
       // The restored attempt goes again, unchanged. Its answer is lost too,
       // and the tab closes.
-      const sentBefore = route.saves.length;
       await waitFor(
         () =>
           route.saves
@@ -1271,6 +1273,7 @@ describe("editing while an autosave runs", () => {
         "server_did_not_store",
       );
 
+      const sentAtThird = route.saves.length;
       const third = await reload(workspaceId, route.stored());
       const thirdName = await siteNameField(third.host);
       const thirdTitle = textField(third.host, pageTitlePath);
@@ -1278,7 +1281,6 @@ describe("editing while an autosave runs", () => {
         () => thirdName().value === startName && thirdTitle().value === titleA,
         "second_reload_lost_the_start_value",
       );
-      const sentAtThird = route.saves.length;
       await waitFor(
         () => route.saves.length > sentAtThird,
         "start_value_not_sent",
@@ -1423,6 +1425,81 @@ describe("editing while an autosave runs", () => {
         "draft_not_saved",
       );
       expect(homePage(route.stored().definition).title).toBe(titleA);
+    }, 60_000);
+
+    it("offers an edit back and saves it when the tab closed while its save attempt waited for the workspace lock another tab held (#364)", async () => {
+      const workspaceId = "workspace_closed_waiting_for_lock";
+      // The same lock name as createContentEditorWorkspaceCoordinator uses.
+      const workspaceLock = `foundry-cms:content-editor:${workspaceId}`;
+      const route = standInRevisionsRoute(workspaceId);
+      const tabB = await openEditor(workspaceId, { design: false });
+      const name = await siteNameField(tabB.host);
+
+      // Tab A holds the workspace lock.
+      let releaseTabA!: () => void;
+      const tabAHolds = new Promise<void>((resolve) => {
+        releaseTabA = resolve;
+      });
+      await new Promise<void>((taken) => {
+        void navigator.locks.request(workspaceLock, () => {
+          taken();
+          return tabAHolds;
+        });
+      });
+      // Tab B closes before it gets the lock, so a request it makes for the
+      // lock from now on is never granted and its callback never runs.
+      const request = LockManager.prototype.request;
+      let lockRequestsFromTabB = 0;
+      const lockSpy = vi
+        .spyOn(LockManager.prototype, "request")
+        .mockImplementation(function (
+          this: LockManager,
+          ...args: Parameters<LockManager["request"]>
+        ) {
+          if (args[0] === workspaceLock) {
+            lockRequestsFromTabB += 1;
+            return new Promise(() => undefined);
+          }
+          return (request as (...values: unknown[]) => Promise<unknown>).apply(
+            this,
+            args,
+          );
+        } as LockManager["request"]);
+
+      try {
+        // Tab B makes an edit. Its autosave starts a save attempt, and the
+        // write of the attempt to the browser recovery record waits for the
+        // lock. The save request is sent only after that write, so it never
+        // leaves: the server save fails, and the server still holds
+        // revision 4 when tab B closes.
+        await userEvent.fill(name(), nameA);
+        await waitFor(
+          () => lockRequestsFromTabB > 0,
+          "recovery_write_did_not_wait_for_the_lock",
+        );
+        await quietPeriod();
+        expect(route.saves).toHaveLength(0);
+        expect(route.stored().revision).toBe(4);
+        closeTab();
+      } finally {
+        lockSpy.mockRestore();
+        releaseTabA();
+      }
+
+      // On reload, the edit is offered back and saved.
+      const reloaded = await reload(workspaceId);
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameA,
+        "edit_lost_while_waiting_for_the_lock",
+      );
+      await waitFor(() => route.saves.length === 1, "recovered_edit_not_sent");
+      expect(valueSent(route.saves[0]!.body, siteNamePath)).toBe(nameA);
+      route.saves[0]!.finish("ok");
+      await waitFor(
+        () => route.stored().revision === 5,
+        "recovered_edit_not_saved",
+      );
     }, 60_000);
 
     it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
