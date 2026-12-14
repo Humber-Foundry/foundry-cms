@@ -89,8 +89,8 @@ function commitAll(repository, message) {
   return git(repository, "rev-parse", "HEAD");
 }
 
-function setRefreshLock(repository, owner) {
-  const oid = execFileSync(
+function writeLockOwner(repository, owner) {
+  return execFileSync(
     "git",
     ["hash-object", "-w", "--stdin"],
     {
@@ -99,6 +99,10 @@ function setRefreshLock(repository, owner) {
       input: JSON.stringify(owner),
     },
   ).trim();
+}
+
+function setRefreshLock(repository, owner) {
+  const oid = writeLockOwner(repository, owner);
   git(repository, "update-ref", refreshLockRef, oid);
   return oid;
 }
@@ -125,6 +129,53 @@ function countRefreshLockUpdates(traceFile) {
         event.argv?.[1] === "update-ref" &&
         event.argv.includes(refreshLockRef),
     ).length;
+}
+
+function createTraceFile() {
+  return join(
+    mkdtempSync(join(tmpdir(), "foundry-graphify-trace-")),
+    "trace.json",
+  );
+}
+
+// Makes another refresher win the race for the refresh lock ref. Git runs
+// the reference-transaction hook for every ref update. The hook stops the
+// first update of the lock ref, which is this refresher's compare-and-swap.
+// When Git reports that update as aborted, the hook writes the other
+// refresher's lock. The hook's own update runs the hook again; the marker
+// files make that second run do nothing. Git ignores the hook's early exit
+// from grep. The hook needs Git 2.28 or later. The returned env sets
+// core.hooksPath, so a global core.hooksPath cannot hide the hook.
+function installLockRaceHook(otherOwnerOid) {
+  const hooks = mkdtempSync(join(tmpdir(), "foundry-graphify-hooks-"));
+  const markers = mkdtempSync(join(tmpdir(), "foundry-graphify-hook-state-"));
+  const hook = join(hooks, "reference-transaction");
+  writeFileSync(
+    hook,
+    `#!/bin/sh
+if ! grep -q " ${refreshLockRef}$"; then
+  exit 0
+fi
+if [ "$1" = prepared ] && [ ! -e "${markers}/stopped" ]; then
+  touch "${markers}/stopped"
+  exit 1
+fi
+if [ "$1" = aborted ] && [ ! -e "${markers}/won" ]; then
+  touch "${markers}/won"
+  git update-ref ${refreshLockRef} ${otherOwnerOid}
+fi
+exit 0
+`,
+  );
+  chmodSync(hook, 0o755);
+  return {
+    env: {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.hooksPath",
+      GIT_CONFIG_VALUE_0: hooks,
+    },
+    otherRefresherWon: () => existsSync(join(markers, "won")),
+  };
 }
 
 // Holds a stale Git lock file on the refresh lock ref, the way a Git
@@ -1447,10 +1498,7 @@ syncBuiltinESMExports();
   it("fails closed when Git cannot update the refresh lock ref", () => {
     const { root } = createRepository();
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const trace = join(
-      mkdtempSync(join(tmpdir(), "foundry-graphify-trace-")),
-      "trace.json",
-    );
+    const trace = createTraceFile();
     writeStaleRefLock(root);
 
     const result = runIndex(root, ["refresh"], {
@@ -1470,10 +1518,7 @@ syncBuiltinESMExports();
   it("fails closed when Git cannot update an expired refresh lock ref", () => {
     const { root } = createRepository();
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const trace = join(
-      mkdtempSync(join(tmpdir(), "foundry-graphify-trace-")),
-      "trace.json",
-    );
+    const trace = createTraceFile();
     const expiredOid = setRefreshLock(root, {
       pid: 999_999,
       hostname: hostname(),
@@ -1495,55 +1540,50 @@ syncBuiltinESMExports();
     expect(getRefreshLock(root)).toBe(expiredOid);
   });
 
-  // Another refresher creates the lock between this refresher's check and
-  // its update. Git's reference-transaction hook makes that happen at a known
-  // point: it stops the first update of the lock ref, then writes a live
-  // owner's lock, as the other refresher would. This refresher must look
-  // again and report the other refresh, not fail on the lost update.
+  // Another refresher creates the lock between this refresher's read and
+  // its compare-and-swap. This refresher must read the lock again and report
+  // the other refresh. It must not fail on its lost update.
   it("looks again after another refresher wins the race for a new lock", () => {
     const { root } = createRepository();
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const hookState = mkdtempSync(join(tmpdir(), "foundry-graphify-hook-"));
-    const otherOwnerOid = execFileSync(
-      "git",
-      ["hash-object", "-w", "--stdin"],
-      {
-        cwd: root,
-        encoding: "utf8",
-        input: JSON.stringify({
-          pid: process.pid,
-          hostname: hostname(),
-          startedAt: new Date().toISOString(),
-        }),
-      },
-    ).trim();
-    const hook = resolve(
-      root,
-      git(root, "rev-parse", "--git-path", "hooks/reference-transaction"),
-    );
-    mkdirSync(resolve(hook, ".."), { recursive: true });
-    writeFileSync(
-      hook,
-      `#!/bin/sh
-if ! grep -q " ${refreshLockRef}$"; then
-  exit 0
-fi
-if [ "$1" = prepared ] && [ ! -e "${hookState}/stopped" ]; then
-  touch "${hookState}/stopped"
-  exit 1
-fi
-if [ "$1" = aborted ] && [ ! -e "${hookState}/won" ]; then
-  touch "${hookState}/won"
-  git update-ref ${refreshLockRef} ${otherOwnerOid}
-fi
-exit 0
-`,
-    );
-    chmodSync(hook, 0o755);
+    const otherOwnerOid = writeLockOwner(root, {
+      pid: process.pid,
+      hostname: hostname(),
+      startedAt: new Date().toISOString(),
+    });
+    const race = installLockRaceHook(otherOwnerOid);
 
-    const result = runIndex(root, ["refresh"], { cache });
+    const result = runIndex(root, ["refresh"], { cache, env: race.env });
 
-    expect(existsSync(join(hookState, "won"))).toBe(true);
+    expect(race.otherRefresherWon()).toBe(true);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      "Another Graphify refresh is already running",
+    );
+    expect(getRefreshLock(root)).toBe(otherOwnerOid);
+  });
+
+  // Another refresher reclaims an expired lock between this refresher's read
+  // and its compare-and-swap. This refresher must read the lock again and
+  // report the other refresh. It must not fail on its lost update.
+  it("looks again after another refresher wins the race for an expired lock", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    setRefreshLock(root, {
+      pid: 999_999,
+      hostname: hostname(),
+      startedAt: new Date(0).toISOString(),
+    });
+    const otherOwnerOid = writeLockOwner(root, {
+      pid: process.pid,
+      hostname: hostname(),
+      startedAt: new Date().toISOString(),
+    });
+    const race = installLockRaceHook(otherOwnerOid);
+
+    const result = runIndex(root, ["refresh"], { cache, env: race.env });
+
+    expect(race.otherRefresherWon()).toBe(true);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(
       "Another Graphify refresh is already running",

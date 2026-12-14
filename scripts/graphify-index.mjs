@@ -337,14 +337,17 @@ function acquireRefreshLock(repositoryRoot) {
   let ownerOid = writeLockOwner(repositoryRoot, owner);
   let failedAttempts = 0;
   let lastError = "";
-  // A failed compare-and-swap is retried only when another refresher changed
-  // the lock ref between our read and our update. If the ref is unchanged,
-  // Git itself could not update it (for example, a stale ref .lock file), so
-  // a retry cannot succeed and each try waits for Git's ref lock timeout.
-  // We fail closed at once in that case (#340). Trade-off: a concurrent
-  // refresher that holds Git's ref .lock for more than that timeout before it
-  // writes also makes us fail closed at once. That is safe, because no
-  // refresh runs twice.
+  // After a failed compare-and-swap, this refresher reads the lock ref again.
+  // If another refresher changed the ref, this refresher tries again, up to
+  // maximumRefreshLockRetries tries. If the ref did not change, Git could not
+  // update it, for example because of a stale ref .lock file. Another try
+  // cannot succeed, and each try waits for Git's ref lock timeout (100 ms by
+  // default). So this refresher fails closed at once (#340).
+  // Trade-off: this refresher also fails closed at once in two rare races.
+  // In the first, another refresher holds Git's ref .lock for more than
+  // 100 ms before it writes. In the second, another refresher creates and
+  // releases the lock between the failed update and the new read. Both are
+  // safe, because no refresh runs twice.
   while (true) {
     const existing = currentRefreshLock(repositoryRoot);
     if (existing === null) {
