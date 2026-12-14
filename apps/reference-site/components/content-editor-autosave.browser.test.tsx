@@ -1347,6 +1347,84 @@ describe("editing while an autosave runs", () => {
       expect(route.stored().definition.site.name).toBe(nameA);
     }, 60_000);
 
+    it("keeps a pending edit stored beside an attempt in main's shape across a failed retry and a second reload", async () => {
+      // The record holds an attempt that sends X, and an unsent edit Y. The
+      // reload's retry fails, so the editor writes the record again while
+      // it still does not know the draft the attempt sends. That write must
+      // not mark Y as part of the attempt.
+      const workspaceId = "workspace_closed_old_record_failed_retry";
+      const route = standInRevisionsRoute(workspaceId);
+      await clearContentEditorOutbox(workspaceId);
+      workspaces.push(workspaceId);
+      const body = JSON.stringify({
+        workspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 4,
+        edits: [{ path: siteNamePath, format: "plainText", value: nameA }],
+      });
+      const idempotencyKey = "stable-attempt-old-record-retry-0004";
+      await writeContentEditorOutbox({
+        workspaceId: `${workspaceId}::tab_old`,
+        baseRevision: 4,
+        edits: [
+          { path: siteNamePath, baseValue: startName, value: nameA },
+          { path: pageTitlePath, baseValue: startTitle, value: titleA },
+        ],
+        attempt: { body, idempotencyKey },
+      });
+
+      const first = await reload(workspaceId);
+      await waitFor(() => route.saves.length === 1, "old_attempt_not_sent");
+      expect(route.saves[0]!.key).toBe(idempotencyKey);
+      route.saves[0]!.finish("network");
+      await waitFor(
+        () => first.host.textContent?.includes(networkMessage) === true,
+        "network_message_not_shown",
+      );
+      // The record is written again after the failure, still with Y.
+      await waitForRecord(
+        workspaceId,
+        (record) =>
+          record?.attempt?.idempotencyKey === idempotencyKey &&
+          recordedValue(record, pageTitlePath) === titleA &&
+          !record.workspaceId.endsWith("::tab_old"),
+        "record_not_written_again_after_the_failed_retry",
+      );
+      closeTab();
+
+      // A second reload on the same revision. The retry succeeds.
+      const sentBefore = route.saves.length;
+      const second = await reload(workspaceId);
+      await siteNameField(second.host);
+      const secondTitle = textField(second.host, pageTitlePath);
+      await waitFor(
+        () =>
+          route.saves
+            .slice(sentBefore)
+            .some((save) => save.key === idempotencyKey),
+        "old_attempt_not_sent_after_the_second_reload",
+      );
+      const retry = route.saves.at(-1)!;
+      expect(retry.raw).toBe(body);
+      await waitFor(() => secondTitle().value === titleA, "title_not_shown");
+      retry.finish("ok");
+      // Y stays on screen and goes in the next save, on revision 5.
+      await waitFor(
+        () => route.saves.length > sentBefore + 1,
+        "pending_title_not_sent",
+      );
+      const next = route.saves.at(-1)!;
+      expect(secondTitle().value).toBe(titleA);
+      expect(next.body.baseRevision).toBe(5);
+      expect(valueSent(next.body, pageTitlePath)).toBe(titleA);
+      next.finish("ok");
+      await waitFor(
+        () => statusLabel(second.host) === "Saved",
+        "draft_not_saved",
+      );
+      expect(homePage(route.stored().definition).title).toBe(titleA);
+    }, 60_000);
+
     it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
       const workspaceId = "workspace_two_tabs_acknowledge";
       const typedInB = "Name typed in tab B during its save";

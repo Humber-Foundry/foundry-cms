@@ -97,7 +97,6 @@ describe("content editor outbox controller", () => {
         body: '{"workspaceId":"workspace_attempt","baseRevision":3}',
         idempotencyKey: "stable-attempt-0001",
       },
-      newerEdits: [],
     });
   });
 
@@ -452,7 +451,7 @@ describe("content editor outbox controller", () => {
       expect(outboxRecordEdits({ edits: [edit] })).toEqual([edit]);
     });
 
-    it("writes an empty newer edits list with an attempt, and none without one", async () => {
+    it("writes the newer edits list only when it is given, even empty, and never without an attempt", async () => {
       const { driver, records } = memoryDriver();
       const tab = createContentEditorOutboxController(
         "workspace_newer",
@@ -470,6 +469,17 @@ describe("content editor outbox controller", () => {
       expect((await reopened.read(async () => false))?.newerEdits).toEqual([]);
 
       await reopened.snapshot(4, [edit]);
+      expect(records.get("workspace_newer::tab_two")).not.toHaveProperty(
+        "newerEdits",
+      );
+
+      // A tab that does not know the draft the attempt sends gives no list,
+      // so the record keeps main's shape.
+      await reopened.saveAttempt(4, [edit, newerTitle], attempt);
+      expect(records.get("workspace_newer::tab_two")).not.toHaveProperty(
+        "newerEdits",
+      );
+      await reopened.acknowledge(5, [newerTitle]);
       expect(records.get("workspace_newer::tab_two")).not.toHaveProperty(
         "newerEdits",
       );

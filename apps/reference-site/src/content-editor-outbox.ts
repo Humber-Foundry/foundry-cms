@@ -339,7 +339,7 @@ export function createContentEditorOutboxController(
     baseRevision: number,
     edits: ReadonlyArray<StaleRecoveryEdit>,
     attempt?: ContentEditorOutboxRecord["attempt"],
-    newerEdits: ReadonlyArray<StaleRecoveryEdit> = [],
+    newerEdits?: ReadonlyArray<StaleRecoveryEdit>,
   ): Promise<void> =>
     // A record with more edits could not be read back, so the write is
     // refused and the record already stored stays. The attempt's edits and
@@ -351,7 +351,14 @@ export function createContentEditorOutboxController(
             workspaceId: storageId,
             baseRevision,
             edits,
-            ...(attempt === undefined ? {} : { attempt, newerEdits }),
+            // The newer edits list is written only when the caller gives
+            // one. A caller that does not know the draft the attempt sends
+            // gives none, so the record keeps main's shape.
+            ...(attempt === undefined
+              ? {}
+              : newerEdits === undefined
+                ? { attempt }
+                : { attempt, newerEdits }),
           }),
         );
 
@@ -489,7 +496,12 @@ export function createContentEditorOutboxController(
       baseRevision: number,
       edits: ReadonlyArray<StaleRecoveryEdit>,
       attempt: NonNullable<ContentEditorOutboxRecord["attempt"]>,
-      newerEdits: ReadonlyArray<StaleRecoveryEdit> = [],
+      /**
+       * The edits made after the attempt started. Give them, even `[]`, only
+       * when `edits` are exactly the attempt's edits. Leave them out when
+       * the draft the attempt sends is unknown.
+       */
+      newerEdits?: ReadonlyArray<StaleRecoveryEdit>,
     ) => record(baseRevision, edits, attempt, newerEdits),
     /**
      * Ends the stored attempt after the server stored it as `revision`. One

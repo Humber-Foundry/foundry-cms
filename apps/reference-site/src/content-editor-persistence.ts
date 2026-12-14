@@ -312,10 +312,14 @@ export function useContentEditorPersistence({
   }, [tabId, workspaceId]);
 
   /**
-   * Writes a stored attempt with the edits of this render or a later one. An
-   * attempt this page knows the sent draft of is written as its own edits
-   * plus the newer edits. Any other attempt is written with every pending
-   * edit.
+   * Writes a stored attempt with the edits of this render or a later one.
+   * - An attempt this page knows the sent draft of: its own edits, and the
+   *   newer edits list, even when it is empty.
+   * - Any other attempt, such as one restored from a record with no newer
+   *   edits list: every pending edit, and no newer edits list. The record
+   *   then keeps main's shape, and a later reload still treats the sent
+   *   draft as unknown. A list here would mark pending edits the attempt
+   *   does not send as sent.
    */
   const latest = useRef({ baseRevision, edits, attemptEdits });
   latest.current = { baseRevision, edits, attemptEdits };
