@@ -795,9 +795,8 @@ function namesOtherLanguage(
  * the #298 update in ADR-0056). The default-language fields hold the given
  * text, because there is no other text yet. The post is shown in that
  * language only, and a write that names other `languages` is refused. Each
- * text is also stored
- * as a translation with the same value, so it is neither missing nor out of
- * date until the default-language text is written.
+ * text is also stored as a translation with the same value, so it is neither
+ * missing nor out of date until the default-language text is written.
  */
 function postStartedInLanguage(
   definition: SiteDefinition,
@@ -1069,11 +1068,7 @@ function contentPatch(
         ({ path }) => path === field,
       )
     ) {
-      throw new McpReadError(
-        "VALIDATION_FAILED",
-        `This draft has no field at ${field}.`,
-        { reason: contentFieldNotEditableReason },
-      );
+      throw missingFieldError(field);
     }
     throw new McpReadError(
       "VALIDATION_FAILED",
@@ -1121,6 +1116,15 @@ function contentPatch(
   };
 }
 
+/** The refusal for a path the draft does not hold. */
+function missingFieldError(field: string): McpReadError {
+  return new McpReadError(
+    "VALIDATION_FAILED",
+    `This draft has no field at ${field}.`,
+    { reason: contentFieldNotEditableReason },
+  );
+}
+
 function contentEdits(
   definition: SiteDefinition,
   operations: ReadonlyArray<
@@ -1142,11 +1146,7 @@ function contentEdits(
     if (contract === undefined) {
       // The draft's own field list is the answer, and the tool no longer
       // advertises one, so the refusal names the path it turned down.
-      throw new McpReadError(
-        "VALIDATION_FAILED",
-        `This draft has no field at ${field}.`,
-        { reason: contentFieldNotEditableReason },
-      );
+      throw missingFieldError(field);
     }
     if (contract.group === "Design") {
       throw new McpReadError(
