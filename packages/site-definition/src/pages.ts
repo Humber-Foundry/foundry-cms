@@ -1,4 +1,5 @@
 import type { SiteDefinition, SitePage } from "./index";
+import { projectedReservedPageSlugs } from "./site-definition-projection.mjs";
 
 /**
  * The slug of the home page: an empty string.
@@ -16,14 +17,11 @@ export const homePageSlug = "";
  * serves: the dashboard, the blog, the HTTP API, the preview routes and the
  * newsletter. A page with one of these slugs would never be reachable, because
  * the fixed route wins.
+ *
+ * The list lives in `site-definition-projection.mjs`, so the schema, the page
+ * lifecycle and the schema projection read one list. See ADR-0056.
  */
-export const reservedPageSlugs = Object.freeze([
-  "__foundry",
-  "api",
-  "blog",
-  "dash",
-  "newsletter",
-] as const);
+export const reservedPageSlugs = projectedReservedPageSlugs;
 
 /**
  * The slug rule as a JSON Schema pattern: either the empty root slug, or

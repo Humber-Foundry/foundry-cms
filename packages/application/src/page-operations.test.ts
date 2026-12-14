@@ -25,7 +25,7 @@ const workspaceId = createContentWorkspaceId("workspace_pages");
 const commandInputs = {
   actorId,
   workspaceId,
-  schemaVersion: "1.7.0",
+  schemaVersion: "1.8.0",
 } as const;
 
 /** A fresh application with its draft opened at revision 0. */

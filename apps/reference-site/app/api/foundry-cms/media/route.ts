@@ -21,7 +21,7 @@ import {
 
 import {
   homePage,
-  siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
 } from "@humber-foundry/site-definition";
 
 import { installedSiteDefinition } from "@/foundry/site-definition";
@@ -515,7 +515,7 @@ export async function POST(request: Request) {
           await loadContentRevisionApplication(workspaceId, actorId)
         ).queries.getCurrent();
         draftReferencedAssetIds = [
-          ...siteDefinitionMediaAssetIds(currentContent.definition),
+          ...siteDefinitionReferencedMediaAssetIds(currentContent.definition),
         ];
       } catch (error) {
         if (!(error instanceof ContentWorkspaceAccessError)) throw error;
@@ -529,7 +529,7 @@ export async function POST(request: Request) {
           throw error;
         }
         draftReferencedAssetIds = [
-          ...siteDefinitionMediaAssetIds(installedSiteDefinition),
+          ...siteDefinitionReferencedMediaAssetIds(installedSiteDefinition),
         ];
       }
       const { accessGrantedAt, ...catalog } =
@@ -659,9 +659,10 @@ export async function POST(request: Request) {
       );
     }
     if (body.operation === "delete") {
+      const assetId = createMediaAssetId(String(body.assetId ?? ""));
       await application.commands.delete({
         actorId,
-        assetId: createMediaAssetId(String(body.assetId ?? "")),
+        assetId,
         idempotencyKey,
       });
       return new Response(null, { status: 204 });
@@ -680,8 +681,17 @@ function mediaError(error: unknown) {
     );
   }
   if (error instanceof MediaAssetReferencedError) {
+    // A draft can belong to another member. The HTTP response names the
+    // usage category without exposing private workspace or occurrence ids.
+    const usages = [...new Set(error.usages.map((usage) => {
+      if (usage.kind === "published") return "published_site";
+      if (usage.kind === "occurrence") return "draft_photo_placement";
+      if (usage.owner === "you") return "your_draft";
+      if (usage.owner === "another_member") return "another_members_draft";
+      return "open_draft";
+    }))];
     return Response.json(
-      { error: "media_asset_referenced", references: error.referenceCount },
+      { error: "media_asset_referenced", references: error.referenceCount, usages },
       { status: 409 },
     );
   }

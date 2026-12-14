@@ -10,6 +10,7 @@ import {
   applyPageComposition,
   toPageComposition,
   referenceSiteDefinition,
+  type RegisteredPageSection,
 } from "./index";
 
 const story = createRegisteredPageComponent({
@@ -451,5 +452,112 @@ describe("the contact form component", () => {
         },
       }).ok,
     ).toBe(false);
+  });
+});
+
+describe("item ids in registered arrays", () => {
+  const cards = createRegisteredPageComponent({
+    type: "cardList",
+    label: "Card list",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Cards" },
+      cards: {
+        control: "array",
+        label: "Cards",
+        fields: {
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+        },
+        defaultValue: [{ title: "First" }, { title: "Second" }],
+      },
+    },
+  });
+
+  it("gives each default item a stable id from the section id", () => {
+    const section = cards.createDefault("section_cards") as RegisteredPageSection;
+
+    expect(section.props.cards).toStrictEqual([
+      { id: "section_cards_item_1", title: "First" },
+      { id: "section_cards_item_2", title: "Second" },
+    ]);
+    expect(cards.validate(section)).toStrictEqual({ ok: true });
+  });
+
+  it("refuses an item with no id or a malformed id", () => {
+    const section = cards.createDefault("section_cards") as RegisteredPageSection;
+
+    for (const id of [undefined, "Not an id", 7]) {
+      const item = { title: "First", ...(id === undefined ? {} : { id }) };
+      expect(
+        cards.validate({
+          ...section,
+          props: { ...section.props, cards: [item] },
+        }).ok,
+      ).toBe(false);
+    }
+  });
+
+  it("gives and requires an id on the items of a nested array", () => {
+    const rows = createRegisteredPageComponent({
+      type: "rowList",
+      label: "Row list",
+      fields: {
+        panel: {
+          control: "object",
+          label: "Panel",
+          fields: {
+            links: {
+              control: "array",
+              label: "Links",
+              fields: {
+                label: { control: "text", label: "Label", defaultValue: "A" },
+              },
+              defaultValue: [{ label: "Panel link" }],
+            },
+          },
+          defaultValue: { links: [{ label: "Panel link" }] },
+        },
+        rows: {
+          control: "array",
+          label: "Rows",
+          fields: {
+            cells: {
+              control: "array",
+              label: "Cells",
+              fields: {
+                label: { control: "text", label: "Label", defaultValue: "A" },
+              },
+              defaultValue: [{ label: "Cell" }],
+            },
+          },
+          defaultValue: [{ cells: [{ label: "Cell" }] }],
+        },
+      },
+    });
+    const section = rows.createDefault("section_rows") as RegisteredPageSection;
+    const props = section.props as Record<string, any>;
+
+    expect(props.panel.links[0].id).toBe("section_rows_item_1");
+    expect(props.rows[0].id).toBe("section_rows_item_2");
+    expect(props.rows[0].cells[0].id).toBe("section_rows_item_3");
+    expect(rows.validate(section)).toStrictEqual({ ok: true });
+
+    const withoutCellId = structuredClone(section);
+    delete (withoutCellId.props as Record<string, any>).rows[0].cells[0].id;
+    expect(rows.validate(withoutCellId).ok).toBe(false);
+  });
+
+  it("keeps a submitted item id through an editor merge", () => {
+    const field = cards.fields.cards;
+
+    expect(
+      mergePageComponentFieldEdit(
+        field,
+        [{ id: "section_cards_item_1", title: "First" }],
+        [{ id: "section_cards_item_2", title: "Moved" }, { title: "New" }],
+      ),
+    ).toStrictEqual([
+      { id: "section_cards_item_2", title: "Moved" },
+      { title: "New" },
+    ]);
   });
 });

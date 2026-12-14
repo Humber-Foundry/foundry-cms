@@ -32,6 +32,17 @@ the home page starts with that page's id, so two pages may hold sections with
 the same id. A home page field has no prefix, so an installation that upgrades
 publishes the same files it published before. See ADR-0017.
 
+**Item id** — The stable id of one item in a list inside a section, such as
+one service, one metric or one card of an installation-registered section. It
+never changes when the list is reordered, so a translation stays with its
+item. A new item gets the first free `<sectionId>_item_<n>`. Schema 1.8.0
+gives every stored registered item one (ADR-0056).
+
+**Reserved slug** — A word a page may not take as its web address, because a
+fixed route or a static file already serves it, such as `blog`, `dash`,
+`index` or `404`. A site language tag may not be one either. There is one
+list (ADR-0056).
+
 **Revision** — An immutable version of one content item. Editing always creates
 a new revision; it never changes a revision that was previewed, approved,
 published, tested or sent.
@@ -158,6 +169,15 @@ asset reference and optional normalized crop. A crop is presentation data; it
 never rewrites the media asset's source object. A selected occurrence revision
 is bound into an immutable content revision before it appears in an exact
 preview; only the Git-published Site Definition is public.
+
+**Published photo set** — The gallery photos that some site language shows:
+the union of the photos in each language view. The static copy step copies
+only these, and the public media route serves only these (ADR-0056).
+
+**Referenced photo set** — Every gallery photo the stored Site Definition
+still refers to, shown or hidden, published or not, in any language. A photo
+in this set cannot be deleted. It is wider than the published photo set
+(ADR-0056).
 
 ## SEO and sharing
 

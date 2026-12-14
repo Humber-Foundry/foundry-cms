@@ -50,6 +50,10 @@ These slugs are refused: `__foundry`, `api`, `blog`, `dash`, `newsletter`. Each
 one is the first path segment of a route the installation already serves, so a
 page with that slug could never be reached.
 
+Schema 1.8.0 also refuses `index` and `404`, which a static site serves itself.
+See [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md)
+section 3.
+
 The JSON Schema enforces the slug pattern, the length, the reserved list, and
 that exactly one page carries the root slug. It cannot compare one property
 across array items, so `isBaseSiteDefinition` rejects a duplicate page id and a

@@ -22,7 +22,7 @@ import {
   isPageCompositionSlotId,
   parseSerializedRichTextDocument,
   RichTextValidationError,
-  siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
   type PageComposition,
   type SeoMetadata,
   type SiteDefinition,
@@ -893,7 +893,7 @@ export async function POST(request: Request) {
       // page-component image fields — so the authenticated preview can fetch
       // each one at full resolution.
       const requestedAssetIds = [
-        ...siteDefinitionMediaAssetIds(revision.definition),
+        ...siteDefinitionReferencedMediaAssetIds(revision.definition),
       ].map((assetId) => createMediaAssetId(assetId));
       const mediaApplication = await loadMediaAssetApplication(actorId);
       const grant = await mediaApplication.commands.grantRevisionAccess({

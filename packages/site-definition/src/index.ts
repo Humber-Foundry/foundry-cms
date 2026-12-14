@@ -17,7 +17,10 @@ import publishedSite from "./published-site.json";
 import {
   projectPublishedSiteDefinition,
   projectSiteDefinitionSchema,
+  projectedItemIdPattern,
+  registeredArrayItems,
 } from "./site-definition-projection.mjs";
+import { assertSiteLanguagesValid } from "./languages";
 import validateSiteDefinition from "./site-definition-validator.mjs";
 import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
 import {
@@ -46,6 +49,7 @@ export {
   mediaImageSrc,
   resolveMediaImageSrc,
   siteDefinitionMediaAssetIds,
+  siteDefinitionReferencedMediaAssetIds,
   type MediaImageDelivery,
 } from "./media-references";
 
@@ -129,7 +133,60 @@ export type SeoMetadata = Readonly<{
   shareImage: SeoShareImage | null;
 }>;
 
-export type BlogPost = Readonly<{
+/**
+ * The languages a site serves. See ADR-0052 and ADR-0053.
+ *
+ * - `default` is the default language, as a BCP 47 tag. Its text is stored in
+ *   the ordinary fields.
+ * - `available` lists every site language, the default language included.
+ * - `addressMode` is `single` (today's addresses, with no language in them) or
+ *   `prefixed` (`/<lang>/`, `/<lang>/<slug>`).
+ */
+export type SiteLanguages = Readonly<{
+  default: string;
+  available: ReadonlyArray<string>;
+  addressMode: "single" | "prefixed";
+}>;
+
+/** The text of a translatable field: a string, or a rich-text document. */
+export type TranslationText = string | RichTextDocument;
+
+/**
+ * The text of one field in one non-default site language.
+ *
+ * `basis` is a copy of the default-language value when the translation was
+ * written or last confirmed. The translation is out of date when the
+ * default-language value no longer matches it. It is never published as a
+ * rich-text file. See ADR-0052 section 4 (decision 14).
+ */
+export type Translation = Readonly<{
+  value: TranslationText;
+  basis: TranslationText;
+}>;
+
+/**
+ * The translations held by one owner (the site, a page or a post): keyed by
+ * language, then by the full editable field path. See ADR-0052 section 3.
+ */
+export type Translations = Readonly<
+  Record<string, Readonly<Record<string, Translation>>>
+>;
+
+/**
+ * The languages a page or a post is shown in. Absent means every site
+ * language.
+ */
+export type ShownInLanguages = Readonly<{
+  languages?: ReadonlyArray<string>;
+  translations?: Translations;
+}>;
+
+/** The languages a section is hidden in. Absent means shown everywhere. */
+type SectionLanguageVisibility = Readonly<{
+  hiddenIn?: ReadonlyArray<string>;
+}>;
+
+export type BlogPost = ShownInLanguages & Readonly<{
   id: BlogPostId;
   revision: number;
   collectionState: "active";
@@ -179,7 +236,7 @@ export type SiteMediaOccurrence = Readonly<{
   crop: SiteMediaCrop | null;
 }>;
 
-export type HeroSection = Readonly<{
+export type HeroSection = SectionLanguageVisibility & Readonly<{
   id: string;
   type: "hero";
   variant: HeroVariant;
@@ -190,7 +247,7 @@ export type HeroSection = Readonly<{
   secondaryAction: SiteLink;
 }>;
 
-export type ServicesSection = Readonly<{
+export type ServicesSection = SectionLanguageVisibility & Readonly<{
   id: string;
   type: "services";
   variant: ServicesVariant;
@@ -207,7 +264,7 @@ export type ServicesSection = Readonly<{
   >;
 }>;
 
-export type ProofSection = Readonly<{
+export type ProofSection = SectionLanguageVisibility & Readonly<{
   id: string;
   type: "proof";
   variant: ProofVariant;
@@ -222,7 +279,7 @@ export type ProofSection = Readonly<{
   >;
 }>;
 
-export type CallToActionSection = Readonly<{
+export type CallToActionSection = SectionLanguageVisibility & Readonly<{
   id: string;
   type: "callToAction";
   variant: CallToActionVariant;
@@ -237,7 +294,7 @@ export type CallToActionSection = Readonly<{
  * never requires adding its private component names to the foundation union.
  * The installation registry owns the schema for `props`.
  */
-export type RegisteredPageSection = Readonly<{
+export type RegisteredPageSection = SectionLanguageVisibility & Readonly<{
   id: string;
   type: "registered";
   component: string;
@@ -261,7 +318,7 @@ export type PageSection =
  *
  * See ADR-0016.
  */
-export type SitePage = Readonly<{
+export type SitePage = ShownInLanguages & Readonly<{
   id: string;
   slug: string;
   /** What the Pages list calls this page, and its SEO title fallback. */
@@ -272,8 +329,8 @@ export type SitePage = Readonly<{
 }>;
 
 export type SiteDefinition = Readonly<{
-  definitionVersion: "1.7.0";
-  schemaVersion: "1.7.0";
+  definitionVersion: "1.8.0";
+  schemaVersion: "1.8.0";
   design: SiteDesign;
   site: Readonly<{
     id: SiteId;
@@ -289,6 +346,8 @@ export type SiteDefinition = Readonly<{
     canonicalOrigin: string;
     navigation: ReadonlyArray<SiteLink>;
     footer: string;
+    languages: SiteLanguages;
+    translations?: Translations;
   }>;
   /**
    * Every page of the site. Exactly one of them has the root slug: that one is
@@ -310,6 +369,7 @@ export type StoredSiteDefinitionSchemaVersion =
   | "1.4.0"
   | "1.5.0"
   | "1.6.0"
+  | "1.7.0"
   | SiteDefinitionSchemaVersion;
 
 function isSiteDefinitionRecord(
@@ -352,7 +412,7 @@ export function upgradeSiteDefinition(value: unknown): SiteDefinition {
 
 export const siteDefinitionSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://foundrycms.dev/schemas/site-definition/1.7.0",
+  $id: "https://foundrycms.dev/schemas/site-definition/1.8.0",
   title: "Foundry CMS Site Definition",
   type: "object",
   additionalProperties: false,
@@ -365,8 +425,8 @@ export const siteDefinitionSchema = {
     "blog",
   ],
   properties: {
-    definitionVersion: { const: "1.7.0" },
-    schemaVersion: { const: "1.7.0" },
+    definitionVersion: { const: "1.8.0" },
+    schemaVersion: { const: "1.8.0" },
     design: {
       type: "object",
       additionalProperties: false,
@@ -430,6 +490,7 @@ export const siteDefinitionSchema = {
         "canonicalOrigin",
         "navigation",
         "footer",
+        "languages",
       ],
       properties: {
         id: { $ref: "#/$defs/siteId" },
@@ -441,6 +502,8 @@ export const siteDefinitionSchema = {
           items: { $ref: "#/$defs/link" },
         },
         footer: { $ref: "#/$defs/text" },
+        languages: { $ref: "#/$defs/siteLanguages" },
+        translations: { $ref: "#/$defs/translations" },
       },
     },
     pages: {
@@ -477,6 +540,68 @@ export const siteDefinitionSchema = {
     id: {
       type: "string",
       pattern: "^[a-z][a-z0-9_]*$",
+    },
+    languageTag: {
+      $comment:
+        "A BCP 47 tag in its usual case: a language of two or three " +
+        "lowercase letters, an optional script (`Latn`) and an optional " +
+        "region (`CA` or `419`). Examples: `en`, `fr`, `fr-CA`. A longer " +
+        "language subtag is not accepted, so a tag can never spell a " +
+        "reserved route word such as `blog` or `dash`. See ADR-0056.",
+      type: "string",
+      pattern: "^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$",
+    },
+    languageList: {
+      $comment:
+        "Absent means every site language, so an empty list is not " +
+        "accepted: it would be a second way to write the same thing. " +
+        "isBaseSiteDefinition checks that each tag is a site language.",
+      type: "array",
+      minItems: 1,
+      uniqueItems: true,
+      // The item type is written here as well as in the reference, so the
+      // generated validator compares strings for `uniqueItems` and needs no
+      // runtime import.
+      items: { type: "string", $ref: "#/$defs/languageTag" },
+    },
+    siteLanguages: {
+      $comment:
+        "isBaseSiteDefinition checks that `available` holds `default`, " +
+        "because JSON Schema cannot compare two properties. See ADR-0052.",
+      type: "object",
+      additionalProperties: false,
+      required: ["default", "available", "addressMode"],
+      properties: {
+        default: { $ref: "#/$defs/languageTag" },
+        available: { $ref: "#/$defs/languageList" },
+        addressMode: { enum: ["single", "prefixed"] },
+      },
+    },
+    translationText: {
+      anyOf: [{ type: "string" }, { $ref: "#/$defs/richTextDocument" }],
+    },
+    translations: {
+      $comment:
+        "Keyed by language, then by the full editable field path. " +
+        "isBaseSiteDefinition checks that each language is a non-default " +
+        "site language, that each path is a translatable field of the owner, " +
+        "and that `value` and `basis` have the type of that field. `basis` " +
+        "is a copy of the default-language value (ADR-0052 section 4).",
+      type: "object",
+      propertyNames: { $ref: "#/$defs/languageTag" },
+      additionalProperties: {
+        type: "object",
+        propertyNames: { type: "string", minLength: 1 },
+        additionalProperties: {
+          type: "object",
+          additionalProperties: false,
+          required: ["value", "basis"],
+          properties: {
+            value: { $ref: "#/$defs/translationText" },
+            basis: { $ref: "#/$defs/translationText" },
+          },
+        },
+      },
     },
     pageSlug: {
       $comment:
@@ -531,6 +656,8 @@ export const siteDefinitionSchema = {
           ],
         },
         seo: { $ref: "#/$defs/seoMetadata" },
+        languages: { $ref: "#/$defs/languageList" },
+        translations: { $ref: "#/$defs/translations" },
         sections: {
           type: "array",
           items: {
@@ -645,6 +772,7 @@ export const siteDefinitionSchema = {
         props: {
           type: "object",
         },
+        hiddenIn: { $ref: "#/$defs/languageList" },
       },
     },
     blogPost: {
@@ -694,6 +822,8 @@ export const siteDefinitionSchema = {
           ],
         },
         body: { $ref: "#/$defs/richTextDocument" },
+        languages: { $ref: "#/$defs/languageList" },
+        translations: { $ref: "#/$defs/translations" },
       },
     },
     mediaOccurrence: {
@@ -786,6 +916,7 @@ export const siteDefinitionSchema = {
         summary: { $ref: "#/$defs/text" },
         primaryAction: { $ref: "#/$defs/link" },
         secondaryAction: { $ref: "#/$defs/link" },
+        hiddenIn: { $ref: "#/$defs/languageList" },
       },
     },
     servicesSection: {
@@ -811,6 +942,7 @@ export const siteDefinitionSchema = {
           type: "array",
           items: { $ref: "#/$defs/serviceItem" },
         },
+        hiddenIn: { $ref: "#/$defs/languageList" },
       },
     },
     proofSection: {
@@ -834,6 +966,7 @@ export const siteDefinitionSchema = {
           type: "array",
           items: { $ref: "#/$defs/metric" },
         },
+        hiddenIn: { $ref: "#/$defs/languageList" },
       },
     },
     callToActionSection: {
@@ -856,6 +989,7 @@ export const siteDefinitionSchema = {
         title: { $ref: "#/$defs/text" },
         body: { $ref: "#/$defs/richTextDocument" },
         action: { $ref: "#/$defs/link" },
+        hiddenIn: { $ref: "#/$defs/languageList" },
       },
     },
     richTextDocument: {
@@ -1104,6 +1238,23 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
         if (section.type === "callToAction") {
           validateRichTextDocument(section.body);
         }
+        // Every item of an array in registered props has a stable id, so a
+        // translation can name it after a reorder (ADR-0052 section 2). JSON
+        // Schema cannot see which props are arrays of items, so this walk
+        // checks it, with the same item rule the 1.8.0 projection uses.
+        if (section.type === "registered") {
+          const itemIds = new Set<string>();
+          for (const item of registeredArrayItems(section.props)) {
+            if (
+              typeof item.id !== "string" ||
+              !projectedItemIdPattern.test(item.id) ||
+              itemIds.has(item.id)
+            ) {
+              throw new TypeError("site_registered_item_id_invalid");
+            }
+            itemIds.add(item.id);
+          }
+        }
       });
       // JSON Schema cannot compare an occurrence id to the id of the page
       // that holds it, so this walk rejects an occurrence id built for a
@@ -1137,6 +1288,7 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
       postIds.add(post.id);
       postSlugs.add(post.slug);
     });
+    assertSiteLanguagesValid(definition, isBaseSiteDefinition);
     return true;
   } catch {
     return false;
@@ -1174,3 +1326,8 @@ export * from "./blog-rendering";
 export * from "./page-lifecycle";
 export * from "./seo";
 export * from "./site-href";
+export * from "./languages";
+export {
+  assignRegisteredItemIds,
+  ReservedPageSlugError,
+} from "./site-definition-projection.mjs";

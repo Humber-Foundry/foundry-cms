@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { installedSiteDefinition } from "@/foundry/site-definition";
+import { upgradeSiteDefinition } from "@humber-foundry/site-definition";
 
 import {
   addressLanguage,
@@ -25,6 +26,29 @@ describe("site languages", () => {
       available: ["en"],
       addressMode: "single",
     });
+  });
+
+  it("reads the stored language settings", () => {
+    expect(
+      siteLanguages({
+        ...installedSiteDefinition,
+        site: { ...installedSiteDefinition.site, languages: prefixed },
+      }),
+    ).toEqual(prefixed);
+  });
+
+  it("agrees with the value the 1.8.0 projection gives an older site", () => {
+    const { languages: _languages, ...site } = installedSiteDefinition.site;
+    const storedAt170 = {
+      ...installedSiteDefinition,
+      definitionVersion: "1.7.0",
+      schemaVersion: "1.7.0",
+      site,
+    };
+
+    expect(upgradeSiteDefinition(storedAt170).site.languages).toEqual(
+      singleLanguageSite,
+    );
   });
 
   it("reads no language from the address in single mode", () => {

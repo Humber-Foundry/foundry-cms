@@ -3,7 +3,10 @@ import {
   createContentActorId,
   createMediaAssetId,
 } from "@humber-foundry/application";
-import { siteDefinitionMediaAssetIds } from "@humber-foundry/site-definition";
+import {
+  DuplicateEditableSiteFieldPathError,
+  siteDefinitionMediaAssetIds,
+} from "@humber-foundry/site-definition";
 
 import {
   MediaAssetConfigurationError,
@@ -47,6 +50,18 @@ export async function GET(
       },
     );
   } catch (error) {
+    // The validator refuses a definition whose language view cannot be made,
+    // so this needs a published site that skipped it. The route cannot know
+    // which photos are public, so it serves none and says why (ADR-0056).
+    if (error instanceof DuplicateEditableSiteFieldPathError) {
+      console.error(
+        `The published site uses the field path ${error.path} twice, so no photo can be served.`,
+      );
+      return Response.json(
+        { error: "published_site_invalid" },
+        { status: 503, headers: { "cache-control": "no-store" } },
+      );
+    }
     if (error instanceof TypeError || error instanceof MediaSiteAccessError) {
       return new Response(null, { status: 404 });
     }

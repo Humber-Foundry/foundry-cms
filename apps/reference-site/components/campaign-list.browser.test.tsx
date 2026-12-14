@@ -64,7 +64,7 @@ const revision = {
       "https://example.test/unsubscribe?token={{foundry.unsubscribe.token}}",
   },
   audienceDefinition: { id: "canonical-consent-and-suppression", version: 1 },
-  schemaVersion: "1.7.0",
+  schemaVersion: "1.8.0",
   rendererVersion: "1".repeat(40),
   createdAt: campaign.createdAt,
   createdByActorId: "membership-owner",

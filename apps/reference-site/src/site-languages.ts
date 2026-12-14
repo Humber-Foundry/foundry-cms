@@ -17,9 +17,8 @@ export type SiteLanguages = Readonly<{
 }>;
 
 /**
- * The language settings of a site with one language. Every site has these
- * settings until schema 1.8.0 (#293) stores `site.languages`. The 1.8.0
- * projection gives an existing site the same value (spec #291, section 7).
+ * The language settings of a site with one language. The 1.8.0 projection
+ * gives every site stored before 1.8.0 this value (spec #291, section 7).
  *
  * `scripts/verify-prerendered-public-pages.mjs` holds the same value for the
  * build check, because Node runs that script without the TypeScript loader.
@@ -31,13 +30,9 @@ export const singleLanguageSite: SiteLanguages = Object.freeze({
   addressMode: "single",
 });
 
-/**
- * The language settings of a site. The Site Definition has no language
- * settings before schema 1.8.0, so every site has one language today.
- */
+/** The language settings of a site, from `site.languages` (schema 1.8.0). */
 export function siteLanguages(definition: SiteDefinition): SiteLanguages {
-  void definition;
-  return singleLanguageSite;
+  return definition.site.languages;
 }
 
 /**

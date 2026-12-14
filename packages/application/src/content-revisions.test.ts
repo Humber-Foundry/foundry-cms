@@ -42,7 +42,7 @@ const applicationInputs = {
 
 const commandInputs = {
   workspaceId: applicationInputs.workspaceId,
-  schemaVersion: "1.7.0",
+  schemaVersion: "1.8.0",
 } as const;
 
 async function createWorkspace(
@@ -611,21 +611,21 @@ describe("content revision application", () => {
     );
     expect(saved.inputs).toEqual({
       contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-      schemaVersion: "1.7.0",
+      schemaVersion: "1.8.0",
       rendererVersion: "renderer-commit-a",
       productionBase: "published:site_foundry_reference@1.1.0",
     });
     expect(Object.isFrozen(saved)).toBe(true);
     expect(
       isContentRevisionRenderableBy(saved, {
-        schemaVersion: "1.7.0",
+        schemaVersion: "1.8.0",
         rendererVersion: "renderer-commit-a",
         productionBase: applicationInputs.productionBase,
       }),
     ).toBe(true);
     expect(
       isContentRevisionRenderableBy(saved, {
-        schemaVersion: "1.7.0",
+        schemaVersion: "1.8.0",
         rendererVersion: "renderer-commit-b",
         productionBase: applicationInputs.productionBase,
       }),
@@ -637,7 +637,7 @@ describe("content revision application", () => {
           inputs: { ...saved.inputs, schemaVersion: "1.0.0" },
         },
         {
-          schemaVersion: "1.7.0",
+          schemaVersion: "1.8.0",
           rendererVersion: "renderer-commit-a",
           productionBase: applicationInputs.productionBase,
         },
@@ -809,6 +809,49 @@ describe("content revision application", () => {
         .find(({ id }) => id === "page_about")!
         .sections.map(({ id }) => id),
     ).toEqual(["section_about_proof", "section_about_second"]);
+  });
+
+  it("refuses a save on a draft that gives one field path twice, and names the path", async () => {
+    // Two calls to action with one id on one page give one field path twice.
+    // The validator refuses such a definition and no edit can make one, but a
+    // draft written by hand can hold it. A save then names the path, so the
+    // owner knows what to fix (ADR-0056 section 9).
+    const home = homePage(referenceSiteDefinition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const application = createContentRevisionApplication({
+      siteDefinition: {
+        ...referenceSiteDefinition,
+        pages: [
+          { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+        ],
+      } as typeof referenceSiteDefinition,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-path-twice-0001");
+
+    const error = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [
+          { path: "site.name", value: "Renamed site", format: "plainText" },
+        ],
+        idempotencyKey: "save-path-twice-0001",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    const [[path, message]] = Object.entries(
+      (error as ContentRevisionValidationError).fields,
+    );
+    expect(path.startsWith(`${callToAction.id}.`)).toBe(true);
+    expect(message).toBe(
+      `Two parts of the site use the field ${path}. Give one of them another id.`,
+    );
   });
 
   it("rejects a structural change whose slot names no page of the site", async () => {
@@ -1459,7 +1502,7 @@ describe("content revision application", () => {
       application.commands.save({
         actorId: editorActorId,
         workspaceId: createContentWorkspaceId("workspace_other"),
-        schemaVersion: "1.7.0",
+        schemaVersion: "1.8.0",
         baseRevision: 0,
         edits: [{ path: "section_hero.title", value: "Wrong workspace" }],
         idempotencyKey: "save-section-hero-0007",
@@ -1473,14 +1516,14 @@ describe("content revision application", () => {
       application.commands.save({
         actorId: editorActorId,
         workspaceId: applicationInputs.workspaceId,
-        schemaVersion: "2.0.0" as "1.7.0",
+        schemaVersion: "2.0.0" as "1.8.0",
         baseRevision: 0,
         edits: [{ path: "section_hero.title", value: "Wrong schema" }],
         idempotencyKey: "save-section-hero-0008",
       }),
     ).rejects.toEqual(
       new ContentRevisionValidationError({
-        schemaVersion: "Use Site Definition schema 1.7.0.",
+        schemaVersion: "Use Site Definition schema 1.8.0.",
       }),
     );
   });

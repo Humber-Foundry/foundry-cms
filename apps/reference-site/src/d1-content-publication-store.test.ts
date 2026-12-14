@@ -47,6 +47,7 @@ describe("D1 content publication store", () => {
       "0020_mcp_mutation_receipts.sql",
       "0022_blog_post_scheduling_archive.sql",
       "0024_mcp_publication_scopes.sql",
+      "0040_content_workspace_media_references.sql",
     ],
     { compatibilityDate: "2026-07-26" },
   );

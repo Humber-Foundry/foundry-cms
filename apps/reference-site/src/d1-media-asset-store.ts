@@ -5,6 +5,7 @@ import {
   MediaValidationError,
   createMediaAssetId,
   createMediaOccurrenceId,
+  createContentWorkspaceId,
   restoreContentActorId,
   type MediaAsset,
   type MediaAssetId,
@@ -883,6 +884,15 @@ export function createD1MediaAssetStore(
              SELECT 1 FROM media_occurrence_revisions
              WHERE site_id = ?1 AND asset_id = ?2
            )
+             AND NOT EXISTS (
+               SELECT 1 FROM content_workspace_media_references AS reference
+               JOIN content_workspaces AS workspace
+                 ON workspace.workspace_id = reference.workspace_id
+                AND workspace.site_id = reference.site_id
+                AND workspace.current_revision = reference.revision
+               WHERE reference.site_id = ?1 AND reference.asset_id = ?2
+                 AND workspace.lifecycle = 'open'
+             )
              AND EXISTS (
                SELECT 1 FROM media_mutation_claims
                WHERE site_id = ?1 AND idempotency_key = ?3
@@ -909,17 +919,34 @@ export function createD1MediaAssetStore(
         if (reserved === null) {
           const references = await database
             .prepare(
-              `SELECT COUNT(*) AS count
-               FROM (
-                 SELECT workspace_id, occurrence_id
+              `SELECT 'occurrence' AS kind, workspace_id, occurrence_id
                  FROM media_occurrence_revisions
                  WHERE site_id = ?1 AND asset_id = ?2
                  GROUP BY workspace_id, occurrence_id
-               )`,
+               UNION ALL
+               SELECT 'draft' AS kind, reference.workspace_id, NULL AS occurrence_id
+               FROM content_workspace_media_references AS reference
+               JOIN content_workspaces AS workspace
+                 ON workspace.workspace_id = reference.workspace_id
+                AND workspace.site_id = reference.site_id
+                AND workspace.current_revision = reference.revision
+               WHERE reference.site_id = ?1 AND reference.asset_id = ?2
+                 AND workspace.lifecycle = 'open'
+               ORDER BY kind, workspace_id, occurrence_id`,
             )
             .bind(siteId, assetId)
-            .first<{ count: number }>();
-          throw new MediaAssetReferencedError(assetId, references?.count ?? 0);
+            .all<
+              | { kind: "occurrence"; workspace_id: string; occurrence_id: string }
+              | { kind: "draft"; workspace_id: string; occurrence_id: null }
+            >();
+          const usages = references.results.map((reference) => reference.kind === "draft"
+            ? { kind: "draft" as const, workspaceId: createContentWorkspaceId(reference.workspace_id) }
+            : {
+                kind: "occurrence" as const,
+                workspaceId: createContentWorkspaceId(reference.workspace_id),
+                occurrenceId: createMediaOccurrenceId(reference.occurrence_id),
+              });
+          throw new MediaAssetReferencedError(assetId, usages.length, usages);
         }
         if (
           reserved.idempotency_key !== context.idempotencyKey ||

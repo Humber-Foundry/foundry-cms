@@ -41,10 +41,12 @@ describe("site page accessors", () => {
   it("names the root slug and the slugs a page may not take", () => {
     expect(homePageSlug).toBe("");
     expect([...reservedPageSlugs]).toStrictEqual([
+      "404",
       "__foundry",
       "api",
       "blog",
       "dash",
+      "index",
       "newsletter",
     ]);
   });

@@ -42,13 +42,13 @@ describe("blog post artifact fingerprint", () => {
       revision: 1,
       contentHash:
         "8a7559c553ea74f71b3db40d2dd622f6e1f905f8c91616867ce0a95739ebae50",
-      schemaVersion: "1.7.0",
+      schemaVersion: "1.8.0",
       rendererVersion: "renderer-v1",
       serializationVersion: "foundry.post-artifact.v1",
       renderedBytesHash:
-        "b44094512eb53933196d1209b47dff036f35910c0eafb705dadddc087a5e2a39",
+        "5f3c1e802bd9cb7ffe1aca87f6a7d08c107c37741c53f57c63c1a369b15bac65",
       value:
-        "d58017dd1bb2bd2e1f636a9b631847d608615976c5b75b1817179a78087e8546",
+        "ede2e3b601172da70665a3de6ef7e38c478311fca6652ea6e267954c35108de7",
     });
 
     const changedChrome = await createBlogPostArtifactFingerprint({

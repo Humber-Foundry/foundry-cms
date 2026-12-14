@@ -6,6 +6,7 @@ import {
   homePage,
   referenceSiteDefinition,
   serializeSiteDefinitionRichTextForPublication,
+  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -187,6 +188,34 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
   });
 
+  it("refuses to approve a revision that gives one field path twice, and names the path", async () => {
+    // No language view of such a revision can be made, so it is never
+    // published (ADR-0056 section 9).
+    const home = homePage(revisionApplication.saved.definition);
+    const callToAction = home.sections.find(
+      ({ type }) => type === "callToAction",
+    )!;
+    const definition = {
+      ...revisionApplication.saved.definition,
+      pages: [
+        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+      ],
+    };
+
+    const error = await createContentApprovalFingerprint(
+      { ...revisionApplication.saved, definition },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
+      "site_field_path_duplicate",
+    );
+    expect((error as ContentPublicationValidationError).path).toMatch(
+      new RegExp(`^${callToAction.id}\\.`, "u"),
+    );
+  });
+
   it("hashes the full publication manifest without path or byte ambiguity", async () => {
     const jsonArtifact = {
       path: "foundry/published-site.json" as const,
@@ -218,6 +247,37 @@ describe("content publication application", () => {
       revisionApplication.saved.definition,
       "foundry.site-publication-artifacts.v4",
     )).toThrow("published_dates_required");
+  });
+
+  it("puts the dates file and a translated rich-text file in one v4 artifact set", async () => {
+    const base = revisionApplication.saved.definition;
+    const definition = setTranslation(
+      {
+        ...base,
+        site: {
+          ...base.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+      },
+      "fr",
+      "section_contact.body",
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+    );
+    const dates = { version: 1 as const, pages: { page_home: "2026-07-27" }, posts: {} };
+    const artifacts = serializeContentPublicationArtifactsForVersion(
+      definition,
+      "foundry.site-publication-artifacts.v4",
+      dates,
+    );
+    const paths = artifacts.map(({ path }) => path);
+
+    expect(paths).toEqual(expect.arrayContaining([
+      "foundry/published-dates.json",
+      "content/rich-text/section_contact/body.md",
+      "content/rich-text/_fr/section_contact/body.md",
+    ]));
+    expect(new Set(paths).size).toBe(paths.length);
+    await expect(hashContentPublicationArtifacts(artifacts)).resolves.toMatch(/\S/u);
   });
 
   it("hashes an empty managed Markdown artifact for valid empty rich text", async () => {
@@ -731,6 +791,118 @@ describe("content publication application", () => {
       }),
     ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
     expect(createCommit).not.toHaveBeenCalled();
+  });
+
+  it("refuses an approval made before the 1.8.0 upgrade with approval_stale", async () => {
+    // An approval stored before the upgrade carries the 1.7.0 schema version
+    // and the 1.7.0 hashes. The upgrade resets every open approval once
+    // (spec #291 decision 12, ADR-0054).
+    const store = createInMemoryContentPublicationStore();
+    const preUpgradeStore: typeof store = {
+      ...store,
+      async findApproval(approvalId) {
+        const approval = await store.findApproval(approvalId);
+        return approval === null
+          ? null
+          : {
+              ...approval,
+              fingerprint: { ...approval.fingerprint, schemaVersion: "1.7.0" },
+            };
+      },
+    };
+    const app = createContentPublicationApplication({
+      store: preUpgradeStore,
+      revisions: repository,
+      publisher,
+      now: () => clock.shift() ?? "2026-07-27T10:05:00.000Z",
+    });
+    const approval = await app.commands.approve({
+      workspaceId,
+      revision: 1,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+
+    await expect(
+      app.commands.publish({
+        workspaceId,
+        approvalId: approval.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-before-upgrade",
+      }),
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(createCommit).not.toHaveBeenCalled();
+  });
+
+  it("changes the design hash when a page is hidden in a language or given another web address", async () => {
+    const base = revisionApplication.saved;
+    const twoLanguages = {
+      ...base.definition,
+      site: {
+        ...base.definition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed" as const,
+        },
+      },
+    };
+    const revisionWith = async (
+      definition: typeof base.definition,
+    ): Promise<typeof base> => ({
+      ...base,
+      definition,
+      inputs: {
+        ...base.inputs,
+        contentHash: await hashPublishedSiteDefinition(definition),
+      },
+    });
+    const home = homePage(twoLanguages);
+    const withHome = (page: typeof home) => ({
+      ...twoLanguages,
+      pages: twoLanguages.pages.map((candidate) =>
+        candidate.id === home.id ? page : candidate,
+      ),
+    });
+    const [single, two, hiddenSection, translatedTitle, everyLanguage] =
+      await Promise.all(
+        [
+          base.definition,
+          twoLanguages,
+          withHome({
+            ...home,
+            sections: home.sections.map((section, index) =>
+              index === 1 ? { ...section, hiddenIn: ["fr"] } : section,
+            ),
+          }),
+          withHome({
+            ...home,
+            translations: {
+              fr: {
+                "section_hero.title": {
+                  value: "Un titre",
+                  basis: "Turn a good idea into something people can use.",
+                },
+              },
+            },
+          }),
+          withHome({ ...home, languages: ["en", "fr"] }),
+        ].map(async (definition) =>
+          (
+            await createContentApprovalFingerprint(
+              await revisionWith(definition),
+              "channel-a",
+            )
+          ).designHash,
+        ),
+      );
+
+    expect(two).not.toBe(single);
+    expect(hiddenSection).not.toBe(two);
+    // Translated text is content, not design: the content hash covers it.
+    expect(translatedTitle).toBe(two);
+    // "Absent" and "every language" are one thing, so they give one hash.
+    expect(everyLanguage).toBe(two);
   });
 
   it("rejects a no-op publication before creating Git objects", async () => {

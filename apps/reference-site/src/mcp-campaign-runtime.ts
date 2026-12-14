@@ -245,7 +245,7 @@ function bindApplications(
     channelConfiguration: parts.channelConfiguration,
     siteCanonicalOrigin: "",
     rendererVersion: parts.rendererVersion,
-    schemaVersion: "1.7.0",
+    schemaVersion: "1.8.0",
   });
   const testDelivery = createCampaignTestDeliveryApplication({
     siteId: parts.siteId,

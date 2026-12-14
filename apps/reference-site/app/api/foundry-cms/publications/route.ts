@@ -143,7 +143,12 @@ function domainErrorResponse(error: unknown): Response | null {
     );
   }
   if (error instanceof ContentPublicationValidationError) {
-    return Response.json({ error: error.code }, { status: 422 });
+    return Response.json(
+      error.path === undefined
+        ? { error: error.code }
+        : { error: error.code, path: error.path },
+      { status: 422 },
+    );
   }
   if (error instanceof ContentWorkspaceAccessError) {
     return Response.json({ error: "workspace_access_denied" }, { status: 403 });

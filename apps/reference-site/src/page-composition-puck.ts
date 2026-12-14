@@ -1,4 +1,5 @@
 import {
+  assignRegisteredItemIds,
   applyPageComposition,
   createDefaultPageSection,
   pageCompositionSlotId,
@@ -304,6 +305,10 @@ export function puckDataToDefinition(
     }
     section.id = id;
     if (base.type !== "registered") section.type = componentType;
+    // A card the owner added in the editor has no id yet. It gets the first
+    // free stable id of its section, by the rule every registered item id
+    // follows (ADR-0052 section 2).
+    if (base.type === "registered") assignRegisteredItemIds(section);
     components.push(section as unknown as PageSection);
   }
   return applyPageComposition(definition, page, {

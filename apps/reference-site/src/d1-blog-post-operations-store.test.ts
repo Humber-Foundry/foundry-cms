@@ -72,6 +72,7 @@ describe("D1 blog post operations store", () => {
       "0022_blog_post_scheduling_archive.sql",
       "0024_mcp_publication_scopes.sql",
       "0034_blog_post_schedule_proposal_declines.sql",
+      "0040_content_workspace_media_references.sql",
     ],
     { compatibilityDate: "2026-07-26" },
   );
