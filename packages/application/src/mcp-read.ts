@@ -798,7 +798,9 @@ export function createMcpReadApplication({
             displayName: view.site.name,
             canonicalUrl: siteMetadata.canonicalUrl,
             // An older client reads `locale` as the site's language. It stays
-            // the installation's locale, which names the default language.
+            // the installation's locale, as it was before languages. Nothing
+            // checks that it agrees with `defaultLanguage`, which is the
+            // site's own default.
             locale: siteMetadata.locale,
             timeZone: siteMetadata.timeZone,
             schemaVersion: definition.schemaVersion,

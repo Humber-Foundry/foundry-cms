@@ -4276,4 +4276,58 @@ describe("MCP blog writes in one language", () => {
       languageView(after, "en").definition.blog.posts.map(({ id }) => id),
     ).toContain(created.postId);
   });
+
+  it("refuses a French create that would show the post in English too, and writes nothing", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-blog-language-05" },
+        context,
+      ),
+    );
+    const current = () =>
+      fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent();
+    const before = await current();
+
+    // Shown in English, the post's English fields would hold French text.
+    await expect(
+      fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-language-05-both",
+          post: { ...french, languages: ["en", "fr"] },
+          language: "fr",
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "post_shared_field_in_language",
+    });
+    expect(await current()).toEqual(before);
+
+    // The one list the create makes anyway is accepted.
+    const created = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-language-05-french",
+          post: { ...french, languages: ["fr"] },
+          language: "fr",
+        },
+        context,
+      ),
+    );
+    expect(stored((await current()).definition, created.postId).languages).toEqual([
+      "fr",
+    ]);
+  });
 });

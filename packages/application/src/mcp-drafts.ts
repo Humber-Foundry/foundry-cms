@@ -754,11 +754,11 @@ const blogPostRefusedReason = "blog_post_refused";
  * in the collection and on the site. A
  * post's tags are `seo.keywords`, which is where the blog has always kept
  * them. See ADR-0036.
- */
-/**
- * What an agent writes into one post. `languages` is optional: absent on a
- * create shows the post in every language, and absent on an update keeps the
- * post's languages. Translations are written through `language`, never sent.
+ *
+ * `languages` is optional: absent on a create shows the post in every
+ * language, and absent on an update keeps the post's languages. Translations
+ * are written through `language`, never sent, so the field set also omits
+ * `translations`.
  */
 export type McpBlogPostContent = Omit<
   BlogPost,
@@ -791,10 +791,11 @@ function namesOtherLanguage(
 }
 
 /**
- * A new post written in a language that is not the default (decision 13,
- * as the Foreman decided for #298). The default-language fields hold the
- * given text, because there is no other text yet. The post is shown in that
- * language only, unless the write names `languages`. Each text is also stored
+ * A new post written in a language that is not the default (decision 13; see
+ * the #298 update in ADR-0056). The default-language fields hold the given
+ * text, because there is no other text yet. The post is shown in that
+ * language only, and a write that names other `languages` is refused. Each
+ * text is also stored
  * as a translation with the same value, so it is neither missing nor out of
  * date until the default-language text is written.
  */
@@ -803,7 +804,19 @@ function postStartedInLanguage(
   post: BlogPost,
   language: string,
 ): BlogPost {
-  const shown: BlogPost = { ...post, languages: post.languages ?? [language] };
+  // In any other language, the post's default-language fields would show
+  // text that is not in that language.
+  if (
+    post.languages !== undefined &&
+    (post.languages.length !== 1 || post.languages[0] !== language)
+  ) {
+    throw new McpReadError(
+      "VALIDATION_FAILED",
+      `A post started in ${language} is shown in ${language} only. Write its other text with foundry.blog.update without "language", and give "languages" there.`,
+      { reason: postSharedFieldInLanguageReason },
+    );
+  }
+  const shown: BlogPost = { ...post, languages: [language] };
   let withPost: SiteDefinition = {
     ...definition,
     blog: { ...definition.blog, posts: [...definition.blog.posts, shown] },
@@ -1051,8 +1064,17 @@ function contentPatch(
     ) {
       return;
     }
-    // A path the draft does not hold at all gets the ordinary refusal.
-    contentEdits(working, [{ op: "set", field, value: "x" }], pageComponents);
+    if (
+      !listEditableSiteFields(working, pageComponents).some(
+        ({ path }) => path === field,
+      )
+    ) {
+      throw new McpReadError(
+        "VALIDATION_FAILED",
+        `This draft has no field at ${field}.`,
+        { reason: contentFieldNotEditableReason },
+      );
+    }
     throw new McpReadError(
       "VALIDATION_FAILED",
       `The field ${field} is shared by every language, so it has no translation. Write it without "language".`,

@@ -23,6 +23,7 @@ import {
   isTranslationLanguage,
   pruneTranslations,
   type TranslationClear,
+  type TranslationSaveChanges,
   foundationPageComponentRegistry,
   findPageByCompositionSlotId,
   homePage,
@@ -181,10 +182,7 @@ export type EditBlogPostCommand = BlogPostMutationCommand &
         >;
       }>
     | Readonly<{
-        translations: Readonly<{
-          edits: ReadonlyArray<SiteDefinitionEdit>;
-          cleared: ReadonlyArray<TranslationClear>;
-        }>;
+        translations: TranslationSaveChanges;
       }>
   );
 
@@ -1194,19 +1192,6 @@ export function createContentRevisionApplication({
   }
 
   /**
-   * One base definition with every submitted page composition written onto its
-   * own page, and then every field edit applied.
-   *
-   * This is the one write path for a structure change. The dashboard reaches
-   * it through `save`, and `restructurePage` reaches it directly, so both are
-   * refused by `applyPageComposition` and `applySiteDefinitionEdits` for the
-   * same reasons and in the same words.
-   *
-   * Each composition names its page through its slot id, so a save that
-   * carries two pages writes each one onto its own page and cannot move a
-   * section from one page to another.
-   */
-  /**
    * The definition with one post's translations written, and the post's
    * revision raised as any edit of the post raises it.
    */
@@ -1214,10 +1199,7 @@ export function createContentRevisionApplication({
     definition: SiteDefinition,
     siteId: SiteId,
     postId: BlogPostId,
-    translations: Readonly<{
-      edits: ReadonlyArray<SiteDefinitionEdit>;
-      cleared: ReadonlyArray<TranslationClear>;
-    }>,
+    translations: TranslationSaveChanges,
   ): SiteDefinition {
     if (definition.site.id !== siteId) {
       throw new BlogPostSchemaError("cross_site_identifier");
@@ -1242,6 +1224,19 @@ export function createContentRevisionApplication({
     };
   }
 
+  /**
+   * One base definition with every submitted page composition written onto its
+   * own page, and then every field edit applied.
+   *
+   * This is the one write path for a structure change. The dashboard reaches
+   * it through `save`, and `restructurePage` reaches it directly, so both are
+   * refused by `applyPageComposition` and `applySiteDefinitionEdits` for the
+   * same reasons and in the same words.
+   *
+   * Each composition names its page through its slot id, so a save that
+   * carries two pages writes each one onto its own page and cannot move a
+   * section from one page to another.
+   */
   function composedAndEditedDefinition(
     baseDefinition: SiteDefinition,
     compositions: ReadonlyArray<PageComposition>,

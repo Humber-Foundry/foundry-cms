@@ -1020,6 +1020,15 @@ export function translationChanges(
 }
 
 /**
+ * The translation part of one save: each translation to write, and each
+ * translation to clear.
+ */
+export type TranslationSaveChanges = Readonly<{
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  cleared: ReadonlyArray<TranslationClear>;
+}>;
+
+/**
  * The translations a save must carry, as the save command takes them. Each
  * translation `working` writes becomes a field edit that names its language,
  * with rich text serialized. Each translation it takes out from a stored
@@ -1037,10 +1046,7 @@ export function translationSaveChanges(
   persisted: SiteDefinition,
   working: SiteDefinition,
   pageComponents: PageComponentRegistry | undefined,
-): Readonly<{
-  edits: ReadonlyArray<SiteDefinitionEdit>;
-  cleared: ReadonlyArray<TranslationClear>;
-}> {
+): TranslationSaveChanges {
   const formats = new Map(
     listTranslatableSiteFields(working, pageComponents).map((field) => [
       field.path,

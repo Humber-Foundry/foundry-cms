@@ -554,8 +554,8 @@ default-language post.
   text, as translations, through the same split the page editor uses. The
   default-language post does not change. It may set the share image
   description (`seo.shareImage.alt`). A write that changes a shared field —
-  the header image, the share image address, the slug of another language,
-  the post's `languages`, or the header image description — is refused whole
+  the header image, the share image address, the post's `languages`, or the
+  header image description — is refused whole
   with `post_shared_field_in_language`, and nothing is written. The header
   image description is not yet a translatable field (#374).
 - `foundry.blog.create` in another language makes a post shown in that
@@ -564,7 +564,10 @@ default-language post.
   the same value, so it is neither missing nor out of date. The result has a
   `notice` that says so and names the next step: write the default-language
   text with `foundry.blog.update` and give `languages`. The translations are
-  then out of date, so a translator is told to check them.
+  then out of date, so a translator is told to check them. A create in
+  another language that gives any other `languages` is refused with
+  `post_shared_field_in_language`, because the post's default-language
+  fields would then show text in the wrong language.
 
 An agent never chooses a post's id. `foundry.blog.create` mints it from the
 request itself, so sending the same request twice mints the same id and leaves

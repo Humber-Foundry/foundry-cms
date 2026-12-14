@@ -390,6 +390,20 @@ function englishTexts(definition: SiteDefinition): Record<string, string> {
   );
 }
 
+/**
+ * The draft with every translation removed: everything every language
+ * shares, and all the default-language text.
+ */
+function withoutTranslations(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutTranslations);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== "translations")
+      .map(([key, entry]) => [key, withoutTranslations(entry)]),
+  );
+}
+
 /** The current default-language value of one field. */
 function englishOf(definition: SiteDefinition, path: string) {
   return listTranslatableSiteFields(definition, registry).find(
@@ -458,6 +472,9 @@ describe("an MCP French write and an owner's French edit on one draft (#298)", (
     const afterAgent = await current();
     expect(afterAgent.revision).toBe(1);
     expect(englishTexts(afterAgent.definition)).toEqual(english);
+    expect(withoutTranslations(afterAgent.definition)).toEqual(
+      withoutTranslations(before),
+    );
 
     // The owner opens the draft in English and switches to French.
     const first = mount(afterAgent);
@@ -523,8 +540,12 @@ describe("an MCP French write and an owner's French edit on one draft (#298)", (
       path: "__screenshots__/cms-298-evidence/01-french-after-reload.png",
     });
 
-    // Every English text is byte for byte what it was.
+    // Every English text is byte for byte what it was, and so is everything
+    // the languages share.
     expect(englishTexts(stored.definition)).toEqual(english);
+    expect(withoutTranslations(stored.definition)).toEqual(
+      withoutTranslations(before),
+    );
     // The agent's French and the owner's French are translations, each with
     // the English it was written against as its basis.
     for (const [path, french] of [

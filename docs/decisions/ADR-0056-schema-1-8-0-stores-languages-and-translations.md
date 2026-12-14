@@ -350,16 +350,20 @@ copies of the text, plus about 45 bytes for each entry's path key and
      nor out of date. When the owner writes the default-language text later,
      those translations are out of date, so the translator is told to check
      them. The result's `notice` says the post is shown in that language
-     only and how to show it in the default language. Rejected: refusing a
-     create in another language, because then a post cannot start in French.
+     only and how to show it in the default language. A create that gives
+     any other `languages` is refused with `post_shared_field_in_language`,
+     because the default-language fields would then show text in the wrong
+     language. Rejected: refusing a create in another language, because then
+     a post cannot start in French.
   3. `foundry.blog.update` in a language that is not the default refuses the
      whole write, with `post_shared_field_in_language`, when it changes
      anything every language shares: the header image, the share image
      address, the post's `languages`, or any other field that is not
      translatable text. Nothing is written. It may set the share image
      description (`seo.shareImage.alt`). The header image description is not
-     yet a field, so it waits for #374. Rejected: ignoring the shared field
-     without telling the agent.
+     yet a field, so a change to it in another language is refused the same
+     way; it waits for #374. Rejected: ignoring the shared field without
+     telling the agent.
 
 ## Alternatives considered
 
