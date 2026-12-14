@@ -1275,10 +1275,11 @@ export function createContentPublicationApplication({
   pageComponents?: PageComponentRegistry;
   now?: () => string;
   /**
-   * The language settings of the live site. Give them, so an approval or a
-   * restore that would change them needs `authorizeLanguageSettings`.
+   * The language settings of the live site. An approval or a restore that
+   * would change them needs `authorizeLanguageSettings`. Required, so no
+   * caller can turn the check off by leaving it out (#376).
    */
-  publishedSiteLanguages?: SiteLanguages;
+  publishedSiteLanguages: SiteLanguages;
   /**
    * Checks that the person may change the site languages: the Owner only
    * (`site.languages.manage`, #376). Without it, a change to the language
@@ -1295,8 +1296,10 @@ export function createContentPublicationApplication({
     definition: SiteDefinition,
     action: "publish" | "restore",
   ): Promise<void> {
+    // Without the live settings no change can be ruled out, so the Owner
+    // check is needed (fail closed).
     if (
-      publishedSiteLanguages === undefined ||
+      publishedSiteLanguages !== undefined &&
       sameLanguageSettings(definition.site.languages, publishedSiteLanguages)
     ) {
       return;

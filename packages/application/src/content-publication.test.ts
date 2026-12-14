@@ -302,6 +302,7 @@ describe("content publication application", () => {
     >[0]["onVerifiedLive"],
   ) {
     return createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -354,6 +355,7 @@ describe("content publication application", () => {
   it("publishes the dates file in the same signed artifact set as the site definition", async () => {
     const dates = { version: 1 as const, pages: { page_home: "2026-07-27" }, posts: {} };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -512,6 +514,7 @@ describe("content publication application", () => {
       });
     vi.mocked(publisher.getProductionHead).mockResolvedValue("c".repeat(40));
     const removalApplication = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: {
         getRevision: async (_workspace, revision) =>
@@ -812,6 +815,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: preUpgradeStore,
       revisions: repository,
       publisher,
@@ -924,6 +928,7 @@ describe("content publication application", () => {
       listContributors: async () => [editorId],
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: noOpRepository,
       publisher,
@@ -1252,6 +1257,7 @@ describe("content publication application", () => {
   it("starts a new publication after its competing global claim ends", async () => {
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -1688,6 +1694,7 @@ describe("content publication application", () => {
       }),
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -1784,6 +1791,7 @@ describe("content publication application", () => {
       }),
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -1935,6 +1943,7 @@ describe("content publication application", () => {
       detail: "git_result_unknown",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: rolloutStore,
       revisions: rolloutRepository,
       publisher,
@@ -2080,6 +2089,7 @@ describe("content publication application", () => {
       detail: "git_result_unknown",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: rolloutStore,
       revisions: repository,
       publisher,
@@ -2149,6 +2159,7 @@ describe("content publication application", () => {
 
   it("fails closed when historical Git bytes do not match the published evidence", async () => {
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2216,6 +2227,7 @@ describe("content publication application", () => {
     const store = createInMemoryContentPublicationStore();
     vi.spyOn(store, "renewPublicationLease").mockResolvedValue(false);
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -2424,6 +2436,7 @@ describe("content publication application", () => {
         : { state: "blocked", detail: "publication_lease_lost" };
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2462,6 +2475,7 @@ describe("content publication application", () => {
       };
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2506,6 +2520,7 @@ describe("content publication application", () => {
         : { state: "blocked", detail: "publication_lease_lost" };
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2660,6 +2675,7 @@ describe("content publication application", () => {
       });
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -2762,6 +2778,7 @@ describe("content publication application", () => {
       state: "not-found",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2857,6 +2874,7 @@ describe("content publication application", () => {
       state: "not-found",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2932,6 +2950,7 @@ describe("content publication application", () => {
       state: "not-found",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -2997,6 +3016,7 @@ describe("content publication application", () => {
       state: "not-found",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3061,6 +3081,7 @@ describe("content publication application", () => {
       detail: `git_reference_result_unknown:${candidateCommitSha}`,
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3118,6 +3139,7 @@ describe("content publication application", () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     createCommit.mockRejectedValue(new Error("atomic_response_lost"));
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3166,6 +3188,7 @@ describe("content publication application", () => {
     const commitSha = "c".repeat(40);
     createCommit.mockRejectedValue(new Error("atomic_response_lost"));
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3218,6 +3241,7 @@ describe("content publication application", () => {
       state: "not-found",
     });
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3324,6 +3348,7 @@ describe("content publication application", () => {
     async (deployment) => {
       let currentTime = "2026-07-27T10:01:00.000Z";
       const app = createContentPublicationApplication({
+        publishedSiteLanguages: referenceSiteDefinition.site.languages,
         store: createInMemoryContentPublicationStore(),
         revisions: repository,
         publisher,
@@ -3357,6 +3382,7 @@ describe("content publication application", () => {
   it("times out a build that remains in progress", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3472,6 +3498,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -3531,6 +3558,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -3576,6 +3604,7 @@ describe("content publication application", () => {
       findActivePublication,
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -3644,6 +3673,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -3680,6 +3710,7 @@ describe("content publication application", () => {
   it("never resends a known manual build after timeout without exact failure evidence", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3851,6 +3882,7 @@ describe("content publication application", () => {
 
   it("does not dispatch Cloudflare after MCP schedule authority is revoked at the provider boundary", async () => {
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -3902,6 +3934,7 @@ describe("content publication application", () => {
   it("fails closed when approval becomes invalid at the provider boundary", async () => {
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4005,6 +4038,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4175,6 +4209,7 @@ describe("content publication application", () => {
       },
     };
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4259,6 +4294,7 @@ describe("content publication application", () => {
         }),
     );
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4347,6 +4383,7 @@ describe("content publication application", () => {
   it("preserves an ambiguous manual-dispatch fence through channel unavailability", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4604,6 +4641,7 @@ describe("content publication application", () => {
   it("times out a deployment whose exact release marker never appears", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4642,6 +4680,7 @@ describe("content publication application", () => {
   it("retries an unavailable release marker before timing it out", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4684,6 +4723,7 @@ describe("content publication application", () => {
     let currentTime = "2026-07-27T10:10:00.000Z";
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4751,6 +4791,7 @@ describe("content publication application", () => {
   it("does not mistake a legacy Git-repair timestamp for manual build dispatch", async () => {
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4797,6 +4838,7 @@ describe("content publication application", () => {
   it("reconciles a manual build retry by its recorded deployment id", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4850,6 +4892,7 @@ describe("content publication application", () => {
   it("dispatches a new manual build after the recorded build definitively fails", async () => {
     let currentTime = "2026-07-27T10:01:00.000Z";
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,
@@ -4920,6 +4963,7 @@ describe("content publication application", () => {
     let currentTime = "2026-07-27T10:10:00.000Z";
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -4988,6 +5032,7 @@ describe("content publication application", () => {
   it("reconciles an expired requested lease so a crashed Worker cannot strand publication", async () => {
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -5036,6 +5081,7 @@ describe("content publication application", () => {
   it("clears an expired lease as soon as reconciliation finds the exact commit", async () => {
     const store = createInMemoryContentPublicationStore();
     const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: repository,
       publisher,
@@ -5128,6 +5174,7 @@ describe("content publication application", () => {
         })),
       };
       const history = createContentPublicationApplication({
+        publishedSiteLanguages: referenceSiteDefinition.site.languages,
         store,
         revisions: repository,
         publisher,
@@ -5265,6 +5312,28 @@ describe("content publication application", () => {
           previewConfirmed: true,
         }),
       ).rejects.toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+    });
+
+    it("refuses approve and restore when a caller leaves out the live language settings", async () => {
+      // A JavaScript caller, or a cast, can still leave the required
+      // setting out. Then no change can be ruled out, so the check fails
+      // closed.
+      const missing = undefined as unknown as typeof englishOnly;
+      const { guarded, restore, draftRestorer } = await livePublication();
+      const app = guarded(missing);
+
+      await expect(
+        app.commands.approve({
+          workspaceId,
+          revision: 1,
+          approvedBy: membershipId,
+          previewConfirmed: true,
+        }),
+      ).rejects.toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+      await expect(
+        restore(app, "restore-languages-missing-1"),
+      ).rejects.toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+      expect(draftRestorer.restore).not.toHaveBeenCalled();
     });
 
     it("lets an Editor approve and publish ordinary edits, with no Owner check", async () => {
