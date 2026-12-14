@@ -47,6 +47,7 @@ import {
   type StoredSiteDefinitionSchemaVersion,
   type SiteMediaOccurrence,
 } from "@humber-foundry/site-definition";
+import { AccessDeniedError } from "./human-access";
 import { sha256CanonicalJson } from "./deterministic-hash";
 import {
   createBlogPostArtifactFingerprint,
@@ -883,6 +884,7 @@ export function createContentRevisionApplication({
   isDefinition = (value): value is SiteDefinition =>
     isSiteDefinitionWithPageComponents(value, pageComponents),
   now = () => new Date().toISOString(),
+  authorizeLanguageSettings,
 }: {
   siteDefinition: SiteDefinition;
   initialDefinition?: SiteDefinition;
@@ -895,6 +897,14 @@ export function createContentRevisionApplication({
   pageComponents?: PageComponentRegistry;
   isDefinition?: (value: unknown) => value is SiteDefinition;
   now?: () => string;
+  /**
+   * The Owner check for a language settings change (#376). The workspace
+   * store admits any owner or collaborator of the draft, and an Editor can be
+   * one, so the command asks the site's own check. It resolves for an Owner
+   * and throws `AccessDeniedError` for anyone else. Without it, every change
+   * is refused.
+   */
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
   let initialization: Promise<boolean> | undefined;
   let productionBaseResolution: Promise<string> | undefined;
@@ -1641,6 +1651,10 @@ export function createContentRevisionApplication({
       ): Promise<LanguageSettingsResult> {
         await store.requireAccess(actorId);
         assertMutationCommand(command);
+        if (authorizeLanguageSettings === undefined) {
+          throw new AccessDeniedError("capability_not_authorized");
+        }
+        await authorizeLanguageSettings();
         const persisted = await persistDefinitionMutationWithReplay({
           command,
           requestIdentity: {

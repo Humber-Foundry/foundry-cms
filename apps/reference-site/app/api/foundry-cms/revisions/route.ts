@@ -930,12 +930,18 @@ export async function POST(request: Request) {
     const languageSettings = parseLanguageSettings(submitted);
     if (languageSettings !== null) {
       // Settings is Owner-only, and so is this change to the whole site.
-      if (access.membership.role !== "owner") {
-        throw new AccessDeniedError("capability_not_authorized");
-      }
+      // The command checks it, so every path into the command is checked.
       const application = await loadContentRevisionApplication(
         languageSettings.workspaceId,
         actorId,
+        undefined,
+        {
+          authorizeLanguageSettings: () =>
+            access.application.queries.requireCapability({
+              actor: access.identity,
+              capability: "site.languages.manage",
+            }),
+        },
       );
       const result = await application.commands.changeLanguageSettings({
         actorId,

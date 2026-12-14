@@ -499,6 +499,14 @@ export function assertSiteLanguagesValid(
     }
     for (const section of page.sections) {
       requireSiteLanguages(section.hiddenIn ?? [], available);
+      // A section hidden in every site language is shown nowhere, so no
+      // stored definition may hold one (#376).
+      if (
+        section.hiddenIn !== undefined &&
+        [...available].every((language) => section.hiddenIn!.includes(language))
+      ) {
+        refuse("site_section_hidden_everywhere");
+      }
     }
   }
   for (const post of definition.blog.posts) {

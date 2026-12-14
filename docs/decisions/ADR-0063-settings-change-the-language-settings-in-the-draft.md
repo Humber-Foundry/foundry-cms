@@ -40,6 +40,15 @@ the same idempotency key, base revision and replay rules. The change reaches
 the live site only when the owner publishes the draft (ADR-0004). The review
 summary names it under "Site settings".
 
+The permission matrix has one new line for this: the capability
+`site.languages.manage`, "Change the site languages and the address mode".
+Only the Owner has it. The command checks it itself, through the
+`authorizeLanguageSettings` check that the caller gives the application. The
+revisions route gives a check that asks the human access application for
+`site.languages.manage`. A caller that gives no check, such as an MCP
+connection, is refused. So an Editor with access to the draft cannot change
+the languages through any path.
+
 `changeSiteLanguages` in `packages/site-definition/src/language-settings.ts`
 holds the rules. There are four changes:
 
@@ -54,12 +63,15 @@ holds the rules. There are four changes:
   `page.languages`, `post.languages` and `section.hiddenIn` list. A list that
   then names every site language is dropped, because absent is the only way
   to say "every language" (ADR-0056 section 5).
+  A translation map for the removed language that holds no translation is
+  taken out first. A map that holds a translation is never taken out.
 - **Choose the default language.** Only while the site has no translations
   (decision 15). A one-language site can choose any offered language as its
   one language, before it adds another (spec section 2.5). Its text then
   counts as text in that language, and each language list that named the old
   language names the new one. A site with more languages chooses among its
-  own.
+  own. An empty translation map for the new default language is taken out,
+  because the default language holds its text in the fields.
 - **Choose the address mode.** `single` or `prefixed`.
 
 ### 2. A language with translations is not removed
@@ -72,6 +84,14 @@ how many translated texts the language has and what to do.
 
 A page or a post shown only in that language is refused too, because its
 language list would be empty.
+
+A section hidden in every other language is refused too, because it is
+shown only in that language. Showing it in the other languages could
+publish text that no one wrote for them. The sentence names how many such
+sections each page has, for example: "2 sections on “Home” are shown only in
+French. Show them in English or delete them first, then remove French." The
+validator also refuses a `section.hiddenIn` list that names every site
+language, so no other path can store such a section.
 
 Issue #378, "Settings: remove a language together with its translated texts",
 is the follow-up that decides another behaviour.

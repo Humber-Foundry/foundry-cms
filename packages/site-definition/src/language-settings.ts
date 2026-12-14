@@ -52,6 +52,16 @@ export function languageName(tag: string): string {
   return languageNames.of(tag) ?? tag;
 }
 
+/** Words joined the way English lists them: "a, b and c". */
+function joinWords(
+  words: ReadonlyArray<string>,
+  last: "and" | "or" = "and",
+): string {
+  return new Intl.ListFormat("en", {
+    type: last === "and" ? "conjunction" : "disjunction",
+  }).format(words);
+}
+
 /** How many translated texts there are, in words: "1 translated text". */
 export function translatedTextCount(count: number): string {
   return count === 1 ? "1 translated text" : `${count} translated texts`;
@@ -153,6 +163,47 @@ function requireNoPageAt(
 }
 
 /**
+ * The owner without an empty translation map in `language`. A map that holds
+ * a translation is never taken out. A `translations` object left with no map
+ * is taken out too, because absent is the only way to say "none" (ADR-0056
+ * section 5).
+ */
+function withoutEmptyMap<Owner extends { translations?: Translations }>(
+  owner: Owner,
+  language: string,
+): Owner {
+  const map = owner.translations?.[language];
+  if (map === undefined || Object.keys(map).length > 0) return owner;
+  const { [language]: _empty, ...rest } = owner.translations!;
+  if (Object.keys(rest).length > 0) return { ...owner, translations: rest };
+  const { translations: _dropped, ...withoutTranslations } = owner;
+  return withoutTranslations as Owner;
+}
+
+/**
+ * The definition without an empty translation map in `language`, on the
+ * site, each page and each post. A language that is removed, or that becomes
+ * the default language, may not hold a map, so an empty one is taken out
+ * before the definition is checked.
+ */
+function withoutEmptyMaps(
+  definition: SiteDefinition,
+  language: string,
+): SiteDefinition {
+  return {
+    ...definition,
+    site: withoutEmptyMap(definition.site, language),
+    pages: definition.pages.map((page) => withoutEmptyMap(page, language)),
+    blog: {
+      ...definition.blog,
+      posts: definition.blog.posts.map((post) =>
+        withoutEmptyMap(post, language),
+      ),
+    },
+  };
+}
+
+/**
  * Each language list of the site with `from` written as `to`. The site has no
  * translations when this runs, so a translation map left under `from` is
  * empty, and it is taken out.
@@ -164,22 +215,11 @@ function renameLanguage(
 ): SiteDefinition {
   const rename = (list: ReadonlyArray<string>) =>
     list.map((entry) => (entry === from ? to : entry));
-  const withoutMap = <Owner extends { translations?: Translations }>(
-    owner: Owner,
-  ): Owner => {
-    if (owner.translations === undefined || !(from in owner.translations)) {
-      return owner;
-    }
-    const { [from]: _empty, ...rest } = owner.translations;
-    if (Object.keys(rest).length > 0) return { ...owner, translations: rest };
-    const { translations: _dropped, ...withoutTranslations } = owner;
-    return withoutTranslations as Owner;
-  };
+  const cleaned = withoutEmptyMaps(definition, from);
   return {
-    ...definition,
-    site: withoutMap(definition.site),
-    pages: definition.pages.map((page) => ({
-      ...withoutMap(page),
+    ...cleaned,
+    pages: cleaned.pages.map((page) => ({
+      ...page,
       ...(page.languages === undefined
         ? {}
         : { languages: rename(page.languages) }),
@@ -190,11 +230,11 @@ function renameLanguage(
       ),
     })),
     blog: {
-      ...definition.blog,
-      posts: definition.blog.posts.map((post) =>
+      ...cleaned.blog,
+      posts: cleaned.blog.posts.map((post) =>
         post.languages === undefined
-          ? withoutMap(post)
-          : { ...withoutMap(post), languages: rename(post.languages) },
+          ? post
+          : { ...post, languages: rename(post.languages) },
       ),
     },
   };
@@ -267,10 +307,34 @@ function removeLanguage(
     );
   }
   const available = languages.available.filter((entry) => entry !== language);
+  // A section hidden in every other language is shown only in this one. It
+  // is refused like a page shown only here, because showing it in the other
+  // languages could publish text no one wrote for them (decision 13).
+  const onlyHereSections = definition.pages.flatMap((entry) => {
+    const count = entry.sections.filter(
+      (section) =>
+        section.hiddenIn !== undefined &&
+        available.every((other) => section.hiddenIn!.includes(other)),
+    ).length;
+    return count === 0 ? [] : [{ page: entry, count }];
+  });
+  if (onlyHereSections.length > 0) {
+    const where = onlyHereSections.map(
+      ({ page: entry, count }) =>
+        `${count === 1 ? "1 section" : `${count} sections`} on “${pageDisplayTitle(entry)}”`,
+    );
+    const others = available.map(languageName);
+    const total = onlyHereSections.reduce((sum, { count }) => sum + count, 0);
+    throw new LanguageSettingsError(
+      "language_only_language",
+      `${joinWords(where)} ${total === 1 ? "is" : "are"} shown only in ${name}. Show ${total === 1 ? "it" : "them"} in ${joinWords(others, "or")} or delete ${total === 1 ? "it" : "them"} first, then remove ${name}.`,
+    );
+  }
+  const cleaned = withoutEmptyMaps(definition, language);
   return {
-    ...definition,
-    site: { ...definition.site, languages: { ...languages, available } },
-    pages: definition.pages.map((entry) => ({
+    ...cleaned,
+    site: { ...cleaned.site, languages: { ...languages, available } },
+    pages: cleaned.pages.map((entry) => ({
       ...withoutLanguage(entry, language, available),
       sections: entry.sections.map((section) => {
         if (section.hiddenIn === undefined) return section;
@@ -281,8 +345,8 @@ function removeLanguage(
       }),
     })),
     blog: {
-      ...definition.blog,
-      posts: definition.blog.posts.map((entry) =>
+      ...cleaned.blog,
+      posts: cleaned.blog.posts.map((entry) =>
         withoutLanguage(entry, language, available),
       ),
     },
@@ -330,10 +394,13 @@ function setDefaultLanguage(
       },
     };
   }
+  // The default language holds its text in the fields, so it may not hold a
+  // translation map. The site has no translations here, so any map is empty.
+  const cleaned = withoutEmptyMaps(definition, language);
   return {
-    ...definition,
+    ...cleaned,
     site: {
-      ...definition.site,
+      ...cleaned.site,
       languages: { ...languages, default: language },
     },
   };

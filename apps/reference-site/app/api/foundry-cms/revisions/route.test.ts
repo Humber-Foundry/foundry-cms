@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AccessDeniedError,
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
   ContentRevisionStaleError,
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   republishBlogPost: vi.fn(),
   recordRejectedBlogPostCommand: vi.fn(),
   loadApplication: vi.fn(),
+  requiredCapabilities: [] as string[],
   requireExistingAccess: vi.fn(),
   createMutationToken: vi.fn(),
   createMediaAccessToken: vi.fn(),
@@ -1189,16 +1191,51 @@ describe("content revision endpoint", () => {
   });
 
   describe("language settings (#376)", () => {
-    function asOwner() {
+    // The real command runs the Owner check it is given before it saves.
+    // That is tested at the command; here the application does the same.
+    beforeEach(() => {
+      mocks.requiredCapabilities.length = 0;
+      mocks.loadApplication.mockImplementation(
+        async (
+          _workspaceId: unknown,
+          _actorId: unknown,
+          _environment: unknown,
+          options?: { authorizeLanguageSettings?: () => Promise<unknown> },
+        ) => ({
+          commands: {
+            changeLanguageSettings: async (command: unknown) => {
+              if (options?.authorizeLanguageSettings === undefined) {
+                throw new AccessDeniedError("capability_not_authorized");
+              }
+              await options.authorizeLanguageSettings();
+              return mocks.changeLanguageSettings(command);
+            },
+          },
+        }),
+      );
+    });
+    function signedIn(role: "owner" | "editor") {
       mocks.authorize.mockResolvedValue({
         state: "authorized",
         identity: {
           binding: { issuer: "issuer", subject: "subject" },
-          email: "owner@example.com",
+          email: `${role}@example.com`,
         },
-        membership: { id: "membership-owner", role: "owner" },
+        membership: { id: `membership-${role}`, role },
+        application: {
+          queries: {
+            requireCapability: async ({ capability }: { capability: string }) => {
+              mocks.requiredCapabilities.push(capability);
+              if (role !== "owner") {
+                throw new AccessDeniedError("capability_not_authorized");
+              }
+              return { id: `membership-${role}`, role };
+            },
+          },
+        },
       });
     }
+    const asOwner = () => signedIn("owner");
     const body = (change: unknown) => ({
       operation: "change_language_settings",
       workspaceId: "workspace_home",
@@ -1254,11 +1291,14 @@ describe("content revision endpoint", () => {
     });
 
     it("refuses an Editor, because Settings is Owner-only", async () => {
+      signedIn("editor");
+
       const response = await POST(
         request(body({ kind: "add_language", language: "fr" })),
       );
 
       expect(response.status).toBe(403);
+      expect(mocks.requiredCapabilities).toEqual(["site.languages.manage"]);
       expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
     });
 

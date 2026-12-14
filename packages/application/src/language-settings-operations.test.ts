@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 
+import { AccessDeniedError } from "./human-access";
 import {
   ContentLanguageSettingsError,
   createContentActorId,
@@ -24,7 +25,13 @@ const commandInputs = {
   schemaVersion: "1.8.0",
 } as const;
 
-async function openDraft() {
+/** The Owner check of the running site: here, every call is an Owner's. */
+const ownerAuthorized = async () => undefined;
+
+/** `null` builds the application with no Owner check at all. */
+async function openDraft(
+  authorizeLanguageSettings: (() => Promise<unknown>) | null = ownerAuthorized,
+) {
   const application = createContentRevisionApplication({
     siteDefinition: referenceSiteDefinition,
     store: createInMemoryContentRevisionStore({}),
@@ -32,6 +39,9 @@ async function openDraft() {
     actorId,
     rendererVersion: "renderer-commit-a",
     productionBase: "published:site_foundry_reference@1.1.0",
+    ...(authorizeLanguageSettings === null
+      ? {}
+      : { authorizeLanguageSettings }),
   });
   await application.commands.create({
     actorId,
@@ -103,6 +113,39 @@ describe("changeLanguageSettings", () => {
     expect((error as ContentLanguageSettingsError).fields).toEqual({
       languages: "English is the default language, so it cannot be removed.",
     });
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+
+  it("refuses an Editor with access to the draft, at the command (#376)", async () => {
+    // The workspace store lets any owner or collaborator of the draft in. The
+    // Owner-only check is the command's own, so an Editor is refused here and
+    // not only by the HTTP route.
+    const application = await openDraft(async () => {
+      throw new AccessDeniedError("capability_not_authorized");
+    });
+
+    await expect(
+      application.commands.changeLanguageSettings({
+        ...commandInputs,
+        baseRevision: 0,
+        idempotencyKey: "editor-adds-french-00001",
+        change: { kind: "add_language", language: "fr" },
+      }),
+    ).rejects.toEqual(new AccessDeniedError("capability_not_authorized"));
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+
+  it("refuses every caller when the site gives no Owner check", async () => {
+    const application = await openDraft(null);
+
+    await expect(
+      application.commands.changeLanguageSettings({
+        ...commandInputs,
+        baseRevision: 0,
+        idempotencyKey: "unchecked-adds-french-001",
+        change: { kind: "add_language", language: "fr" },
+      }),
+    ).rejects.toEqual(new AccessDeniedError("capability_not_authorized"));
     expect((await application.queries.getCurrent()).revision).toBe(0);
   });
 });

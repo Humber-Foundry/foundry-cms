@@ -299,6 +299,76 @@ describe("removing a site language", () => {
     );
   });
 
+  it("refuses to remove a language that is the only one a section is shown in", () => {
+    const definition = withPage(englishAndFrench, homeId, (page) => ({
+      ...page,
+      sections: page.sections.map((section, index) =>
+        index < 2 ? { ...section, hiddenIn: ["en"] } : section,
+      ),
+    }));
+    expect(isBaseSiteDefinition(definition)).toBe(true);
+
+    const error = refusal(() =>
+      changeSiteLanguages(
+        definition,
+        { kind: "remove_language", language: "fr" },
+        isBaseSiteDefinition,
+      ),
+    );
+
+    expect(error.code).toBe("language_only_language");
+    expect(error.message).toBe(
+      `2 sections on “${homePage(definition).title}” are shown only in French. Show them in English or delete them first, then remove French.`,
+    );
+  });
+
+  it("names one section, and each page that holds one", () => {
+    const definition = withPage(
+      withPage(englishAndFrench, homeId, (page) => ({
+        ...page,
+        sections: page.sections.map((section, index) =>
+          index === 0 ? { ...section, hiddenIn: ["en"] } : section,
+        ),
+      })),
+      otherPage.id,
+      (page) => ({
+        ...page,
+        sections: homePage(referenceSiteDefinition).sections.slice(3, 4).map(
+          (section) => ({ ...section, id: "section_about_extra", hiddenIn: ["en"] }),
+        ),
+      }),
+    );
+
+    const error = refusal(() =>
+      changeSiteLanguages(
+        definition,
+        { kind: "remove_language", language: "fr" },
+        isBaseSiteDefinition,
+      ),
+    );
+
+    expect(error.message).toBe(
+      `1 section on “${homePage(definition).title}” and 1 section on “About us” are shown only in French. Show them in English or delete them first, then remove French.`,
+    );
+  });
+
+  it("removes a language whose translation map is empty", () => {
+    const definition: SiteDefinition = {
+      ...englishAndFrench,
+      site: { ...englishAndFrench.site, translations: { fr: {} } },
+    };
+
+    const changed = changeSiteLanguages(
+      definition,
+      { kind: "remove_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    expect(changed.site.languages.available).toEqual(["en"]);
+    expect("translations" in changed.site).toBe(false);
+    expect(isBaseSiteDefinition(changed)).toBe(true);
+  });
+
   it("refuses to remove the default language", () => {
     const error = refusal(() =>
       changeSiteLanguages(
@@ -344,6 +414,45 @@ describe("changing the default language", () => {
     expect(isBaseSiteDefinition(changed)).toBe(true);
   });
 
+  it("makes French the default when its translation map is empty", () => {
+    const definition: SiteDefinition = {
+      ...englishAndFrench,
+      pages: englishAndFrench.pages.map((page) =>
+        page.id === otherPage.id ? { ...page, translations: { fr: {} } } : page,
+      ),
+    };
+
+    const changed = changeSiteLanguages(
+      definition,
+      { kind: "set_default_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    expect(changed.site.languages.default).toBe("fr");
+    expect(
+      "translations" in changed.pages.find(({ id }) => id === otherPage.id)!,
+    ).toBe(false);
+    expect(isBaseSiteDefinition(changed)).toBe(true);
+  });
+
+  it("never takes out a translation map that holds a translation", () => {
+    const translated = setTranslation(
+      englishAndFrench,
+      "fr",
+      `${otherPage.id}.title`,
+      "Une page",
+    );
+
+    expect(() =>
+      changeSiteLanguages(
+        translated,
+        { kind: "set_default_language", language: "fr" },
+        isBaseSiteDefinition,
+      ),
+    ).toThrow(LanguageSettingsError);
+    expect(siteTranslationCount(translated, "fr")).toBe(1);
+  });
+
   it("refuses once the site has a translation (decision 15)", () => {
     const translated = setTranslation(
       englishAndFrench,
@@ -370,9 +479,7 @@ describe("changing the default language", () => {
   it("replaces the only language of a one-language site (spec section 2.5)", () => {
     const definition = withPage(englishOnly, homeId, (page) => ({
       ...page,
-      sections: page.sections.map((section, index) =>
-        index === 0 ? { ...section, hiddenIn: ["en"] } : section,
-      ),
+      languages: ["en"],
     }));
 
     const changed = changeSiteLanguages(
@@ -386,10 +493,10 @@ describe("changing the default language", () => {
       available: ["fr"],
       addressMode: "single",
     });
-    // The section was hidden in the one language, and still is.
-    expect(
-      changed.pages.find(({ id }) => id === homeId)!.sections[0]!.hiddenIn,
-    ).toEqual(["fr"]);
+    // The page was shown in the one language, and still is.
+    expect(changed.pages.find(({ id }) => id === homeId)!.languages).toEqual([
+      "fr",
+    ]);
     expect(isBaseSiteDefinition(changed)).toBe(true);
   });
 
@@ -544,5 +651,18 @@ describe("the words for languages", () => {
   it("counts translated texts", () => {
     expect(translatedTextCount(1)).toBe("1 translated text");
     expect(translatedTextCount(3)).toBe("3 translated texts");
+  });
+});
+
+describe("the validator and sections hidden in every language", () => {
+  it("refuses a section hidden in every site language", () => {
+    const definition = withPage(englishAndFrench, homeId, (page) => ({
+      ...page,
+      sections: page.sections.map((section, index) =>
+        index === 0 ? { ...section, hiddenIn: ["en", "fr"] } : section,
+      ),
+    }));
+
+    expect(isBaseSiteDefinition(definition)).toBe(false);
   });
 });
