@@ -518,3 +518,94 @@ describe("content change summary for an installation-registered section", () => 
     expect(summary.changedDocuments).toEqual(["About us — Card grid removed"]);
   });
 });
+
+describe("language settings in the review summary (#376)", () => {
+  const withLanguages = (
+    languages: SiteDefinition["site"]["languages"],
+  ): SiteDefinition => ({
+    ...referenceSiteDefinition,
+    site: { ...referenceSiteDefinition.site, languages },
+  });
+  const english = withLanguages({
+    default: "en",
+    available: ["en"],
+    addressMode: "single",
+  });
+
+  it("names an added language and a new default language", () => {
+    const summary = createContentChangeSummary({
+      base: english,
+      draft: withLanguages({
+        default: "fr",
+        available: ["en", "fr"],
+        addressMode: "single",
+      }),
+    });
+
+    expect(summary.changedDocuments).toEqual([
+      "Site settings — French added, Default language: French",
+    ]);
+    expect(summary.publicEffect).toContain(
+      "Settings that every page shares change.",
+    );
+  });
+
+  it("names a removed language", () => {
+    const summary = createContentChangeSummary({
+      base: withLanguages({
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "single",
+      }),
+      draft: english,
+    });
+
+    expect(summary.changedDocuments).toEqual([
+      "Site settings — French removed",
+    ]);
+  });
+
+  it("says that page addresses change with the address mode", () => {
+    const summary = createContentChangeSummary({
+      base: withLanguages({
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "single",
+      }),
+      draft: withLanguages({
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "prefixed",
+      }),
+    });
+
+    expect(summary.changedDocuments).toEqual([
+      "Site settings — Language addresses turned on",
+    ]);
+    expect(summary.publicEffect).toContain(
+      "Every page moves to an address that starts with its language, such as /en/. The old page addresses stop working. Blog addresses do not change.",
+    );
+  });
+
+  it("says that language addresses stop working when they are turned off", () => {
+    const summary = createContentChangeSummary({
+      base: withLanguages({
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "prefixed",
+      }),
+      draft: withLanguages({
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "single",
+      }),
+    });
+
+    expect(summary.changedDocuments).toEqual([
+      "Site settings — Language addresses turned off",
+    ]);
+    expect(summary.publicEffect).toContain(
+      "Pages go back to addresses without a language. Every address that starts with a language stops working. Blog addresses do not change.",
+    );
+  });
+});

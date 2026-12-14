@@ -1,0 +1,118 @@
+# ADR-0063: Settings change the language settings in the draft, and an address mode change has no redirects
+
+- **Status:** Accepted
+- **Date:** 2026-12-14
+- **Issue:** [#376](https://github.com/Humber-Foundry/foundry-cms/issues/376)
+- **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
+  (section 2.5, section 3, section 8, decisions 11 and 15)
+- **Related:** [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md),
+  [ADR-0033](ADR-0033-page-lifecycle-operations.md),
+  [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md),
+  [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md),
+  [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
+
+## Context
+
+Schema 1.8.0 stores the language settings of a site in `site.languages`:
+the default language, the site languages and the address mode. Before
+#376, no route, MCP tool or dashboard control changed them. So an owner could
+not turn on a second language.
+
+The spec says the owner changes the default language in Settings before
+adding a language (section 2.5). It does not say:
+
+- how a change reaches the live site;
+- what happens to the translations of a language the owner removes;
+- what a visitor gets at an old address after the address mode changes.
+
+## Decision
+
+### 1. A language change is a draft change
+
+Settings has a Languages tab, at `/dash/settings/languages`. It is
+Owner-only, like every Settings tab. It reads the owner's draft, not the
+published site.
+
+Each change is one operation, `change_language_settings`, on the revisions
+route. The application command `changeLanguageSettings` saves it as the next
+draft revision, through the same path as a page operation (ADR-0033). It has
+the same idempotency key, base revision and replay rules. The change reaches
+the live site only when the owner publishes the draft (ADR-0004). The review
+summary names it under "Site settings".
+
+`changeSiteLanguages` in `packages/site-definition/src/language-settings.ts`
+holds the rules. There are four changes:
+
+- **Add a language.** The language must be one the product ships strings for
+  (`en` and `fr`, decision 11). The revisions route checks this list. A page
+  whose web address is the language tag is refused, because the tag is a
+  reserved first path segment once the site has two languages (ADR-0056
+  section 4). The home page is shown in the new language too.
+- **Remove a language.** The default language cannot be removed. A language
+  with no translations is removed, and it is taken out of each
+  `page.languages`, `post.languages` and `section.hiddenIn` list. A list that
+  then names every site language is dropped, because absent is the only way
+  to say "every language" (ADR-0056 section 5).
+- **Choose the default language.** Only while the site has no translations
+  (decision 15).
+- **Choose the address mode.** `single` or `prefixed`.
+
+### 2. A language with translations is not removed
+
+The spec and the ADRs do not say what happens to the translations of a
+removed language. The validator refuses a translation in a language that is
+not a site language, so they cannot stay. Deleting them without a word would
+lose the owner's work. So the removal is refused, with a sentence that says
+how many translated texts the language has and what to do.
+
+A page or a post shown only in that language is refused too, because its
+language list would be empty.
+
+Issue #378, "Settings: remove a language together with its translated texts",
+is the follow-up that decides another behaviour.
+
+### 3. An address mode change has no redirects in v1
+
+Redirects are out of scope for v1 (spec #291 section 8). So when the address
+mode changes, the old page addresses show "page not found":
+
+- `single` to `prefixed`: `/` shows the language chooser, and each
+  `/<slug>` moves to `/<default language>/<slug>`.
+- `prefixed` to `single`: `/` shows the home page again, each
+  `/<default language>/<slug>` moves to `/<slug>`, and the pages of every
+  other language have no address of their own.
+- Blog addresses do not change (ADR-0061 section 5).
+
+Before the change, Settings shows a confirm that lists this site's own
+addresses, each with what it shows after the change, using
+`addressModeChanges`. The confirm says that the change is saved in the
+draft and that visitors see it only after the owner publishes. The review
+summary says the old page addresses stop working.
+
+Issue #377, "Redirect old addresses after an address-mode change", is the
+follow-up for redirects.
+
+## Consequences
+
+- An owner can turn on French without a code change. The editor offers the
+  French view as soon as the draft has French (#299).
+- On a `single` site a second language has no public address. Its text is
+  reached in the editor and through MCP until the owner turns on language
+  addresses.
+- A site that does not use these controls keeps its stored definition, so it
+  renders the same bytes.
+- Removing a language from a `prefixed` site also removes its addresses. The
+  removal is refused while the language has translations, so this only
+  removes addresses that showed default-language text.
+
+## Alternatives considered
+
+- **Write the language settings straight to the published site.** Rejected.
+  Every other site change is a draft change that the owner approves and
+  publishes (ADR-0004).
+- **Delete the translations of a removed language.** Not chosen for now. It
+  needs a confirm that says what is lost. #378 decides it.
+- **Show the address mode read-only until redirects exist.** Rejected by the
+  product owner on 2026-12-14. The owner must turn on language addresses to
+  show a second language at all, and a confirm that names each address that
+  stops working is honest.

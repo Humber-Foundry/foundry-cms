@@ -11,6 +11,10 @@ import {
   removePageFromDefinition,
   SiteMediaOccurrencePageError,
   PageLifecycleError,
+  changeSiteLanguages,
+  LanguageSettingsError,
+  type LanguageSettingsChange,
+  type LanguageSettingsErrorCode,
   type PageLifecycleErrorCode,
   type PageLinkReference,
   createBlogPostDefinition,
@@ -298,6 +302,19 @@ export type PageMutationCommand = Readonly<{
   joinedAudit?: JoinedMcpMutationAudit;
 }>;
 
+/**
+ * One change to the language settings of the draft: add or remove a site
+ * language, choose the default language, or choose the address mode (#376).
+ * It takes the same five things every page operation takes.
+ */
+export type ChangeLanguageSettingsCommand = PageMutationCommand &
+  Readonly<{ change: LanguageSettingsChange }>;
+
+export type LanguageSettingsResult = Readonly<{
+  revision: SavedContentRevision;
+  replayed: boolean;
+}>;
+
 export type CreatePageCommand = PageMutationCommand &
   Readonly<{
     title: string;
@@ -560,6 +577,23 @@ export class ContentPageOperationError extends ContentRevisionValidationError {
     this.name = "ContentPageOperationError";
     this.code = error.code;
     this.references = error.references;
+  }
+}
+
+/**
+ * A language settings change the draft refused (#376).
+ *
+ * It is a validation failure on the `languages` field, so a caller that
+ * handles `ContentRevisionValidationError` answers it with the same 422. It
+ * carries `code`, the stable word a program reads.
+ */
+export class ContentLanguageSettingsError extends ContentRevisionValidationError {
+  readonly code: LanguageSettingsErrorCode;
+
+  constructor(error: LanguageSettingsError) {
+    super({ languages: error.message });
+    this.name = "ContentLanguageSettingsError";
+    this.code = error.code;
   }
 }
 
@@ -1596,6 +1630,38 @@ export function createContentRevisionApplication({
               pageComponents,
             ),
         );
+      },
+      /**
+       * Change the language settings of the draft (#376). The change is a
+       * new draft revision, so it reaches the live site only when the owner
+       * approves and publishes the draft (ADR-0004).
+       */
+      async changeLanguageSettings(
+        command: ChangeLanguageSettingsCommand,
+      ): Promise<LanguageSettingsResult> {
+        await store.requireAccess(actorId);
+        assertMutationCommand(command);
+        const persisted = await persistDefinitionMutationWithReplay({
+          command,
+          requestIdentity: {
+            ...pageRequestIdentity("change_language_settings", command),
+            change: command.change,
+          },
+          mutate(base) {
+            try {
+              return changeSiteLanguages(base, command.change, isDefinition);
+            } catch (error) {
+              if (error instanceof LanguageSettingsError) {
+                throw new ContentLanguageSettingsError(error);
+              }
+              throw error;
+            }
+          },
+        });
+        return Object.freeze({
+          revision: persisted.revision,
+          replayed: persisted.replayed,
+        });
       },
       async deletePage(command: DeletePageCommand): Promise<PageMutationResult> {
         await store.requireAccess(actorId);

@@ -3,6 +3,7 @@ import {
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
   ContentPageOperationError,
+  ContentLanguageSettingsError,
   ContentRevisionValidationError,
   ContentRevisionConfigurationError,
   ContentRevisionStaleError,
@@ -28,8 +29,10 @@ import {
   type SiteDefinition,
   type SiteDefinitionEdit,
   type TranslationClear,
+  type LanguageSettingsChange,
   homePage,
 } from "@humber-foundry/site-definition";
+import { offeredSiteLanguages } from "../../../../src/product-strings";
 
 import { AccessIdentityError } from "../../../../src/access-identity";
 import {
@@ -361,6 +364,66 @@ function parsePageMutation(value: unknown): PageMutationBody | null {
     pageId: candidate.pageId,
     title: candidate.title,
     slug: candidate.slug,
+  };
+}
+
+/**
+ * A language settings change asked for from Settings (#376). It carries the
+ * same three things as a page operation, plus the change. A language to add
+ * must be one the product ships strings for (decision 11).
+ */
+type LanguageSettingsBody = PageMutationCommon &
+  Readonly<{
+    operation: "change_language_settings";
+    change: LanguageSettingsChange;
+  }>;
+
+function parseLanguageSettingsChange(value: unknown): LanguageSettingsChange {
+  if (typeof value !== "object" || value === null) {
+    throw new TypeError("language_settings_invalid");
+  }
+  const change = value as Record<string, unknown>;
+  if (change.kind === "set_address_mode") {
+    if (change.addressMode !== "single" && change.addressMode !== "prefixed") {
+      throw new TypeError("language_settings_invalid");
+    }
+    return { kind: "set_address_mode", addressMode: change.addressMode };
+  }
+  if (
+    (change.kind !== "add_language" &&
+      change.kind !== "remove_language" &&
+      change.kind !== "set_default_language") ||
+    typeof change.language !== "string"
+  ) {
+    throw new TypeError("language_settings_invalid");
+  }
+  if (
+    change.kind === "add_language" &&
+    !offeredSiteLanguages.includes(change.language)
+  ) {
+    throw new TypeError("language_not_offered");
+  }
+  return { kind: change.kind, language: change.language };
+}
+
+function parseLanguageSettings(value: unknown): LanguageSettingsBody | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.operation !== "change_language_settings") return null;
+  if (
+    typeof candidate.workspaceId !== "string" ||
+    candidate.schemaVersion !== installedSiteDefinition.schemaVersion ||
+    !Number.isSafeInteger(candidate.baseRevision) ||
+    (candidate.baseRevision as number) < 0
+  ) {
+    throw new TypeError("language_settings_invalid");
+  }
+  return {
+    operation: "change_language_settings",
+    workspaceId: createContentWorkspaceId(candidate.workspaceId),
+    schemaVersion: candidate.schemaVersion,
+    baseRevision: candidate.baseRevision as number,
+    change: parseLanguageSettingsChange(candidate.change),
   };
 }
 
@@ -860,6 +923,35 @@ export async function POST(request: Request) {
         { status: 201 },
       );
     }
+    const languageSettings = parseLanguageSettings(submitted);
+    if (languageSettings !== null) {
+      // Settings is Owner-only, and so is this change to the whole site.
+      if (access.membership.role !== "owner") {
+        throw new AccessDeniedError("capability_not_authorized");
+      }
+      const application = await loadContentRevisionApplication(
+        languageSettings.workspaceId,
+        actorId,
+      );
+      const result = await application.commands.changeLanguageSettings({
+        actorId,
+        workspaceId: languageSettings.workspaceId,
+        schemaVersion: languageSettings.schemaVersion,
+        baseRevision: languageSettings.baseRevision,
+        idempotencyKey,
+        change: languageSettings.change,
+      });
+      return Response.json(
+        {
+          ...result.revision,
+          previewUrl: revisionPreviewGatewayUrl(
+            result.revision.workspaceId,
+            result.revision.revision,
+          ),
+        },
+        { status: 201 },
+      );
+    }
     const pageMutation = parsePageMutation(submitted);
     if (pageMutation !== null) {
       const application = await loadContentRevisionApplication(
@@ -1053,6 +1145,12 @@ export async function POST(request: Request) {
           reason: error.code,
           references: error.references,
         },
+        { status: 422 },
+      );
+    }
+    if (error instanceof ContentLanguageSettingsError) {
+      return Response.json(
+        { error: "validation_failed", fields: error.fields, reason: error.code },
         { status: 422 },
       );
     }
