@@ -61,12 +61,12 @@ async function routeChildren(slug: string): Promise<RouteChild[]> {
 /** The page renderer the route draws for one slug. */
 async function route(
   slug: string,
-): Promise<ReactElement<{ page: { id: string } }>> {
+): Promise<ReactElement<{ page: { id: string }; language?: string }>> {
   const renderer = (await routeChildren(slug)).find(
     (child) => child.type === SiteRenderer,
   );
   if (renderer === undefined) throw new Error("no_site_renderer");
-  return renderer as ReactElement<{ page: { id: string } }>;
+  return renderer as ReactElement<{ page: { id: string }; language?: string }>;
 }
 
 describe("public page build", () => {
@@ -103,6 +103,20 @@ describe("public page build", () => {
 
     const element = await route("fr");
     expect(element.props.page.id).toBe(homePage(referenceSiteDefinition).id);
+  });
+
+  it("draws the product strings in the language of the address on a prefixed site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+    mocks.languages = prefixed;
+
+    expect((await route("fr")).props.language).toBe("fr");
+    expect((await route("en")).props.language).toBe("en");
+  });
+
+  it("draws the product strings in the default language on a single-language site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoPageSite);
+
+    expect((await route("about")).props.language).toBe("en");
   });
 
   it("serves no page without a language on a prefixed site", async () => {

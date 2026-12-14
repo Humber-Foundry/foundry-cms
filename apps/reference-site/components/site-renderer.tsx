@@ -13,6 +13,7 @@ import {
 } from "@/foundry/page-components";
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
+import { productStringsFor } from "@/src/product-strings";
 import {
   PublicBlogPostList,
   publicBlogPosts,
@@ -73,6 +74,7 @@ export function SiteRenderer({
   blogHref = "/blog",
   pageHref,
   editingSurface = false,
+  language = definition.site.languages.default,
 }: {
   definition: SiteDefinition;
   /** The page this route serves. The home page keeps its old output. */
@@ -91,6 +93,11 @@ export function SiteRenderer({
   pageHref?: PageHrefBuilder;
   /** Set inside the editor: embeds sandbox and the main landmark defers. */
   editingSurface?: boolean;
+  /**
+   * The language of the page, for the product strings (`src/product-strings.ts`).
+   * Defaults to the default language.
+   */
+  language?: string;
 }) {
   // Inside the editor the host page owns the main landmark; the site's
   // wrapper becomes a plain region so landmarks do not nest.
@@ -104,6 +111,7 @@ export function SiteRenderer({
   // Neither prints a raw stored href; both call `resolveSiteHref` with this.
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const photoLoading = photoLoadingFor(page.sections, definition);
+  const strings = productStringsFor(language).siteRenderer;
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader
@@ -112,6 +120,7 @@ export function SiteRenderer({
         blogHref={blogHref}
         currentPage={page}
         pageHref={pageHref}
+        language={language}
       />
       <Landmark id="main-content" tabIndex={-1}>
         {page.sections.map((section, index) => (
@@ -126,12 +135,13 @@ export function SiteRenderer({
             pageHref={resolvePageHref}
             blogHref={blogHref}
             photoLoading={photoLoading.sections[index]}
+            language={language}
           />
         ))}
         {posts.length === 0 ? null : (
           <section className="blog-index" aria-labelledby="blog_index_title">
-            <p className="eyebrow">Journal</p>
-            <h2 id="blog_index_title">Latest posts</h2>
+            <p className="eyebrow">{strings.latestPostsEyebrow}</p>
+            <h2 id="blog_index_title">{strings.latestPostsTitle}</h2>
             <PublicBlogPostList
               posts={posts}
               postHref={(post) => blogPostHref(post.slug)}

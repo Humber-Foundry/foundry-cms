@@ -3,6 +3,12 @@ import type {
   NewsletterConfirmationSender,
 } from "@humber-foundry/application";
 
+import {
+  formatProductString,
+  productStringsFor,
+  shippedLanguageFor,
+} from "./product-strings";
+
 const defaultBaseUrl = "https://api.brevo.com/v3";
 
 type Fetcher = (
@@ -26,21 +32,48 @@ export type BrevoSenderIdentity = Readonly<{
  */
 export function newsletterConfirmationEmail(
   message: NewsletterConfirmationMessage,
+  language: string,
 ) {
-  const expires = new Date(message.expiresAt).toUTCString();
-  const subject = "Please confirm your newsletter signup";
+  const strings = productStringsFor(language).newsletterConfirmationEmail;
+  const expires = linkExpiry(message.expiresAt, language);
   const text = [
-    "Somebody asked to add this address to our newsletter.",
+    strings.intro,
     "",
-    "If it was you, open this link to confirm:",
+    strings.openLink,
     message.confirmationUrl,
     "",
-    `The link works until ${expires}.`,
-    "If it was not you, ignore this message. Nothing happens without the link.",
+    formatProductString(strings.expiry, { expires }),
+    strings.notYou,
     "",
     message.legalFooter,
   ].join("\n");
-  return Object.freeze({ subject, text });
+  return Object.freeze({ subject: strings.subject, text });
+}
+
+/**
+ * The time a confirmation link stops working, in UTC, written for the
+ * language of the product strings the message uses.
+ *
+ * - `en` keeps the `toUTCString()` form: "Mon, 02 Mar 2026 10:00:00 GMT".
+ * - `fr` uses the French date: "2 mars 2026 à 10 h 00", and "1er" for the
+ *   first day of a month. The `fr` string says "(UTC)" after it.
+ */
+function linkExpiry(expiresAt: string, language: string) {
+  const date = new Date(expiresAt);
+  if (shippedLanguageFor(language) !== "fr") return date.toUTCString();
+  return new Intl.DateTimeFormat("fr-CA", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })
+    .formatToParts(date)
+    .map((part) =>
+      part.type === "day" && part.value === "1" ? "1er" : part.value,
+    )
+    .join("");
 }
 
 function retryableStatus(status: number) {
@@ -50,11 +83,14 @@ function retryableStatus(status: number) {
 export function createBrevoNewsletterConfirmationSender({
   apiKey,
   senders,
+  language,
   fetcher = fetch,
   baseUrl = defaultBaseUrl,
 }: {
   apiKey: string;
   senders: Readonly<Record<string, BrevoSenderIdentity>>;
+  /** The language of the message. The caller passes the default language. */
+  language: string;
   fetcher?: Fetcher;
   baseUrl?: string;
 }): NewsletterConfirmationSender {
@@ -69,7 +105,7 @@ export function createBrevoNewsletterConfirmationSender({
         // rather than retry for a day.
         return { outcome: "permanent_failure" };
       }
-      const { subject, text } = newsletterConfirmationEmail(message);
+      const { subject, text } = newsletterConfirmationEmail(message, language);
       let response: Response;
       try {
         response = await fetcher(`${endpoint}/smtp/email`, {

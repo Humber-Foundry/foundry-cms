@@ -4,6 +4,7 @@ import {
   type NewsletterConfirmPageDependencies,
 } from "../../../src/newsletter-confirm-page";
 import { loadNewsletterSignupApplication } from "../../../src/newsletter-signup-runtime";
+import { newsletterLanguage } from "../../../src/newsletter-language";
 
 /**
  * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
@@ -12,10 +13,11 @@ import { loadNewsletterSignupApplication } from "../../../src/newsletter-signup-
  */
 const dependencies: NewsletterConfirmPageDependencies = {
   loadApplication: loadNewsletterSignupApplication,
+  language: newsletterLanguage,
 };
 
 export async function GET(request: Request) {
-  return newsletterConfirmPage(request);
+  return newsletterConfirmPage(request, dependencies);
 }
 
 export async function POST(request: Request) {

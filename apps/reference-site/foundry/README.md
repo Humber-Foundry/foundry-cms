@@ -22,6 +22,10 @@ Foundry foundation.
   a preview line. Declare each role at most once. A form with no roles still
   works. Its messages then show no sender name and no reply link, and the
   preview falls back to the first field the form declares.
+- `product-strings.ts` is the browser-safe list of product strings this
+  installation changes. The product ships the fixed text of the public site
+  in `en` and `fr` (`src/product-strings.ts`). Name a language, a group and a
+  key here to change one string. See ADR-0060.
 - `site-definition.server.ts` is server-only. It binds that definition to the
   site-scoped application runtime. Client-owned private adapters belong on this
   side of the boundary.
