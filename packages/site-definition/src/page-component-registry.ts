@@ -190,31 +190,47 @@ function hasImplicitItemId(field: ArrayField): boolean {
 }
 
 /**
- * The shape of one field key: one segment of a field path. A key with a dot
- * in it would make a path that also names a field inside an object, so
- * `a.b` could be the prop `a.b` or the field `b` of the prop `a`.
+ * The shape of one field key: one segment of a field path (ADR-0059). It is
+ * the segment shape that the MCP `foundry.content.patch` field path accepts,
+ * and it is safe in a published rich-text file name. A key with "." would make
+ * a path that also names a field inside an object, and a key with "/" would
+ * make a file name that also names a file inside a folder.
  */
 const fieldKeyPattern = /^[a-z][A-Za-z0-9_]*$/u;
 
+/** What an installation does to change a stored field key (ADR-0059). */
+const fieldKeyRenameSteps =
+  "Rename the key in the registration, rename the stored prop in each page that uses it, then save and approve.";
+
 /**
- * Throws when a field key, at any depth, is not one field path segment. The
- * field list joins the keys with dots to make a field path, so each key must
- * be one segment, or two fields could get the same path.
+ * Throws when a field key, at any depth, does not have the field key shape,
+ * or when two keys at one level differ only in letter case. The field list
+ * joins the keys with "." to make a field path, and publication turns the
+ * path into a rich-text file name. On a file system that ignores letter case,
+ * `fooBar` and `foobar` give one file.
  */
 function requireFieldPathSegmentKeys(
   type: string,
   fields: Readonly<Record<string, PageComponentField>>,
-  parent = type,
+  parent = "",
 ): void {
+  const keysByLowerCase = new Map<string, string>();
   for (const [key, field] of Object.entries(fields)) {
-    const name = `${parent}.${key}`;
+    const name = `${parent}${key}`;
     if (!fieldKeyPattern.test(key)) {
       throw new TypeError(
-        `page_component_field_key_invalid: ${name}. A field key starts with a lowercase letter and holds only letters, digits and "_".`,
+        `page_component_field_key_invalid: component "${type}", key "${name}". A field key starts with a lowercase letter and holds only letters, digits and "_". ${fieldKeyRenameSteps}`,
       );
     }
+    const twin = keysByLowerCase.get(key.toLowerCase());
+    if (twin !== undefined) {
+      throw new TypeError(
+        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}" and "${name}". These keys differ only in letter case, so their published rich-text files would be one file on a file system that ignores case. ${fieldKeyRenameSteps}`,
+      );
+    }
+    keysByLowerCase.set(key.toLowerCase(), key);
     if (field.control === "object" || field.control === "array") {
-      requireFieldPathSegmentKeys(type, field.fields, name);
+      requireFieldPathSegmentKeys(type, field.fields, `${name}.`);
     }
   }
 }

@@ -54,12 +54,28 @@ Without the registry, a registered section has no fields, as before.
 
 A field path joins keys with ".", so a key that holds a "." could give two
 fields one path: a text prop `a.b` and the field `b` of an object prop `a`.
-To prevent this:
+Publication turns "." into "/" to make a rich-text file name, so a key that
+holds a "/" could give two fields one file. To prevent this:
 
 - `createRegisteredPageComponent` and the registry builder refuse a field key
-  that does not start with a lowercase letter or holds a character other than
-  a letter, a digit or "_" (`page_component_field_key_invalid`). This applies
-  at the top level, in an object and in a list item.
+  that does not have the field key shape `^[a-z][A-Za-z0-9_]*$`: a lowercase
+  letter, then letters, digits and "_" (`page_component_field_key_invalid`).
+  This applies at the top level, in an object and in a list item. So
+  `hero-title`, `_label`, `Title`, `a.b`, `a/b` and an empty key are refused.
+  This is one rule for three places. The MCP `foundry.content.patch` input
+  schema accepts a field path only when each segment has this shape
+  (`editableFieldPathPattern` in `mcp-tool-registry.ts`). The shape is also
+  safe in a published rich-text file name. A wider key rule would list paths
+  that `foundry.content.patch` refuses, or would need a wider MCP input and an
+  encoding for file names.
+- The same two places refuse two keys at one level that differ only in letter
+  case, such as `fooBar` and `foobar`
+  (`page_component_field_key_case_twin`). On a file system that ignores letter
+  case, as macOS and Windows do by default, their rich-text files are one
+  file. The same key at two levels, such as `title` and `details.title`, is
+  allowed, because the paths differ.
+- Both errors name the component and the key, and give the rename steps
+  below.
 - The registry's validation refuses a registered section that uses one item
   id twice. It also refuses an item id that does not have the item id shape
   (`projectedItemIdPattern`: a lowercase letter, then lowercase letters,
@@ -68,6 +84,22 @@ To prevent this:
 - `requireUniqueSiteFieldPaths` takes the registry, so the duplicate-path
   check includes registered text. `applySiteDefinitionEdits`, page add and
   page copy, approval and publication all pass it.
+
+#### Renaming a field key
+
+When this rule was made, every registered field key of the one known
+installation already had the field key shape, and no foundation release was
+published. So no known installation must rename a key. An installation that
+has a refused key renames it in three steps:
+
+1. Rename the key in the component's registration.
+2. Rename the stored prop in each page that uses the component. The Site
+   Definition stores the props under the key, so the old stored prop is not
+   valid for the renamed registration.
+3. Save the draft, and approve and publish it.
+
+A published rich-text file of a renamed `richText` prop then has the new
+name, so its approval is made again.
 
 ### 2. Who passes the registry
 
@@ -145,8 +177,12 @@ with the registry, and the restore is refused.
   matches and must be made again. A publication made before this change can
   still be restored (section 4). The reference installation has no
   registered `richText` prop, so its published files do not change.
-- No stored shape changes, so there is no schema step. The MCP output schema
-  of `foundry.section.list` gains the required `path` on each field.
+- The Site Definition schema does not change, so there is no schema step. A
+  registration with a refused field key now fails when the registry is built.
+  Its stored props must be renamed with the key (section 1, "Renaming a field
+  key").
+- The MCP output schema of `foundry.section.list` gains the required `path`
+  on each field. The MCP input schemas do not change.
 
 ## Alternatives considered
 
@@ -160,5 +196,12 @@ with the registry, and the restore is refused.
   prop is protected.
 - **Store the prop kinds in the Site Definition** — rejected. It is a schema
   step for data the installation already declares in its registry.
+- **Refuse only a key with "." or an empty key** — rejected. A key such as
+  `hero-title` would get a field path that the `foundry.content.patch` input
+  schema refuses, and a key with "/" would share a rich-text file with a field
+  inside an object.
+- **Widen the MCP field path input and encode file names** — rejected. It
+  changes a published MCP input schema and the published file names, for keys
+  that no known installation uses.
 - **Require the registry in every caller now** — rejected for now. The editor
   leaves registered text to the canvas on purpose (section 3).

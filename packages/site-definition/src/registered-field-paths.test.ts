@@ -458,35 +458,46 @@ describe("the text fields a section type offers", () => {
   });
 });
 
-describe("a field key that would make an unclear path", () => {
-  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
+const renameSteps =
+  "Rename the key in the registration, rename the stored prop in each page that uses it, then save and approve.";
 
-  it("is refused when a component is registered, at any depth", () => {
+describe("a field key that does not have the field key shape", () => {
+  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
+  const keyRefusal = (component: string, key: string) =>
+    `page_component_field_key_invalid: component "${component}", key "${key}". A field key starts with a lowercase letter and holds only letters, digits and "_". ${renameSteps}`;
+
+  it.each([["hero-title"], ["_label"], ["Title"], ["a.b"], [""], ["a/b"]])(
+    "refuses the key %j and names the component and the key",
+    (key) => {
+      expect(() =>
+        createRegisteredPageComponent({
+          type: "badKey",
+          label: "Bad key",
+          fields: { [key]: text },
+        }),
+      ).toThrow(new TypeError(keyRefusal("badKey", key)));
+    },
+  );
+
+  it("refuses the key inside an object and inside a list item, and names where it is", () => {
     expect(() =>
       createRegisteredPageComponent({
-        type: "dottedTop",
-        label: "Dotted",
-        fields: { "a.b": text },
-      }),
-    ).toThrow(/page_component_field_key_invalid: dottedTop\.a\.b/u);
-    expect(() =>
-      createRegisteredPageComponent({
-        type: "dottedObject",
-        label: "Dotted",
+        type: "badObject",
+        label: "Bad",
         fields: {
           a: {
             control: "object",
             label: "A",
-            defaultValue: { "b.c": "Text" },
-            fields: { "b.c": text },
+            defaultValue: { "b-c": "Text" },
+            fields: { "b-c": text },
           },
         },
       }),
-    ).toThrow(/page_component_field_key_invalid: dottedObject\.a\.b\.c/u);
+    ).toThrow(new TypeError(keyRefusal("badObject", "a.b-c")));
     expect(() =>
       createRegisteredPageComponent({
-        type: "dottedItem",
-        label: "Dotted",
+        type: "badItem",
+        label: "Bad",
         fields: {
           cards: {
             control: "array",
@@ -496,19 +507,105 @@ describe("a field key that would make an unclear path", () => {
           },
         },
       }),
-    ).toThrow(/page_component_field_key_invalid: dottedItem\.cards\.x\.y/u);
+    ).toThrow(new TypeError(keyRefusal("badItem", "cards.x.y")));
   });
 
   it("is refused when a registry is built from a registration made by hand", () => {
     const handMade = {
       ...cardGridComponent,
       type: "handMade",
-      fields: { ...cardGridComponent.fields, "title.extra": text },
+      fields: { ...cardGridComponent.fields, "title-extra": text },
     };
 
     expect(() =>
       createPageComponentRegistry(foundationPageComponentRegistry, [handMade]),
-    ).toThrow(/page_component_field_key_invalid: handMade\.title\.extra/u);
+    ).toThrow(new TypeError(keyRefusal("handMade", "title-extra")));
+  });
+});
+
+describe("two field keys that differ only in letter case", () => {
+  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
+  const twinRefusal = (component: string, first: string, second: string) =>
+    `page_component_field_key_case_twin: component "${component}", keys "${first}" and "${second}". These keys differ only in letter case, so their published rich-text files would be one file on a file system that ignores case. ${renameSteps}`;
+
+  it("is refused at the top level", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "caseTwins",
+        label: "Case twins",
+        fields: { fooBar: text, foobar: text },
+      }),
+    ).toThrow(new TypeError(twinRefusal("caseTwins", "fooBar", "foobar")));
+  });
+
+  it("is refused inside an object and inside a list item", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "objectTwins",
+        label: "Twins",
+        fields: {
+          a: {
+            control: "object",
+            label: "A",
+            defaultValue: { noteText: "Text", notetext: "Text" },
+            fields: { noteText: text, notetext: text },
+          },
+        },
+      }),
+    ).toThrow(new TypeError(twinRefusal("objectTwins", "a.noteText", "a.notetext")));
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "itemTwins",
+        label: "Twins",
+        fields: {
+          cards: {
+            control: "array",
+            label: "Cards",
+            defaultValue: [{ bodyText: "Text", bodytext: "Text" }],
+            fields: { bodyText: text, bodytext: text },
+          },
+        },
+      }),
+    ).toThrow(new TypeError(twinRefusal("itemTwins", "cards.bodyText", "cards.bodytext")));
+  });
+
+  it("is refused when a registry is built from a registration made by hand", () => {
+    const handMade = {
+      ...cardGridComponent,
+      type: "handMadeTwins",
+      fields: { ...cardGridComponent.fields, Title2: text, title2: text },
+    };
+    const twins = {
+      ...cardGridComponent,
+      type: "handMadeTwins",
+      fields: { ...cardGridComponent.fields, titleTwo: text, titletwo: text },
+    };
+
+    expect(() =>
+      createPageComponentRegistry(foundationPageComponentRegistry, [twins]),
+    ).toThrow(new TypeError(twinRefusal("handMadeTwins", "titleTwo", "titletwo")));
+    // A key that is not the field key shape is refused first.
+    expect(() =>
+      createPageComponentRegistry(foundationPageComponentRegistry, [handMade]),
+    ).toThrow(/page_component_field_key_invalid: component "handMadeTwins", key "Title2"/u);
+  });
+
+  it("allows the same key in two different objects", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "sameKeyTwoLevels",
+        label: "Same key",
+        fields: {
+          title: text,
+          details: {
+            control: "object",
+            label: "Details",
+            defaultValue: { title: "Text" },
+            fields: { title: text },
+          },
+        },
+      }),
+    ).not.toThrow();
   });
 });
 
