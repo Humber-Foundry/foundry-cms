@@ -82,6 +82,7 @@ import {
   type EditorPageSummary,
 } from "../src/editor-page-selection";
 import {
+  conflictNote,
   errorsInLanguage,
   languageName,
   recoveredLanguagesNote,
@@ -1791,7 +1792,9 @@ export function ContentEditor({
   // publish — and stays in reach while the page below is edited. The order
   // left to right follows the order the work happens.
   const publicationNote =
-    state.status !== "saved"
+    state.status === "conflict"
+      ? conflictNote(state.errors)
+      : state.status !== "saved"
       ? ""
       : publication !== null
         ? publicationLabels[publication.status]

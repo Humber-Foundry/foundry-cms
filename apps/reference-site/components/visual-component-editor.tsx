@@ -106,7 +106,7 @@ function useCanvasTextProps(section: PageSection) {
  * and the "needs French" mark. When the owner puts the caret in it, the
  * editor hears which text it is, so the toolbar can offer "Same in French".
  */
-function CanvasTextField({
+function TranslatableTextHolder({
   fieldPath,
   onFocusText,
   children,
@@ -159,9 +159,9 @@ function PanelTextField({
   children: ReactNode;
 }) {
   return (
-    <CanvasTextField fieldPath={useSelectedSectionFieldPath(name)}>
+    <TranslatableTextHolder fieldPath={useSelectedSectionFieldPath(name)}>
       {children}
-    </CanvasTextField>
+    </TranslatableTextHolder>
   );
 }
 
@@ -532,45 +532,45 @@ function RenderedCallToActionSection({
         definition={definition}
         inlineText={inlineText}
         callToActionBody={
-          <CanvasTextField
+          <TranslatableTextHolder
             fieldPath={bodyText.fieldPath}
             onFocusText={selectSection}
           >
-          <div
-            ref={portalRef}
-            data-rendered-rich-text-editor={section.id}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <RichTextEditor
-              id={`${section.id}-rendered-body-editor`}
-              value={serializeRichTextDocument(section.body)}
-              disabled={disabled}
-              invalid={false}
-              describedBy={`${section.id}_title`}
-              label="Body"
-              onChange={(nextValue) => {
-                const selector = getSelectorForId(section.id);
-                if (selector === undefined) return;
-                dispatch({
-                  type: "replace",
-                  destinationIndex: selector.index,
-                  destinationZone: selector.zone,
-                  data: {
-                    type: "callToAction",
-                    props: {
-                      ...section,
-                      body: parseSerializedRichTextDocument(nextValue),
+            <div
+              ref={portalRef}
+              data-rendered-rich-text-editor={section.id}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <RichTextEditor
+                id={`${section.id}-rendered-body-editor`}
+                value={serializeRichTextDocument(section.body)}
+                disabled={disabled}
+                invalid={false}
+                describedBy={`${section.id}_title`}
+                label="Body"
+                onChange={(nextValue) => {
+                  const selector = getSelectorForId(section.id);
+                  if (selector === undefined) return;
+                  dispatch({
+                    type: "replace",
+                    destinationIndex: selector.index,
+                    destinationZone: selector.zone,
+                    data: {
+                      type: "callToAction",
+                      props: {
+                        ...section,
+                        body: parseSerializedRichTextDocument(nextValue),
+                      },
                     },
-                  },
-                  recordHistory: true,
-                });
-              }}
-              onValidationChange={(invalid) =>
-                onValidationChange(`${section.id}.body.rendered`, invalid)
-              }
-            />
-          </div>
-          </CanvasTextField>
+                    recordHistory: true,
+                  });
+                }}
+                onValidationChange={(invalid) =>
+                  onValidationChange(`${section.id}.body.rendered`, invalid)
+                }
+              />
+            </div>
+          </TranslatableTextHolder>
         }
       />
     </div>

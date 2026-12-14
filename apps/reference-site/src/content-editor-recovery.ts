@@ -60,6 +60,16 @@ export function recoveryEditKey(
     : JSON.stringify([edit.language, edit.path]);
 }
 
+/** The path and language a `recoveryEditKey` key names. */
+export function parseRecoveryEditKey(
+  key: string,
+): Readonly<{ path: string; language?: string }> {
+  // A field path never starts with "[", so only a language key does.
+  if (!key.startsWith("[")) return { path: key };
+  const [language, path] = JSON.parse(key) as [string, string];
+  return { language, path };
+}
+
 /**
  * Put one recovered edit back into a draft, or `null` when it no longer fits.
  * A translation edit writes or takes out a translation and never changes the

@@ -7,6 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { parseRecoveryEditKey } from "./content-editor-recovery";
 import { fieldsForEditorPage } from "./editor-page-selection";
 
 /**
@@ -46,6 +47,28 @@ export function recoveredLanguagesNote(
 }
 
 /**
+ * The note a conflict shows when some of the texts that changed elsewhere
+ * are in another language. Each language view marks only its own fields, so
+ * without this note an owner in the English view would not see a French
+ * conflict. A conflict in the default language alone adds no note.
+ */
+export function conflictNote(
+  errors: Readonly<Record<string, string>>,
+): string {
+  const languages = [
+    ...new Set(
+      Object.keys(errors).flatMap((key) => {
+        const { language } = parseRecoveryEditKey(key);
+        return language === undefined ? [] : [language];
+      }),
+    ),
+  ];
+  return languages.length === 0
+    ? ""
+    : `Someone else changed text you have not saved. Some of it is in ${languageList.format(languages.map(languageName))}.`;
+}
+
+/**
  * The field errors to show while the owner edits in `language`, keyed by
  * field path. An error on a translation is keyed by language and path (as
  * `recoveryEditKey` writes it), so each language view shows only its own
@@ -58,11 +81,8 @@ export function errorsInLanguage(
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(errors).flatMap(([key, message]) => {
-      // A field path never starts with "[", so only a translation key does.
-      if (!key.startsWith("[")) {
-        return language === defaultLanguage ? [[key, message]] : [];
-      }
-      const [keyLanguage, path] = JSON.parse(key) as [string, string];
+      const { language: keyLanguage = defaultLanguage, path } =
+        parseRecoveryEditKey(key);
       return keyLanguage === language ? [[path, message]] : [];
     }),
   );
@@ -90,15 +110,9 @@ export function inlineFieldPath(
     let rest: string[] = [];
     let value: unknown = section;
     for (const segment of placeInSection.split(".")) {
-      value =
-        typeof value === "object" && value !== null
-          ? (value as Record<string, unknown>)[segment]
-          : undefined;
-      const id =
-        typeof value === "object" && value !== null && "id" in value
-          ? value.id
-          : undefined;
-      if (typeof id === "string") {
+      value = childOf(value, segment);
+      const id = idOf(value);
+      if (id !== undefined) {
         owner = id;
         rest = [];
       } else {
@@ -112,21 +126,30 @@ export function inlineFieldPath(
   for (const segment of placeInSection.split(".")) {
     if (Array.isArray(value)) {
       const item: unknown = value[Number(segment)];
-      const id =
-        typeof item === "object" && item !== null && "id" in item
-          ? item.id
-          : undefined;
-      named.push(typeof id === "string" ? id : segment);
+      named.push(idOf(item) ?? segment);
       value = item;
     } else {
       named.push(segment);
-      value =
-        typeof value === "object" && value !== null
-          ? (value as Record<string, unknown>)[segment]
-          : undefined;
+      value = childOf(value, segment);
     }
   }
   return pageFieldPath(page, `${section.id}.props.${named.join(".")}`);
+}
+
+/** The `id` of an object, or `undefined` when it has no string id. */
+function idOf(value: unknown): string | undefined {
+  const id =
+    typeof value === "object" && value !== null && "id" in value
+      ? value.id
+      : undefined;
+  return typeof id === "string" ? id : undefined;
+}
+
+/** One property of an object or one item of a list, by its key. */
+function childOf(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
 }
 
 function nestedIds(value: unknown, found: Set<string>): Set<string> {

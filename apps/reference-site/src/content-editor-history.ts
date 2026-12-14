@@ -15,7 +15,10 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
-import { translationRecoveryValues } from "./content-editor-recovery";
+import {
+  parseRecoveryEditKey,
+  translationRecoveryValues,
+} from "./content-editor-recovery";
 import { languageName } from "./editor-language";
 
 /**
@@ -167,9 +170,9 @@ function concurrentTranslationConflicts(
     })
     .sort()
     .map((key) => {
-      // Every key here is a translation key, so it holds a language.
-      const [language, path] = JSON.parse(key) as [string, string];
-      return { language, path, key };
+      const { language, path } = parseRecoveryEditKey(key);
+      // Every key here is a translation key, so it names a language.
+      return { language: language!, path, key };
     });
 }
 

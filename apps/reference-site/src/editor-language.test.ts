@@ -7,6 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  conflictNote,
   errorsInLanguage,
   inlineFieldPath,
   languageName,
@@ -186,5 +187,22 @@ describe("the field errors a language view shows (#299)", () => {
       "section_hero.title": "French conflict",
       "section_contact.title": "Other French conflict",
     });
+  });
+});
+
+describe("the note a conflict shows (#299)", () => {
+  it("names the languages of the texts that changed elsewhere", () => {
+    expect(
+      conflictNote({
+        "section_hero.title": "English conflict",
+        '["fr","section_proof.quote"]': "French conflict",
+      }),
+    ).toBe(
+      "Someone else changed text you have not saved. Some of it is in French.",
+    );
+  });
+
+  it("says nothing when every conflict is in the default language", () => {
+    expect(conflictNote({ "section_hero.title": "English conflict" })).toBe("");
   });
 });

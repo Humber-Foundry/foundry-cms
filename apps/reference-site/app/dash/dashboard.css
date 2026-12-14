@@ -2518,7 +2518,8 @@
 /* A text with no translation shows the default-language text dimmed, with a
  * small mark. These rules are not scoped to the dashboard, because the
  * canvas draws the page inside its own frame. */
-.inline-text-missing {
+.inline-text-missing,
+.editor-field-missing [contenteditable] {
   opacity: 0.55;
 }
 
@@ -2546,11 +2547,6 @@
 .editor-field-missing textarea,
 .editor-field-missing select {
   color: var(--dash-ink-soft);
-}
-
-/* A rich-text body with no translation, on the canvas or in the panel. */
-.editor-field-missing [contenteditable] {
-  opacity: 0.55;
 }
 
 .editor-field-translation {
