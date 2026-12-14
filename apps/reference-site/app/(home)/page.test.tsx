@@ -41,9 +41,14 @@ describe("the page at /", () => {
     // The chooser is not a page, so its views are not counted (ADR-0061
     // section 7). A beacon would send a request that runs the Worker.
     expect(types).not.toContain(PageViewBeacon);
-    expect(await generateMetadata()).toEqual({
+    const origin = referenceSiteDefinition.site.canonicalOrigin;
+    expect(await generateMetadata()).toMatchObject({
       title: referenceSiteDefinition.site.name,
       description: referenceSiteDefinition.site.description,
+      alternates: {
+        canonical: `${origin}/`,
+        languages: { en: `${origin}/en/`, fr: `${origin}/fr/`, "x-default": `${origin}/` },
+      },
     });
   });
 });

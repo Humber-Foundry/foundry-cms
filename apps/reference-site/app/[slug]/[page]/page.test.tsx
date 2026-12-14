@@ -22,10 +22,15 @@ import { PageViewBeacon } from "@/components/page-view-beacon";
 import {
   aboutPageId,
   aboutQuoteFrench,
+  siteNameFrench,
   teamPageId,
   twoLanguageSite,
 } from "@/src/test-support/two-language-site";
-import LanguagePageRoute, { dynamicParams, generateStaticParams } from "./page";
+import LanguagePageRoute, {
+  dynamicParams,
+  generateMetadata,
+  generateStaticParams,
+} from "./page";
 
 type RendererProps = {
   page: { id: string; sections: ReadonlyArray<{ quote?: string }> };
@@ -95,5 +100,23 @@ describe("the page at /<lang>/<slug>", () => {
     mocks.getPublishedSite.mockResolvedValue(referenceSiteDefinition);
     expect(await generateStaticParams()).toEqual([]);
     await expect(route("en", "about")).rejects.toThrow("not_found");
+  });
+
+  it("gives /fr/a-propos the head of the page in French, with no English text", async () => {
+    const origin = referenceSiteDefinition.site.canonicalOrigin;
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ slug: "fr", page: "a-propos" }),
+    });
+
+    expect(metadata.title).toBe(siteNameFrench);
+    expect(metadata.description).toBeNull();
+    expect(metadata.alternates).toEqual({
+      canonical: `${origin}/fr/a-propos`,
+      languages: {
+        en: `${origin}/en/about`,
+        fr: `${origin}/fr/a-propos`,
+        "x-default": `${origin}/`,
+      },
+    });
   });
 });

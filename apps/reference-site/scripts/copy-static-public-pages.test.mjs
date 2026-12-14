@@ -12,6 +12,12 @@ import {
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { languageAlternatePaths } from "../src/public-language.ts";
+import {
+  aboutPageId,
+  teamPageId,
+  twoLanguageSite,
+} from "../src/test-support/two-language-site.ts";
 import {
   builtPublishedPhotoList,
   copyStaticPublicPages,
@@ -111,6 +117,125 @@ describe("static public output", () => {
     expect(await asset(root, "robots.txt")).toBe(
       "User-agent: *\nDisallow: /dash\nDisallow: /api\nDisallow: /__foundry\nSitemap: https://example.org/sitemap.xml\n",
     );
+  });
+
+  it("keeps the sitemap of a single-language site free of language alternates", async () => {
+    const root = await fixture({ pages: [{ id: "page_home", slug: "" }, { id: "page_about", slug: "about" }], posts: [] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await copyStaticPublicPages(root, { languages: { default: "en", available: ["en", "fr"], addressMode: "single" } });
+    expect(await asset(root, "sitemap.xml")).toBe(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+        "<url><loc>https://example.org/</loc></url><url><loc>https://example.org/about</loc></url></urlset>\n",
+    );
+  });
+
+  describe("the sitemap of a prefixed site", () => {
+    const postId = "00000000-0000-4000-8000-000000000001";
+    const origin = "https://example.org";
+
+    /** The two-language fixture of #296, built as the static copy step sees it. */
+    async function prefixedSite() {
+      const definition = twoLanguageSite();
+      const published = {
+        ...definition,
+        site: { ...definition.site, canonicalOrigin: origin },
+        blog: { posts: [{ id: postId, slug: "first-post", targetVisibility: "public" }] },
+      };
+      const root = await fixture({
+        files: [
+          "index.html", "blog.html", "_not-found.html", "blog/first-post.html",
+          "en.html", "en/about.html", "en/team.html", "fr.html", "fr/a-propos.html",
+        ],
+      });
+      await writeFile(join(root, "foundry/published-site.json"), JSON.stringify(published));
+      await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify({
+        version: 1,
+        pages: { [aboutPageId]: "2026-12-02", page_home: "2026-12-01" },
+        posts: {},
+      }));
+      const written = await copyStaticPublicPages(root);
+      return { written, sitemap: await asset(root, "sitemap.xml") };
+    }
+
+    /** Each `<url>` of the sitemap: its address, its date and its alternates. */
+    function entries(sitemap) {
+      return [...sitemap.matchAll(/<url>([\s\S]*?)<\/url>/gu)].map(([, body]) => ({
+        loc: body.match(/<loc>([^<]*)<\/loc>/u)[1],
+        lastmod: body.match(/<lastmod>([^<]*)<\/lastmod>/u)?.[1],
+        alternates: Object.fromEntries(
+          [...body.matchAll(/<xhtml:link rel="alternate" hreflang="([^"]+)" href="([^"]+)"\/>/gu)]
+            .map(([, language, href]) => [language, href]),
+        ),
+      }));
+    }
+
+    /** The static file Cloudflare serves for one address (ADR-0051, ADR-0061). */
+    function servedFile(loc) {
+      const path = new URL(loc).pathname;
+      if (path.endsWith("/")) return `${path.slice(1)}index.html`;
+      return `${path.slice(1)}.html`;
+    }
+
+    it("lists the chooser, then each page once per language it is shown in, then the posts", async () => {
+      const { sitemap } = await prefixedSite();
+      expect(sitemap).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
+      expect(entries(sitemap).map(({ loc }) => loc)).toEqual([
+        `${origin}/`,
+        `${origin}/en/`,
+        `${origin}/en/about`,
+        `${origin}/en/team`,
+        `${origin}/fr/`,
+        `${origin}/fr/a-propos`,
+        `${origin}/blog/first-post`,
+      ]);
+    });
+
+    it("lists only addresses that the static copy step writes as files", async () => {
+      const { written, sitemap } = await prefixedSite();
+      for (const { loc } of entries(sitemap)) {
+        expect(written, loc).toContain(servedFile(loc));
+      }
+    });
+
+    it("gives each page entry its alternates in every language that shows it, plus x-default", async () => {
+      const found = entries((await prefixedSite()).sitemap);
+      const about = { en: `${origin}/en/about`, fr: `${origin}/fr/a-propos`, "x-default": `${origin}/` };
+      expect(found.find(({ loc }) => loc === `${origin}/en/about`)).toEqual({ loc: `${origin}/en/about`, lastmod: "2026-12-02", alternates: about });
+      expect(found.find(({ loc }) => loc === `${origin}/fr/a-propos`)).toEqual({ loc: `${origin}/fr/a-propos`, lastmod: "2026-12-02", alternates: about });
+      const home = { en: `${origin}/en/`, fr: `${origin}/fr/`, "x-default": `${origin}/` };
+      for (const loc of [`${origin}/`, `${origin}/en/`, `${origin}/fr/`]) {
+        expect(found.find((entry) => entry.loc === loc)).toEqual({ loc, lastmod: "2026-12-01", alternates: home });
+      }
+    });
+
+    it("gives each page the same alternates as the hreflang links of its head", async () => {
+      const found = entries((await prefixedSite()).sitemap);
+      const definition = twoLanguageSite();
+      for (const page of definition.pages) {
+        const expected = Object.fromEntries(
+          Object.entries(languageAlternatePaths(definition, page.id))
+            .map(([language, path]) => [language, `${origin}${path}`]),
+        );
+        const own = found.filter(({ alternates }) => alternates.en === expected.en && alternates.fr === expected.fr);
+        expect(own.length, page.id).toBeGreaterThan(0);
+        for (const entry of own) expect(entry.alternates, page.id).toEqual(expected);
+      }
+    });
+
+    it("gives a page hidden in a language no entry and no alternate in it", async () => {
+      const found = entries((await prefixedSite()).sitemap);
+      expect(found.map(({ loc }) => loc)).not.toContain(`${origin}/fr/team`);
+      expect(found.find(({ loc }) => loc === `${origin}/en/team`).alternates).toEqual({
+        en: `${origin}/en/team`,
+        "x-default": `${origin}/`,
+      });
+      expect(teamPageId).toBe("page_team");
+    });
+
+    it("lists a post at its stored address, with no alternates, until the blog has language addresses", async () => {
+      const found = entries((await prefixedSite()).sitemap);
+      expect(found.at(-1)).toEqual({ loc: `${origin}/blog/first-post`, lastmod: undefined, alternates: {} });
+    });
   });
 
   it("omits lastmod and warns once when an older installation has no dates file", async () => {

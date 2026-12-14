@@ -1,0 +1,969 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import {
+  applyPageComposition,
+  findPageByCompositionSlotId,
+  homePage,
+  referenceSiteDefinition,
+  updateEditableSiteField,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+} from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "@/foundry/page-components";
+import {
+  clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
+  type ContentEditorOutboxRecord,
+} from "../src/content-editor-outbox";
+
+import { ContentEditor } from "./content-editor";
+
+/**
+ * Autosave starts a short time after each edit. These tests hold that save
+ * open on a stand-in revisions route and keep editing while it runs, the way
+ * an owner who works quickly does. Before #326 the editor refused every edit
+ * while a save ran, and a quick second choice was lost without a message.
+ *
+ * WHAT #326 PROMISES
+ * - An edit made while a save runs is taken. It stays on screen and in
+ *   memory, and the editor shows "Saving…".
+ * - That edit is held back from browser recovery storage and from the next
+ *   save until the save ends. A running save is not ended or sent under a new
+ *   key because of it.
+ * - When the save ends, the edit is compared with the confirmed revision and
+ *   becomes a pending edit as usual:
+ *   - success: the confirmed revision is the one the server returned;
+ *   - any other answer: the confirmed draft does not change. After a stale
+ *     answer, the sent edit and the new edit go to a fresh workspace
+ *     together, as the sent edit did before #326.
+ *   Browser recovery storage is then written for every outcome, conflict and
+ *   stale too.
+ * - A save whose answer was lost is kept and sent again under its key, also
+ *   when an undo left nothing else to save, because the server may hold it.
+ *
+ * THE ACCEPTED GAP. If the tab closes or crashes while a save runs, the edits
+ * made during that save can be lost. Before #326 those edits were refused, so
+ * this is not worse than before. Known cases:
+ * - The tab closes after the server stored the save, but before the "saved"
+ *   step wrote browser recovery storage again. Inside the gap.
+ * - An undo made during a save, then a lost answer, then a reload that finds
+ *   the server stored the save. The stored record has the save but no edits,
+ *   so the reload shows the saved draft and the undo is gone. The reload
+ *   comes after the save ended, but before #326 that undo was refused, so it
+ *   is not worse than before.
+ * #335 closes both cases with a full save model.
+ */
+
+/**
+ * How the stand-in route ends one save. `lost` stores the save and then fails
+ * on the network, the way a response lost on its way back looks to the editor.
+ */
+type SaveOutcome =
+  | "ok"
+  | "network"
+  | "conflict"
+  | "stale"
+  | "key conflict"
+  | "invalid"
+  | "acknowledged stale"
+  | "lost";
+
+type SaveBody = Readonly<{
+  baseRevision: number;
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  compositions?: ReadonlyArray<unknown>;
+}>;
+
+type HeldSave = Readonly<{
+  key: string;
+  body: SaveBody;
+  finish(outcome: SaveOutcome): void;
+}>;
+
+function revisionRecord(
+  workspaceId: string,
+  revision: number,
+  definition: SiteDefinition,
+) {
+  return {
+    workspaceId,
+    revision,
+    definition,
+    inputs: {
+      contentHash: `autosave-content-hash-${revision}`,
+      schemaVersion: "1.8.0",
+      rendererVersion: "renderer-autosave",
+      productionBase: "published-autosave",
+    },
+    createdAt: "2026-12-14T00:00:00.000Z",
+    createdBy: "membership-autosave",
+  };
+}
+
+/** The stored draft after one save, built the way the server builds it. */
+function applySave(definition: SiteDefinition, body: SaveBody): SiteDefinition {
+  let next = definition;
+  for (const edit of body.edits) {
+    const updated = updateEditableSiteField(next, edit);
+    if (updated === null) {
+      throw new Error(`stand_in_server_refused_edit:${edit.path}`);
+    }
+    next = updated;
+  }
+  for (const composition of body.compositions ?? []) {
+    const slotId = (composition as { slotId: string }).slotId;
+    const page = findPageByCompositionSlotId(next, slotId);
+    if (page === undefined) {
+      throw new Error(`stand_in_server_unknown_slot:${slotId}`);
+    }
+    const applied = applyPageComposition(
+      next,
+      page,
+      composition,
+      installedPageComponentRegistry,
+    );
+    if (!applied.ok) {
+      throw new Error(`stand_in_server_refused_composition:${slotId}`);
+    }
+    next = applied.definition;
+  }
+  return next;
+}
+
+/**
+ * A stand-in for the revisions route. Each save waits until the test finishes
+ * it, unless `hold` is false. A save on any revision but the stored one is
+ * refused as out of date, as the real route refuses it. A replayed attempt gets
+ * the answer its idempotency key already has.
+ */
+function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
+  let stored = { revision: 4, definition: referenceSiteDefinition };
+  const receipts = new Map<string, Response>();
+  const saves: HeldSave[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    const body =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : {};
+    if (
+      init?.method !== "POST" ||
+      !url.endsWith("/api/foundry-cms/revisions") ||
+      "operation" in body
+    ) {
+      return Response.json({ publication: null });
+    }
+    const key = new Headers(init.headers).get("idempotency-key") ?? "";
+    const outcome = await new Promise<SaveOutcome>((finish) => {
+      saves.push({ key, body: body as unknown as SaveBody, finish });
+      if (!hold) finish("ok");
+    });
+    if (outcome === "network") {
+      throw new TypeError("Failed to fetch");
+    }
+    if (outcome === "stale") {
+      return Response.json({ error: "revision_stale" }, { status: 409 });
+    }
+    if (outcome === "acknowledged stale") {
+      // The server stores the save, then says the deployment cannot render it.
+      const save = body as unknown as SaveBody;
+      stored = {
+        revision: stored.revision + 1,
+        definition: applySave(stored.definition, save),
+      };
+      return Response.json(
+        { error: "revision_stale", acknowledgedRevision: stored.revision },
+        { status: 409 },
+      );
+    }
+    if (outcome === "invalid") {
+      return Response.json(
+        { fields: { [siteNamePath]: "Enter a shorter name." } },
+        { status: 422 },
+      );
+    }
+    if (outcome === "key conflict") {
+      return Response.json(
+        { error: "idempotency_key_conflict" },
+        { status: 409 },
+      );
+    }
+    const receipt = receipts.get(key);
+    if (receipt !== undefined) {
+      return receipt.clone();
+    }
+    if (outcome === "lost") {
+      const save = body as unknown as SaveBody;
+      stored = {
+        revision: stored.revision + 1,
+        definition: applySave(stored.definition, save),
+      };
+      receipts.set(
+        key,
+        Response.json({
+          ...revisionRecord(workspaceId, stored.revision, stored.definition),
+          previewUrl: `/preview/autosave/${stored.revision}`,
+        }),
+      );
+      throw new TypeError("Failed to fetch");
+    }
+    const save = body as unknown as SaveBody;
+    if (outcome === "conflict" || save.baseRevision !== stored.revision) {
+      return Response.json({ error: "revision_conflict" }, { status: 409 });
+    }
+    stored = {
+      revision: stored.revision + 1,
+      definition: applySave(stored.definition, save),
+    };
+    const answer = Response.json({
+      ...revisionRecord(workspaceId, stored.revision, stored.definition),
+      previewUrl: `/preview/autosave/${stored.revision}`,
+    });
+    receipts.set(key, answer.clone());
+    return answer;
+  });
+  return {
+    saves,
+    stored: () => stored,
+    /** Stores a revision saved somewhere else, such as another editor. */
+    storeElsewhere(definition: SiteDefinition) {
+      stored = { revision: stored.revision + 1, definition };
+      return stored;
+    },
+  };
+}
+
+async function waitFor(
+  condition: () => boolean,
+  failure: string,
+  attempts = 300,
+): Promise<void> {
+  for (let index = 0; index < attempts; index += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  }
+  throw new Error(failure);
+}
+
+/** Waits long enough that a save which was going to start would have. */
+async function quietPeriod(): Promise<void> {
+  await new Promise((resolve) => window.setTimeout(resolve, 600));
+}
+
+type MountOptions = Readonly<{
+  design: boolean;
+  /** The revision the page loads. Revision 4, the start draft, by default. */
+  initial?: Readonly<{ revision: number; definition: SiteDefinition }>;
+  /** A fresh workspace opened to carry edits from a stale one. */
+  staleRecovery?: Readonly<{ id: string; sourceWorkspaceId: string }>;
+}>;
+
+function mountEditor(
+  workspaceId: string,
+  {
+    design,
+    initial = { revision: 4, definition: referenceSiteDefinition },
+    staleRecovery,
+  }: MountOptions,
+) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const initialRevision = revisionRecord(
+    workspaceId,
+    initial.revision,
+    initial.definition,
+  );
+  const render = (head = initialRevision) =>
+    root.render(
+      createElement(ContentEditor, {
+        csrfToken: "csrf-autosave",
+        initialRevision: initialRevision as never,
+        initialPreviewUrl: "/preview/autosave",
+        activeWorkspaceUrl: `/dash/design?workspace=${workspaceId}`,
+        revisionHead: head as never,
+        revisionHeadPreviewUrl: `/preview/autosave/${head.revision}`,
+        ...(staleRecovery === undefined ? {} : { staleRecovery }),
+        ...(design
+          ? {
+              heading: "Design",
+              fieldGroups: ["Design"],
+              showComposition: false,
+              showDesignDestination: true,
+              showPublicationHistory: false,
+            }
+          : {}),
+      }),
+    );
+  flushSync(() => render());
+  /** A newer revision reaches this page, as another editor's save does. */
+  const setHead = (revision: number, definition: SiteDefinition) =>
+    flushSync(() => render(revisionRecord(workspaceId, revision, definition)));
+  return { host, root, setHead };
+}
+
+const accentInput = (host: HTMLElement, value: string) =>
+  host.querySelector<HTMLInputElement>(
+    `.design-option input[name="design.colour.accent"][value="${value}"]`,
+  )!;
+
+const previewAccent = (host: HTMLElement) =>
+  host
+    .querySelector(".design-preview .site-canvas")
+    ?.getAttribute("data-colour-accent");
+
+function accentValues(host: HTMLElement): string[] {
+  return Array.from(
+    host.querySelectorAll<HTMLInputElement>(
+      '.design-option input[name="design.colour.accent"]',
+    ),
+  ).map((input) => input.value);
+}
+
+function accentEdit(body: SaveBody): unknown {
+  return body.edits.find((edit) => edit.path === "design.colour.accent")?.value;
+}
+
+const savedText = "All changes are saved.";
+const networkMessage =
+  "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
+const conflictMessage =
+  "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.";
+const staleMessage =
+  "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
+const acknowledgedStaleMessage =
+  "Revision 5 was saved, but the current deployment cannot render it. Start a fresh workspace to recover those edits; the saved revision remains preserved.";
+const keyConflictMessage = "The save did not finish. Press Save to try again.";
+const invalidMessage = "Review the highlighted fields.";
+
+const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
+const startName = referenceSiteDefinition.site.name;
+const nameA = "Name sent first";
+const nameB = "Name typed during the save";
+const nameX = "Name saved in another editor";
+
+function withSiteName(name: string): SiteDefinition {
+  return {
+    ...referenceSiteDefinition,
+    site: { ...referenceSiteDefinition.site, name },
+  };
+}
+
+/** Switches the page editor to Edit and returns a getter for the site name field. */
+async function siteNameField(page: HTMLElement) {
+  const editButton = Array.from(
+    page.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+  ).find((button) => button.textContent === "Edit")!;
+  await userEvent.click(editButton);
+  const field = () =>
+    page.querySelector<HTMLInputElement>(
+      `[data-field-path="${siteNamePath}"] input`,
+    )!;
+  await waitFor(() => field() !== null, "site_name_field_missing");
+  return field;
+}
+
+function toolbarButton(host: HTMLElement, name: string): HTMLButtonElement {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+    (button) => button.textContent?.trim() === name,
+  )!;
+}
+
+/** The status chip's own label, without its help text. */
+function statusLabel(host: HTMLElement): string {
+  return host.querySelector(".state-label")?.firstChild?.textContent ?? "";
+}
+
+/** The newest browser recovery record for a workspace, or null. */
+async function storedRecord(
+  workspaceId: string,
+): Promise<ContentEditorOutboxRecord | null> {
+  const records = await listContentEditorOutboxRecords(workspaceId);
+  return records.at(-1) ?? null;
+}
+
+function storedName(record: ContentEditorOutboxRecord | null): unknown {
+  return record?.edits.find((edit) => edit.path === siteNamePath)?.value;
+}
+
+/** What the owner does while the first save runs. */
+type OwnerAction = "nothing" | "edit" | "undo to start";
+
+/**
+ * Does one owner action while the first save runs. Returns the site name the
+ * working draft holds after it.
+ */
+async function doOwnerAction(
+  host: HTMLElement,
+  name: () => HTMLInputElement,
+  action: OwnerAction,
+): Promise<string> {
+  if (action === "nothing") return nameA;
+  if (action === "edit") {
+    await userEvent.fill(name(), nameB);
+    return nameB;
+  }
+  await userEvent.click(toolbarButton(host, "Undo"));
+  expect(name().value).toBe(startName);
+  return startName;
+}
+
+describe("editing while an autosave runs", () => {
+  const mounted: Array<ReturnType<typeof createRoot>> = [];
+  const workspaces: string[] = [];
+
+  async function open(workspaceId: string, design = true) {
+    return (await openEditor(workspaceId, { design })).host;
+  }
+
+  async function openEditor(workspaceId: string, options: MountOptions) {
+    await clearContentEditorOutbox(workspaceId);
+    workspaces.push(workspaceId);
+    return mount(workspaceId, options);
+  }
+
+  /** Opens the editor again without clearing browser recovery storage, as a reload does. */
+  async function reopen(workspaceId: string, design = true) {
+    return (await mount(workspaceId, { design })).host;
+  }
+
+  async function mount(workspaceId: string, options: MountOptions) {
+    const editor = mountEditor(workspaceId, options);
+    mounted.push(editor.root);
+    await waitFor(
+      () =>
+        editor.host.querySelector(
+          options.design
+            ? ".design-option input:not([disabled])"
+            : ".mode-toggle button",
+        ) !== null,
+      "editor_not_ready",
+    );
+    return editor;
+  }
+
+  afterEach(async () => {
+    for (const root of mounted.splice(0)) {
+      flushSync(() => root.unmount());
+    }
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.includes("workspace_kept_")) window.localStorage.removeItem(key);
+    }
+    for (const workspaceId of workspaces.splice(0)) {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("keeps a design choice made during a save and sends it next, on the new revision", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_design");
+    const host = await open("workspace_autosave_design");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+
+    await userEvent.click(accentInput(host, first!));
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    await userEvent.click(accentInput(host, second!));
+    expect(previewAccent(host)).toBe(second);
+
+    route.saves[0]!.finish("ok");
+    await waitFor(() => route.saves.length === 2, "second_save_not_sent");
+    // The save's answer did not put the older choice back on screen.
+    expect(previewAccent(host)).toBe(second);
+    expect(accentEdit(route.saves[1]!.body)).toBe(second);
+    expect(route.saves[1]!.body.baseRevision).toBe(5);
+    expect(route.saves[1]!.key).not.toBe(route.saves[0]!.key);
+
+    route.saves[1]!.finish("ok");
+    await waitFor(
+      () => host.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(host.textContent).not.toContain(conflictMessage);
+    expect(route.stored().revision).toBe(6);
+    expect(route.stored().definition.design.colour.accent).toBe(second);
+  });
+
+  it("keeps the choice and resends the running save under its own key when the save fails on the network", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_network");
+    const host = await open("workspace_autosave_network");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+
+    await userEvent.click(accentInput(host, first!));
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    await userEvent.click(accentInput(host, second!));
+    route.saves[0]!.finish("network");
+
+    await waitFor(
+      () => host.textContent?.includes(networkMessage) === true,
+      "network_message_not_shown",
+    );
+    expect(previewAccent(host)).toBe(second);
+
+    // The edit did not cancel or re-key the attempt that was running: the
+    // retry sends that same attempt, so a server that stored it already
+    // answers from its receipt and nothing is saved twice.
+    await waitFor(() => route.saves.length === 2, "retry_not_sent");
+    expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+    expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
+    route.saves[1]!.finish("ok");
+
+    // Then the newer choice is sent on the revision that save returned.
+    await waitFor(() => route.saves.length === 3, "newer_choice_not_sent");
+    expect(accentEdit(route.saves[2]!.body)).toBe(second);
+    expect(route.saves[2]!.body.baseRevision).toBe(5);
+    route.saves[2]!.finish("ok");
+    await waitFor(
+      () => host.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(previewAccent(host)).toBe(second);
+    expect(route.stored().definition.design.colour.accent).toBe(second);
+  });
+
+  it("undoes a choice made during a save, and redoes it", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_undo");
+    const host = await open("workspace_autosave_undo");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+    const toolbarButton = (name: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+        (button) => button.textContent?.trim() === name,
+      )!;
+
+    await userEvent.click(accentInput(host, first!));
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    await userEvent.click(accentInput(host, second!));
+    await userEvent.click(toolbarButton("Undo"));
+    expect(previewAccent(host)).toBe(first);
+
+    route.saves[0]!.finish("ok");
+    await waitFor(
+      () => host.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    await quietPeriod();
+    // Undo went back to exactly what the save sent, so nothing is left to send.
+    expect(route.saves).toHaveLength(1);
+
+    await userEvent.click(toolbarButton("Redo"));
+    expect(previewAccent(host)).toBe(second);
+    await waitFor(() => route.saves.length === 2, "redo_not_sent");
+    expect(accentEdit(route.saves[1]!.body)).toBe(second);
+    expect(route.saves[1]!.body.baseRevision).toBe(5);
+  });
+
+  it("keeps a page field typed during a save", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_field");
+    const host = await open("workspace_autosave_field", false);
+    const editButton = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+    ).find((button) => button.textContent === "Edit")!;
+    await userEvent.click(editButton);
+    const siteName = () =>
+      host.querySelector<HTMLInputElement>(
+        `[data-field-path="${referenceSiteDefinition.site.id}.name"] input`,
+      )!;
+    await waitFor(() => siteName() !== null, "site_name_field_missing");
+
+    await userEvent.fill(siteName(), "Name sent first");
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    expect(siteName().disabled).toBe(false);
+    await userEvent.fill(siteName(), "Name typed during the save");
+
+    route.saves[0]!.finish("ok");
+    await waitFor(() => route.saves.length === 2, "second_save_not_sent");
+    expect(siteName().value).toBe("Name typed during the save");
+    expect(route.saves[1]!.body.baseRevision).toBe(5);
+    expect(route.saves[1]!.body.edits).toContainEqual(
+      expect.objectContaining({
+        path: `${referenceSiteDefinition.site.id}.name`,
+        value: "Name typed during the save",
+      }),
+    );
+  });
+
+  it("keeps a section added on the canvas during a save", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_canvas");
+    const host = await open("workspace_autosave_canvas", false);
+    const editButton = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+    ).find((button) => button.textContent === "Edit")!;
+    await userEvent.click(editButton);
+    await waitFor(
+      () => host.querySelector(".visual-component-editor") !== null,
+      "canvas_not_ready",
+    );
+    const siteName = host.querySelector<HTMLInputElement>(
+      `[data-field-path="${referenceSiteDefinition.site.id}.name"] input`,
+    )!;
+
+    await userEvent.fill(siteName, "Name sent first");
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    host.querySelector<HTMLElement>(".add-section-menu summary")!.click();
+    await waitFor(
+      () => host.querySelector(".add-section-menu button") !== null,
+      "add_section_menu_closed",
+    );
+    const addStory = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".add-section-menu button"),
+    ).find((button) => button.textContent === "Image and copy story")!;
+    expect(addStory.disabled).toBe(false);
+    addStory.click();
+
+    route.saves[0]!.finish("ok");
+    await waitFor(() => route.saves.length === 2, "canvas_change_not_sent");
+    expect(route.saves[1]!.body.baseRevision).toBe(5);
+    route.saves[1]!.finish("ok");
+    await waitFor(
+      () => host.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(
+      homePage(route.stored().definition).sections.filter(
+        (section) =>
+          section.type === "registered" &&
+          section.component === "imageCopyStory",
+      ),
+    ).toHaveLength(1);
+    expect(route.stored().definition.site.name).toBe("Name sent first");
+  });
+
+  it("keeps a choice made in the same moment the autosave starts", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_same_moment", {
+      hold: false,
+    });
+    const host = await open("workspace_autosave_same_moment");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+    // The owner's click arrives in the same task that starts the autosave,
+    // before the page has drawn again. That is the moment #326 lost it: the
+    // control still looked ready, and the editor refused the edit with no
+    // message.
+    // Autosave waits 250 ms after an edit (`useContentEditorAutosave`).
+    const realSetTimeout = window.setTimeout.bind(window);
+    let armed = false;
+    vi.spyOn(window, "setTimeout").mockImplementation(((
+      callback: () => void,
+      delay?: number,
+    ) =>
+      realSetTimeout(() => {
+        callback();
+        if (armed && delay === 250) {
+          armed = false;
+          accentInput(host, second!).click();
+        }
+      }, delay)) as typeof window.setTimeout);
+
+    armed = true;
+    accentInput(host, first!).click();
+    await waitFor(() => !armed, "autosave_did_not_start");
+    // The request leaves after the attempt is written to browser recovery storage.
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    expect(accentEdit(route.saves[0]!.body)).toBe(first);
+    expect(previewAccent(host)).toBe(second);
+    await waitFor(() => route.saves.length === 2, "second_choice_not_sent");
+    expect(accentEdit(route.saves[1]!.body)).toBe(second);
+    expect(route.saves[1]!.body.baseRevision).toBe(5);
+  });
+
+  it("keeps a choice made during a failed save when the page reloads before the retry lands", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_reload");
+    const host = await open("workspace_autosave_reload");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+
+    await userEvent.click(accentInput(host, first!));
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    await userEvent.click(accentInput(host, second!));
+    route.saves[0]!.finish("network");
+    // The retry sends the first save's attempt again. Browser recovery storage now
+    // holds that attempt next to the newer choice.
+    await waitFor(() => route.saves.length === 2, "retry_not_sent");
+    expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+
+    // The page reloads before the retry lands.
+    const [before] = mounted.splice(0);
+    flushSync(() => before!.unmount());
+    document.body.replaceChildren();
+    const reloaded = await reopen("workspace_autosave_reload");
+    await waitFor(
+      () => previewAccent(reloaded) === second,
+      "recovered_choice_not_shown",
+    );
+
+    // The reloaded editor sends the stored attempt under its own key, and the
+    // server stores the first choice from it.
+    await waitFor(() => route.saves.length === 3, "restored_attempt_not_sent");
+    expect(route.saves[2]!.key).toBe(route.saves[0]!.key);
+    expect(route.saves[2]!.body).toEqual(route.saves[0]!.body);
+    route.saves[2]!.finish("ok");
+
+    // The newer choice is still on screen, still to be saved, and is sent on
+    // the revision that save returned.
+    await waitFor(() => route.saves.length === 4, "newer_choice_not_sent");
+    expect(previewAccent(reloaded)).toBe(second);
+    expect(accentEdit(route.saves[3]!.body)).toBe(second);
+    expect(route.saves[3]!.body.baseRevision).toBe(5);
+    route.saves[3]!.finish("ok");
+    await waitFor(
+      () => reloaded.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(route.stored().definition.design.colour.accent).toBe(second);
+  }, 60_000);
+
+  describe("no edit made during a save is lost while the tab stays open", () => {
+    const outcomes = [
+      ["success", "ok"],
+      ["lost answer", "lost"],
+      ["conflict", "conflict"],
+      ["stale", "stale"],
+      ["acknowledged stale", "acknowledged stale"],
+      ["idempotency_key_conflict", "key conflict"],
+      ["422", "invalid"],
+      ["network failure", "network"],
+      ["external revision with the sent value", "external sent"],
+      ["external revision with another value", "external other"],
+    ] as const;
+    // "nothing" shows each outcome is the same as before #326.
+    const actions = ["nothing", "edit", "undo to start"] as const;
+    const cases = outcomes.flatMap(([row, outcome]) =>
+      actions.map((action) => ({ row, outcome, action })),
+    );
+
+    /** Answers every save from `from` on, until the editor says Saved. */
+    async function answerEverySave(
+      route: ReturnType<typeof standInRevisionsRoute>,
+      host: HTMLElement,
+      from: number,
+    ) {
+      await waitFor(() => {
+        for (const save of route.saves.slice(from)) save.finish("ok");
+        return statusLabel(host) === "Saved";
+      }, "draft_not_saved");
+    }
+
+    async function waitForRecord(
+      workspaceId: string,
+      condition: (record: ContentEditorOutboxRecord | null) => boolean,
+      failure: string,
+    ): Promise<ContentEditorOutboxRecord | null> {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const record = await storedRecord(workspaceId);
+        if (condition(record)) return record;
+        await new Promise((resolve) => window.setTimeout(resolve, 10));
+      }
+      throw new Error(failure);
+    }
+
+    it.each(cases)("$row, $action", async ({ row, outcome, action }) => {
+      const workspaceId = `workspace_kept_${row}_${action}`.replace(
+        /\W+/g,
+        "_",
+      );
+      const route = standInRevisionsRoute(workspaceId);
+      const editor = await openEditor(workspaceId, { design: false });
+      const host = editor.host;
+      const name = await siteNameField(host);
+      await userEvent.fill(name(), nameA);
+      await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+      const finalName = await doOwnerAction(host, name, action);
+      expect(statusLabel(host)).toBe("Saving…");
+
+      if (outcome === "external sent" || outcome === "external other") {
+        // Another editor of this workspace saves revision 5 while this save
+        // runs, so this save is refused as out of date when it ends.
+        const elsewhere = route.storeElsewhere(
+          withSiteName(outcome === "external sent" ? nameA : nameX),
+        );
+        editor.setHead(elsewhere.revision, elsewhere.definition);
+        expect(name().value).toBe(finalName);
+        route.saves[0]!.finish("ok");
+        await waitFor(
+          () => host.textContent?.includes(conflictMessage) === true,
+          "conflict_message_not_shown",
+        );
+        expect(name().value).toBe(finalName);
+        // Browser recovery storage keeps the value on screen as a change
+        // against revision 5, or nothing when the two are the same.
+        await waitForRecord(
+          workspaceId,
+          (record) =>
+            finalName === elsewhere.definition.site.name
+              ? record === null
+              : record?.baseRevision === 5 &&
+                storedName(record) === finalName,
+          "edit_not_stored_against_the_newer_revision",
+        );
+        expect(route.saves).toHaveLength(1);
+        return;
+      }
+
+      route.saves[0]!.finish(outcome);
+
+      if (outcome === "ok") {
+        if (action === "nothing") {
+          await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+          await quietPeriod();
+          expect(route.saves).toHaveLength(1);
+          expect(route.stored().definition.site.name).toBe(nameA);
+          return;
+        }
+        // The edit is sent next, on the revision the save returned.
+        await waitFor(() => route.saves.length === 2, "edit_not_sent_next");
+        expect(route.saves[1]!.body.baseRevision).toBe(5);
+        await answerEverySave(route, host, 1);
+        expect(route.stored().definition.site.name).toBe(finalName);
+        return;
+      }
+      if (outcome === "lost" || outcome === "network") {
+        if (action === "nothing") {
+          // As before #326, the owner presses Save to send it again.
+          await waitFor(
+            () => host.textContent?.includes(networkMessage) === true,
+            "network_message_not_shown",
+          );
+          await userEvent.click(toolbarButton(host, "Save"));
+        }
+        // The kept save goes again under its key, then the edit on 5.
+        await waitFor(() => route.saves.length === 2, "save_not_sent_again");
+        expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+        expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
+        route.saves[1]!.finish("ok");
+        if (action === "nothing") {
+          await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+          await quietPeriod();
+          expect(route.saves).toHaveLength(2);
+          expect(route.stored().definition.site.name).toBe(nameA);
+          return;
+        }
+        await waitFor(() => route.saves.length === 3, "edit_not_sent_next");
+        expect(route.saves[2]!.body.baseRevision).toBe(5);
+        await answerEverySave(route, host, 2);
+        expect(host.textContent).not.toContain(conflictMessage);
+        expect(route.stored().definition.site.name).toBe(finalName);
+        return;
+      }
+      if (outcome === "conflict" || outcome === "stale") {
+        await waitFor(
+          () =>
+            host.textContent?.includes(
+              outcome === "conflict" ? conflictMessage : staleMessage,
+            ) === true,
+          "out_of_date_message_not_shown",
+        );
+        // The save was not applied. The edit is on screen, and storage holds
+        // it as a change against revision 4.
+        expect(name().value).toBe(finalName);
+        await waitForRecord(
+          workspaceId,
+          (record) =>
+            finalName === startName
+              ? record === null
+              : record?.baseRevision === 4 && storedName(record) === finalName,
+          "edit_not_stored",
+        );
+        expect(route.stored().definition.site.name).toBe(startName);
+        return;
+      }
+      if (outcome === "acknowledged stale") {
+        // The server stored the save as revision 5, but this deployment
+        // cannot render it, so the owner starts a fresh workspace from
+        // production. Browser recovery storage keeps every change against the draft
+        // the save started from, as before #326, so the fresh workspace gets
+        // the sent edit and any edit made during the save.
+        await waitFor(
+          () => host.textContent?.includes(acknowledgedStaleMessage) === true,
+          "acknowledged_stale_message_not_shown",
+        );
+        expect(route.stored().definition.site.name).toBe(nameA);
+        expect(name().value).toBe(finalName);
+        const record = await waitForRecord(
+          workspaceId,
+          (candidate) =>
+            finalName === startName
+              ? candidate === null
+              : storedName(candidate) === finalName,
+          "edit_not_kept_for_the_fresh_workspace",
+        );
+        if (record !== null) {
+          expect(
+            record.edits.find((edit) => edit.path === siteNamePath)?.baseValue,
+          ).toBe(startName);
+        }
+        // The owner starts a fresh workspace. The stand-in route does not
+        // create one, so the page stays here after it writes the edits it
+        // carries; the fresh workspace is then opened on production.
+        await userEvent.click(toolbarButton(host, "Start a fresh draft"));
+        const recoveryPrefix = `foundry-cms:stale-edit-recovery:${workspaceId}:`;
+        let recoveryKey: string | undefined;
+        await waitFor(() => {
+          recoveryKey = Object.keys(window.localStorage).find((key) =>
+            key.startsWith(recoveryPrefix),
+          );
+          return recoveryKey !== undefined;
+        }, "edits_not_carried_to_a_fresh_workspace");
+        const freshWorkspaceId = `${workspaceId}_fresh`;
+        const fresh = await openEditor(freshWorkspaceId, {
+          design: false,
+          initial: { revision: 1, definition: referenceSiteDefinition },
+          staleRecovery: {
+            id: recoveryKey!.slice(recoveryPrefix.length),
+            sourceWorkspaceId: workspaceId,
+          },
+        });
+        const freshName = await siteNameField(fresh.host);
+        await waitFor(
+          () => freshName().value === finalName,
+          "fresh_workspace_does_not_hold_the_owner_value",
+        );
+        return;
+      }
+      // idempotency_key_conflict and 422: the save was not applied.
+      await waitFor(
+        () =>
+          host.textContent?.includes(
+            outcome === "key conflict" ? keyConflictMessage : invalidMessage,
+          ) === true,
+        "known_failure_message_not_shown",
+      );
+      expect(name().value).toBe(finalName);
+      if (action === "nothing") {
+        // As before #326: the edit stays, and storage keeps it.
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        await waitForRecord(
+          workspaceId,
+          (record) => storedName(record) === nameA,
+          "sent_edit_not_stored",
+        );
+        return;
+      }
+      if (finalName === startName) {
+        // Nothing is left to save, and the server never took the save.
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        expect(route.stored().definition.site.name).toBe(startName);
+        return;
+      }
+      // The edit goes in a new save, under a new key.
+      await waitFor(() => route.saves.length === 2, "edit_not_sent_next");
+      expect(route.saves[1]!.key).not.toBe(route.saves[0]!.key);
+      await answerEverySave(route, host, 1);
+      expect(route.stored().definition.site.name).toBe(finalName);
+    });
+  });
+});

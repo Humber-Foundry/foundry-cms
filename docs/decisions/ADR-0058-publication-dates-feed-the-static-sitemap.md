@@ -1,6 +1,9 @@
 # ADR-0058: Publication dates feed the static sitemap
 
 - **Status:** Accepted
+- **Amended:** 2026-12-13 by
+  [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md)
+  (a `prefixed` site lists each page once per language, with alternates)
 - **Date:** 2026-12-13
 - **Issue:** [#279](https://github.com/Humber-Foundry/foundry-cms/issues/279)
 - **Related:** [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md),
@@ -47,8 +50,10 @@ URL of every published page and public post. Each entry with a known date has
 `<lastmod>`; an entry with an unknown date omits it. It uses the fixed `/blog`
 address while the product
 has no custom blog address setting. It does not add language entries before
-the language schema and static routes exist. `robots.txt` disallows `/dash`,
-`/api` and `/__foundry` and points to the sitemap.
+the language schema and static routes exist. ADR-0062 adds them: a
+`prefixed` site lists each page once per language, with alternates.
+`robots.txt` disallows `/dash`, `/api` and `/__foundry` and points to the
+sitemap.
 
 An older installation can build without the dates file. The build logs one
 plain warning and omits `<lastmod>` from every entry. A malformed present

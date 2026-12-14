@@ -60,7 +60,8 @@
 | [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) | Page views are counted by a same-origin beacon that writes the same point as before, with no cookie and no identifier | Accepted | 2026-12-12 |
 | [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md) | Schema 1.8.0 stores the languages and the translations, with no new serialization version | Accepted | 2026-12-12 |
 | [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) | Responsive photo copies are made at build time by the static copy step | Accepted | 2026-12-12 |
-| [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md) | Publication dates feed the static sitemap | Accepted | 2026-12-13 |
+| [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md) | Publication dates feed the static sitemap | Accepted, amended 2026-12-13 | 2026-12-13 |
 | [ADR-0059](ADR-0059-registered-text-gets-field-paths-from-the-component-registry.md) | The text of a registered section gets its field paths from the installation's component registry | Accepted, amended 2026-12-13 | 2026-12-13 |
 | [ADR-0060](ADR-0060-product-strings-are-a-catalogue-an-installation-can-override.md) | Product strings are a catalogue in `en` and `fr`, and an installation overrides single strings in `foundry/` | Accepted | 2026-12-13 |
-| [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md) | A `prefixed` site serves each page at `/<lang>/<slug>` from its language view, and `/` is a language chooser | Accepted | 2026-12-13 |
+| [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md) | A `prefixed` site serves each page at `/<lang>/<slug>` from its language view, and `/` is a language chooser | Accepted, amended 2026-12-13 | 2026-12-13 |
+| [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md) | Each language page has its own head and its own sitemap entry, and a meta tag never shows default-language text | Accepted | 2026-12-13 |

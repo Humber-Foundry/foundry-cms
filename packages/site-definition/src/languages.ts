@@ -379,6 +379,33 @@ export function languageView(
   };
 }
 
+/**
+ * The Site Definition that the meta tags of one language read (spec #291
+ * section 5.2, decision 16). Read-time only, never stored.
+ *
+ * It is the language view, with one change: each plain-text field that has
+ * no translation in `language` is blank, not default-language text. A meta
+ * tag cannot carry `lang`, so default-language text there would be wrong.
+ * The ADR-0008 SEO fallback then runs on this definition and finds only text
+ * in `language`. In the default language it is the language view itself.
+ * See ADR-0062.
+ */
+export function languageSeoView(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  const view = languageView(definition, language, pageComponents);
+  if (view.defaultTextPaths.size === 0) return view.definition;
+  const blanks = new Map<string, TranslationText>();
+  for (const field of listTranslatableSiteFields(view.definition, pageComponents)) {
+    if (field.format === "plainText" && view.defaultTextPaths.has(field.path)) {
+      blanks.set(field.path, "");
+    }
+  }
+  return withTranslatableFieldValues(view.definition, blanks, pageComponents);
+}
+
 function hasText(field: TranslatableSiteField): boolean {
   return typeof field.value === "string"
     ? field.value.trim() !== ""

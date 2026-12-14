@@ -1,11 +1,17 @@
+import type { Metadata } from "next";
+
 import {
+  absoluteSiteUrl,
   findPageById,
+  homePage,
   homePageSlug,
   isShownInLanguage,
+  languageSeoView,
   languageView,
   listTranslatableSiteFields,
   pageFieldPath,
   parseSiteHref,
+  resolvePageSeo,
   resolveSiteHref,
   type BlogPost,
   type PageComponentRegistry,
@@ -20,6 +26,7 @@ import {
   productStringMarks,
   type ProductStrings,
 } from "./product-strings";
+import { shareImages } from "./public-metadata";
 import { findPublicPage } from "./public-page";
 import { languagesDefaultFirst } from "./site-languages";
 
@@ -51,7 +58,7 @@ export function languageName(language: string): string {
 }
 
 /** The address of one page in one language: `/<lang>/` or `/<lang>/<slug>`. */
-export function languagePagePath(language: string, slug: string): string {
+export function languagePagePath(language: string, slug: string): `/${string}` {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
@@ -390,4 +397,145 @@ export function pageProductStringMarks<Group extends keyof ProductStrings>(
   return publicLanguage === undefined
     ? {}
     : productStringMarks(publicLanguage.language, group);
+}
+
+/**
+ * The Open Graph locale of a language: its BCP 47 tag with "_" in place of
+ * "-", so `fr-CA` is `fr_CA` and `fr` stays `fr` (ADR-0062).
+ */
+export function openGraphLocale(language: string): string {
+  return language.replaceAll("-", "_");
+}
+
+/**
+ * The address of the page `pageId` in each language that shows it, in site
+ * order, then `x-default`: the language chooser at `/` (spec #291 section
+ * 5.4). The `hreflang` links of a page and its sitemap entries list these.
+ */
+export function languageAlternatePaths(
+  definition: SiteDefinition,
+  pageId: string,
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
+  for (const language of definition.site.languages.available) {
+    const slug = slugInLanguage(definition, language, pageId);
+    if (slug !== null) paths[language] = languagePagePath(language, slug);
+  }
+  paths["x-default"] = "/";
+  return paths;
+}
+
+/**
+ * The canonical address and the `hreflang` links, or nothing when the site
+ * has no site address (`canonical` is then `null`, see ADR-0008).
+ */
+function languageAddresses(
+  definition: SiteDefinition,
+  canonical: string | null,
+  alternates: Readonly<Record<string, `/${string}`>>,
+): Pick<Metadata, "metadataBase" | "alternates"> {
+  if (canonical === null) return {};
+  const origin = definition.site.canonicalOrigin;
+  return {
+    // Next resolves any relative metadata address against this base. Every
+    // address here is already absolute (see `publicMetadata`).
+    metadataBase: new URL(new URL(canonical).origin),
+    alternates: {
+      canonical,
+      languages: Object.fromEntries(
+        Object.entries(alternates).map(([language, alternate]) => [
+          language,
+          // The origin is set, because `canonical` is not `null`.
+          absoluteSiteUrl(origin, alternate),
+        ]),
+      ),
+    },
+  };
+}
+
+/**
+ * The head of the page `pageId` at its address in `language`. See ADR-0062.
+ *
+ * - The SEO fallback runs inside the language (decision 16). Text that has
+ *   no translation counts as blank, so no meta tag shows default-language
+ *   text. A tag with no text in the language is left out.
+ * - A page always has a title. On the home page it is the SEO title, then
+ *   the site name, then the home page name. On another page it is the SEO
+ *   title, then the page name with the site name, then the site name. Each
+ *   one counts only when it is in the language. With no text in the
+ *   language at all, the title is the name of the language, in that
+ *   language. `og:title` and `twitter:title` are the same text.
+ * - The description is `null` when it is left out, so the English
+ *   description of the root layout does not show.
+ * - The canonical address is the page's own address in `language`. The
+ *   `hreflang` links list every language that shows the page, plus
+ *   `x-default`. Both need the site address (ADR-0008).
+ * - `og:locale` names `language`, and `og:locale:alternate` the other
+ *   languages of the page.
+ */
+export function languagePageMetadata(
+  definition: SiteDefinition,
+  language: string,
+  pageId: string,
+  pageComponents?: PageComponentRegistry,
+): Metadata {
+  const view = languageSeoView(definition, language, pageComponents);
+  const page = findPageById(view, pageId);
+  if (page === undefined) throw new Error(`page_not_found:${pageId}`);
+  const path = languagePagePath(language, page.slug);
+  const seo = resolvePageSeo(view, page, path);
+  const alternates = languageAlternatePaths(definition, pageId);
+  const otherLocales = definition.site.languages.available
+    .filter((other) => other !== language && alternates[other] !== undefined)
+    .map(openGraphLocale);
+  const images = shareImages(seo);
+  const description = seo.description === "" ? {} : { description: seo.description };
+  const siteName = view.site.name.trim();
+  // A page always has a title. On the home page, `resolvePageSeo` tries
+  // only the site name, so the home page name in the language comes next.
+  // The language name is the last choice. Next.js copies the title into
+  // og:title and twitter:title when they are unset, so they are set to the
+  // same text here.
+  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
+  const title = seo.title || homeName || languageName(language);
+  return {
+    title,
+    description: seo.description === "" ? null : seo.description,
+    ...(seo.keywords.length === 0 ? {} : { keywords: [...seo.keywords] }),
+    ...languageAddresses(definition, seo.canonicalUrl, alternates),
+    openGraph: {
+      type: "website",
+      ...(siteName === "" ? {} : { siteName }),
+      title,
+      ...description,
+      ...(seo.canonicalUrl === null ? {} : { url: seo.canonicalUrl }),
+      ...(images === undefined ? {} : { images }),
+      locale: openGraphLocale(language),
+      ...(otherLocales.length === 0 ? {} : { alternateLocale: otherLocales }),
+    },
+    twitter: {
+      card: images === undefined ? "summary" : "summary_large_image",
+      title,
+      ...description,
+      ...(images === undefined ? {} : { images }),
+    },
+  };
+}
+
+/**
+ * The head of the language chooser at `/`. The chooser is in the default
+ * language, so it keeps the default-language site name and description.
+ * It is the `x-default` page: it is canonical to `/` and lists the home
+ * page of each language (ADR-0062).
+ */
+export function languageChooserMetadata(definition: SiteDefinition): Metadata {
+  return {
+    title: definition.site.name,
+    description: definition.site.description,
+    ...languageAddresses(
+      definition,
+      absoluteSiteUrl(definition.site.canonicalOrigin, "/"),
+      languageAlternatePaths(definition, homePage(definition).id),
+    ),
+  };
 }

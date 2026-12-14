@@ -7,7 +7,10 @@ import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
-import { publicLanguageRoutePage } from "@/src/public-language";
+import {
+  languagePageMetadata,
+  publicLanguageRoutePage,
+} from "@/src/public-language";
 import {
   addressLanguage,
   languageHomeSegments,
@@ -58,7 +61,19 @@ async function loadSitePage(props: SitePageRouteProps) {
 export async function generateMetadata(
   props: SitePageRouteProps,
 ): Promise<Metadata> {
-  const { definition, page } = await loadSitePage(props);
+  const { definition, page, publicLanguage } = await loadSitePage(props);
+  if (publicLanguage !== undefined) {
+    // A language home page. The head needs the stored definition, not the
+    // language view: it must see which texts have no translation, so that
+    // it can leave them out of the meta tags (ADR-0062).
+    const stored = await installedSite.application.queries.getPublishedSite();
+    return languagePageMetadata(
+      stored,
+      publicLanguage.language,
+      page.id,
+      installedSite.pageComponents,
+    );
+  }
   return pageRouteMetadata(definition, page);
 }
 

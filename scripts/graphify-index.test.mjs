@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +14,7 @@ import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
@@ -24,6 +25,56 @@ const graphifyIndexScript = join(
   "graphify-index.mjs",
 );
 const refreshLockRef = "refs/graphify/refresh-lock";
+
+let emptyRepository;
+
+afterAll(() => {
+  if (emptyRepository !== undefined) {
+    rmSync(emptyRepository, { recursive: true, force: true });
+  }
+});
+
+// Check the path against .graphifyignore alone. The check runs in an empty
+// repository, so no .gitignore file and no .git/info/exclude file can match.
+function isGraphifyIgnored(path) {
+  if (emptyRepository === undefined) {
+    emptyRepository = mkdtempSync(
+      join(tmpdir(), "foundry-graphify-ignore-check-"),
+    );
+    git(emptyRepository, "init", "--quiet");
+  }
+  return (
+    spawnSync(
+      "git",
+      [
+        "-c",
+        `core.excludesFile=${join(repositoryRoot, ".graphifyignore")}`,
+        "check-ignore",
+        "--no-index",
+        "--quiet",
+        path,
+      ],
+      { cwd: emptyRepository },
+    ).status === 0
+  );
+}
+
+// A Site Definition JSON file has both version keys at the top level.
+function isSiteDefinitionJson(path) {
+  let value;
+  try {
+    value = JSON.parse(readFileSync(join(repositoryRoot, path), "utf8"));
+  } catch {
+    return false;
+  }
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    "definitionVersion" in value &&
+    "schemaVersion" in value
+  );
+}
 
 function git(repository, ...arguments_) {
   return execFileSync("git", arguments_, {
@@ -398,27 +449,30 @@ function runIndexAsync(repository, arguments_, options) {
 
 describe("commit-pinned Graphify index", () => {
   it("excludes installation-owned editorial data without excluding installation source", () => {
-    const graphifyIgnore = join(repositoryRoot, ".graphifyignore");
-    const isIgnored = (path) =>
-      spawnSync(
-        "git",
-        [
-          "-c",
-          `core.excludesFile=${graphifyIgnore}`,
-          "check-ignore",
-          "--no-index",
-          "--quiet",
-          path,
-        ],
-        { cwd: repositoryRoot },
-      ).status === 0;
-
     expect(
-      isIgnored("apps/reference-site/foundry/published-site.json"),
+      isGraphifyIgnored("apps/reference-site/foundry/published-site.json"),
     ).toBe(true);
     expect(
-      isIgnored("apps/reference-site/foundry/site-definition.ts"),
+      isGraphifyIgnored("apps/reference-site/foundry/site-definition.ts"),
     ).toBe(false);
+  });
+
+  it("excludes every tracked Site Definition JSON file from code extraction", () => {
+    // Graphify gets no nodes from Site Definition JSON. One such file that is
+    // not ignored stops every refresh.
+    const siteDefinitions = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", "*.json"],
+      { cwd: repositoryRoot, encoding: "utf8" },
+    )
+      .split("\0")
+      .filter((path) => path.length > 0)
+      .filter(isSiteDefinitionJson);
+
+    expect(siteDefinitions.length).toBeGreaterThan(0);
+    expect(siteDefinitions.filter((path) => !isGraphifyIgnored(path))).toEqual(
+      [],
+    );
   });
 
   it("excludes the data-only MCP evidence manifest from code extraction", () => {
