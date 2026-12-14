@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import {
   absoluteSiteUrl,
   findPageById,
+  homePage,
   homePageSlug,
   isShownInLanguage,
   languageSeoView,
@@ -485,8 +486,7 @@ export function languagePageMetadata(
     .filter((other) => other !== language && alternates[other] !== undefined)
     .map(openGraphLocale);
   const images = shareImages(seo);
-  const text = (key: "description", value: string) =>
-    value === "" ? {} : { [key]: value };
+  const description = seo.description === "" ? {} : { description: seo.description };
   const siteName = view.site.name.trim();
   // A page always has a title. Next.js copies it into og:title and
   // twitter:title when they are unset, so they are set to the same text here.
@@ -500,7 +500,7 @@ export function languagePageMetadata(
       type: "website",
       ...(siteName === "" ? {} : { siteName }),
       title,
-      ...text("description", seo.description),
+      ...description,
       ...(seo.canonicalUrl === null ? {} : { url: seo.canonicalUrl }),
       ...(images === undefined ? {} : { images }),
       locale: openGraphLocale(language),
@@ -509,7 +509,7 @@ export function languagePageMetadata(
     twitter: {
       card: images === undefined ? "summary" : "summary_large_image",
       title,
-      ...text("description", seo.description),
+      ...description,
       ...(images === undefined ? {} : { images }),
     },
   };
@@ -522,16 +522,13 @@ export function languagePageMetadata(
  * page of each language (ADR-0062).
  */
 export function languageChooserMetadata(definition: SiteDefinition): Metadata {
-  const home = definition.pages.find((page) => page.slug === homePageSlug);
   return {
     title: definition.site.name,
     description: definition.site.description,
-    ...(home === undefined
-      ? {}
-      : languageAddresses(
-          definition,
-          absoluteSiteUrl(definition.site.canonicalOrigin, "/"),
-          languageAlternatePaths(definition, home.id),
-        )),
+    ...languageAddresses(
+      definition,
+      absoluteSiteUrl(definition.site.canonicalOrigin, "/"),
+      languageAlternatePaths(definition, homePage(definition).id),
+    ),
   };
 }

@@ -176,7 +176,7 @@ describe("static public output", () => {
       return `${path.slice(1)}.html`;
     }
 
-    it("lists each page once per language it is shown in, then the chooser and the posts", async () => {
+    it("lists the chooser, then each page once per language it is shown in, then the posts", async () => {
       const { sitemap } = await prefixedSite();
       expect(sitemap).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"');
       expect(entries(sitemap).map(({ loc }) => loc)).toEqual([

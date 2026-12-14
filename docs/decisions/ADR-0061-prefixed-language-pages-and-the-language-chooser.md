@@ -229,13 +229,13 @@ run the Worker and count nothing. Issue #305 adds the language label.
   canonical, Open Graph locale) and the sitemap per language are #297.
   ADR-0062 adds them.
 - A known gap until #297 merges (closed by ADR-0062): the meta tags of a
-  language page come from the language view, but the SEO fallback does not yet run inside the
-  language. When a page name, page summary or site description has no
-  translation, the title, description, Open Graph and Twitter tags of that
-  page show the default-language text. A meta tag cannot carry `lang`, so
-  this text is not marked. Spec #291 decision 16 says a translated meta tag
-  must never show default-language text. Issue #297 owns this rule and has
-  these cases as acceptance checks.
+  language page come from the language view, but the SEO fallback does not
+  yet run inside the language. When a page name, page summary or site
+  description has no translation, the title, description, Open Graph and
+  Twitter tags of that page show the default-language text. A meta tag
+  cannot carry `lang`, so this text is not marked. Spec #291 decision 16
+  says a translated meta tag must never show default-language text. Issue
+  #297 owns this rule and has these cases as acceptance checks.
 - An installation that changed `foundry/page-components.tsx` or
   `foundry/site-shell.tsx` keeps its own copy on a foundation sync. Its
   header then has no language switch, and its registered sections get only

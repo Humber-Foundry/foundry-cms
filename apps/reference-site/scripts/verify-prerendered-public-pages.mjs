@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Node runs this file without the TypeScript loader. Match ADR-0016's root slug.
-const homePageSlug = "";
+export const homePageSlug = "";
 
 export async function readPublishedDefinition(root) {
   return JSON.parse(

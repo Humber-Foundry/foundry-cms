@@ -8,6 +8,7 @@ import ts from "typescript";
 import { mediaAssetIdFromPublishedPath } from "@humber-foundry/site-definition/media-references";
 
 import {
+  homePageSlug,
   languagePagePath,
   languagePages,
   publicHtmlFiles,
@@ -607,7 +608,7 @@ function languagePageEntries(definition, languages, dates) {
     }
   }
   const alternates = (id) => [...alternatesById.get(id), { language: "x-default", path: "/" }];
-  const home = (definition.pages ?? []).find((page) => page.slug === "");
+  const home = (definition.pages ?? []).find((page) => page.slug === homePageSlug);
   return [
     ...(home === undefined ? [] : [{ path: "/", date: dates?.pages[home.id], alternates: alternates(home.id) }]),
     ...languages.available.flatMap((language) =>
