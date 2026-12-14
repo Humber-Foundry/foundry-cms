@@ -167,21 +167,70 @@ function stopServer(child) {
 }
 
 /**
- * A saved revision answered by the content route.
+ * The saved revision that holds one expected change.
+ *
+ * An edit can start an autosave while an earlier autosave is still on its
+ * way, so the first answer from the content route may hold an older value
+ * (#354). This waits for the 201 answer that `holds` accepts. `holds` gets the
+ * parsed request and the parsed saved revision. Other answers are skipped.
+ *
+ * `saved` gives the saved revision, or null when no answer held the change
+ * before the wait ended. `last` gives the last saved revision seen, so a
+ * failure can say what was saved instead.
  *
  * The wait is started before the action that causes it, so its rejection is
- * swallowed here as well: an unhandled rejection would end the process before
+ * turned into null here: an unhandled rejection would end the process before
  * the dev server could be stopped, and leave it running for the next agent.
  */
-function savedRevision(page) {
-  const waiting = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/api/foundry-cms/revisions" &&
-      response.status() === 201,
+function savedRevision(page, holds) {
+  let last;
+  const saved = page
+    .waitForResponse(async (response) => {
+      if (
+        response.request().method() !== "POST" ||
+        new URL(response.url()).pathname !== "/api/foundry-cms/revisions" ||
+        response.status() !== 201
+      ) {
+        return false;
+      }
+      const request = parsedJson(response.request().postData());
+      const revision = await response.json().catch(() => null);
+      last = revision;
+      return holds({ request, revision });
+    })
+    .then(
+      (response) => response.json(),
+      () => null,
+    );
+  return { saved, last: () => last };
+}
+
+function parsedJson(text) {
+  try {
+    return JSON.parse(text ?? "");
+  } catch {
+    return null;
+  }
+}
+
+/** The navigation item this journey borrows, in a saved revision. */
+function borrowedNavigationItem(revision) {
+  return (revision?.definition?.site?.navigation ?? []).find(
+    (item) => item.id === navigationItemId,
   );
-  waiting.catch(() => {});
-  return waiting;
+}
+
+/** One page's hero section, in a saved revision. */
+function heroOf(revision, pageId) {
+  const savedPage = (revision?.definition?.pages ?? []).find(
+    (candidate) => candidate.id === pageId,
+  );
+  return (savedPage?.sections ?? []).find((section) => section.type === "hero");
+}
+
+/** True when a request asks for one page operation on one page. */
+function isPageOperation(request, operation, pageId) {
+  return request?.operation === operation && request?.pageId === pageId;
 }
 
 /** Opens one field card if it is not open already; safe on desktop or phone. */
@@ -401,23 +450,23 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
     .locator("input, textarea")
     .first();
   await heroTitle.waitFor({ state: "visible" });
-  const edited = savedRevision(page);
+  const edited = savedRevision(
+    page,
+    ({ revision }) => heroOf(revision, pageId)?.title === "What we do for you",
+  );
   await heroTitle.fill("What we do for you");
-  const editedBody = await (await edited).json();
-  const editedPage = (editedBody.definition?.pages ?? []).find(
-    (candidate) => candidate.id === pageId,
-  );
-  const editedHero = (editedPage?.sections ?? []).find(
-    (section) => section.type === "hero",
-  );
-  if (editedHero?.title !== "What we do for you") {
+  if ((await edited.saved) === null) {
     throw new Error(
-      `page_lifecycle_canvas_edit_not_saved:${JSON.stringify(editedHero)}`,
+      `page_lifecycle_canvas_edit_not_saved:${JSON.stringify(
+        heroOf(edited.last(), pageId),
+      )}`,
     );
   }
   await shot("new-page-edited");
 
   // --- Link to it from the navigation ----------------------------------
+  // Choosing "page" first saves a link to the first page in the list. The
+  // wait below skips that save and takes the one that holds the new page.
   await openFieldCard(page, "Navigation");
   const hrefField = page
     .locator(`[data-field-path="${navigationItemId}.href"] .site-href-field`)
@@ -426,17 +475,21 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   const selects = hrefField.locator("select");
   await selects.first().selectOption("page");
   await openFieldCard(page, "Navigation");
-  const linked = savedRevision(page);
-  await selects.nth(1).selectOption(pageId);
-  const linkedBody = await (await linked).json();
-  const linkedNav = (linkedBody.definition?.site?.navigation ?? []).find(
-    (item) => item.id === navigationItemId,
+  const linked = savedRevision(
+    page,
+    ({ revision }) =>
+      borrowedNavigationItem(revision)?.href === `page:${pageId}`,
   );
-  if (linkedNav?.href !== `page:${pageId}`) {
+  await selects.nth(1).selectOption(pageId);
+  const linkedBody = await linked.saved;
+  if (linkedBody === null) {
     throw new Error(
-      `page_lifecycle_navigation_link_not_saved:${JSON.stringify(linkedNav)}`,
+      `page_lifecycle_navigation_link_not_saved:${JSON.stringify(
+        borrowedNavigationItem(linked.last()),
+      )}`,
     );
   }
+  const linkedNav = borrowedNavigationItem(linkedBody);
   const homePageId = homePageIdOf(linkedBody);
   const createdPage = (linkedBody.definition?.pages ?? []).find(
     (candidate) => candidate.id === pageId,
@@ -506,9 +559,11 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await page.locator("#page-lifecycle-name").fill("Old news");
   await page.locator("#page-lifecycle-address").fill(`${slug}-old`);
   await shot("rename-dialog");
-  const renamed = savedRevision(page);
+  const renamed = savedRevision(page, ({ request }) =>
+    isPageOperation(request, "rename_page", copyId),
+  );
   await page.getByRole("button", { name: "Save changes" }).click();
-  if ((await renamed.then(() => true, () => false)) === false) {
+  if ((await renamed.saved) === null) {
     throw new Error(
       `page_lifecycle_rename_refused:${JSON.stringify(routeAnswers)}`,
     );
@@ -524,11 +579,13 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
     { timeout: 20_000 },
   );
 
-  const copyDeleted = savedRevision(page);
+  const copyDeleted = savedRevision(page, ({ request }) =>
+    isPageOperation(request, "delete_page", copyId),
+  );
   await chooseRowAction(page, "Old news", "Delete");
   await dialog.waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Delete page" }).click();
-  if ((await copyDeleted.then(() => true, () => false)) === false) {
+  if ((await copyDeleted.saved) === null) {
     throw new Error(
       `page_lifecycle_copy_delete_refused:${JSON.stringify(routeAnswers)}`,
     );
@@ -618,9 +675,18 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await startEditing(page, viewport);
   await openFieldCard(page, "Navigation");
   await hrefField.waitFor({ state: "visible" });
-  const unlinked = savedRevision(page);
+  const unlinked = savedRevision(
+    page,
+    ({ revision }) => borrowedNavigationItem(revision)?.href === "blog",
+  );
   await hrefField.locator("select").first().selectOption("blog");
-  await (await unlinked).json();
+  if ((await unlinked.saved) === null) {
+    throw new Error(
+      `page_lifecycle_navigation_unlink_not_saved:${JSON.stringify(
+        borrowedNavigationItem(unlinked.last()),
+      )}`,
+    );
+  }
 
   await page.goto(workspaceUrl);
   await chooseRowAction(page, "Our services", "Delete");
@@ -633,13 +699,11 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   // browser is already on, so waiting for the address to change would prove
   // nothing. Wait for the answer, then for the row to leave the reloaded
   // list.
-  const deleted = savedRevision(page);
-  await dialog.getByRole("button", { name: "Delete page" }).click();
-  const deletedAnswer = await deleted.then(
-    (answer) => answer,
-    () => null,
+  const deleted = savedRevision(page, ({ request }) =>
+    isPageOperation(request, "delete_page", pageId),
   );
-  if (deletedAnswer === null) {
+  await dialog.getByRole("button", { name: "Delete page" }).click();
+  if ((await deleted.saved) === null) {
     throw new Error(
       `page_lifecycle_delete_refused:${JSON.stringify(routeAnswers)}`,
     );
