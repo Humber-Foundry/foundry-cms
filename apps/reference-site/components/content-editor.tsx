@@ -82,6 +82,7 @@ import {
   type EditorPageSummary,
 } from "../src/editor-page-selection";
 import {
+  errorsInLanguage,
   languageName,
   recoveredLanguagesNote,
   missingTranslationsInFieldOrder,
@@ -2314,7 +2315,7 @@ export function ContentEditor({
       groups={groups}
       collapsed={false}
       workingFields={shownFields}
-      errors={state.errors}
+      errors={errorsInLanguage(state.errors, language, siteLanguages.default)}
       editorLocked={editorLocked}
       edit={editInView}
       updateRichTextValidation={updateRichTextValidation}

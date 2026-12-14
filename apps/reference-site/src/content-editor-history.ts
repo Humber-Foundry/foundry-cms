@@ -1,6 +1,7 @@
 import {
   clearTranslation,
   findPageById,
+  listTranslatableSiteFields,
   setTranslation,
   translationChanges,
   listEditableSiteFields,
@@ -14,6 +15,8 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { translationRecoveryValues } from "./content-editor-recovery";
+import { languageName } from "./editor-language";
 
 /**
  * The structure of one page of a draft, as a comparable value. A page the
@@ -127,6 +130,49 @@ function concurrentFieldConflicts(
     .sort();
 }
 
+type TranslationConflict = Readonly<{
+  language: string;
+  path: string;
+  key: string;
+}>;
+
+/**
+ * The translations this editor and a revision saved elsewhere both changed,
+ * in different ways. Each is judged by its language and path, the same way
+ * `concurrentFieldConflicts` judges default-language text.
+ *
+ * A field with no translation reads as the "no translation" mark, and a field
+ * a draft does not hold has no value at all. So a French text the owner took
+ * out, and a field another tab removed, both count as changes.
+ */
+function concurrentTranslationConflicts(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+): ReadonlyArray<TranslationConflict> {
+  const persisted = new Map(
+    translationRecoveryValues(state.persistedDefinition),
+  );
+  const working = new Map(translationRecoveryValues(state.workingDefinition));
+  const external = new Map(translationRecoveryValues(incoming));
+  return [...new Set([...persisted.keys(), ...working.keys(), ...external.keys()])]
+    .filter((key) => {
+      const baseline = persisted.get(key);
+      const workingValue = working.get(key);
+      const incomingValue = external.get(key);
+      return (
+        workingValue !== baseline &&
+        incomingValue !== baseline &&
+        workingValue !== incomingValue
+      );
+    })
+    .sort()
+    .map((key) => {
+      // Every key here is a translation key, so it holds a language.
+      const [language, path] = JSON.parse(key) as [string, string];
+      return { language, path, key };
+    });
+}
+
 /**
  * Put one locally edited section back into the incoming revision, on the page
  * it was edited on.
@@ -139,17 +185,16 @@ function restoreLocalEditableOwner(
   definition: SiteDefinition,
   working: SiteDefinition,
   path: string,
+  listFields: (
+    definition: SiteDefinition,
+  ) => ReadonlyArray<Readonly<{ path: string }>> = listEditableSiteFields,
 ): SiteDefinition | null {
   const baseFieldPaths = new Set(
-    listEditableSiteFields(withoutAnySections(working)).map(
-      (field) => field.path,
-    ),
+    listFields(withoutAnySections(working)).map((field) => field.path),
   );
   for (const workingPage of working.pages) {
     const localSectionIndex = workingPage.sections.findIndex((_section, at) =>
-      listEditableSiteFields(
-        withOnlySection(working, workingPage, at),
-      ).some(
+      listFields(withOnlySection(working, workingPage, at)).some(
         (field) => field.path === path && !baseFieldPaths.has(field.path),
       ),
     );
@@ -292,17 +337,33 @@ function mergeExternalRevision(
     state.workingDefinition,
   );
   for (const { language, path, value } of written) {
-    try {
-      merged = setTranslation(
-        merged,
+    const translate = (definition: SiteDefinition) =>
+      setTranslation(
+        definition,
         language,
         path,
         value,
         installedPageComponentRegistry,
       );
+    try {
+      merged = translate(merged);
     } catch {
-      // The field or the language is gone from the incoming revision, so
-      // there is nothing left to translate.
+      // The incoming revision removed the field. Put its section back, the
+      // same way an unsaved default-language edit is kept, so the owner still
+      // sees the French text. The reducer reports the field as a conflict.
+      const restored = restoreLocalEditableOwner(
+        merged,
+        state.workingDefinition,
+        path,
+        (definition) =>
+          listTranslatableSiteFields(definition, installedPageComponentRegistry),
+      );
+      try {
+        if (restored !== null) merged = translate(restored);
+      } catch {
+        // The language is gone too. The text stays in browser recovery,
+        // which the conflict keeps unchanged until the owner reloads.
+      }
     }
   }
   for (const { language, path } of cleared) {
@@ -555,8 +616,14 @@ export function contentEditorReducer(
         compositionConflicts.length > 0
           ? []
           : concurrentFieldConflicts(state, action.definition);
+      const translationConflicts =
+        compositionConflicts.length > 0
+          ? []
+          : concurrentTranslationConflicts(state, action.definition);
       const hasConflict =
-        compositionConflicts.length > 0 || fieldConflicts.length > 0;
+        compositionConflicts.length > 0 ||
+        fieldConflicts.length > 0 ||
+        translationConflicts.length > 0;
       return {
         ...state,
         persistedDefinition: action.definition,
@@ -585,6 +652,14 @@ export function contentEditorReducer(
             fieldConflicts.map((path) => [
               path,
               "This field changed elsewhere. Reload latest to reconcile your unsaved value.",
+            ]),
+          ),
+          // Keyed by language and path, as browser recovery keys them, so a
+          // French conflict never hides an English one at the same field.
+          ...Object.fromEntries(
+            translationConflicts.map(({ language, key }) => [
+              key,
+              `The ${languageName(language)} text of this field changed elsewhere. Reload latest to reconcile your unsaved ${languageName(language)} text.`,
             ]),
           ),
         },

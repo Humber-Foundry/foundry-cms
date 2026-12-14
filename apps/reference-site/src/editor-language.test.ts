@@ -7,6 +7,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  errorsInLanguage,
   inlineFieldPath,
   languageName,
   recoveredLanguagesNote,
@@ -64,6 +65,20 @@ describe("inlineFieldPath", () => {
     expect(inlineFieldPath(home, hero, "title")).toBe("section_hero.title");
     const intro = about.sections[0]!;
     expect(inlineFieldPath(about, intro, "quote")).toBe(`${about.id}.${intro.id}.quote`);
+  });
+
+  it("names an item of a built-in section by the item's own id", () => {
+    const hero = home.sections.find(({ id }) => id === "section_hero")!;
+    const services = home.sections.find(({ id }) => id === "section_services")!;
+    if (hero.type !== "hero" || services.type !== "services") {
+      throw new Error("expected_hero_and_services_fixtures");
+    }
+    expect(inlineFieldPath(home, hero, "primaryAction.label")).toBe(
+      `${hero.primaryAction.id}.label`,
+    );
+    expect(inlineFieldPath(home, services, "items.1.title")).toBe(
+      `${services.items[1]!.id}.title`,
+    );
   });
 
   it("names a list item of a registered section by its item id, not its position", () => {
@@ -149,5 +164,27 @@ describe("nextMissingTranslation", () => {
       "section_hero.title",
     );
     expect(nextMissingTranslation(definition, pageId, new Set(), undefined)).toBeUndefined();
+  });
+});
+
+describe("the field errors a language view shows (#299)", () => {
+  const errors = {
+    "section_hero.title": "English conflict",
+    '["fr","section_hero.title"]': "French conflict",
+    '["fr","section_contact.title"]': "Other French conflict",
+    '["de","section_hero.title"]': "German conflict",
+  };
+
+  it("shows default-language errors only in the default language", () => {
+    expect(errorsInLanguage(errors, "en", "en")).toEqual({
+      "section_hero.title": "English conflict",
+    });
+  });
+
+  it("shows the errors of the language on screen under each field path", () => {
+    expect(errorsInLanguage(errors, "fr", "en")).toEqual({
+      "section_hero.title": "French conflict",
+      "section_contact.title": "Other French conflict",
+    });
   });
 });

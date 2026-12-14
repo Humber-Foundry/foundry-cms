@@ -46,12 +46,39 @@ export function recoveredLanguagesNote(
 }
 
 /**
- * The field path of a text the canvas edits in place.
+ * The field errors to show while the owner edits in `language`, keyed by
+ * field path. An error on a translation is keyed by language and path (as
+ * `recoveryEditKey` writes it), so each language view shows only its own
+ * errors, under the path of the field it belongs to.
+ */
+export function errorsInLanguage(
+  errors: Readonly<Record<string, string>>,
+  language: string,
+  defaultLanguage: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(errors).flatMap(([key, message]) => {
+      // A field path never starts with "[", so only a translation key does.
+      if (!key.startsWith("[")) {
+        return language === defaultLanguage ? [[key, message]] : [];
+      }
+      const [keyLanguage, path] = JSON.parse(key) as [string, string];
+      return keyLanguage === language ? [[path, message]] : [];
+    }),
+  );
+}
+
+/**
+ * The field path of a text on the canvas or in the side panel.
  *
  * The canvas names a text by its place inside the section, such as `title`,
- * or `cards.1.title` inside a registered section's props. The field path names
- * a list item by its id, not by its position (ADR-0059), and a page below the
- * home page puts its page id in front (ADR-0017).
+ * `items.1.title`, or `cards.1.title` inside a registered section's props. A
+ * page below the home page puts its page id in front (ADR-0017).
+ *
+ * A built-in section names a text by the id of the nearest thing that holds
+ * it and has an id: `section_hero.title`, or `action_start.label` for the
+ * hero's primary action. A registered section names a list item by its id,
+ * not by its position (ADR-0059).
  */
 export function inlineFieldPath(
   page: SitePage,
@@ -59,7 +86,26 @@ export function inlineFieldPath(
   placeInSection: string,
 ): string {
   if (section.type !== "registered") {
-    return pageFieldPath(page, `${section.id}.${placeInSection}`);
+    let owner = section.id;
+    let rest: string[] = [];
+    let value: unknown = section;
+    for (const segment of placeInSection.split(".")) {
+      value =
+        typeof value === "object" && value !== null
+          ? (value as Record<string, unknown>)[segment]
+          : undefined;
+      const id =
+        typeof value === "object" && value !== null && "id" in value
+          ? value.id
+          : undefined;
+      if (typeof id === "string") {
+        owner = id;
+        rest = [];
+      } else {
+        rest.push(segment);
+      }
+    }
+    return pageFieldPath(page, [owner, ...rest].join("."));
   }
   const named: string[] = [];
   let value: unknown = section.props;

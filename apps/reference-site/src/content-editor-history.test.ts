@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  clearTranslation,
   designEditsForDesign,
   designPresets,
   homePage,
   referenceSiteDefinition,
   serializeRichTextDocument,
+  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -769,6 +771,107 @@ describe("content editor history", () => {
       expect(homePage(merged.workingDefinition).translations?.fr?.["section_hero.title"]?.value).toBe(
         "Titre",
       );
+      expect(merged.status).toBe("dirty");
+    });
+
+    const frenchConflict = {
+      '["fr","section_hero.title"]':
+        "The French text of this field changed elsewhere. Reload latest to reconcile your unsaved French text.",
+    };
+
+    it("conflicts when another tab saves a different French text at the same field", () => {
+      const initial = createContentEditorState({ definition: twoLanguages, revision: 1 });
+      const edited = contentEditorReducer(initial, {
+        type: "edit",
+        path: "section_hero.title",
+        value: "Titre local",
+        language: "fr",
+      });
+      const elsewhere = setTranslation(
+        twoLanguages,
+        "fr",
+        "section_hero.title",
+        "Titre ailleurs",
+      );
+
+      const merged = contentEditorReducer(edited, {
+        type: "externalRevision",
+        definition: elsewhere,
+        revision: 2,
+      });
+
+      expect(merged.status).toBe("conflict");
+      expect(merged.errors).toEqual(frenchConflict);
+      expect(
+        homePage(merged.workingDefinition).translations?.fr?.["section_hero.title"]?.value,
+      ).toBe("Titre local");
+    });
+
+    it("conflicts when the owner took out a French text that another tab changed", () => {
+      const withFrench = setTranslation(
+        twoLanguages,
+        "fr",
+        "section_hero.title",
+        "Titre",
+      );
+      const initial = createContentEditorState({ definition: withFrench, revision: 1 });
+      const cleared = contentEditorReducer(initial, {
+        type: "compose",
+        definition: clearTranslation(withFrench, "fr", "section_hero.title"),
+      });
+      const elsewhere = setTranslation(
+        twoLanguages,
+        "fr",
+        "section_hero.title",
+        "Titre ailleurs",
+      );
+
+      const merged = contentEditorReducer(cleared, {
+        type: "externalRevision",
+        definition: elsewhere,
+        revision: 2,
+      });
+
+      expect(merged.status).toBe("conflict");
+      expect(merged.errors).toEqual(frenchConflict);
+    });
+
+    it("keeps unsaved French text and conflicts when another tab removes its section", () => {
+      const initial = createContentEditorState({ definition: twoLanguages, revision: 1 });
+      const edited = contentEditorReducer(initial, {
+        type: "edit",
+        path: "section_hero.title",
+        value: "Titre",
+        language: "fr",
+      });
+      const elsewhere = {
+        ...twoLanguages,
+        pages: [
+          {
+            ...homePage(twoLanguages),
+            sections: homePage(twoLanguages).sections.filter(
+              (section) => section.id !== "section_hero",
+            ),
+          },
+        ],
+      };
+
+      const merged = contentEditorReducer(edited, {
+        type: "externalRevision",
+        definition: elsewhere,
+        revision: 2,
+      });
+
+      expect(merged.status).toBe("conflict");
+      expect(merged.errors).toEqual(frenchConflict);
+      expect(
+        homePage(merged.workingDefinition).sections.some(
+          (section) => section.id === "section_hero",
+        ),
+      ).toBe(true);
+      expect(
+        homePage(merged.workingDefinition).translations?.fr?.["section_hero.title"]?.value,
+      ).toBe("Titre");
     });
   });
 });

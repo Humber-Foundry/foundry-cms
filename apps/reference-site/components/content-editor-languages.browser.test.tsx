@@ -316,6 +316,23 @@ function focusedFieldPath(): string | null {
   return active?.closest("[data-field-path]")?.getAttribute("data-field-path") ?? null;
 }
 
+/**
+ * The "needs French" mark of the text that has the caret. A canvas text has
+ * its mark beside it; a field in the side panel has it inside its holder.
+ */
+function missingMarkOfFocusedText(): string | null {
+  let active = document.activeElement;
+  if (active instanceof HTMLIFrameElement) {
+    active = active.contentDocument?.activeElement ?? null;
+  }
+  const holder = active?.closest("[data-field-path]");
+  if (holder === null || holder === undefined) return null;
+  const mark = holder.classList.contains("inline-text-missing")
+    ? holder.nextElementSibling
+    : holder.querySelector(".needs-translation-mark");
+  return mark?.textContent ?? null;
+}
+
 function selectedSectionLabel(host: HTMLElement): string | null {
   return host.querySelector(".section-actions-label")?.textContent ?? null;
 }
@@ -544,6 +561,80 @@ describe("editing a two-language site (#299)", () => {
     );
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("marks every missing text, rich-text body and panel fields too, and reaches each with 'Next missing text'", async () => {
+    const workspaceId = "workspace_languages_every_missing";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasText(host, "section_proof.quote") !== null,
+      "the canvas texts",
+    );
+
+    const site = twoLanguageSite();
+    const missingInOrder = missingTranslationsInFieldOrder(
+      site,
+      homePage(site).id,
+      editorLanguageView(site, "fr", registry).missingPaths,
+    );
+    // The call-to-action body is rich text. The action labels and the
+    // service and metric texts are only in the side panel: in the page's
+    // field list, which has a card for each section.
+    const body = "section_contact.body";
+    const panelField = "action_email.label";
+    expect(missingInOrder).toContain(body);
+    expect(missingInOrder).toContain(panelField);
+    expect(missingInOrder).toContain("action_start.label");
+    expect(missingInOrder).toContain("service_shape.title");
+
+    const next = buttonNamed(host, "Next missing text →")!;
+    expect(next).toBeDefined();
+    for (const fieldPath of missingInOrder) {
+      await userEvent.click(next);
+      await waitFor(
+        () => focusedFieldPath() === fieldPath,
+        `the caret in ${fieldPath}`,
+      );
+      expect(missingMarkOfFocusedText(), fieldPath).toBe("needs French");
+      await waitFor(
+        () => buttonNamed(host, "Same in French") !== undefined,
+        `'Same in French' for ${fieldPath}`,
+      );
+      if (fieldPath === body || fieldPath === panelField) {
+        await page.screenshot({
+          path: `${evidence}/${fieldPath === body ? "05-rich-text" : "06-panel-field"}-needs-french.png`,
+        });
+        // "Same in French" stores the English text as the French.
+        await userEvent.click(buttonNamed(host, "Same in French")!);
+        await waitFor(
+          () =>
+            findTranslation(route.stored(), "fr", fieldPath, registry) !==
+            undefined,
+          `the stored French text of ${fieldPath}`,
+        );
+      }
+    }
+
+    const englishBody = homePage(site).sections.find(
+      ({ id }) => id === "section_contact",
+    );
+    if (englishBody?.type !== "callToAction") {
+      throw new Error("expected_call_to_action_fixture");
+    }
+    expect(findTranslation(route.stored(), "fr", body, registry)?.value).toEqual(
+      englishBody.body,
+    );
+    expect(
+      findTranslation(route.stored(), "fr", panelField, registry)?.value,
+    ).toBe(englishBody.action.label);
+    // The English text did not change.
+    expect(homePage(route.stored()).sections).toEqual(homePage(site).sections);
+    await clearContentEditorOutbox(workspaceId);
+    // This test visits each of the page's 43 missing texts in turn, so it
+    // needs more than the default 15 seconds.
+  }, 60_000);
 
   it("saves typed French as a translation, leaves English alone, and undoes across a switch", async () => {
     const workspaceId = "workspace_languages_type";

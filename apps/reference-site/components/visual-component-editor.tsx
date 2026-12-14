@@ -100,6 +100,72 @@ function useCanvasTextProps(section: PageSection) {
 }
 
 /**
+ * A text that is not an in-place canvas text: a field in the side panel, or
+ * the rich-text body on the canvas. It carries its field path, so "Next
+ * missing text" can find it. With no translation it shows its text dimmed
+ * and the "needs French" mark. When the owner puts the caret in it, the
+ * editor hears which text it is, so the toolbar can offer "Same in French".
+ */
+function CanvasTextField({
+  fieldPath,
+  onFocusText,
+  children,
+}: {
+  fieldPath: string | undefined;
+  onFocusText?(): void;
+  children: ReactNode;
+}) {
+  const context = useContext(CanvasText);
+  if (fieldPath === undefined) return <>{children}</>;
+  const missing = context.missingPaths.has(fieldPath);
+  return (
+    <div
+      data-field-path={fieldPath}
+      className={missing ? "editor-field-missing" : undefined}
+      onFocusCapture={() => {
+        onFocusText?.();
+        context.onTextFocus(fieldPath);
+      }}
+    >
+      {missing ? (
+        <span className="needs-translation-mark">{context.missingLabel}</span>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The field path of a side-panel field of the selected section. Puck names a
+ * nested field such as `cards[1].title`; the canvas names it `cards.1.title`.
+ */
+function useSelectedSectionFieldPath(name: string): string | undefined {
+  const { page } = useContext(CanvasText);
+  const sectionId = useVisualPuck((state) => {
+    const id = state.selectedItem?.props.id;
+    return typeof id === "string" ? id : undefined;
+  });
+  const section = page?.sections.find(({ id }) => id === sectionId);
+  if (page === undefined || section === undefined) return undefined;
+  return inlineFieldPath(page, section, name.replace(/\[(\d+)\]/gu, ".$1"));
+}
+
+/** A plain text field of the selected section, in the side panel. */
+function PanelTextField({
+  name,
+  children,
+}: {
+  name: string;
+  children: ReactNode;
+}) {
+  return (
+    <CanvasTextField fieldPath={useSelectedSectionFieldPath(name)}>
+      {children}
+    </CanvasTextField>
+  );
+}
+
+/**
  * A typed foundation section on the canvas — hero, services, proof. While it is
  * the selected section its text renders editable in place, the same as a
  * registered section: click into a sentence and type. Every section on the
@@ -362,6 +428,13 @@ const useVisualPuck = createUsePuck();
 const ignoreRichTextValidation = () => undefined;
 const ignoreTextFocus = () => undefined;
 const noMissingPaths: ReadonlySet<string> = new Set();
+/**
+ * Every plain text field in the side panel shows its translation state, the
+ * same way a text on the canvas does (spec #291 section 4.2).
+ */
+const panelFieldOverrides = {
+  fieldTypes: { text: PanelTextField, textarea: PanelTextField },
+};
 const hiddenField = Object.freeze({
   type: "custom" as const,
   visible: false,
@@ -383,6 +456,7 @@ function RenderedCallToActionSection({
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const textProps = useCanvasTextProps(section);
+  const bodyText = textProps("body");
   const portalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -458,6 +532,10 @@ function RenderedCallToActionSection({
         definition={definition}
         inlineText={inlineText}
         callToActionBody={
+          <CanvasTextField
+            fieldPath={bodyText.fieldPath}
+            onFocusText={selectSection}
+          >
           <div
             ref={portalRef}
             data-rendered-rich-text-editor={section.id}
@@ -492,6 +570,7 @@ function RenderedCallToActionSection({
               }
             />
           </div>
+          </CanvasTextField>
         }
       />
     </div>
@@ -738,16 +817,18 @@ function editorField(
       onChange(value: unknown): void;
       value: CallToActionSection["body"];
     }) => (
-      <RichTextEditor
-        id={`${name}-editor`}
-        value={serializeRichTextDocument(value)}
-        disabled={false}
-        invalid={false}
-        describedBy={`${name}-help`}
-        label={field.label}
-        onChange={(nextValue) => onChange(parseSerializedRichTextDocument(nextValue))}
-        onValidationChange={(invalid) => onValidationChange(name, invalid)}
-      />
+      <PanelTextField name={name}>
+        <RichTextEditor
+          id={`${name}-editor`}
+          value={serializeRichTextDocument(value)}
+          disabled={false}
+          invalid={false}
+          describedBy={`${name}-help`}
+          label={field.label}
+          onChange={(nextValue) => onChange(parseSerializedRichTextDocument(nextValue))}
+          onValidationChange={(invalid) => onValidationChange(name, invalid)}
+        />
+      </PanelTextField>
     ),
   };
 }
@@ -1050,49 +1131,62 @@ function fieldElement(fieldPath: string): HTMLElement | null {
 }
 
 /**
- * "Next missing text" (spec #291 section 4.2): select the section that holds
- * the text and put the caret in it. A text of the page or of the whole site
- * is in the side panel, which shows when no section is selected. A text that
- * the canvas does not edit in place, such as a button label, is in the
- * selected section's fields; the section is selected and brought into view.
+ * "Next missing text" (spec #291 section 4.2): put the caret in the text.
+ *
+ * A text can be in three places: on the canvas, in the selected section's
+ * fields, or in the page's field list, which shows when no section is
+ * selected and has a card for each section. They are tried in that order. A
+ * text found nowhere, which should not happen, brings its section into view.
  */
 function FocusRequestHandler({ request }: { request: CanvasFocusRequest | undefined }) {
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   useEffect(() => {
     if (request === undefined) return;
-    const selector =
-      request.sectionId === undefined
-        ? undefined
-        : getSelectorForId(request.sectionId);
-    dispatch({
-      type: "setUi",
-      ui: {
-        itemSelector:
-          selector === undefined
-            ? null
-            : { index: selector.index, zone: selector.zone },
-      },
-    });
-    // The selection and the side panel draw on the next frames.
-    const timer = window.setTimeout(() => {
+    const focus = (): boolean => {
       const element = fieldElement(request.fieldPath);
-      if (element !== null) {
-        element.scrollIntoView({ block: "center" });
-        element.focus({ preventScroll: true });
-        return;
-      }
-      // The section's own element carries its id (`sectionAnchor`).
-      const sectionId = request.sectionId;
-      if (sectionId === undefined) return;
-      for (const candidate of editorDocuments()) {
-        const section = candidate.getElementById(sectionId);
-        if (section !== null) {
-          section.scrollIntoView({ block: "center" });
-          return;
+      if (element === null) return false;
+      element.scrollIntoView({ block: "center" });
+      element.focus({ preventScroll: true });
+      return true;
+    };
+    const select = (sectionId: string | undefined) => {
+      const selector =
+        sectionId === undefined ? undefined : getSelectorForId(sectionId);
+      dispatch({
+        type: "setUi",
+        ui: {
+          itemSelector:
+            selector === undefined
+              ? null
+              : { index: selector.index, zone: selector.zone },
+        },
+      });
+    };
+    let timer: number | undefined;
+    // The selection and the side panel draw on the next frames.
+    const after = (step: () => void) => {
+      timer = window.setTimeout(step, 60);
+    };
+    if (focus()) return;
+    select(request.sectionId);
+    after(() => {
+      if (focus()) return;
+      select(undefined);
+      after(() => {
+        if (focus()) return;
+        // The section's own element carries its id (`sectionAnchor`).
+        const sectionId = request.sectionId;
+        if (sectionId === undefined) return;
+        for (const candidate of editorDocuments()) {
+          const section = candidate.getElementById(sectionId);
+          if (section !== null) {
+            section.scrollIntoView({ block: "center" });
+            return;
+          }
         }
-      }
-    }, 60);
+      });
+    });
     return () => window.clearTimeout(timer);
     // Only a new request moves the owner. The getters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1346,6 +1440,7 @@ export function VisualComponentEditor({
           iframe={{ enabled: iframeEnabled, syncHostStyles: iframeEnabled }}
           height="46rem"
           permissions={{ insert: !disabled, drag: !disabled, duplicate: !disabled, delete: !disabled, edit: !disabled }}
+          overrides={panelFieldOverrides}
           onChange={(data) => accept(data as Data)}
         >
           <Puck.Layout>

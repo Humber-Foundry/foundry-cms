@@ -2548,6 +2548,11 @@
   color: var(--dash-ink-soft);
 }
 
+/* A rich-text body with no translation, on the canvas or in the panel. */
+.editor-field-missing [contenteditable] {
+  opacity: 0.55;
+}
+
 .editor-field-translation {
   display: inline-flex;
   align-items: center;
