@@ -1,5 +1,7 @@
 import type { SiteDefinition, SiteLanguages, Translations } from "./index";
+import { pageSectionLabel } from "./editable-fields";
 import { languageView } from "./languages";
+import type { PageComponentRegistry } from "./page-component-registry";
 import { homePageSlug } from "./pages";
 import { pageDisplayTitle } from "./seo";
 
@@ -60,6 +62,24 @@ function joinWords(
   return new Intl.ListFormat("en", {
     type: last === "and" ? "conjunction" : "disjunction",
   }).format(words);
+}
+
+/**
+ * Whether two sets of language settings are the same: the same site
+ * languages, in any order, the same default language and the same address
+ * mode. Only the Owner may change them, so restore and publish use this to
+ * find a change to them (#376).
+ */
+export function sameLanguageSettings(
+  left: SiteLanguages,
+  right: SiteLanguages,
+): boolean {
+  return (
+    left.default === right.default &&
+    left.addressMode === right.addressMode &&
+    left.available.length === right.available.length &&
+    left.available.every((language) => right.available.includes(language))
+  );
 }
 
 /** How many translated texts there are, in words: "1 translated text". */
@@ -269,6 +289,7 @@ function addLanguage(
 function removeLanguage(
   definition: SiteDefinition,
   language: string,
+  pageComponents: PageComponentRegistry | undefined,
 ): SiteDefinition {
   const { languages } = definition.site;
   requireAdded(languages, language);
@@ -313,25 +334,37 @@ function removeLanguage(
   // (decision 13). A section hidden in every language, this one too, stays
   // hidden. This check is here, and not in the validator, because the
   // validator also runs when stored content is read.
+  // Each section is named as the editor names it, beside its page.
   const onlyHereSections = definition.pages.flatMap((entry) => {
-    const count = entry.sections.filter(
-      (section) =>
-        section.hiddenIn !== undefined &&
-        !section.hiddenIn.includes(language) &&
-        available.every((other) => section.hiddenIn!.includes(other)),
-    ).length;
-    return count === 0 ? [] : [{ page: entry, count }];
+    const names = entry.sections
+      .filter(
+        (section) =>
+          section.hiddenIn !== undefined &&
+          !section.hiddenIn.includes(language) &&
+          available.every((other) => section.hiddenIn!.includes(other)),
+      )
+      .map((section) => `“${pageSectionLabel(section, pageComponents)}”`);
+    return names.length === 0
+      ? []
+      : [{ page: `“${pageDisplayTitle(entry)}”`, names }];
   });
   if (onlyHereSections.length > 0) {
-    const where = onlyHereSections.map(
-      ({ page: entry, count }) =>
-        `${count === 1 ? "1 section" : `${count} sections`} on “${pageDisplayTitle(entry)}”`,
+    const total = onlyHereSections.reduce(
+      (sum, { names }) => sum + names.length,
+      0,
     );
-    const others = available.map(languageName);
-    const total = onlyHereSections.reduce((sum, { count }) => sum + count, 0);
+    const pronoun = total === 1 ? "it" : "them";
+    const shown =
+      onlyHereSections.length === 1
+        ? `On ${onlyHereSections[0]!.page}, ${joinWords(onlyHereSections[0]!.names)} ${total === 1 ? "is" : "are"} shown only in ${name}.`
+        : `These sections are shown only in ${name}: ${joinWords(
+            onlyHereSections.map(
+              ({ page, names }) => `${joinWords(names)} on ${page}`,
+            ),
+          )}.`;
     throw new LanguageSettingsError(
       "language_only_language",
-      `${joinWords(where)} ${total === 1 ? "is" : "are"} shown only in ${name}. Show ${total === 1 ? "it" : "them"} in ${joinWords(others, "or")} or delete ${total === 1 ? "it" : "them"} first, then remove ${name}.`,
+      `${shown} Show ${pronoun} in ${joinWords(available.map(languageName), "or")} or delete ${pronoun} first, then remove ${name}.`,
     );
   }
   const cleaned = withoutEmptyMaps(definition, language);
@@ -495,16 +528,21 @@ export function addressModeChanges(
  * Throws `LanguageSettingsError` with the sentence the owner reads when the
  * change is refused, or when the result is not a valid definition.
  */
+/**
+ * `pageComponents` is the installation's section registry. It gives the
+ * names of its own sections in a refusal.
+ */
 export function changeSiteLanguages(
   definition: SiteDefinition,
   change: LanguageSettingsChange,
   isDefinition: (value: unknown) => value is SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const changed =
     change.kind === "add_language"
       ? addLanguage(definition, change.language)
       : change.kind === "remove_language"
-        ? removeLanguage(definition, change.language)
+        ? removeLanguage(definition, change.language, pageComponents)
         : change.kind === "set_default_language"
           ? setDefaultLanguage(definition, change.language)
           : setAddressMode(definition, change.addressMode);

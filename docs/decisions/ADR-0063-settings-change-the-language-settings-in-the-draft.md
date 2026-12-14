@@ -49,6 +49,15 @@ revisions route gives a check that asks the human access application for
 connection, is refused. So an Editor with access to the draft cannot change
 the languages through any path.
 
+The language settings are also guarded at restore and at publish, not only
+in the Settings command. A restore of an older publication, and an approval
+to publish a revision, are refused when their language settings differ from
+the live site's and the person does not have `site.languages.manage`. The
+live settings are those of the installed site definition, which each draft
+starts from. Approval is the step every publish goes through: MCP and
+scheduled publishing use an approval a person already made. Without the
+Owner check, such a restore or approval is refused.
+
 `changeSiteLanguages` in `packages/site-definition/src/language-settings.ts`
 holds the rules. There are four changes:
 
@@ -88,10 +97,10 @@ language list would be empty.
 A section shown in that language and hidden in every other language is
 refused too, because it is shown only in that language. Showing it in the
 other languages could publish text that no one wrote for them. The sentence
-names how many such sections each page has, for example: "2 sections on
-“Home” are shown only in French. Show them in English or delete them first,
-then remove French." A section hidden in every language, that one too, stays
-hidden.
+names each such section as the editor names it, beside its page, for
+example: "On “Home”, “Services” and “Team” are shown only in French. Show
+them in English or delete them first, then remove French." A section hidden
+in every language, that one too, stays hidden.
 
 This rule is enforced on the language-settings change only, because the
 general validator also runs when stored content is read. A rule there could

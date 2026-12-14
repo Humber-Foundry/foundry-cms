@@ -12,6 +12,7 @@ import {
   isBaseSiteDefinition,
   isSiteDefinition,
   LanguageSettingsError,
+  sameLanguageSettings,
   referenceSiteDefinition,
   setTranslation,
   siteTranslationCount,
@@ -319,11 +320,32 @@ describe("removing a site language", () => {
 
     expect(error.code).toBe("language_only_language");
     expect(error.message).toBe(
-      `2 sections on “${homePage(definition).title}” are shown only in French. Show them in English or delete them first, then remove French.`,
+      `On “${homePage(definition).title}”, “Hero” and “Services” are shown only in French. Show them in English or delete them first, then remove French.`,
     );
   });
 
-  it("names one section, and each page that holds one", () => {
+  it("names the one section, and its page", () => {
+    const definition = withPage(englishAndFrench, homeId, (page) => ({
+      ...page,
+      sections: page.sections.map((section, index) =>
+        index === 1 ? { ...section, hiddenIn: ["en"] } : section,
+      ),
+    }));
+
+    const error = refusal(() =>
+      changeSiteLanguages(
+        definition,
+        { kind: "remove_language", language: "fr" },
+        isBaseSiteDefinition,
+      ),
+    );
+
+    expect(error.message).toBe(
+      `On “${homePage(definition).title}”, “Services” is shown only in French. Show it in English or delete it first, then remove French.`,
+    );
+  });
+
+  it("names each section, and each page that holds one", () => {
     const definition = withPage(
       withPage(englishAndFrench, homeId, (page) => ({
         ...page,
@@ -349,7 +371,7 @@ describe("removing a site language", () => {
     );
 
     expect(error.message).toBe(
-      `1 section on “${homePage(definition).title}” and 1 section on “About us” are shown only in French. Show them in English or delete them first, then remove French.`,
+      `These sections are shown only in French: “Hero” on “${homePage(definition).title}” and “Call to action” on “About us”. Show them in English or delete them first, then remove French.`,
     );
   });
 
@@ -688,5 +710,35 @@ describe("the validator and sections hidden in every language", () => {
     }));
 
     expect(isSiteDefinition(definition)).toBe(true);
+  });
+});
+
+describe("sameLanguageSettings (#376)", () => {
+  const english = {
+    default: "en",
+    available: ["en"],
+    addressMode: "single",
+  } as const;
+
+  it("is true for the same languages, default language and address mode", () => {
+    expect(sameLanguageSettings(english, { ...english, available: ["en"] })).toBe(true);
+    expect(
+      sameLanguageSettings(
+        { default: "en", available: ["en", "fr"], addressMode: "single" },
+        { default: "en", available: ["fr", "en"], addressMode: "single" },
+      ),
+    ).toBe(true);
+  });
+
+  it("is false when a language, the default language or the address mode differs", () => {
+    expect(
+      sameLanguageSettings(english, { ...english, available: ["en", "fr"] }),
+    ).toBe(false);
+    expect(
+      sameLanguageSettings(english, { ...english, default: "fr", available: ["fr"] }),
+    ).toBe(false);
+    expect(
+      sameLanguageSettings(english, { ...english, addressMode: "prefixed" }),
+    ).toBe(false);
   });
 });

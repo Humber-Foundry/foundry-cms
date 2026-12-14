@@ -32,9 +32,10 @@ import {
   mcpPublicationPublishScope,
   type McpConnectionPrincipal,
 } from "./mcp-read";
-import { createHumanMembershipId } from "./human-access";
+import { AccessDeniedError, createHumanMembershipId } from "./human-access";
 import {
   ContentApprovalInvalidError,
+  ContentLanguageSettingsAuthorityError,
   ContentPublicationIdempotencyError,
   ContentPublicationValidationError,
   createContentApprovalFingerprint,
@@ -5091,5 +5092,205 @@ describe("content publication application", () => {
     expect(() => parseProductionBase("git:main")).toThrow(
       ContentPublicationValidationError,
     );
+  });
+
+  describe("only the Owner changes the site languages through restore or publish (#376)", () => {
+    const englishOnly = referenceSiteDefinition.site.languages;
+    const englishAndFrench = {
+      ...englishOnly,
+      available: [...englishOnly.available, "fr"],
+    };
+    const ownerCheck = vi.fn(async () => undefined);
+    const editorCheck = vi.fn(async () => {
+      throw new AccessDeniedError("capability_not_authorized");
+    });
+
+    /**
+     * A verified-live publication of the English-only draft, and a reader
+     * and a restorer for it. `guarded` makes an application that knows the
+     * live language settings and has the given Owner check.
+     */
+    async function livePublication() {
+      const store = createInMemoryContentPublicationStore();
+      const artifacts = serializeContentPublicationArtifacts(
+        revisionApplication.saved.definition,
+      );
+      const publishedRevisions: ContentPublishedRevisionReader = {
+        readPublishedArtifact: async ({ path }) =>
+          artifacts.find((artifact) => artifact.path === path)?.bytes ?? null,
+      };
+      const restoredWorkspaceId = createContentWorkspaceId("workspace_restored");
+      const draftRestorer: ContentPublicationDraftRestorer = {
+        restore: vi.fn(async (input) => ({
+          workspaceId: restoredWorkspaceId,
+          revision: 0,
+          sourcePublicationId: input.sourcePublicationId,
+        })),
+      };
+      const history = createContentPublicationApplication({
+        store,
+        revisions: repository,
+        publisher,
+      });
+      const approval = await history.commands.approve({
+        workspaceId,
+        revision: 1,
+        approvedBy: membershipId,
+        previewConfirmed: true,
+      });
+      const publication = await history.commands.publish({
+        workspaceId,
+        approvalId: approval.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-languages-history-1",
+      });
+      getDeploymentStatus.mockResolvedValue("deployed");
+      await history.commands.refresh(publication.id);
+      await history.commands.refresh(publication.id);
+      const guarded = (
+        publishedSiteLanguages: typeof englishOnly,
+        authorizeLanguageSettings?: () => Promise<unknown>,
+      ) =>
+        createContentPublicationApplication({
+          store,
+          revisions: repository,
+          publisher,
+          publishedRevisions,
+          draftRestorer,
+          publishedSiteLanguages,
+          ...(authorizeLanguageSettings === undefined
+            ? {}
+            : { authorizeLanguageSettings }),
+        });
+      const restore = (
+        app: ReturnType<typeof guarded>,
+        idempotencyKey: string,
+      ) =>
+        app.commands.restore({
+          sourcePublicationId: publication.id,
+          actorId: editorId,
+          workspaceId: restoredWorkspaceId,
+          idempotencyKey,
+        });
+      return { guarded, restore, draftRestorer };
+    }
+
+    beforeEach(() => {
+      ownerCheck.mockClear();
+      editorCheck.mockClear();
+    });
+
+    it("refuses an Editor's restore of a version with other site languages", async () => {
+      // The Owner turned French on and published it since this version.
+      const { guarded, restore, draftRestorer } = await livePublication();
+
+      const error = await restore(
+        guarded(englishAndFrench, editorCheck),
+        "restore-languages-editor-1",
+      ).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+      expect((error as Error).message).toBe(
+        "Only the Owner can restore a version with different site languages.",
+      );
+      expect(editorCheck).toHaveBeenCalledTimes(1);
+      expect(draftRestorer.restore).not.toHaveBeenCalled();
+    });
+
+    it("lets the Owner restore a version with other site languages", async () => {
+      const { guarded, restore, draftRestorer } = await livePublication();
+
+      await restore(guarded(englishAndFrench, ownerCheck), "restore-languages-owner-1");
+
+      expect(ownerCheck).toHaveBeenCalledTimes(1);
+      expect(draftRestorer.restore).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets an Editor restore a version with the same site languages, with no Owner check", async () => {
+      const { guarded, restore, draftRestorer } = await livePublication();
+
+      await restore(guarded(englishOnly, editorCheck), "restore-languages-same-1");
+
+      expect(editorCheck).not.toHaveBeenCalled();
+      expect(draftRestorer.restore).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses every restore with other site languages when no Owner check is given", async () => {
+      const { guarded, restore } = await livePublication();
+
+      await expect(
+        restore(guarded(englishAndFrench), "restore-languages-unchecked-1"),
+      ).rejects.toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+    });
+
+    it("refuses an Editor's approval to publish other site languages", async () => {
+      // The restored draft is English only, and the live site has French.
+      const app = createContentPublicationApplication({
+        store: createInMemoryContentPublicationStore(),
+        revisions: repository,
+        publisher,
+        publishedSiteLanguages: englishAndFrench,
+        authorizeLanguageSettings: editorCheck,
+      });
+
+      const error = await app.commands
+        .approve({
+          workspaceId,
+          revision: 1,
+          approvedBy: membershipId,
+          previewConfirmed: true,
+        })
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+      expect((error as Error).message).toBe(
+        "Only the Owner can publish a change to the site languages.",
+      );
+      expect(editorCheck).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses every approval of other site languages when no Owner check is given", async () => {
+      const app = createContentPublicationApplication({
+        store: createInMemoryContentPublicationStore(),
+        revisions: repository,
+        publisher,
+        publishedSiteLanguages: englishAndFrench,
+      });
+
+      await expect(
+        app.commands.approve({
+          workspaceId,
+          revision: 1,
+          approvedBy: membershipId,
+          previewConfirmed: true,
+        }),
+      ).rejects.toBeInstanceOf(ContentLanguageSettingsAuthorityError);
+    });
+
+    it("lets an Editor approve and publish ordinary edits, with no Owner check", async () => {
+      const app = createContentPublicationApplication({
+        store: createInMemoryContentPublicationStore(),
+        revisions: repository,
+        publisher,
+        publishedSiteLanguages: englishOnly,
+        authorizeLanguageSettings: editorCheck,
+      });
+
+      const approval = await app.commands.approve({
+        workspaceId,
+        revision: 1,
+        approvedBy: membershipId,
+        previewConfirmed: true,
+      });
+      const publication = await app.commands.publish({
+        workspaceId,
+        approvalId: approval.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-ordinary-edit-1",
+      });
+
+      expect(publication.status).not.toBe("failed");
+      expect(editorCheck).not.toHaveBeenCalled();
+    });
   });
 });

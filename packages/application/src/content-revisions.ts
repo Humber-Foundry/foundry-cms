@@ -1769,7 +1769,12 @@ export function createContentRevisionApplication({
           },
           mutate(base) {
             try {
-              return changeSiteLanguages(base, command.change, isDefinition);
+              return changeSiteLanguages(
+                base,
+                command.change,
+                isDefinition,
+                pageComponents,
+              );
             } catch (error) {
               if (error instanceof LanguageSettingsError) {
                 throw new ContentLanguageSettingsError(error);

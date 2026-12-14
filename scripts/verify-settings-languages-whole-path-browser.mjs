@@ -136,7 +136,7 @@ try {
       await dialog.waitFor({ state: "visible" });
       const confirmText = await dialog.innerText();
       for (const expected of [
-        "/ will show a list of the languages. The home page moves to /en.",
+        "/ will show a list of the languages. The home page moves to /en/.",
         "Blog addresses, such as /blog, do not change.",
         "Visitors see it only after you publish the draft.",
       ]) {

@@ -1,6 +1,7 @@
 import {
   AccessDeniedError,
   ContentApprovalInvalidError,
+  ContentLanguageSettingsAuthorityError,
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   createContentActorId,
@@ -106,6 +107,12 @@ function plainReason(reason: string) {
 function domainErrorResponse(error: unknown): Response | null {
   if (error instanceof ContentApprovalInvalidError) {
     return Response.json({ error: error.code }, { status: 409 });
+  }
+  if (error instanceof ContentLanguageSettingsAuthorityError) {
+    return Response.json(
+      { error: error.code, message: error.message },
+      { status: 403 },
+    );
   }
   if (error instanceof ContentPublicationValidationError) {
     return Response.json(
@@ -225,6 +232,17 @@ export async function POST(request: Request) {
           const application = await loadContentPublicationApplication(
             revision.workspaceId,
             createContentActorId(`mcp-${selected.review.actorId}`),
+            undefined,
+            undefined,
+            {
+              // An agent's draft that changes the site languages needs the
+              // Owner's approval (#376).
+              authorizeLanguageSettings: () =>
+                access.application.queries.requireCapability({
+                  actor: access.identity,
+                  capability: "site.languages.manage",
+                }),
+            },
           );
           const approval = await application.commands.approve({
             workspaceId: revision.workspaceId,
