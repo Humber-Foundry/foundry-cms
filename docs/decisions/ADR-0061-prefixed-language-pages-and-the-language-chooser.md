@@ -228,8 +228,8 @@ run the Worker and count nothing. Issue #305 adds the language label.
 - Not done here: the head of each language page (`hreflang` alternates,
   canonical, Open Graph locale) and the sitemap per language are #297.
   ADR-0062 adds them.
-- A known gap until #297 merges (closed by ADR-0062): the meta tags of a language page come from
-  the language view, but the SEO fallback does not yet run inside the
+- A known gap until #297 merges (closed by ADR-0062): the meta tags of a
+  language page come from the language view, but the SEO fallback does not yet run inside the
   language. When a page name, page summary or site description has no
   translation, the title, description, Open Graph and Twitter tags of that
   page show the default-language text. A meta tag cannot carry `lang`, so

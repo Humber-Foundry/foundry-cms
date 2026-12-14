@@ -8,6 +8,7 @@ import ts from "typescript";
 import { mediaAssetIdFromPublishedPath } from "@humber-foundry/site-definition/media-references";
 
 import {
+  languagePagePath,
   languagePages,
   publicHtmlFiles,
   publishedSiteLanguages,
@@ -598,12 +599,11 @@ async function readPublishedDates(root) {
  * language has no entry and no alternate in it.
  */
 function languagePageEntries(definition, languages, dates) {
-  const pathIn = (language, slug) => (slug === "" ? `/${language}/` : `/${language}/${slug}`);
   const alternatesById = new Map();
   for (const language of languages.available) {
     for (const { id, slug } of languagePages(definition, languages, language)) {
       if (!alternatesById.has(id)) alternatesById.set(id, []);
-      alternatesById.get(id).push({ language, path: pathIn(language, slug) });
+      alternatesById.get(id).push({ language, path: languagePagePath(language, slug) });
     }
   }
   const alternates = (id) => [...alternatesById.get(id), { language: "x-default", path: "/" }];
@@ -612,7 +612,7 @@ function languagePageEntries(definition, languages, dates) {
     ...(home === undefined ? [] : [{ path: "/", date: dates?.pages[home.id], alternates: alternates(home.id) }]),
     ...languages.available.flatMap((language) =>
       languagePages(definition, languages, language).map(({ id, slug }) => ({
-        path: pathIn(language, slug),
+        path: languagePagePath(language, slug),
         date: dates?.pages[id],
         alternates: alternates(id),
       })),

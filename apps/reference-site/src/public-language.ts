@@ -57,7 +57,7 @@ export function languageName(language: string): string {
 }
 
 /** The address of one page in one language: `/<lang>/` or `/<lang>/<slug>`. */
-export function languagePagePath(language: string, slug: string): string {
+export function languagePagePath(language: string, slug: string): `/${string}` {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
@@ -414,8 +414,8 @@ export function openGraphLocale(language: string): string {
 export function languageAlternatePaths(
   definition: SiteDefinition,
   pageId: string,
-): Readonly<Record<string, string>> {
-  const paths: Record<string, string> = {};
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
   for (const language of definition.site.languages.available) {
     const slug = slugInLanguage(definition, language, pageId);
     if (slug !== null) paths[language] = languagePagePath(language, slug);
@@ -424,15 +424,17 @@ export function languageAlternatePaths(
   return paths;
 }
 
-/** The canonical address and the `hreflang` links, or nothing with no site address. */
+/**
+ * The canonical address and the `hreflang` links, or nothing when the site
+ * has no site address (`canonical` is then `null`, see ADR-0008).
+ */
 function languageAddresses(
   definition: SiteDefinition,
-  path: string,
-  alternates: Readonly<Record<string, string>>,
+  canonical: string | null,
+  alternates: Readonly<Record<string, `/${string}`>>,
 ): Pick<Metadata, "metadataBase" | "alternates"> {
-  const origin = definition.site.canonicalOrigin;
-  const canonical = absoluteSiteUrl(origin, path as `/${string}`);
   if (canonical === null) return {};
+  const origin = definition.site.canonicalOrigin;
   return {
     // Next resolves any relative metadata address against this base. Every
     // address here is already absolute (see `publicMetadata`).
@@ -442,7 +444,8 @@ function languageAddresses(
       languages: Object.fromEntries(
         Object.entries(alternates).map(([language, alternate]) => [
           language,
-          absoluteSiteUrl(origin, alternate as `/${string}`)!,
+          // The origin is set, because `canonical` is not `null`.
+          absoluteSiteUrl(origin, alternate),
         ]),
       ),
     },
@@ -456,7 +459,8 @@ function languageAddresses(
  *   no translation counts as blank, so no meta tag shows default-language
  *   text. A tag with no text in the language is left out.
  * - A page always has a title. With no text in the language at all, the
- *   title is the name of the language, in that language.
+ *   title is the name of the language, in that language. `og:title` and
+ *   `twitter:title` are the same text.
  * - The description is `null` when it is left out, so the English
  *   description of the root layout does not show.
  * - The canonical address is the page's own address in `language`. The
@@ -475,24 +479,27 @@ export function languagePageMetadata(
   const page = findPageById(view, pageId);
   if (page === undefined) throw new Error(`page_not_found:${pageId}`);
   const path = languagePagePath(language, page.slug);
-  const seo = resolvePageSeo(view, page, path as `/${string}`);
+  const seo = resolvePageSeo(view, page, path);
   const alternates = languageAlternatePaths(definition, pageId);
   const otherLocales = definition.site.languages.available
     .filter((other) => other !== language && alternates[other] !== undefined)
     .map(openGraphLocale);
   const images = shareImages(seo);
-  const text = (key: "title" | "description", value: string) =>
+  const text = (key: "description", value: string) =>
     value === "" ? {} : { [key]: value };
   const siteName = view.site.name.trim();
+  // A page always has a title. Next.js copies it into og:title and
+  // twitter:title when they are unset, so they are set to the same text here.
+  const title = seo.title === "" ? languageName(language) : seo.title;
   return {
-    title: seo.title === "" ? languageName(language) : seo.title,
+    title,
     description: seo.description === "" ? null : seo.description,
     ...(seo.keywords.length === 0 ? {} : { keywords: [...seo.keywords] }),
-    ...languageAddresses(definition, path, alternates),
+    ...languageAddresses(definition, seo.canonicalUrl, alternates),
     openGraph: {
       type: "website",
       ...(siteName === "" ? {} : { siteName }),
-      ...text("title", seo.title),
+      title,
       ...text("description", seo.description),
       ...(seo.canonicalUrl === null ? {} : { url: seo.canonicalUrl }),
       ...(images === undefined ? {} : { images }),
@@ -501,7 +508,7 @@ export function languagePageMetadata(
     },
     twitter: {
       card: images === undefined ? "summary" : "summary_large_image",
-      ...text("title", seo.title),
+      title,
       ...text("description", seo.description),
       ...(images === undefined ? {} : { images }),
     },
@@ -521,6 +528,10 @@ export function languageChooserMetadata(definition: SiteDefinition): Metadata {
     description: definition.site.description,
     ...(home === undefined
       ? {}
-      : languageAddresses(definition, "/", languageAlternatePaths(definition, home.id))),
+      : languageAddresses(
+          definition,
+          absoluteSiteUrl(definition.site.canonicalOrigin, "/"),
+          languageAlternatePaths(definition, home.id),
+        )),
   };
 }

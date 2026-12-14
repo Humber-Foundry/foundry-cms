@@ -54,7 +54,9 @@ export async function generateMetadata(
   props: LanguagePageRouteProps,
 ): Promise<Metadata> {
   const { page, language } = await loadLanguagePage(props);
-  // The head comes from the language, not from the view alone (ADR-0062).
+  // The head needs the stored definition, not the language view: it must
+  // see which texts have no translation, so that it can leave them out of
+  // the meta tags (ADR-0062).
   const stored = await installedSite.application.queries.getPublishedSite();
   return languagePageMetadata(stored, language, page.id, installedSite.pageComponents);
 }

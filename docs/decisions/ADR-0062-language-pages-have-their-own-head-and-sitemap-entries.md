@@ -52,11 +52,11 @@ only text in that language:
 
 In the default language, `languageSeoView` is the language view itself.
 
-### 2. A tag with no text in the language is left out, except the title
+### 2. A tag with no text in the language is left out, except the titles
 
 On a page with a language in its address (`languagePageMetadata`):
 
-- The description, the Open Graph and Twitter title and description,
+- The description, the Open Graph and Twitter description,
   `og:site_name`, the keywords, `og:image:alt` and the Twitter image
   description are left out when the language has no text for them.
 - The description is set to `null`, not left unset. The root layout has an
@@ -66,6 +66,14 @@ On a page with a language in its address (`languagePageMetadata`):
   the name of the language in that language, such as "Français". This is
   the same name the language switch and the chooser show. It is not
   default-language text, so decision 16 holds.
+- `og:title` and `twitter:title` are always the same text as the title.
+  Next.js 16.2.12 copies the page title into them when they are unset
+  (`inheritFromMetadata` and `postProcessMetadata` in
+  `next/dist/lib/metadata/resolve-metadata.js`), and page metadata cannot
+  stop this. So `languagePageMetadata` sets them to the title itself. With
+  no text in the language at all, all three are the language name. The
+  project orchestrator accepted this on 2026-12-13: it is not
+  default-language text.
 
 ### 3. Addresses and locales
 
@@ -118,9 +126,13 @@ bytes: no `xhtml` namespace and no alternates.
 - A post has no alternates until #302 adds the language blog routes. Issue
   #302 must then list each post once per language, in the same way.
 - Node runs the static copy step without the TypeScript loader, so the
-  sitemap does not call `languageView`. It uses `languagePages`, which holds
-  its own copy of the web address rule. A test already checks that this
-  copy agrees with the app's prerendered pages (ADR-0061 section 6).
+  sitemap does not call `languageView` or `languageAlternatePaths`. It uses
+  `languagePages` and `languagePagePath` in
+  `verify-prerendered-public-pages.mjs`, which hold their own copy of the
+  web address rule. Two tests check that the copies agree:
+  `verify-prerendered-public-pages.test.mjs` for the pages the app
+  prerenders (ADR-0061 section 6), and `copy-static-public-pages.test.mjs`
+  for the sitemap alternates and the `hreflang` links of each page.
 
 ## Alternatives considered
 

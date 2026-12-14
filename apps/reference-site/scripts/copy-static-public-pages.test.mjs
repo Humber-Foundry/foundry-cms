@@ -12,6 +12,7 @@ import {
 import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { languageAlternatePaths } from "../src/public-language.ts";
 import {
   aboutPageId,
   teamPageId,
@@ -204,6 +205,20 @@ describe("static public output", () => {
       const home = { en: `${origin}/en/`, fr: `${origin}/fr/`, "x-default": `${origin}/` };
       for (const loc of [`${origin}/`, `${origin}/en/`, `${origin}/fr/`]) {
         expect(found.find((entry) => entry.loc === loc)).toEqual({ loc, lastmod: "2026-12-01", alternates: home });
+      }
+    });
+
+    it("gives each page the same alternates as the hreflang links of its head", async () => {
+      const found = entries((await prefixedSite()).sitemap);
+      const definition = twoLanguageSite();
+      for (const page of definition.pages) {
+        const expected = Object.fromEntries(
+          Object.entries(languageAlternatePaths(definition, page.id))
+            .map(([language, path]) => [language, `${origin}${path}`]),
+        );
+        const own = found.filter(({ alternates }) => alternates.en === expected.en && alternates.fr === expected.fr);
+        expect(own.length, page.id).toBeGreaterThan(0);
+        for (const entry of own) expect(entry.alternates, page.id).toEqual(expected);
       }
     });
 

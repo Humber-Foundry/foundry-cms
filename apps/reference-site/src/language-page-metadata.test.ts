@@ -139,9 +139,16 @@ describe("the head of a language page", () => {
       aboutPageId,
     );
     expect(metadata.title).toBe("Français");
-    expect(metadata.openGraph).not.toHaveProperty("title");
+    // Next.js copies the title into og:title and twitter:title when they are
+    // unset (ADR-0062 section 2), so both are the same text.
+    expect(metadata.openGraph).toMatchObject({ title: "Français" });
+    expect(metadata.twitter).toMatchObject({ title: "Français" });
     expect(metadata.openGraph).not.toHaveProperty("siteName");
-    expect(metadata.twitter).not.toHaveProperty("title");
+    expect(metadata.description).toBeNull();
+    const found = texts(metadata).join(" ");
+    for (const english of [englishName, englishDescription, "About", "English"]) {
+      expect(found).not.toContain(english);
+    }
   });
 
   it("uses the French page name, the French site description and the French image description", () => {

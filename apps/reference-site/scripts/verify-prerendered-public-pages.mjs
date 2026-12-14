@@ -58,6 +58,16 @@ export function languagePages(definition, languages, language) {
     }));
 }
 
+/**
+ * The address of one page in one language: `/<lang>/` for the home page,
+ * else `/<lang>/<slug>`. It matches `languagePagePath` in
+ * `src/public-language.ts`. `copy-static-public-pages.test.mjs` checks that
+ * the sitemap alternates agree with the app's `hreflang` links.
+ */
+export function languagePagePath(language, slug) {
+  return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
+}
+
 function languagePageSlugs(definition, languages, language) {
   return languagePages(definition, languages, language)
     .map(({ slug }) => slug)
