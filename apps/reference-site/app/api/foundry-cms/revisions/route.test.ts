@@ -1065,6 +1065,90 @@ describe("content revision endpoint", () => {
     });
   });
 
+  it("passes a translated edit and a cleared translation to the save command (#299)", async () => {
+    mocks.save.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 3,
+      bookmark: "d1-bookmark",
+      definition: { schemaVersion: "1.8.0" },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: "1.8.0",
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits: [
+          { path: "section_hero.title", format: "plainText", value: "Titre", language: "fr" },
+        ],
+        clearedTranslations: [{ language: "fr", path: "section_hero.eyebrow" }],
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [
+          { path: "section_hero.title", format: "plainText", value: "Titre", language: "fr" },
+        ],
+        clearedTranslations: [{ language: "fr", path: "section_hero.eyebrow" }],
+      }),
+    );
+  });
+
+  it("accepts a save that only clears a translation", async () => {
+    mocks.save.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 3,
+      bookmark: "d1-bookmark",
+      definition: { schemaVersion: "1.8.0" },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: "1.8.0",
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits: [],
+        clearedTranslations: [{ language: "fr", path: "section_hero.eyebrow" }],
+      }),
+    );
+    expect(response.status).toBe(201);
+  });
+
+  it("rejects a malformed language or cleared translation", async () => {
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits: [{ path: "section_hero.title", value: "Titre", language: 7 }],
+        clearedTranslations: [{ language: "fr" }],
+      }),
+    );
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "validation_failed",
+      fields: {
+        "section_hero.title": "Provide a site language tag.",
+        clearedTranslations: "Provide a language and a field path for each translation to clear.",
+      },
+    });
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("keys malformed field values to the submitted path", async () => {
     const response = await POST(
       request({

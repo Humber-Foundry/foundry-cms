@@ -304,6 +304,19 @@ copies of the text, plus about 45 bytes for each entry's path key and
   translations yet. Nothing writes a translation in 1.8.0. The tickets that
   add translation writes (#298, #299, #302) must handle them.
 
+  Update for #299: the save command now takes out the translations of a
+  section or a list item that a page composition removes
+  (`pruneTranslations`). This covers a save from the editor and a section
+  restructure, because both apply a page composition. A page copy does not
+  copy the translations of the page. A blog update is still for #302.
+
+  The save command takes a page composition as default-language content. It
+  does not turn French text inside a composition into translations. The
+  editor does that split in the browser (`applyLanguageViewChange`), so it
+  sends a default-language composition and edits that name a language. A
+  client that writes a page in another language, such as the MCP tools of
+  #298, must send the same split.
+
 ## Alternatives considered
 
 - **A new serialization version for the `_<lang>` files** — rejected

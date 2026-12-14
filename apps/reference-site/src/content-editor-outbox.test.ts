@@ -312,4 +312,69 @@ describe("content editor outbox controller", () => {
     ).toBe("stable-attempt-first-0002");
     expect(records.has("workspace_attempts::tab_second")).toBe(false);
   });
+
+  it("keeps an English and a French edit at the same path (#299)", async () => {
+    const { driver } = memoryDriver();
+    const french = { ...edit, language: "fr", baseValue: "", value: "Titre" };
+    const tab = createContentEditorOutboxController(
+      "workspace_languages",
+      driver,
+      "tab_one",
+    );
+    await tab.snapshot(2, [edit, french]);
+
+    const reopened = createContentEditorOutboxController(
+      "workspace_languages",
+      driver,
+      "tab_two",
+    );
+    await expect(reopened.read(async () => false)).resolves.toEqual({
+      workspaceId: "workspace_languages",
+      baseRevision: 2,
+      edits: [edit, french],
+    });
+  });
+
+  it("merges an English record from one tab and a French record from another without a conflict", async () => {
+    const { driver } = memoryDriver();
+    const french = { ...edit, language: "fr", baseValue: "", value: "Titre" };
+    await createContentEditorOutboxController(
+      "workspace_two_tabs",
+      driver,
+      "tab_english",
+    ).snapshot(2, [edit]);
+    await createContentEditorOutboxController(
+      "workspace_two_tabs",
+      driver,
+      "tab_french",
+    ).snapshot(2, [french]);
+
+    const reopened = createContentEditorOutboxController(
+      "workspace_two_tabs",
+      driver,
+      "tab_reopened",
+    );
+    await expect(reopened.read(async () => false)).resolves.toEqual({
+      workspaceId: "workspace_two_tabs",
+      baseRevision: 2,
+      edits: [edit, french],
+    });
+  });
+
+  it("reads a record written before languages as default-language edits", async () => {
+    const { driver, records } = memoryDriver();
+    // A record from an editor released before #299 has no language on its
+    // edits.
+    records.set("workspace_old", {
+      workspaceId: "workspace_old",
+      baseRevision: 4,
+      edits: [edit],
+    });
+    const reopened = createContentEditorOutboxController("workspace_old", driver);
+
+    const record = await reopened.read();
+    expect(record?.edits).toEqual([edit]);
+    expect(record?.edits[0]).not.toHaveProperty("language");
+  });
 });
+

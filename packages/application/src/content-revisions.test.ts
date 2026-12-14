@@ -1717,3 +1717,143 @@ describe("saving reordered cards of an installation-registered section", () => {
     ).toBe("First card");
   });
 });
+
+describe("saving a draft in another site language (#299)", () => {
+  const cardGridComponent = createRegisteredPageComponent({
+    type: "cardGrid",
+    label: "Card grid",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Our work" },
+    },
+  });
+  const pageComponents = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [cardGridComponent],
+  );
+  const home = homePage(referenceSiteDefinition);
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+    pages: referenceSiteDefinition.pages.map((page) =>
+      page.id === home.id
+        ? {
+            ...page,
+            sections: [
+              ...page.sections,
+              cardGridComponent.createDefault("section_cards"),
+            ],
+          }
+        : page,
+    ),
+  };
+
+  async function newApplication(key: string) {
+    const application = createContentRevisionApplication({
+      siteDefinition: twoLanguages,
+      pageComponents,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, key);
+    return application;
+  }
+
+  it("writes French text as translations and changes no English text", async () => {
+    const application = await newApplication("create-french-save");
+    const saved = await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [
+        { path: "section_hero.title", value: "Une bonne idée.", language: "fr" },
+        { path: "section_cards.props.title", value: "Nos travaux", language: "fr" },
+      ],
+      idempotencyKey: "save-french-text",
+    });
+
+    expect(homePage(saved.definition).sections).toEqual(
+      homePage(twoLanguages).sections,
+    );
+    expect(homePage(saved.definition).translations).toEqual({
+      fr: {
+        "section_hero.title": {
+          value: "Une bonne idée.",
+          basis: "Turn a good idea into something people can use.",
+        },
+        "section_cards.props.title": { value: "Nos travaux", basis: "Our work" },
+      },
+    });
+  });
+
+  it("removes the translations of a section a French save removes from the layout", async () => {
+    const application = await newApplication("create-french-remove");
+    const first = await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [
+        { path: "section_cards.props.title", value: "Nos travaux", language: "fr" },
+      ],
+      idempotencyKey: "save-french-card-title",
+    });
+    const composition = toPageComposition({
+      ...homePage(first.definition),
+      sections: homePage(first.definition).sections.filter(
+        ({ id }) => id !== "section_cards",
+      ),
+    });
+
+    const saved = await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [composition],
+      idempotencyKey: "save-remove-translated-section",
+    });
+
+    expect(homePage(saved.definition).sections.map(({ id }) => id)).not.toContain(
+      "section_cards",
+    );
+    expect(homePage(saved.definition).translations).toBeUndefined();
+  });
+
+  it("takes out a cleared translation, so the field shows English again", async () => {
+    const application = await newApplication("create-french-clear");
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [{ path: "section_hero.title", value: "Titre", language: "fr" }],
+      idempotencyKey: "save-french-title",
+    });
+
+    const saved = await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      clearedTranslations: [{ language: "fr", path: "section_hero.title" }],
+      idempotencyKey: "save-clear-french-title",
+    });
+
+    expect(homePage(saved.definition).translations).toBeUndefined();
+  });
+
+  it("refuses to clear a translation in a language the site does not have", async () => {
+    const application = await newApplication("create-french-clear-unknown");
+    await expect(
+      application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [{ language: "de", path: "section_hero.title" }],
+        idempotencyKey: "save-clear-unknown-language",
+      }),
+    ).rejects.toBeInstanceOf(ContentRevisionValidationError);
+  });
+});

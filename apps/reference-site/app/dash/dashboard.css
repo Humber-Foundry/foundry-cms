@@ -38,6 +38,8 @@
   /* The ink for a state that is written but not on the site yet. The same
    * amber `.state-dirty` below already uses for unsaved editor changes. */
   --dash-draft-ink: #72540c;
+  /* Its background, as `.state-dirty` uses it. */
+  --dash-draft-tint: #fff0c8;
   --dash-line: #d3dad5;
   --dash-surface: #ffffff;
   --dash-canvas: #f3f5f2;
@@ -2488,6 +2490,110 @@
   color: var(--dash-accent);
 }
 
+/* EN | FR (#299) is a `.mode-toggle` like Browse | Edit. Only the line
+ * between its two language tags is added. */
+.language-switch button + button {
+  border-left: 1px solid var(--dash-line);
+}
+
+/* One slim line under the top bar while the owner edits in another
+ * language: how many texts still show the default text, and the way to the
+ * next one. */
+.language-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dash-space-2) var(--dash-space-3);
+  padding: var(--dash-space-1) var(--editor-pad, 1rem);
+  border-bottom: 1px solid var(--dash-line);
+  background: var(--dash-canvas);
+  font-size: var(--dash-text-small);
+}
+
+.language-strip-count {
+  margin: 0;
+  color: var(--dash-ink-soft);
+}
+
+/* A text with no translation shows the default-language text dimmed, with a
+ * small mark. These rules are not scoped to the dashboard, because the
+ * canvas draws the page inside its own frame. */
+.inline-text-missing,
+.editor-field-missing [contenteditable] {
+  opacity: 0.55;
+}
+
+/* "Next missing text" marks the text it shows with the accent ring the
+ * dashboard uses for focus. It is a shape, not a colour alone, and the field
+ * also carries aria-current. The mark ends when the owner acts. The canvas
+ * texts get the same ring from a rule inside the canvas frame. */
+.editor-field-highlight {
+  outline: 2px solid var(--dash-accent);
+  outline-offset: 2px;
+  border-radius: var(--dash-field-radius);
+}
+
+/* On the canvas the mark is the site's own focus ring, white with a dark
+ * edge, which shows on every section background. The accent would vanish
+ * on a dark section. */
+.site-canvas .editor-field-highlight {
+  outline: 3px solid #fff;
+  box-shadow: 0 0 0 6px #101820;
+}
+
+.needs-translation-mark {
+  display: inline-block;
+  margin-inline-start: var(--dash-space-1, 0.25rem);
+  padding: 0 var(--dash-space-2, 0.5rem);
+  border-radius: 999px;
+  /* The draft amber: the text is written in one language, not yet in this
+   * one. The canvas frame has no dashboard tokens, so each has its value. */
+  background: var(--dash-draft-tint, #fff0c8);
+  color: var(--dash-draft-ink, #72540c);
+  font-family: inherit;
+  font-size: var(--dash-text-small, 0.875rem);
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.5;
+  text-transform: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.editor-field-missing input,
+.editor-field-missing textarea,
+.editor-field-missing select {
+  color: var(--dash-ink-soft);
+}
+
+.editor-field-translation {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dash-space-2);
+}
+
+.editor-field-same {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--dash-accent);
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.editor-field-same:disabled {
+  color: var(--dash-ink-soft);
+  cursor: default;
+}
+
+.editor-conflict-language {
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+}
+
 .editor-immersive .editor-toolbar-actions {
   gap: 0.4rem;
 }
@@ -3701,6 +3807,14 @@
     color: var(--dash-ink-soft);
     font-size: 1.2rem;
     line-height: 1;
+  }
+
+  /* "Next missing text" is for a wide screen only. On a phone the text it
+   * marks can be in the closed sheet or in a closed field group, so the
+   * phone version is a separate ticket (#353). display: none also takes the
+   * button out of the accessibility tree. The count of missing texts stays. */
+  .language-strip-next {
+    display: none;
   }
 
   /* The dimmed backdrop behind the side-panel sheet. */

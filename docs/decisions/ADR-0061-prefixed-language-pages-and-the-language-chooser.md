@@ -126,9 +126,10 @@ it with the right voice. A translated text never carries it.
   `languageView` the installation's registry, so the text props of a
   registered section are translated and reported like built-in text. This
   amends ADR-0059 section 3 for the language view and the translatable field
-  list. The validator still does not take the registry, so it still refuses a
-  stored registered translation. The tickets that write translations (#298,
-  #299) change that.
+  list. The validator takes the registry too
+  (`isSiteDefinitionWithPageComponents` calls
+  `assertRegisteredTranslationsValid`), so a stored registered translation is
+  accepted when it is valid text for a registered text prop (#299).
 - **A registered component that marks its own text.** It sets
   `marksDefaultText: true` on its installed registration. For each text
   prop, it calls `propText(context, propPath, value)` or puts
@@ -146,12 +147,11 @@ it with the right voice. A translated text never carries it.
   of its text is translated and some is not. The section is not wrapped,
   because the wrapper would put the default language on the translated text.
   Its missing translations then carry the page language. This is the one
-  case where a missing translation is not marked. The owner must see those
-  fields in the editor's list of missing translations. No such list exists
-  yet. Issue #299 builds it, and must build it from
-  `listTranslatableSiteFields` with the registry,
-  which lists every registered text field (tested in
-  `registered-translations.test.ts`).
+  case where a missing translation is not marked. The owner sees those
+  fields in the editor's list of missing translations (#299). The editor
+  builds the list with `editorLanguageView`, which uses
+  `listTranslatableSiteFields` with the registry, so it lists every
+  registered text field (tested in `registered-translations.test.ts`).
 - **Image descriptions.** An `alt` is an attribute, so it cannot hold a
   `<span>`. A component marks it with `lang` on the `<img>`. `SitePhoto`
   takes a `lang` prop for this.
