@@ -166,27 +166,37 @@ async function openPublishingHistory(host: HTMLElement): Promise<void> {
 }
 
 /**
- * Waits until no unmounted editor is still part of the way through a save.
+ * Waits until no unmounted editor is still part of the way through a save,
+ * and fails if one does not finish.
  *
  * Unmount stops the autosave timer, but not a save that has already started.
  * That save writes browser recovery storage under the workspace Web Lock and
  * then sends its POST. If the test's fetch stand-in is removed first, the
- * POST goes to the next test's fetch stand-in (#338). The tab leases use
- * other lock names (":scope:") and are not saves.
+ * POST goes to the next test's fetch stand-in (#338).
+ *
+ * After unmount, the editor's tab leases are released too. So the wait ends
+ * when no Web Lock is held or requested at all.
  */
-async function waitForStartedSaves() {
-  const isSaveLock = (lock: LockInfo) =>
-    lock.name?.startsWith("foundry-cms:content-editor:") === true &&
-    !lock.name.includes(":scope:");
+async function waitForSavesInFlight() {
+  const deadline = performance.now() + 5_000;
   for (;;) {
     const { held = [], pending = [] } = await navigator.locks.query();
-    if (![...held, ...pending].some(isSaveLock)) {
+    const locks = [...held, ...pending];
+    if (locks.length === 0) {
       break;
+    }
+    if (performance.now() > deadline) {
+      throw new Error(
+        `A save did not finish after its editor unmounted. Web Locks still held or requested: ${locks
+          .map((lock) => lock.name)
+          .join(", ")}`,
+      );
     }
     await new Promise((resolve) => window.setTimeout(resolve, 10));
   }
-  // Only promise steps run between the lock release and the POST. One timer
-  // turn lets them all run.
+  // A lock is released in the same step that settles its request. After
+  // that, only promise steps run until the POST. One timer turn lets them
+  // all run.
   await new Promise((resolve) => window.setTimeout(resolve, 0));
 }
 
@@ -194,13 +204,16 @@ describe("visual component editor browser acceptance", () => {
   const mounted: Array<ReturnType<typeof createRoot>> = [];
 
   afterEach(async () => {
-    for (const root of mounted.splice(0)) {
-      flushSync(() => root.unmount());
+    try {
+      for (const root of mounted.splice(0)) {
+        flushSync(() => root.unmount());
+      }
+      await waitForSavesInFlight();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      document.body.replaceChildren();
     }
-    await waitForStartedSaves();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
   });
 
   it("keeps Shift+Enter inside the supported rich-text schema without crashing", async () => {
