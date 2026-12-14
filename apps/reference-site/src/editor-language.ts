@@ -65,7 +65,7 @@ export function conflictNote(
   ];
   return languages.length === 0
     ? ""
-    : `Someone else changed text you have not saved. Some of it is in ${languageList.format(languages.map(languageName))}.`;
+    : `Text you have not saved was changed elsewhere. Some of it is in ${languageList.format(languages.map(languageName))}.`;
 }
 
 /**

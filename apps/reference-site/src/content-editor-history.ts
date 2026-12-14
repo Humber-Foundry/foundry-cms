@@ -169,10 +169,10 @@ function concurrentTranslationConflicts(
       );
     })
     .sort()
-    .map((key) => {
+    .flatMap((key) => {
       const { language, path } = parseRecoveryEditKey(key);
-      // Every key here is a translation key, so it names a language.
-      return { language: language!, path, key };
+      // Every key here is a translation key, so each names a language.
+      return language === undefined ? [] : [{ language, path, key }];
     });
 }
 

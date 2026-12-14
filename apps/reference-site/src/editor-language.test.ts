@@ -198,7 +198,7 @@ describe("the note a conflict shows (#299)", () => {
         '["fr","section_proof.quote"]': "French conflict",
       }),
     ).toBe(
-      "Someone else changed text you have not saved. Some of it is in French.",
+      "Text you have not saved was changed elsewhere. Some of it is in French.",
     );
   });
 
