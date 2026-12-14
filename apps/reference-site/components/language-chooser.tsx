@@ -4,7 +4,7 @@ import {
 } from "@humber-foundry/site-definition";
 import { Fragment } from "react";
 
-import { productStringsFor } from "@/src/product-strings";
+import { productStringLanguage, productStringsFor } from "@/src/product-strings";
 import { languageChooser } from "@/src/public-language";
 
 /**
@@ -20,18 +20,38 @@ import { languageChooser } from "@/src/public-language";
  * The page is in the default language (`<html lang>`), so each item names
  * its own language, and the heading asks in every language.
  */
+/**
+ * The parts of the chooser heading: the heading in each site language, with
+ * the language its text is really in. A language that the product does not
+ * ship, and that the installation does not override, gets the English text,
+ * so its part says `en`. A text is shown once.
+ */
+function headingParts(
+  languages: readonly string[],
+): ReadonlyArray<Readonly<{ text: string; lang: string }>> {
+  const parts: Array<Readonly<{ text: string; lang: string }>> = [];
+  for (const language of languages) {
+    const text = productStringsFor(language).languageChooser.title;
+    if (parts.some((part) => part.text === text)) continue;
+    parts.push({ text, lang: productStringLanguage(language, "languageChooser", "title") });
+  }
+  return parts;
+}
+
 export function LanguageChooser({ definition }: Readonly<{ definition: SiteDefinition }>) {
   const choices = languageChooser(definition);
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <main id="main-content" className="lh-language-chooser">
         <h1>
-          {choices.map(({ language }, index) => (
-            <Fragment key={language}>
-              {index === 0 ? null : " · "}
-              <span lang={language}>{productStringsFor(language).languageChooser.title}</span>
-            </Fragment>
-          ))}
+          {headingParts(choices.map(({ language }) => language)).map(
+            ({ text, lang }, index) => (
+              <Fragment key={text}>
+                {index === 0 ? null : " · "}
+                <span lang={lang}>{text}</span>
+              </Fragment>
+            ),
+          )}
         </h1>
         <ul>
           {choices.map((choice) => (

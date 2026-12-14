@@ -5,6 +5,13 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import {
+  postCardTextLanguages,
+  type PublicLanguageContext,
+} from "@/src/public-language";
+
+import { langAttribute, languageMarkedText } from "./language-text";
+import { publicLinkElement } from "./public-link";
 import { SitePhoto } from "./site-photo";
 
 export function publicBlogPosts(
@@ -50,6 +57,7 @@ export function PublicBlogPostList({
   mediaAccessToken,
   layout,
   firstPhotoLoading,
+  publicLanguage,
 }: {
   posts: ReadonlyArray<BlogPost>;
   postHref(post: BlogPost): string;
@@ -62,6 +70,13 @@ export function PublicBlogPostList({
    * first photo on the page. Every other card photo loads lazily.
    */
   firstPhotoLoading: "lazy" | "eager";
+  /**
+   * On a page with a language in its address: the posts are in the default
+   * language's blog, so each link carries `hreflang` like the header Blog
+   * link, and each missing translation is marked (ADR-0061). Absent
+   * elsewhere, so those cards are drawn as before.
+   */
+  publicLanguage?: PublicLanguageContext;
 }) {
   const sizes = layout === "fullWidth" ? "100vw" : postGridPhotoSizes(posts.length);
   const firstPhotoIndex = posts.findIndex((post) => blogPostThumbnail(post) !== null);
@@ -69,6 +84,14 @@ export function PublicBlogPostList({
     <ul>
       {posts.map((post, index) => {
         const thumbnail = blogPostThumbnail(post);
+        const textLanguages =
+          publicLanguage === undefined
+            ? {}
+            : postCardTextLanguages(publicLanguage, post, thumbnail);
+        const link =
+          publicLanguage === undefined
+            ? { href: postHref(post) }
+            : { ...publicLanguage.blog, href: postHref(post) };
         return (
           <li key={post.id}>
             {thumbnail === null ? null : (
@@ -80,10 +103,13 @@ export function PublicBlogPostList({
                 accessToken={mediaAccessToken}
                 sizes={sizes}
                 loading={index === firstPhotoIndex ? firstPhotoLoading : "lazy"}
+                lang={textLanguages.imageAlt}
               />
             )}
-            <Heading><a href={postHref(post)}>{post.title}</a></Heading>
-            <p>{post.excerpt}</p>
+            <Heading>
+              {publicLinkElement(link, [languageMarkedText(textLanguages.title, post.title)])}
+            </Heading>
+            <p {...langAttribute(textLanguages.excerpt)}>{post.excerpt}</p>
           </li>
         );
       })}

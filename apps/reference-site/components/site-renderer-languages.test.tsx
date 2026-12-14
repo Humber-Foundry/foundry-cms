@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   contactFormComponent,
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
   referenceSiteDefinition,
+  setTranslation,
+  type BlogPost,
   type PageSection,
   type SiteDefinition,
   type SiteHref,
@@ -275,3 +279,99 @@ function homeHero() {
   if (hero.type !== "hero") throw new Error("no_hero");
   return hero;
 }
+
+/** A public post with the given id, web address and images. */
+function publicPost(
+  uuid: string,
+  slug: string,
+  images: Pick<BlogPost, "mainImage"> & Readonly<{ shareImage: BlogPost["seo"]["shareImage"] }>,
+): BlogPost {
+  return {
+    id: createBlogPostId(uuid),
+    revision: 1,
+    collectionState: "active",
+    targetVisibility: "public",
+    slug,
+    title: `Post ${slug}`,
+    excerpt: `Summary of ${slug}.`,
+    seo: { title: "", description: "", keywords: [], shareImage: images.shareImage },
+    mainImage: images.mainImage,
+    body: createRichTextDocumentFromPlainText("Body."),
+  };
+}
+
+/**
+ * The two-language site with three public posts: `english-only` has no
+ * French text and a share image; `translated` has a French title, summary
+ * and share image description; `main-image` has only a main image, whose
+ * description is never translatable.
+ */
+function siteWithPosts(): SiteDefinition {
+  const englishOnly = publicPost("00000000-0000-4000-8000-000000000101", "english-only", {
+    shareImage: { url: "/foundry-workshop.svg", alt: "A workbench" },
+    mainImage: null,
+  });
+  const translated = publicPost("00000000-0000-4000-8000-000000000102", "translated", {
+    shareImage: { url: "/foundry-gathering.svg", alt: "A meeting" },
+    mainImage: null,
+  });
+  const mainImageOnly = publicPost("00000000-0000-4000-8000-000000000103", "main-image", {
+    shareImage: null,
+    mainImage: { url: "/foundry-workshop.svg", alt: "A bench" },
+  });
+  const base = twoLanguageSite();
+  let site: SiteDefinition = {
+    ...base,
+    blog: { ...base.blog, posts: [englishOnly, translated, mainImageOnly] },
+  };
+  site = setTranslation(site, "fr", `${translated.id}.title`, "Article traduit");
+  site = setTranslation(site, "fr", `${translated.id}.excerpt`, "Résumé traduit.");
+  site = setTranslation(site, "fr", `${translated.id}.seo.shareImage.alt`, "Une réunion");
+  return site;
+}
+
+/** The markup of the post card whose link goes to `/blog/<slug>`. */
+function postCard(html: string, slug: string): string {
+  const link = html.indexOf(`href="/blog/${slug}"`);
+  if (link === -1) throw new Error(`no_post_card:${slug}`);
+  const start = html.lastIndexOf("<li", link);
+  return html.slice(start, html.indexOf("</li>", link) + 5);
+}
+
+describe("the post cards on a home page in a language other than the default", () => {
+  it("marks each missing translation of a post with the default language", () => {
+    const card = postCard(renderPage(siteWithPosts(), "fr", ""), "english-only");
+    expect(card).toContain('alt="A workbench"');
+    expect(card).toMatch(/<img[^>]*lang="en"/);
+    expect(card).toContain('<span lang="en">Post english-only</span>');
+    expect(card).toContain('<p lang="en">Summary of english-only.</p>');
+  });
+
+  it("puts no language mark on a translated post text", () => {
+    const card = postCard(renderPage(siteWithPosts(), "fr", ""), "translated");
+    expect(card).toContain("Article traduit");
+    expect(card).toContain("<p>Résumé traduit.</p>");
+    expect(card).toContain('alt="Une réunion"');
+    expect(card).not.toMatch(/<img[^>]*lang=/);
+    expect(card).not.toContain('<span lang="en">Article traduit');
+  });
+
+  it("marks a main image description with the default language, because it has no translation", () => {
+    const card = postCard(renderPage(siteWithPosts(), "fr", ""), "main-image");
+    expect(card).toMatch(/<img[^>]*alt="A bench"[^>]*lang="en"|<img[^>]*lang="en"[^>]*alt="A bench"/);
+  });
+
+  it("sends a post link to the default-language blog, marked, as the Blog link does", () => {
+    const card = postCard(renderPage(siteWithPosts(), "fr", ""), "translated");
+    expect(card).toContain(
+      '<a href="/blog/translated" hrefLang="en">Article traduit (<span lang="en">English</span>)</a>',
+    );
+  });
+
+  it("draws the post cards of the default language with no mark", () => {
+    const html = renderPage(siteWithPosts(), "en", "");
+    const card = postCard(html, "english-only");
+    expect(card).not.toContain("lang=");
+    expect(card).toContain('<a href="/blog/english-only">Post english-only</a>');
+  });
+});

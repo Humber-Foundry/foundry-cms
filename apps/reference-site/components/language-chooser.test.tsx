@@ -64,3 +64,23 @@ describe("the language chooser at /", () => {
     );
   });
 });
+
+describe("the chooser heading", () => {
+  it("marks each part with the language its text is in, and shows a text once", () => {
+    // The catalogue has no `de`, so a German page gets the English heading.
+    const base = twoLanguageSite();
+    const site = {
+      ...base,
+      site: {
+        ...base.site,
+        languages: { ...base.site.languages, available: ["en", "fr", "de"] },
+      },
+    };
+    const html = renderToStaticMarkup(<LanguageChooser definition={site} />);
+    const heading = html.slice(html.indexOf("<h1>"), html.indexOf("</h1>") + 5);
+    expect(heading).toBe(
+      '<h1><span lang="en">Choose a language</span> · <span lang="fr">Choisissez une langue</span></h1>',
+    );
+    expect(heading).not.toContain('lang="de"');
+  });
+});

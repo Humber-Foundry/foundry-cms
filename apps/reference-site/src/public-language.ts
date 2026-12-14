@@ -7,8 +7,10 @@ import {
   pageFieldPath,
   parseSiteHref,
   resolveSiteHref,
+  type BlogPost,
   type PageComponentRegistry,
   type PageHrefBuilder,
+  type SeoShareImage,
   type SiteDefinition,
   type SiteHref,
   type SitePage,
@@ -259,6 +261,35 @@ export function defaultTextLanguage(
 ): string | undefined {
   const defaultText = publicLanguage?.defaultText;
   return defaultText?.paths.has(fieldPath) ? defaultText.language : undefined;
+}
+
+/**
+ * The language of each text of a post card that is not in the page
+ * language: the default language, for a missing translation (ADR-0061).
+ * Empty on a page in the default language.
+ *
+ * `thumbnail` is the image the card shows (`blogPostThumbnail`). A share
+ * image description is translatable. A main image description is not, so on
+ * a page in another language it is always default-language text.
+ */
+export function postCardTextLanguages(
+  publicLanguage: PublicLanguageContext,
+  post: BlogPost,
+  thumbnail: SeoShareImage | null,
+): Readonly<{ title?: string; excerpt?: string; imageAlt?: string }> {
+  const { defaultText } = publicLanguage;
+  if (defaultText === null) return {};
+  const imageAlt =
+    thumbnail === null
+      ? undefined
+      : thumbnail === post.seo.shareImage
+        ? defaultTextLanguage(publicLanguage, `${post.id}.seo.shareImage.alt`)
+        : defaultText.language;
+  return {
+    title: defaultTextLanguage(publicLanguage, `${post.id}.title`),
+    excerpt: defaultTextLanguage(publicLanguage, `${post.id}.excerpt`),
+    imageAlt,
+  };
 }
 
 /**

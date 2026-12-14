@@ -73,7 +73,10 @@ language (decision 3).
 
 The page is in the default language (`<html lang>`). Each item carries the
 `lang` of its own language, and the heading asks for a language in every
-site language.
+site language. Each part of the heading carries the language its text is
+really in (`productStringLanguage`). For a language that the product does
+not ship and the installation does not override, that is the English text,
+so the part says `en`. The heading shows each text once.
 
 ### 3. Links between languages
 
@@ -88,9 +91,11 @@ site language.
   default language does not. The link has `hreflang` and shows the name of
   that language after its label, in that language: "Équipe (English)"
   (decision 8). A navigation item to such a page is not shown (ADR-0052).
-- **The Blog link.** The blog has no language addresses yet. On a page in a
-  language other than the default, the header Blog link goes to the
-  default-language blog at `/blog`, and it is marked in the same way.
+- **The Blog link and the post cards.** The blog has no language addresses
+  yet. On a page in a language other than the default, the header Blog link
+  goes to the default-language blog at `/blog`, and it is marked in the same
+  way. So is the link of each post card in the home page's post list, to
+  `/blog/<slug>`.
 
 The language name comes from `Intl.DisplayNames` in that language, with a
 capital first letter ("English", "Français"). It is not a product string,
@@ -106,6 +111,10 @@ it with the right voice. A translated text never carries it.
 - **Built-in sections, the site name and navigation labels.** The renderers
   mark each such text. A plain text gets a `<span lang>`. Rich text gets the
   `lang` on its existing container.
+- **The post cards on the home page.** A post title, summary and share image
+  description that have no translation are marked in the same way. A main
+  image description is not a translatable field, so on a page in another
+  language it is always marked with the default language.
 - **The language view takes the component registry.** The public routes give
   `languageView` the installation's registry, so the text props of a
   registered section are translated and reported like built-in text. This

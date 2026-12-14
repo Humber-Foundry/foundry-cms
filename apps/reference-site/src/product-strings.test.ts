@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { productStringOverrides } from "../foundry/product-strings";
 import {
   formatProductString,
+  productStringLanguage,
   shippedProductStrings,
   resolveProductStrings,
   shippedLanguageFor,
@@ -108,5 +109,24 @@ describe("formatProductString", () => {
 describe("the reference installation", () => {
   it("overrides no product string", () => {
     expect(productStringOverrides).toEqual({});
+  });
+});
+
+describe("productStringLanguage", () => {
+  it("names the shipped language a string comes from", () => {
+    expect(productStringLanguage("fr", "languageChooser", "title", {})).toBe("fr");
+    expect(productStringLanguage("fr-CA", "languageChooser", "title", {})).toBe("fr");
+    expect(productStringLanguage("de", "languageChooser", "title", {})).toBe("en");
+  });
+
+  it("names the language of an installation override that changes the string", () => {
+    const overrides = {
+      de: { languageChooser: { title: "Sprache wählen" } },
+      "fr-CA": { languageChooser: { title: "Choisir une langue" } },
+    };
+    expect(productStringLanguage("de", "languageChooser", "title", overrides)).toBe("de");
+    expect(productStringLanguage("de-AT", "languageChooser", "title", overrides)).toBe("de");
+    expect(productStringLanguage("fr-CA", "languageChooser", "title", overrides)).toBe("fr-CA");
+    expect(productStringLanguage("de", "siteShell", "blogLink", overrides)).toBe("en");
   });
 });

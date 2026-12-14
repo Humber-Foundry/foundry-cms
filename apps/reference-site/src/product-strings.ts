@@ -294,6 +294,27 @@ export function shippedLanguageFor(
   return fallbackProductLanguage;
 }
 
+/**
+ * The language that one string of `language` is written in. An element that
+ * shows the string on a page in another language carries it as `lang`.
+ *
+ * It follows the order of `resolveProductStrings`: an override for the full
+ * tag, else an override for the base language, else the shipped language
+ * (which is `en` for a language the product does not ship).
+ */
+export function productStringLanguage<Group extends keyof ProductStrings>(
+  language: string,
+  group: Group,
+  key: keyof ProductStrings[Group],
+  overrides: ProductStringOverrides = productStringOverrides,
+): string {
+  const base = baseLanguage(language);
+  for (const candidate of base === language ? [language] : [language, base]) {
+    if (overrides[candidate]?.[group]?.[key] !== undefined) return candidate;
+  }
+  return shippedLanguageFor(language);
+}
+
 /** The language subtag of a tag: `fr` for `fr-CA`. */
 function baseLanguage(language: string) {
   return language.split("-")[0]!;
