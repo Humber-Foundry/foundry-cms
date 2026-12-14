@@ -85,13 +85,19 @@ how many translated texts the language has and what to do.
 A page or a post shown only in that language is refused too, because its
 language list would be empty.
 
-A section hidden in every other language is refused too, because it is
-shown only in that language. Showing it in the other languages could
-publish text that no one wrote for them. The sentence names how many such
-sections each page has, for example: "2 sections on “Home” are shown only in
-French. Show them in English or delete them first, then remove French." The
-validator also refuses a `section.hiddenIn` list that names every site
-language, so no other path can store such a section.
+A section shown in that language and hidden in every other language is
+refused too, because it is shown only in that language. Showing it in the
+other languages could publish text that no one wrote for them. The sentence
+names how many such sections each page has, for example: "2 sections on
+“Home” are shown only in French. Show them in English or delete them first,
+then remove French." A section hidden in every language, that one too, stays
+hidden.
+
+This rule is enforced on the language-settings change only, because the
+general validator also runs when stored content is read. A rule there could
+stop an existing site from loading. A section hidden in every site language
+stays valid: on a one-language site it is how a section is stored but not
+shown.
 
 Issue #378, "Settings: remove a language together with its translated texts",
 is the follow-up that decides another behaviour.

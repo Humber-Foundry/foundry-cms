@@ -10,6 +10,7 @@ import {
   mintedPageId,
   homePage,
   isBaseSiteDefinition,
+  isSiteDefinition,
   LanguageSettingsError,
   referenceSiteDefinition,
   setTranslation,
@@ -352,6 +353,24 @@ describe("removing a site language", () => {
     );
   });
 
+  it("removes a language when a section was already hidden in every language", () => {
+    const definition = withPage(englishAndFrench, homeId, (page) => ({
+      ...page,
+      sections: page.sections.map((section, index) =>
+        index === 0 ? { ...section, hiddenIn: ["en", "fr"] } : section,
+      ),
+    }));
+
+    const changed = changeSiteLanguages(
+      definition,
+      { kind: "remove_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    // The section was shown nowhere, and it is still shown nowhere.
+    expect(homePage(changed).sections[0]!.hiddenIn).toEqual(["en"]);
+  });
+
   it("removes a language whose translation map is empty", () => {
     const definition: SiteDefinition = {
       ...englishAndFrench,
@@ -479,7 +498,9 @@ describe("changing the default language", () => {
   it("replaces the only language of a one-language site (spec section 2.5)", () => {
     const definition = withPage(englishOnly, homeId, (page) => ({
       ...page,
-      languages: ["en"],
+      sections: page.sections.map((section, index) =>
+        index === 0 ? { ...section, hiddenIn: ["en"] } : section,
+      ),
     }));
 
     const changed = changeSiteLanguages(
@@ -493,10 +514,10 @@ describe("changing the default language", () => {
       available: ["fr"],
       addressMode: "single",
     });
-    // The page was shown in the one language, and still is.
-    expect(changed.pages.find(({ id }) => id === homeId)!.languages).toEqual([
-      "fr",
-    ]);
+    // The section was hidden in the one language, and still is.
+    expect(
+      changed.pages.find(({ id }) => id === homeId)!.sections[0]!.hiddenIn,
+    ).toEqual(["fr"]);
     expect(isBaseSiteDefinition(changed)).toBe(true);
   });
 
@@ -655,14 +676,17 @@ describe("the words for languages", () => {
 });
 
 describe("the validator and sections hidden in every language", () => {
-  it("refuses a section hidden in every site language", () => {
-    const definition = withPage(englishAndFrench, homeId, (page) => ({
+  // The validator also runs when stored content is read, so it keeps
+  // accepting a section hidden in every language. Only a language change
+  // refuses to make one (#376).
+  it("accepts a stored section hidden in the only site language", () => {
+    const definition = withPage(englishOnly, homeId, (page) => ({
       ...page,
       sections: page.sections.map((section, index) =>
-        index === 0 ? { ...section, hiddenIn: ["en", "fr"] } : section,
+        index === 0 ? { ...section, hiddenIn: ["en"] } : section,
       ),
     }));
 
-    expect(isBaseSiteDefinition(definition)).toBe(false);
+    expect(isSiteDefinition(definition)).toBe(true);
   });
 });

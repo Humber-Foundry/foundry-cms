@@ -307,13 +307,17 @@ function removeLanguage(
     );
   }
   const available = languages.available.filter((entry) => entry !== language);
-  // A section hidden in every other language is shown only in this one. It
-  // is refused like a page shown only here, because showing it in the other
-  // languages could publish text no one wrote for them (decision 13).
+  // A section shown in this language and hidden in every other one is shown
+  // only here. It is refused like a page shown only here, because showing it
+  // in the other languages could publish text no one wrote for them
+  // (decision 13). A section hidden in every language, this one too, stays
+  // hidden. This check is here, and not in the validator, because the
+  // validator also runs when stored content is read.
   const onlyHereSections = definition.pages.flatMap((entry) => {
     const count = entry.sections.filter(
       (section) =>
         section.hiddenIn !== undefined &&
+        !section.hiddenIn.includes(language) &&
         available.every((other) => section.hiddenIn!.includes(other)),
     ).length;
     return count === 0 ? [] : [{ page: entry, count }];
