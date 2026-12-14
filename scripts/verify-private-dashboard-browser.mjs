@@ -548,31 +548,49 @@ async function main() {
       throw new Error(`private_dashboard_custom_title_field_count:${await storyTitle.count()}`);
     }
     const editedStoryTitle = "The useful question is already in the room.";
-    const savedResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/foundry-cms/revisions" &&
-        response.status() === 201,
-    );
+    // The first save of this edit is refused on the network, the way a
+    // dropped connection refuses it. Autosave does not send the same change
+    // again by itself, so the draft waits for the owner, and Save is the one
+    // way to finish it. That makes the press below required: the step fails at
+    // the normal step limit if Save is never offered.
+    const revisionsUrl = `${origin}/api/foundry-cms/revisions`;
+    const isRevisionSave = (request) =>
+      request.method() === "POST" &&
+      request.url() === revisionsUrl &&
+      !("operation" in JSON.parse(request.postData() ?? "{}"));
+    let refusedKey;
+    await page.route(revisionsUrl, async (route) => {
+      if (refusedKey === undefined && isRevisionSave(route.request())) {
+        refusedKey = route.request().headers()["idempotency-key"];
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
     await storyTitle.fill(editedStoryTitle);
     await storyTitle.press("Tab");
     await editorFrame.getByRole("heading", {
       name: editedStoryTitle,
     }).waitFor({ state: "visible" });
+    await page
+      .getByText("The save did not finish. Press Save to try again", {
+        exact: false,
+      })
+      .waitFor({ state: "attached" });
     // Save lives in the Menu sheet at this width; open it (which closes the
     // side panel) so the control is in reach.
     await openControls();
-    // Autosave may save the edit first. It then removes the Save button.
-    // Finding the button and pressing it happen in one step in the page, so
-    // the button cannot go between the two. A separate check and click left a
-    // click waiting 30 s for a button autosave had removed.
-    await page.evaluate(() => {
-      const save = [...document.querySelectorAll("button")].find(
-        (button) => button.textContent?.trim() === "Save" && !button.disabled,
-      );
-      save?.click();
-    });
+    const savedResponse = page.waitForResponse((response) =>
+      isRevisionSave(response.request()),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     const saved = await savedResponse;
+    await page.unroute(revisionsUrl);
+    // The press sent the refused attempt again under its own key, so a server
+    // that had stored it answers from its receipt.
+    if (saved.request().headers()["idempotency-key"] !== refusedKey) {
+      throw new Error("private_dashboard_save_not_resent_under_its_key");
+    }
     if (saved.status() !== 201) {
       throw new Error(
         `private_dashboard_save_failed:${saved.status()}:${await saved.text()}`,

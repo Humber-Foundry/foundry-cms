@@ -343,8 +343,13 @@ export type ContentEditorAction =
        * The working draft the save was built from. When the working draft is
        * no longer this one, the owner changed it while the save ran, and the
        * editor keeps that newer draft instead of the stored one.
+       *
+       * `null` when the editor does not know that draft: the attempt was
+       * restored from browser storage after a reload. The working draft then
+       * holds recovered edits that may be newer, so the editor keeps it unless
+       * it is the same as the stored draft.
        */
-      sent: SiteDefinition;
+      sent: SiteDefinition | null;
     }>
   | Readonly<{
       type: "externalRevision";
@@ -519,7 +524,12 @@ export function contentEditorReducer(
     case "saving":
       return { ...state, status: "saving", errors: {} };
     case "saved":
-      if (state.workingDefinition !== action.sent) {
+      if (
+        !definitionsAreEqual(
+          state.workingDefinition,
+          action.sent ?? action.definition,
+        )
+      ) {
         // Changed while the save ran. The stored revision becomes the base the
         // next save builds on, and the newer draft stays on screen to be sent.
         return {

@@ -26,7 +26,11 @@ import { ContentEditor } from "./content-editor";
  * while a save ran, and a quick second choice was lost without a message.
  */
 
-type SaveOutcome = "ok" | "network" | "conflict";
+/**
+ * How the stand-in route ends one save. `lost` stores the save and then fails
+ * on the network, the way a response lost on its way back looks to the editor.
+ */
+type SaveOutcome = "ok" | "network" | "conflict" | "lost";
 
 type SaveBody = Readonly<{
   baseRevision: number;
@@ -125,6 +129,21 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
     if (receipt !== undefined) {
       return receipt.clone();
     }
+    if (outcome === "lost") {
+      const save = body as unknown as SaveBody;
+      stored = {
+        revision: stored.revision + 1,
+        definition: applySave(stored.definition, save),
+      };
+      receipts.set(
+        key,
+        Response.json({
+          ...revisionRecord(workspaceId, stored.revision, stored.definition),
+          previewUrl: `/preview/autosave/${stored.revision}`,
+        }),
+      );
+      throw new TypeError("Failed to fetch");
+    }
     const save = body as unknown as SaveBody;
     if (outcome === "conflict" || save.baseRevision !== stored.revision) {
       return Response.json({ error: "revision_conflict" }, { status: 409 });
@@ -144,6 +163,16 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
     saves,
     stored: () => stored,
   };
+}
+
+/** The document inside the page editor's canvas frame, once it has drawn. */
+async function editorCanvas(host: HTMLElement): Promise<Document> {
+  let canvas: Document | null | undefined;
+  await waitFor(() => {
+    canvas = host.querySelector("iframe")?.contentDocument;
+    return canvas?.getElementById("section_contact") != null;
+  }, "editor_canvas_not_ready");
+  return canvas!;
 }
 
 async function waitFor(
@@ -232,6 +261,11 @@ describe("editing while an autosave runs", () => {
   async function open(workspaceId: string, design = true) {
     await clearContentEditorOutbox(workspaceId);
     workspaces.push(workspaceId);
+    return reopen(workspaceId, design);
+  }
+
+  /** Opens the editor again without clearing browser storage, as a reload does. */
+  async function reopen(workspaceId: string, design = true) {
     const editor = mountEditor(workspaceId, { design });
     mounted.push(editor.root);
     await waitFor(
@@ -484,11 +518,128 @@ describe("editing while an autosave runs", () => {
     armed = true;
     accentInput(host, first!).click();
     await waitFor(() => !armed, "autosave_did_not_start");
-    expect(route.saves).toHaveLength(1);
+    // The request leaves after the attempt is written to browser storage.
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
     expect(accentEdit(route.saves[0]!.body)).toBe(first);
     expect(previewAccent(host)).toBe(second);
     await waitFor(() => route.saves.length === 2, "second_choice_not_sent");
     expect(accentEdit(route.saves[1]!.body)).toBe(second);
     expect(route.saves[1]!.body.baseRevision).toBe(5);
+  });
+
+  it("keeps a choice made during a failed save when the page reloads before the retry lands", async () => {
+    const route = standInRevisionsRoute("workspace_autosave_reload");
+    const host = await open("workspace_autosave_reload");
+    const [first, second] = accentValues(host).filter(
+      (value) => value !== referenceSiteDefinition.design.colour.accent,
+    );
+
+    await userEvent.click(accentInput(host, first!));
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    await userEvent.click(accentInput(host, second!));
+    route.saves[0]!.finish("network");
+    // The retry sends the first save's attempt again. Browser storage now
+    // holds that attempt next to the newer choice.
+    await waitFor(() => route.saves.length === 2, "retry_not_sent");
+    expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+
+    // The page reloads before the retry lands.
+    const [before] = mounted.splice(0);
+    flushSync(() => before!.unmount());
+    document.body.replaceChildren();
+    const reloaded = await reopen("workspace_autosave_reload");
+    await waitFor(
+      () => previewAccent(reloaded) === second,
+      "recovered_choice_not_shown",
+    );
+
+    // The reloaded editor sends the stored attempt under its own key, and the
+    // server stores the first choice from it.
+    await waitFor(() => route.saves.length === 3, "restored_attempt_not_sent");
+    expect(route.saves[2]!.key).toBe(route.saves[0]!.key);
+    expect(route.saves[2]!.body).toEqual(route.saves[0]!.body);
+    route.saves[2]!.finish("ok");
+
+    // The newer choice is still on screen, still to be saved, and is sent on
+    // the revision that save returned.
+    await waitFor(() => route.saves.length === 4, "newer_choice_not_sent");
+    expect(previewAccent(reloaded)).toBe(second);
+    expect(accentEdit(route.saves[3]!.body)).toBe(second);
+    expect(route.saves[3]!.body.baseRevision).toBe(5);
+    route.saves[3]!.finish("ok");
+    await waitFor(
+      () => reloaded.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(route.stored().definition.design.colour.accent).toBe(second);
+  }, 60_000);
+
+  it("resends the running save under its own key after a link is made unsafe and fixed during it", async () => {
+    vi.stubGlobal("prompt", vi.fn().mockReturnValue("javascript:alert(1)"));
+    const route = standInRevisionsRoute("workspace_autosave_rich_text");
+    const host = await open("workspace_autosave_rich_text", false);
+    const editButton = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+    ).find((button) => button.textContent === "Edit")!;
+    await userEvent.click(editButton);
+    const siteName = () =>
+      host.querySelector<HTMLInputElement>(
+        `[data-field-path="${referenceSiteDefinition.site.id}.name"] input`,
+      )!;
+    await waitFor(() => siteName() !== null, "site_name_field_missing");
+    await userEvent.fill(siteName(), "Name sent first");
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+
+    // While the save runs, the owner adds a link the editor will not store.
+    const canvas = await editorCanvas(host);
+    const contact = canvas.getElementById("section_contact")!;
+    await userEvent.click(contact.querySelector<HTMLElement>("h1, h2") ?? contact);
+    const linkButton = Array.from(
+      contact
+        .querySelector("#section_contact-rendered-body-editor")
+        ?.closest(".rich-text-editor")
+        ?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "Link");
+    expect(linkButton).toBeDefined();
+    await userEvent.click(linkButton!);
+    await waitFor(
+      () =>
+        canvas
+          .querySelector("#section_contact-rendered-body-editor")
+          ?.getAttribute("aria-invalid") === "true",
+      "unsafe_link_not_reported",
+    );
+
+    // The server stores the save, but its answer is lost.
+    route.saves[0]!.finish("lost");
+    await waitFor(
+      () => host.textContent?.includes(networkMessage) === true,
+      "network_message_not_shown",
+    );
+
+    // The owner fixes the body. The next save must send the stored attempt
+    // again under its own key, so the server answers from its receipt. A new
+    // key on the old revision would be refused as out of date.
+    const body = canvas.querySelector<HTMLElement>(
+      "#section_contact-rendered-body-editor",
+    )!;
+    body.focus();
+    await userEvent.keyboard("{End}x");
+    await waitFor(
+      () => body.getAttribute("aria-invalid") === "false",
+      "body_still_invalid",
+    );
+    await waitFor(() => route.saves.length >= 2, "retry_not_sent");
+    expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+    // From here every save the editor sends is answered.
+    await waitFor(() => {
+      for (const save of route.saves.slice(1)) save.finish("ok");
+      return (
+        host.textContent?.includes(savedText) === true ||
+        host.textContent?.includes(conflictMessage) === true
+      );
+    }, "save_did_not_end");
+    expect(host.textContent).not.toContain(conflictMessage);
+    expect(route.stored().definition.site.name).toBe("Name sent first");
   });
 });

@@ -875,4 +875,48 @@ describe("content editor edits made while a save is running", () => {
     expect(failed.status).toBe("dirty");
     expect(conflicted.status).toBe("conflict");
   });
+
+  it("keeps a recovered newer draft when a save restored after a reload ends", () => {
+    // After a reload the editor knows the stored attempt only by its key, not
+    // the draft it was built from. The working draft holds newer recovered
+    // edits, so the save's answer must not replace them.
+    const saving = savingAfterEdit("Recovered newer headline");
+    const stored = homePage(referenceSiteDefinition).sections[0]!;
+    const storedDefinition = replacePage(referenceSiteDefinition, {
+      ...homePage(referenceSiteDefinition),
+      sections: [
+        { ...stored, title: "Sent before the reload" } as typeof stored,
+        ...homePage(referenceSiteDefinition).sections.slice(1),
+      ],
+    });
+
+    const saved = contentEditorReducer(saving, {
+      type: "saved",
+      definition: storedDefinition,
+      revision: 5,
+      sent: null,
+    });
+
+    expect(homePage(saved.workingDefinition).sections[0]).toEqual(
+      expect.objectContaining({ title: "Recovered newer headline" }),
+    );
+    expect(saved.persistedRevision).toBe(5);
+    expect(saved.persistedDefinition).toBe(storedDefinition);
+    expect(saved.status).toBe("dirty");
+  });
+
+  it("ends saved when a restored save stored exactly the working draft", () => {
+    const saving = savingAfterEdit("Same on both sides");
+    const storedDefinition = structuredClone(saving.workingDefinition);
+
+    const saved = contentEditorReducer(saving, {
+      type: "saved",
+      definition: storedDefinition,
+      revision: 5,
+      sent: null,
+    });
+
+    expect(saved.workingDefinition).toBe(storedDefinition);
+    expect(saved.status).toBe("saved");
+  });
 });

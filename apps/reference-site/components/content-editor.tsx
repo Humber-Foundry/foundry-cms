@@ -312,8 +312,8 @@ export function ContentEditor({
   );
   const saveInFlight = useRef(false);
   /**
-   * The current save attempt's idempotency key, and the working draft that
-   * attempt was built from. A retry sends the same attempt, so the editor
+   * The idempotency key of the last attempt this page built, and the working
+   * draft it was built from. A retry sends the same attempt, so the editor
    * compares the result with the draft that attempt carries, not with a newer
    * one made since.
    */
@@ -446,8 +446,6 @@ export function ContentEditor({
     recoveryBlocked: recoveryConflicts.length > 0,
     onStorageError: setMessage,
   });
-  const discardPersistenceAttempt = useRef(persistence.discardAttempt);
-  discardPersistenceAttempt.current = persistence.discardAttempt;
   const updateRichTextValidation = useCallback(
     (source: string, invalid: boolean) => {
       setInvalidRichTextSources((current) => {
@@ -465,7 +463,8 @@ export function ContentEditor({
       if (!invalid) {
         return;
       }
-      discardPersistenceAttempt.current();
+      // The same rule as `discardEvidenceForChangedDraft`: the stored save
+      // attempt is kept, so the next save sends it under the same key.
       setApprovalId(null);
       setPreviewedRevision(null);
       pendingApprovalAttempt.current = null;
@@ -964,6 +963,10 @@ export function ContentEditor({
     saveInFlight.current = true;
     dispatch({ type: "saving" });
     const draftAtStart = state.workingDefinition;
+    // An attempt that already exists is sent again, not rebuilt from the
+    // working draft. It may be older than this page: a reload restores it
+    // from browser storage.
+    const resending = persistence.attempt !== null;
     const attempt = await persistence.beginAttempt(
       JSON.stringify({
         workspaceId: initialRevision.workspaceId,
@@ -973,13 +976,20 @@ export function ContentEditor({
         ...(compositions.length === 0 ? {} : { compositions }),
       }),
     );
-    if (attemptDraft.current?.idempotencyKey !== attempt.idempotencyKey) {
+    if (!resending) {
       attemptDraft.current = {
         idempotencyKey: attempt.idempotencyKey,
         definition: draftAtStart,
       };
     }
-    const sent = attemptDraft.current.definition;
+    // A restored attempt was built in an earlier page, from a draft this page
+    // never held. The working draft is not that draft: it can hold newer
+    // recovered edits. So the draft is unknown, and the saved step keeps the
+    // working draft unless it is the same as the stored one.
+    const sent =
+      attemptDraft.current?.idempotencyKey === attempt.idempotencyKey
+        ? attemptDraft.current.definition
+        : null;
     try {
       const result = await sendContentRevisionAttempt({
         attempt,
@@ -1206,18 +1216,15 @@ export function ContentEditor({
 
   /**
    * What every edit invalidates. An approval and a preview both name one exact
-   * revision, so changing the draft ends them, and any save attempt already
-   * queued is for content that no longer exists.
+   * revision, so changing the draft ends them.
    *
-   * The attempt of a save that is running now is left alone. The edit does not
-   * change what that save sends; it goes in the next one. If the running save
-   * fails, its retry must send the same attempt under the same key, because
-   * the server may already have stored it.
+   * A stored save attempt is not ended here. It has been sent, and the server
+   * may already hold it, even if its answer was lost. So the next save sends
+   * that attempt again under the same key, and the server answers from its
+   * receipt. The edit goes in the save after it. Only a server answer ends the
+   * attempt (#326).
    */
   function discardEvidenceForChangedDraft(): void {
-    if (!saveInFlight.current) {
-      persistence.discardAttempt();
-    }
     setApprovalId(null);
     setPreviewedRevision(null);
     pendingApprovalAttempt.current = null;
