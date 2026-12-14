@@ -143,7 +143,7 @@ describe("sectionIdOfFieldPath", () => {
   });
 });
 
-describe("pageTranslationTexts", () => {
+describe("the editor's order of missing texts", () => {
   it("lists this page's missing texts and the site's own, in field-list order", () => {
     const definition = withSecondPage();
     const missing = new Set([
