@@ -399,7 +399,7 @@ describe("the translations a save carries (#299)", () => {
       "section_hero.eyebrow",
     );
 
-    expect(translationSaveChanges(persisted, working)).toEqual({
+    expect(translationSaveChanges(persisted, working, undefined)).toEqual({
       edits: [
         { path: "section_hero.title", format: "plainText", value: "Titre", language: "fr" },
         {
@@ -416,7 +416,7 @@ describe("the translations a save carries (#299)", () => {
   });
 
   it("has nothing to save for a draft with no translation change", () => {
-    expect(translationSaveChanges(twoLanguages(), twoLanguages())).toEqual({
+    expect(translationSaveChanges(twoLanguages(), twoLanguages(), undefined)).toEqual({
       edits: [],
       cleared: [],
     });
@@ -446,20 +446,41 @@ describe("the translations a save carries (#299)", () => {
   });
 
   it("does not carry registered-section text without the registry", () => {
-    const persisted = twoLanguageSiteWithCards();
-    const working = setTranslation(
-      persisted,
+    const persisted = setTranslation(
+      twoLanguageSiteWithCards(),
       "fr",
-      "section_cards.props.cards.section_cards_item_1.title",
-      "Première carte",
+      "section_cards.props.title",
+      "Nos travaux",
       registry,
     );
+    const working = clearTranslation(
+      setTranslation(
+        persisted,
+        "fr",
+        "section_cards.props.cards.section_cards_item_1.title",
+        "Première carte",
+        registry,
+      ),
+      "fr",
+      "section_cards.props.title",
+    );
 
-    // Without the registry the text has no field, so there is no format to
-    // send it with. A caller must pass the registry its site uses.
-    expect(translationSaveChanges(persisted, working)).toEqual({
+    // Without the registry the text has no field: no write and no clear.
+    expect(translationSaveChanges(persisted, working, undefined)).toEqual({
       edits: [],
       cleared: [],
+    });
+    // With it, both are carried.
+    expect(translationSaveChanges(persisted, working, registry)).toEqual({
+      edits: [
+        {
+          path: "section_cards.props.cards.section_cards_item_1.title",
+          format: "plainText",
+          value: "Première carte",
+          language: "fr",
+        },
+      ],
+      cleared: [{ language: "fr", path: "section_cards.props.title" }],
     });
   });
 });

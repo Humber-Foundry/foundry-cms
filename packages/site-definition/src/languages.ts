@@ -929,15 +929,18 @@ export function translationChanges(
  * with rich text serialized. Each translation it takes out is listed in
  * `cleared`. The server sets each `basis` again when it writes.
  *
- * This is the one split of a language write into the save. The page editor
- * and the MCP write tools (#298) both call it, with the component registry
- * of the site. Without the registry, the text of a registered section has
- * no field, so its translation is not carried (ADR-0059 section 3).
+ * This is the only function that turns translation changes into save edits.
+ * The page editor calls it. The MCP write tools (#298) must call it too.
+ *
+ * The caller must give the component registry of its site. Without it, the
+ * text of a registered section has no field (ADR-0059 section 3), so its
+ * translations are neither written nor cleared. The argument is required, so
+ * that leaving it out is a choice a caller can see.
  */
 export function translationSaveChanges(
   persisted: SiteDefinition,
   working: SiteDefinition,
-  pageComponents?: PageComponentRegistry,
+  pageComponents: PageComponentRegistry | undefined,
 ): Readonly<{
   edits: ReadonlyArray<SiteDefinitionEdit>;
   cleared: ReadonlyArray<TranslationClear>;
@@ -947,6 +950,10 @@ export function translationSaveChanges(
       field.path,
       field.format,
     ]),
+  );
+  // A translation can only be cleared from a field the stored draft has.
+  const storedPaths = new Set(
+    listTranslatableSiteFields(persisted, pageComponents).map(({ path }) => path),
   );
   const { written, cleared } = translationChanges(persisted, working);
   return {
@@ -964,6 +971,6 @@ export function translationSaveChanges(
           : { path, format, value: value as string, language },
       ];
     }),
-    cleared,
+    cleared: cleared.filter(({ path }) => storedPaths.has(path)),
   };
 }
