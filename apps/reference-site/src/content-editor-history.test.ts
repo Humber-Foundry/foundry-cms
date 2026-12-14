@@ -5,6 +5,7 @@ import {
   designPresets,
   homePage,
   referenceSiteDefinition,
+  replacePage,
   serializeRichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -120,7 +121,8 @@ describe("content editor history", () => {
   it("locks mutation controls until a structural conflict is recovered", () => {
     expect(contentEditorStatusLocked("conflict")).toBe(true);
     expect(contentEditorStatusLocked("stale")).toBe(true);
-    expect(contentEditorStatusLocked("saving")).toBe(true);
+    // A running save does not lock edits (#326).
+    expect(contentEditorStatusLocked("saving")).toBe(false);
     expect(contentEditorStatusLocked("dirty")).toBe(false);
     expect(contentEditorStatusLocked("saved")).toBe(false);
   });
@@ -711,5 +713,165 @@ describe("content editor history", () => {
     expect(synchronized.persistedDefinition).toEqual(incoming);
     expect(synchronized.workingDefinition).toEqual(incoming);
     expect(synchronized.status).toBe("saved");
+  });
+});
+
+/**
+ * Autosave runs a short time after each edit. An owner who keeps working while
+ * it runs must not lose what they do next (#326).
+ */
+describe("content editor edits made while a save is running", () => {
+  function savingAfterEdit(title: string) {
+    const edited = contentEditorReducer(
+      createContentEditorState({
+        definition: referenceSiteDefinition,
+        revision: 4,
+      }),
+      { type: "edit", path: "section_hero.title", value: title },
+    );
+    return contentEditorReducer(edited, { type: "saving" });
+  }
+
+  it("applies the edit and keeps the save marked as running", () => {
+    const saving = savingAfterEdit("Sent headline");
+
+    const edited = contentEditorReducer(saving, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Newer headline",
+    });
+
+    expect(homePage(edited.workingDefinition).sections[0]).toEqual(
+      expect.objectContaining({ title: "Newer headline" }),
+    );
+    expect(edited.status).toBe("saving");
+  });
+
+  it("keeps the newer edit when the save finishes, on the revision it returned", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const edited = contentEditorReducer(saving, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Newer headline",
+    });
+
+    const saved = contentEditorReducer(edited, {
+      type: "saved",
+      definition: sent,
+      revision: 5,
+      sent,
+    });
+
+    expect(homePage(saved.workingDefinition).sections[0]).toEqual(
+      expect.objectContaining({ title: "Newer headline" }),
+    );
+    expect(saved.persistedRevision).toBe(5);
+    expect(homePage(saved.persistedDefinition).sections[0]).toEqual(
+      expect.objectContaining({ title: "Sent headline" }),
+    );
+    expect(saved.status).toBe("dirty");
+  });
+
+  it("ends saved when an undo during the save returns to the sent draft", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const edited = contentEditorReducer(saving, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Newer headline",
+    });
+    const undone = contentEditorReducer(edited, { type: "undo" });
+    expect(undone.status).toBe("saving");
+
+    const saved = contentEditorReducer(undone, {
+      type: "saved",
+      definition: sent,
+      revision: 5,
+      sent,
+    });
+
+    expect(saved.workingDefinition).toBe(sent);
+    expect(saved.status).toBe("saved");
+  });
+
+  it("keeps a redo made during the save as a change still to send", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const edited = contentEditorReducer(saving, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Newer headline",
+    });
+    const redone = contentEditorReducer(
+      contentEditorReducer(edited, { type: "undo" }),
+      { type: "redo" },
+    );
+    expect(redone.status).toBe("saving");
+
+    const saved = contentEditorReducer(redone, {
+      type: "saved",
+      definition: sent,
+      revision: 5,
+      sent,
+    });
+
+    expect(homePage(saved.workingDefinition).sections[0]).toEqual(
+      expect.objectContaining({ title: "Newer headline" }),
+    );
+    expect(saved.status).toBe("dirty");
+  });
+
+  it("keeps a canvas change made during the save", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const home = homePage(sent);
+    const recomposed = replacePage(sent, {
+      ...home,
+      sections: home.sections.slice(1),
+    });
+
+    const composed = contentEditorReducer(saving, {
+      type: "compose",
+      definition: recomposed,
+    });
+    expect(composed.status).toBe("saving");
+    const saved = contentEditorReducer(composed, {
+      type: "saved",
+      definition: sent,
+      revision: 5,
+      sent,
+    });
+
+    expect(saved.workingDefinition).toBe(recomposed);
+    expect(saved.status).toBe("dirty");
+  });
+
+  it("keeps the newer edit when the save fails, with the save's errors", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const edited = contentEditorReducer(saving, {
+      type: "edit",
+      path: "section_hero.title",
+      value: "Newer headline",
+    });
+
+    const failed = contentEditorReducer(edited, {
+      type: "failed",
+      errors: {},
+    });
+    const conflicted = contentEditorReducer(edited, {
+      type: "failed",
+      conflict: "conflict",
+      errors: {},
+    });
+
+    for (const state of [failed, conflicted]) {
+      expect(homePage(state.workingDefinition).sections[0]).toEqual(
+        expect.objectContaining({ title: "Newer headline" }),
+      );
+      expect(state.persistedRevision).toBe(4);
+    }
+    expect(failed.status).toBe("dirty");
+    expect(conflicted.status).toBe("conflict");
   });
 });

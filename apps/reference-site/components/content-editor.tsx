@@ -20,6 +20,7 @@ import {
   toPageCompositionIdentity,
   updateEditableSiteField,
   type EditableSiteField,
+  type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
@@ -310,6 +311,15 @@ export function ContentEditor({
     staleRecovery === undefined,
   );
   const saveInFlight = useRef(false);
+  /**
+   * The working draft each save attempt was built from, by its idempotency
+   * key. A retry sends the same attempt, so it must be compared with the draft
+   * that attempt carries, not with a newer one made since.
+   */
+  const sentDraft = useRef<{
+    idempotencyKey: string;
+    definition: SiteDefinition;
+  } | null>(null);
   const latestRevisionHead = useRef(revisionHead.revision);
   latestRevisionHead.current = revisionHead.revision;
   const persistedFields = useMemo(
@@ -935,6 +945,7 @@ export function ContentEditor({
     if (
       hasInvalidRichText ||
       saveInFlight.current ||
+      state.status === "saving" ||
       !persistence.coordinated ||
       !persistence.ready ||
       contentEditorStatusLocked(state.status)
@@ -951,6 +962,7 @@ export function ContentEditor({
     }
     saveInFlight.current = true;
     dispatch({ type: "saving" });
+    const draftAtStart = state.workingDefinition;
     const attempt = await persistence.beginAttempt(
       JSON.stringify({
         workspaceId: initialRevision.workspaceId,
@@ -960,6 +972,13 @@ export function ContentEditor({
         ...(compositions.length === 0 ? {} : { compositions }),
       }),
     );
+    if (sentDraft.current?.idempotencyKey !== attempt.idempotencyKey) {
+      sentDraft.current = {
+        idempotencyKey: attempt.idempotencyKey,
+        definition: draftAtStart,
+      };
+    }
+    const sent = sentDraft.current.definition;
     try {
       const result = await sendContentRevisionAttempt({
         attempt,
@@ -1089,6 +1108,7 @@ export function ContentEditor({
         type: "saved",
         definition: saved.definition,
         revision: saved.revision,
+        sent,
       });
       setApprovalId(null);
       setPublication((current) =>
@@ -1168,15 +1188,14 @@ export function ContentEditor({
   });
 
   /**
-   * Whether the draft will take an edit at all. It repeats `editorLocked`
-   * rather than reading it because `saveInFlight` is a ref: a save that starts
-   * between renders must still stop an edit, and a ref cannot drive the
-   * `disabled` attribute that `editorLocked` drives.
+   * Whether the draft will take an edit at all. It is the same rule as
+   * `editorLocked`. A running save is not in it: autosave starts a short time
+   * after each edit, and an edit made while it runs is kept and sent by the
+   * next save (#326).
    */
   function editsAreAccepted(): boolean {
     return !(
       publicationBusy ||
-      saveInFlight.current ||
       !persistence.coordinated ||
       !persistence.ready ||
       contentEditorStatusLocked(state.status)
@@ -1187,9 +1206,16 @@ export function ContentEditor({
    * What every edit invalidates. An approval and a preview both name one exact
    * revision, so changing the draft ends them, and any save attempt already
    * queued is for content that no longer exists.
+   *
+   * The attempt of a save that is running now is left alone. The edit does not
+   * change what that save sends; it goes in the next one. If the running save
+   * fails, its retry must send the same attempt under the same key, because
+   * the server may already have stored it.
    */
   function discardEvidenceForChangedDraft(): void {
-    persistence.discardAttempt();
+    if (!saveInFlight.current) {
+      persistence.discardAttempt();
+    }
     setApprovalId(null);
     setPreviewedRevision(null);
     pendingApprovalAttempt.current = null;
@@ -1226,11 +1252,7 @@ export function ContentEditor({
     if (editorLocked) {
       return;
     }
-    persistence.discardAttempt();
-    setApprovalId(null);
-    setPreviewedRevision(null);
-    pendingApprovalAttempt.current = null;
-    pendingPublicationAttempt.current = null;
+    discardEvidenceForChangedDraft();
     dispatch({ type: direction });
   }
 
@@ -1773,6 +1795,7 @@ export function ContentEditor({
           disabled={
             (edits.length === 0 && compositions.length === 0) ||
             hasInvalidRichText ||
+            state.status === "saving" ||
             editorLocked
           }
           onClick={startSave}
@@ -2207,16 +2230,11 @@ export function ContentEditor({
             onChange={(definition) => {
               if (
                 publicationBusy ||
-                saveInFlight.current ||
                 contentEditorStatusLocked(state.status)
               ) {
                 return;
               }
-              persistence.discardAttempt();
-              setApprovalId(null);
-              setPreviewedRevision(null);
-              pendingApprovalAttempt.current = null;
-              pendingPublicationAttempt.current = null;
+              discardEvidenceForChangedDraft();
               dispatch({ type: "compose", definition });
             }}
           />

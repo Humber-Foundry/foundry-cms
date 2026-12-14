@@ -293,10 +293,27 @@ export type ContentEditorState = Readonly<{
   errors: Readonly<Record<string, string>>;
 }>;
 
+/**
+ * Whether the draft refuses edits in this status. A running save does not
+ * lock it: autosave starts a short time after each edit, and an owner who
+ * keeps working while it runs must keep what they do (#326).
+ */
 export function contentEditorStatusLocked(
   status: ContentEditorState["status"],
 ): boolean {
-  return status === "saving" || status === "conflict" || status === "stale";
+  return status === "conflict" || status === "stale";
+}
+
+/**
+ * The status after an edit, undo, redo or canvas change. While a save runs the
+ * status stays `saving`, so no second save starts beside it; the `saved` step
+ * then says whether the draft still holds a change.
+ */
+function statusAfterChange(
+  state: ContentEditorState,
+  changed: "saved" | "dirty",
+): ContentEditorState["status"] {
+  return state.status === "saving" ? "saving" : changed;
 }
 
 export type ContentEditorAction =
@@ -322,6 +339,12 @@ export type ContentEditorAction =
       type: "saved";
       definition: SiteDefinition;
       revision: number;
+      /**
+       * The working draft the save was built from. When the working draft is
+       * no longer this one, the owner changed it while the save ran, and the
+       * editor keeps that newer draft instead of the stored one.
+       */
+      sent?: SiteDefinition;
     }>
   | Readonly<{
       type: "externalRevision";
@@ -395,7 +418,7 @@ export function contentEditorReducer(
         past: [...state.past, state.workingDefinition],
         future: [],
         projectionVersion: state.projectionVersion + 1,
-        status: "dirty",
+        status: statusAfterChange(state, "dirty"),
         errors: { ...state.errors, [action.path]: "" },
       };
     }
@@ -422,12 +445,12 @@ export function contentEditorReducer(
         past: [...state.past, state.workingDefinition],
         future: [],
         projectionVersion: state.projectionVersion + 1,
-        status: definitionsAreEqual(
-          workingDefinition,
-          state.persistedDefinition,
-        )
-          ? "saved"
-          : "dirty",
+        status: statusAfterChange(
+          state,
+          definitionsAreEqual(workingDefinition, state.persistedDefinition)
+            ? "saved"
+            : "dirty",
+        ),
         errors: {
           ...state.errors,
           ...Object.fromEntries(
@@ -445,13 +468,12 @@ export function contentEditorReducer(
         projectionVersion:
           state.projectionVersion +
           (action.refreshProjection ? 1 : 0),
-        status:
-          definitionsAreEqual(
-            action.definition,
-            state.persistedDefinition,
-          )
+        status: statusAfterChange(
+          state,
+          definitionsAreEqual(action.definition, state.persistedDefinition)
             ? "saved"
             : "dirty",
+        ),
         errors: {},
       };
     case "undo": {
@@ -465,13 +487,12 @@ export function contentEditorReducer(
         past: state.past.slice(0, -1),
         future: [state.workingDefinition, ...state.future],
         projectionVersion: state.projectionVersion + 1,
-        status:
-          definitionsAreEqual(
-            workingDefinition,
-            state.persistedDefinition,
-          )
+        status: statusAfterChange(
+          state,
+          definitionsAreEqual(workingDefinition, state.persistedDefinition)
             ? "saved"
             : "dirty",
+        ),
         errors: {},
       };
     }
@@ -486,19 +507,36 @@ export function contentEditorReducer(
         past: [...state.past, state.workingDefinition],
         future,
         projectionVersion: state.projectionVersion + 1,
-        status:
-          definitionsAreEqual(
-            workingDefinition,
-            state.persistedDefinition,
-          )
+        status: statusAfterChange(
+          state,
+          definitionsAreEqual(workingDefinition, state.persistedDefinition)
             ? "saved"
             : "dirty",
+        ),
         errors: {},
       };
     }
     case "saving":
       return { ...state, status: "saving", errors: {} };
     case "saved":
+      if (
+        action.sent !== undefined &&
+        state.workingDefinition !== action.sent
+      ) {
+        // Changed while the save ran. The stored revision becomes the base the
+        // next save builds on, and the newer draft stays on screen to be sent.
+        return {
+          ...state,
+          persistedDefinition: action.definition,
+          persistedRevision: action.revision,
+          status: definitionsAreEqual(
+            state.workingDefinition,
+            action.definition,
+          )
+            ? "saved"
+            : "dirty",
+        };
+      }
       return {
         ...state,
         persistedDefinition: action.definition,
