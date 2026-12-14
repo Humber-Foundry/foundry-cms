@@ -1372,11 +1372,15 @@ export function ContentEditor({
       pendingPublicationAttempt.current = null;
       pendingDeploymentRetryAttempt.current = null;
       onRevisionSaved(saved, saved.previewUrl);
-      setMessage(
-        (await outboxCleared)
-          ? ""
-          : "Saved, but this browser could not clear its local recovery copy.",
-      );
+      // The message is cleared in the same step as the saved status. The
+      // write to browser recovery storage ends later, and only a failed write
+      // shows a message then.
+      setMessage("");
+      if (!(await outboxCleared)) {
+        setMessage(
+          "Saved, but this browser could not clear its local recovery copy.",
+        );
+      }
     } catch {
       dispatch({ type: "failed", errors: {} });
       setMessage(
