@@ -77,13 +77,13 @@ exits successfully. The wrapper rejects an empty graph and rejects extraction
 diagnostics that prove skipped files, failed workers, missing extractors or
 dependencies, or incomplete relationship resolution. A source that legitimately
 produces no graph nodes must be excluded explicitly in `.graphifyignore`.
-Foundry's Site Definition JSON is data, not code. This includes published files
-and test fixtures. Prefer an exact path for each file. Use a pattern only if it
-cannot hide a file that gives nodes. A test in `scripts/graphify-index.test.mjs`
-fails when `.graphifyignore` does not exclude a tracked Site Definition JSON
-file. If the refresh reports an AST permission error, incomplete result, or
-empty graph, rerun the same command with approved local execution; never publish
-or rely on the incomplete result.
+Foundry's Site Definition JSON is data, not code. Published files and test
+fixtures are both Site Definition JSON. Prefer an exact path for each file. Use
+a pattern only if it cannot hide a file that produces graph nodes. A test in
+`scripts/graphify-index.test.mjs` fails when `.graphifyignore` does not exclude
+a tracked Site Definition JSON file. If the refresh reports an AST permission
+error, incomplete result, or empty graph, rerun the same command with approved
+local execution; never publish or rely on the incomplete result.
 
 Do not install Graphify's generic post-commit hook in this repository. It runs
 independently in each worktree and does not enforce this commit-pinned
