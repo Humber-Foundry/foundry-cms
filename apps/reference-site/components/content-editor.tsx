@@ -20,6 +20,7 @@ import {
   toPageCompositionIdentity,
   updateEditableSiteField,
   type EditableSiteField,
+  type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
@@ -310,6 +311,16 @@ export function ContentEditor({
     staleRecovery === undefined,
   );
   const saveInFlight = useRef(false);
+  /**
+   * The idempotency key of the last attempt this page built, and the working
+   * draft it was built from. A retry sends the same attempt, so the editor
+   * compares the result with the draft that attempt carries, not with a newer
+   * one made since.
+   */
+  const attemptDraft = useRef<{
+    idempotencyKey: string;
+    definition: SiteDefinition;
+  } | null>(null);
   const latestRevisionHead = useRef(revisionHead.revision);
   latestRevisionHead.current = revisionHead.revision;
   const persistedFields = useMemo(
@@ -432,7 +443,9 @@ export function ContentEditor({
     baseRevision: state.persistedRevision,
     edits: recoverableEdits,
     editorStatus: state.status,
-    recoveryBlocked: recoveryConflicts.length > 0,
+    // A workspace that opened stale holds its recovered edits outside the
+    // draft, so the stored record is their only copy.
+    recoveryBlocked: recoveryConflicts.length > 0 || initialStale,
     onStorageError: setMessage,
   });
   const discardPersistenceAttempt = useRef(persistence.discardAttempt);
@@ -454,7 +467,11 @@ export function ContentEditor({
       if (!invalid) {
         return;
       }
-      discardPersistenceAttempt.current();
+      // The same rule as `discardEvidenceForChangedDraft`: a running save
+      // attempt is not ended.
+      if (!saveInFlight.current) {
+        discardPersistenceAttempt.current();
+      }
       setApprovalId(null);
       setPreviewedRevision(null);
       pendingApprovalAttempt.current = null;
@@ -499,16 +516,6 @@ export function ContentEditor({
       saveInFlight.current = false;
     }
   }, [state.status]);
-
-  function preserveOutboxWithoutAttempt(): void {
-    void persistence
-      .preserveWithoutAttempt()
-      .catch(() => {
-        setMessage(
-          "Browser recovery storage could not be updated. Keep this tab open until these edits are resolved.",
-        );
-      });
-  }
 
   useEffect(() => {
     let cancelled = false;
@@ -935,6 +942,7 @@ export function ContentEditor({
     if (
       hasInvalidRichText ||
       saveInFlight.current ||
+      state.status === "saving" ||
       !persistence.coordinated ||
       !persistence.ready ||
       contentEditorStatusLocked(state.status)
@@ -951,6 +959,11 @@ export function ContentEditor({
     }
     saveInFlight.current = true;
     dispatch({ type: "saving" });
+    const draftAtStart = state.workingDefinition;
+    // An attempt that already exists is sent again, not rebuilt from the
+    // working draft. It may be older than this page: a reload restores it
+    // from browser storage.
+    const resending = persistence.attempt !== null;
     const attempt = await persistence.beginAttempt(
       JSON.stringify({
         workspaceId: initialRevision.workspaceId,
@@ -960,6 +973,19 @@ export function ContentEditor({
         ...(compositions.length === 0 ? {} : { compositions }),
       }),
     );
+    if (!resending) {
+      attemptDraft.current = {
+        idempotencyKey: attempt.idempotencyKey,
+        definition: draftAtStart,
+      };
+    }
+    // The draft this attempt was built from. Edits made while the save runs
+    // are compared with it when the attempt ends. It is unknown (null) for an
+    // attempt restored after a reload: this page never held that draft.
+    const sent =
+      attemptDraft.current?.idempotencyKey === attempt.idempotencyKey
+        ? attemptDraft.current.definition
+        : null;
     try {
       const result = await sendContentRevisionAttempt({
         attempt,
@@ -975,7 +1001,7 @@ export function ContentEditor({
         typeof body.fields === "object" &&
         body.fields !== null
       ) {
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           errors: body.fields as Record<string, string>,
@@ -990,7 +1016,7 @@ export function ContentEditor({
         "error" in body &&
         body.error === "revision_conflict"
       ) {
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           conflict: "conflict",
@@ -1014,11 +1040,17 @@ export function ContentEditor({
           (body.acknowledgedRevision as number) >= 0
             ? (body.acknowledgedRevision as number)
             : undefined;
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           conflict: "stale",
           acknowledgedRevision,
+          // The server stored this attempt as that revision, so its draft is
+          // what the server holds. Edits made while the save ran stay as
+          // changes against it.
+          ...(acknowledgedRevision === undefined || sent === null
+            ? {}
+            : { acknowledgedDefinition: sent }),
           errors: {},
         });
         onContentStale();
@@ -1089,6 +1121,7 @@ export function ContentEditor({
         type: "saved",
         definition: saved.definition,
         revision: saved.revision,
+        sent,
       });
       setApprovalId(null);
       setPublication((current) =>
@@ -1161,22 +1194,24 @@ export function ContentEditor({
       persistence.coordinated &&
       persistence.ready &&
       state.status === "dirty" &&
-      recoverableEdits.length > 0 &&
+      // A kept attempt is sent again even with nothing else to save: an undo
+      // made while it ran can leave no pending edits, and the server may
+      // still hold the attempt (#326).
+      (recoverableEdits.length > 0 || persistence.attempt !== null) &&
       recoveryConflicts.length === 0,
     fingerprint: JSON.stringify(recoverableEdits),
     onSave: startSave,
   });
 
   /**
-   * Whether the draft will take an edit at all. It repeats `editorLocked`
-   * rather than reading it because `saveInFlight` is a ref: a save that starts
-   * between renders must still stop an edit, and a ref cannot drive the
-   * `disabled` attribute that `editorLocked` drives.
+   * Whether the draft will take an edit at all. A running publication,
+   * storage that is not coordinated or not ready, and a conflict or stale
+   * status refuse it. A running save does not: an edit made while it runs
+   * stays on screen and in memory, and is handled when the save ends (#326).
    */
   function editsAreAccepted(): boolean {
     return !(
       publicationBusy ||
-      saveInFlight.current ||
       !persistence.coordinated ||
       !persistence.ready ||
       contentEditorStatusLocked(state.status)
@@ -1189,7 +1224,11 @@ export function ContentEditor({
    * queued is for content that no longer exists.
    */
   function discardEvidenceForChangedDraft(): void {
-    persistence.discardAttempt();
+    // A running save attempt is not ended: it has been sent, and ending it
+    // here would send the next save under a new key (#326).
+    if (!saveInFlight.current) {
+      persistence.discardAttempt();
+    }
     setApprovalId(null);
     setPreviewedRevision(null);
     pendingApprovalAttempt.current = null;
@@ -1226,11 +1265,7 @@ export function ContentEditor({
     if (editorLocked) {
       return;
     }
-    persistence.discardAttempt();
-    setApprovalId(null);
-    setPreviewedRevision(null);
-    pendingApprovalAttempt.current = null;
-    pendingPublicationAttempt.current = null;
+    discardEvidenceForChangedDraft();
     dispatch({ type: direction });
   }
 
@@ -1771,8 +1806,11 @@ export function ContentEditor({
           className="copy-button"
           // editorLocked already covers recoveryConflicts.length > 0.
           disabled={
-            (edits.length === 0 && compositions.length === 0) ||
+            (edits.length === 0 &&
+              compositions.length === 0 &&
+              persistence.attempt === null) ||
             hasInvalidRichText ||
+            state.status === "saving" ||
             editorLocked
           }
           onClick={startSave}
@@ -2207,16 +2245,11 @@ export function ContentEditor({
             onChange={(definition) => {
               if (
                 publicationBusy ||
-                saveInFlight.current ||
                 contentEditorStatusLocked(state.status)
               ) {
                 return;
               }
-              persistence.discardAttempt();
-              setApprovalId(null);
-              setPreviewedRevision(null);
-              pendingApprovalAttempt.current = null;
-              pendingPublicationAttempt.current = null;
+              discardEvidenceForChangedDraft();
               dispatch({ type: "compose", definition });
             }}
           />

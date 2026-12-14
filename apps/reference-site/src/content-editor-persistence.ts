@@ -295,22 +295,27 @@ export function useContentEditorPersistence({
     };
   }, [tabId, workspaceId]);
 
+  // Browser recovery storage holds the edits the working draft has over the
+  // confirmed revision. While a save runs it is not written: edits made then
+  // stay in memory until the save ends. If the tab closes or crashes during a
+  // save, those edits can be lost. #335 closes that gap. When the save ends,
+  // every outcome writes the record again, conflict and stale too, with the
+  // kept save attempt if there is one (#326).
   useEffect(() => {
     if (
       !coordinated ||
       lifecycle.phase === "loading" ||
-      lifecycle.attempt !== null ||
       editorStatus === "saving" ||
-      editorStatus === "conflict" ||
-      editorStatus === "stale" ||
       recoveryBlocked
     ) {
       return;
     }
     const persistence =
-      edits.length === 0
-        ? controller.clear()
-        : controller.snapshot(baseRevision, edits);
+      lifecycle.attempt !== null
+        ? controller.saveAttempt(baseRevision, edits, lifecycle.attempt)
+        : edits.length === 0
+          ? controller.clear()
+          : controller.snapshot(baseRevision, edits);
     void persistence.catch(() => {
       onStorageError(
         "Browser recovery storage could not record the latest edit. Keep this tab open until it is saved.",
@@ -343,10 +348,6 @@ export function useContentEditorPersistence({
     restoreAttempt: (attempt: SaveAttempt) =>
       transition({ type: "attempt", attempt }),
     discardAttempt: () => transition({ type: "snapshot" }),
-    async preserveWithoutAttempt() {
-      transition({ type: "snapshot" });
-      await coordinate(() => controller.snapshot(baseRevision, edits));
-    },
     async beginAttempt(body: string) {
       const attempt =
         lifecycle.attempt ?? {
