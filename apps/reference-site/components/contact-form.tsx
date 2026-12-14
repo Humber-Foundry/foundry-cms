@@ -85,6 +85,12 @@ export type ContactFormProps = Readonly<{
   previewOnly?: boolean;
   /** The language of the page, for the form's fixed text. Defaults to `en`. */
   language?: string;
+  /**
+   * The language of each owner text that is not in the page language: the
+   * default language, for a text with no translation (ADR-0061). Absent on
+   * every other page, so its page data stays the same.
+   */
+  textLanguages?: Readonly<{ title?: string; body?: string; actionLabel?: string }>;
 }>;
 
 export function ContactForm({
@@ -95,6 +101,7 @@ export function ContactForm({
   titleId,
   previewOnly = false,
   language = fallbackProductLanguage,
+  textLanguages,
 }: ContactFormProps) {
   const strings = productStringsFor(language).contactForm;
   const nameId = useId();
@@ -278,10 +285,10 @@ export function ContactForm({
       onFocus={firstUse.onFocus}
       onInput={firstUse.onInput}
     >
-      <h2 className="contact-form-title" id={titleId}>
+      <h2 className="contact-form-title" id={titleId} lang={textLanguages?.title}>
         {title}
       </h2>
-      <p className="contact-form-body">{body}</p>
+      <p className="contact-form-body" lang={textLanguages?.body}>{body}</p>
 
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="contact-form-fields" onSubmit={submit} noValidate>
@@ -341,7 +348,13 @@ export function ContactForm({
             type="submit"
             disabled={cannotSend}
           >
-            {status.state === "sending" ? strings.sending : actionLabel}
+            {status.state === "sending" ? (
+              strings.sending
+            ) : textLanguages?.actionLabel === undefined ? (
+              actionLabel
+            ) : (
+              <span lang={textLanguages.actionLabel}>{actionLabel}</span>
+            )}
           </button>
           <noscript>
             <p className="contact-form-note">{strings.needsJavaScript}</p>

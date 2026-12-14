@@ -1,0 +1,277 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import {
+  contactFormComponent,
+  referenceSiteDefinition,
+  type PageSection,
+  type SiteDefinition,
+  type SiteHref,
+  type Translations,
+} from "@humber-foundry/site-definition";
+
+import {
+  attentionStoryComponent,
+  imageCopyStoryComponent,
+  installedPageComponentRegistry,
+  newsletterSignupComponent,
+} from "@/foundry/page-components";
+import { publicLanguageLinks, publicLanguagePage } from "@/src/public-language";
+import {
+  aboutPageId,
+  heroTitleFrench,
+  siteNameFrench,
+  twoLanguageSite,
+} from "@/src/test-support/two-language-site";
+
+import { SiteRenderer } from "./site-renderer";
+
+/** One public page of a two-language site, as the language routes draw it. */
+function renderPage(
+  definition: SiteDefinition,
+  language: string,
+  slug: string,
+): string {
+  const found = publicLanguagePage(
+    definition,
+    language,
+    slug,
+    installedPageComponentRegistry,
+  );
+  if (found === null) throw new Error("page_not_found");
+  return renderToStaticMarkup(
+    <SiteRenderer
+      definition={found.definition}
+      page={found.page}
+      language={language}
+      publicLanguage={publicLanguageLinks(
+        definition,
+        language,
+        found.page.id,
+        installedPageComponentRegistry,
+      )}
+    />,
+  );
+}
+
+/** The markup of one element with the given id, up to its closing tag. */
+function sectionMarkup(html: string, id: string, tag = "section"): string {
+  const start = html.indexOf(`id="${id}"`);
+  if (start === -1) throw new Error(`no_element:${id}`);
+  const open = html.lastIndexOf(`<${tag}`, start);
+  return html.slice(open, html.indexOf(`</${tag}>`, start) + tag.length + 3);
+}
+
+describe("a page in a language other than the default", () => {
+  it("draws the translated text with no language mark", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    expect(html).toContain(`<h1 id="section_hero_title">${heroTitleFrench}</h1>`);
+    expect(html).toContain(`>${siteNameFrench}</a>`);
+  });
+
+  it("marks a missing French text with the default language", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    const hero = sectionMarkup(html, "section_hero_title");
+    const eyebrow = homeHero().eyebrow;
+    expect(hero).toContain(`<p class="eyebrow"><span lang="en">${eyebrow}</span></p>`);
+  });
+
+  it("marks missing text in nested items, button labels and rich text", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    const hero = homeHero();
+    expect(html).toContain(`<span lang="en">${hero.primaryAction.label}</span>`);
+    expect(html).toContain('<div class="rich-text" lang="en">');
+    const services = homeSection("services");
+    const [item] = services.type === "services" ? services.items : [];
+    expect(html).toContain(`<h3><span lang="en">${item!.title}</span></h3>`);
+  });
+
+  it("marks missing navigation labels", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    const [nav] = referenceSiteDefinition.site.navigation;
+    expect(html).toContain(`><span lang="en">${nav!.label}</span></a>`);
+  });
+
+  it("marks no text on a page in the default language", () => {
+    const html = renderPage(twoLanguageSite(), "en", "");
+    expect(html).not.toContain('<span lang="en">');
+    expect(html).not.toContain('class="rich-text" lang=');
+  });
+
+  it("links a page shown in French to its French address", () => {
+    const html = renderPage(
+      {
+        ...twoLanguageSite(),
+        site: {
+          ...twoLanguageSite().site,
+          navigation: [
+            { id: "nav_about", label: "About", href: `page:${aboutPageId}` as SiteHref },
+          ],
+        },
+      },
+      "fr",
+      "",
+    );
+    expect(html).toContain('<a href="/fr/a-propos"><span lang="en">About</span></a>');
+  });
+
+  it("sends a link to a page not shown in French to the English page, marked", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    expect(html).toMatch(
+      /<a class="button button-light" href="\/en\/team" hrefLang="en">.*? \(<span lang="en">English<\/span>\)<\/a>/u,
+    );
+  });
+
+  it("sends the Blog link to the English blog, marked, on a French page", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "");
+    expect(html).toContain(
+      '<a href="/blog" hrefLang="en">Blogue (<span lang="en">English</span>)</a>',
+    );
+    expect(renderPage(twoLanguageSite(), "en", "")).toContain('<a href="/blog">Blog</a>');
+  });
+
+  it("has a language switch that opens the same page in English", () => {
+    const html = renderPage(twoLanguageSite(), "fr", "a-propos");
+    expect(html).toContain('<nav class="lh-language-switch" aria-label="Langue">');
+    expect(html).toContain('<a href="/en/about" hrefLang="en" lang="en">English</a>');
+    expect(html).toContain(
+      '<a href="/fr/a-propos" hrefLang="fr" lang="fr" aria-current="page">Français</a>',
+    );
+  });
+});
+
+describe("the text of a registered section in a language other than the default", () => {
+  const storyId = "section_story";
+  const storyPath = (prop: string) => `${aboutPageId}.${storyId}.props.${prop}`;
+  const story = imageCopyStoryComponent.createDefault(storyId);
+  const attentionId = "section_attention";
+  const attentionPath = (prop: string) => `${aboutPageId}.${attentionId}.props.${prop}`;
+  const attention = attentionStoryComponent.createDefault(attentionId);
+
+  /** The two-language site with one registered section on the about page. */
+  function withSection(section: PageSection, french: Record<string, string>): SiteDefinition {
+    const site = twoLanguageSite();
+    const translations: Translations = {
+      fr: {
+        ...site.pages.find(({ id }) => id === aboutPageId)!.translations?.fr,
+        ...Object.fromEntries(
+          Object.entries(french).map(([path, value]) => [path, { value, basis: "" }]),
+        ),
+      },
+    };
+    return {
+      ...site,
+      pages: site.pages.map((page) =>
+        page.id === aboutPageId
+          ? { ...page, sections: [...page.sections, section], translations }
+          : page,
+      ),
+    };
+  }
+
+  it("wraps a section that does not mark its own text, when none of its text has French", () => {
+    const html = renderPage(withSection(story, {}), "fr", "a-propos");
+    expect(html).toContain(
+      `<div class="lh-language-fallback" lang="en"><section class="story-section"`,
+    );
+  });
+
+  it("draws a fully translated section with no wrapper and no English mark", () => {
+    const html = renderPage(
+      withSection(story, {
+        [storyPath("eyebrow")]: "Une pratique partagée",
+        [storyPath("title")]: "Faire place à une meilleure question",
+        [storyPath("body")]: "Commencer par la curiosité.",
+        [storyPath("imageAlt")]: "Des personnes autour d’une table",
+      }),
+      "fr",
+      "a-propos",
+    );
+    const section = sectionMarkup(html, storyId);
+    expect(section).toContain("Faire place à une meilleure question");
+    expect(html).not.toContain("lh-language-fallback");
+    expect(section).not.toContain('lang="en"');
+  });
+
+  it("leaves a partly translated section that does not mark its own text in the page language", () => {
+    const html = renderPage(
+      withSection(story, { [storyPath("title")]: "Faire place à une meilleure question" }),
+      "fr",
+      "a-propos",
+    );
+    const section = sectionMarkup(html, storyId);
+    expect(section).toContain("Faire place à une meilleure question");
+    expect(html).not.toContain("lh-language-fallback");
+    expect(section).not.toContain('lang="en"');
+  });
+
+  it("marks only the untranslated fields of a section that marks its own text", () => {
+    const html = renderPage(
+      withSection(attention, { [attentionPath("title")]: "Comment ça marche" }),
+      "fr",
+      "a-propos",
+    );
+    const section = sectionMarkup(html, attentionId);
+    expect(html).not.toContain("lh-language-fallback");
+    expect(section).toContain(`<h2 id="${attentionId}_title">Comment ça marche</h2>`);
+    const props = attention.type === "registered" ? attention.props : {};
+    expect(section).toContain(`<p><span lang="en">${String(props.introduction)}</span></p>`);
+  });
+
+  it("marks the owner text of a contact form, and never its French product labels", () => {
+    const form = contactFormComponent.createDefault("section_form");
+    const html = renderPage(withSection(form, {}), "fr", "a-propos");
+    const props = form.type === "registered" ? form.props : {};
+    expect(html).not.toContain("lh-language-fallback");
+    expect(html).toContain(
+      `<h2 class="contact-form-title" id="section_form_title" lang="en">${String(props.title)}</h2>`,
+    );
+    expect(html).toContain(`<p class="contact-form-body" lang="en">${String(props.body)}</p>`);
+    expect(html).toContain(`<span lang="en">${String(props.actionLabel)}</span>`);
+    expect(html).toContain('>Votre nom</label>');
+  });
+
+  it("marks the owner text of a newsletter signup form, and never its French product labels", () => {
+    const form = newsletterSignupComponent.createDefault("section_signup");
+    const html = renderPage(withSection(form, {}), "fr", "a-propos");
+    const props = form.type === "registered" ? form.props : {};
+    expect(html).not.toContain("lh-language-fallback");
+    expect(html).toContain(
+      `<h2 class="newsletter-signup-title" id="section_signup_title" lang="en">${String(props.title)}</h2>`,
+    );
+    expect(html).toContain(`lang="en">${String(props.consentNote)}</p>`);
+    expect(html).toContain('>Adresse courriel</label>');
+  });
+
+  it("draws no wrapper around a section that marks its own text, even with no French", () => {
+    const html = renderPage(withSection(attention, {}), "fr", "a-propos");
+    expect(html).not.toContain("lh-language-fallback");
+    expect(sectionMarkup(html, attentionId)).toContain('<span lang="en">');
+  });
+});
+
+describe("a page of a single-language site", () => {
+  it("draws no language switch and no language mark", () => {
+    const html = renderToStaticMarkup(
+      <SiteRenderer
+        definition={referenceSiteDefinition}
+        page={referenceSiteDefinition.pages[0]!}
+      />,
+    );
+    expect(html).not.toContain("lh-language-switch");
+    expect(html).not.toContain(" lang=");
+    expect(html).not.toContain("hrefLang");
+  });
+});
+
+function homeSection(type: PageSection["type"]): PageSection {
+  return referenceSiteDefinition.pages[0]!.sections.find(
+    (section) => section.type === type,
+  )!;
+}
+
+function homeHero() {
+  const hero = homeSection("hero");
+  if (hero.type !== "hero") throw new Error("no_hero");
+  return hero;
+}

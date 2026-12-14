@@ -2,18 +2,33 @@ import type { Metadata } from "next";
 
 import { homePage } from "@humber-foundry/site-definition";
 
+import { LanguageChooser } from "@/components/language-chooser";
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { pageRouteMetadata } from "@/src/public-page";
+import { siteLanguages } from "@/src/site-languages";
 
 import "../public.css";
 
+/**
+ * The page at `/`. On a `single` site it is the home page. On a `prefixed`
+ * site it is the language chooser (decision 3, ADR-0061), and each
+ * language's home page is at `/<lang>/`.
+ */
 export async function generateMetadata(): Promise<Metadata> {
   const definition =
     await installedSite.application.queries.getPublishedSite();
-
+  if (siteLanguages(definition).addressMode === "prefixed") {
+    // The chooser shows the site in every language. Its head uses the
+    // default-language name and description. Issue #297 adds the language
+    // alternates.
+    return {
+      title: definition.site.name,
+      description: definition.site.description,
+    };
+  }
   return pageRouteMetadata(definition, homePage(definition));
 }
 
@@ -21,6 +36,14 @@ export default async function PublicHomePage() {
   const definition =
     await installedSite.application.queries.getPublishedSite();
 
+  if (siteLanguages(definition).addressMode === "prefixed") {
+    return (
+      <>
+        <LanguageChooser definition={definition} />
+        <PageViewBeacon />
+      </>
+    );
+  }
   return (
     <>
       <PhotoFallback />

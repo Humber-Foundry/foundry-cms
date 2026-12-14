@@ -24,6 +24,11 @@ const en = {
     primaryNavigation: "Primary navigation",
     blogLink: "Blog",
     backToSite: "Back to the main site",
+    languageSwitch: "Language",
+  },
+  /** `components/language-chooser.tsx`: the chooser at `/` of a `prefixed` site. */
+  languageChooser: {
+    title: "Choose a language",
   },
   /** `components/site-renderer.tsx`: the post list on the home page. */
   siteRenderer: {
@@ -131,6 +136,10 @@ const fr: ProductStrings = {
     primaryNavigation: "Navigation principale",
     blogLink: "Blogue",
     backToSite: "Retour au site principal",
+    languageSwitch: "Langue",
+  },
+  languageChooser: {
+    title: "Choisissez une langue",
   },
   siteRenderer: {
     latestPostsEyebrow: "Journal",

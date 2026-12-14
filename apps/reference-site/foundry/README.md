@@ -15,6 +15,28 @@ Foundry foundation.
   its real React renderer. Public pages, exact revision previews, and the Puck
   canvas all dispatch through that registry; unknown or schema-invalid
   components are rejected before they can be saved or published.
+- On a site with more than one language, a page in a language other than the
+  default shows default-language text where a text has no translation. That
+  text must carry `lang="<default language>"`, so a screen reader reads it
+  with the right voice. A component in `page-components.tsx` can mark its own
+  text (ADR-0061):
+  - Set `marksDefaultText: true` as the third argument of
+    `installPageComponent`.
+  - For each text prop, render `propText(context, "title", props.title)`, or
+    put `lang={propLanguage(context, "body")}` on the element that holds the
+    text. Inside a list, name the item by its id:
+    ``propLanguage(context, `cards.${card.id}.title`)``. An image
+    description goes in `alt`, so pass `lang` to `SitePhoto`.
+  - Both helpers are in `page-component-renderers.tsx`. They return the
+    text unchanged, or `undefined`, on a one-language site, in a preview and
+    in the editor.
+
+  A component that does not mark its own text is wrapped in
+  `<div lang="<default language>">` when none of its text has a translation.
+  When only some of its text has a translation, it is not wrapped, and its
+  missing text carries the page language. A component that shows product
+  strings, such as a form label, must mark its own text, or the wrapper would
+  mark the translated labels with the wrong language.
 - `public-forms.ts` is the browser-safe list of the forms this site publishes.
   Each field states its length limit and whether it is required. `inboxRole`
   states what a field means in the Messages inbox — `sender`, `replyAddress`

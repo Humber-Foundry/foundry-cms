@@ -1,0 +1,100 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { homePageSlug } from "@humber-foundry/site-definition";
+
+import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
+import { PhotoFallback } from "@/components/photo-fallback";
+import { installedSite } from "@/foundry/site-definition.server";
+import { pageRouteMetadata } from "@/src/public-page";
+import {
+  publicLanguageLinks,
+  publicLanguagePage,
+} from "@/src/public-language";
+import { addressLanguage, siteLanguages } from "@/src/site-languages";
+
+import "../../public.css";
+
+/**
+ * The page at `/<lang>/<slug>` of a `prefixed` site. See ADR-0053 and
+ * ADR-0061.
+ *
+ * The first segment is the language. Its root layout (`app/[slug]/layout.tsx`)
+ * sets `<html lang>` from it. `<slug>` is the page's web address in that
+ * language. The page is drawn from the language view, so a page that is not
+ * shown in that language is not found. A `single` site has no such address.
+ *
+ * Every address is listed for prerendering, and no other is served, so each
+ * page is a static file (ADR-0051).
+ */
+export const dynamicParams = false;
+
+type LanguagePageRouteProps = {
+  params: Promise<{ slug: string; page: string }>;
+};
+
+async function loadLanguagePage(props: LanguagePageRouteProps) {
+  const stored = await installedSite.application.queries.getPublishedSite();
+  const { slug: segment, page: slug } = await props.params;
+  const language = addressLanguage(siteLanguages(stored), segment);
+  const found =
+    language === null || slug === homePageSlug
+      ? null
+      : publicLanguagePage(stored, language, slug, installedSite.pageComponents);
+  if (language === null || found === null) {
+    notFound();
+  }
+  return {
+    ...found,
+    language,
+    publicLanguage: publicLanguageLinks(
+      stored,
+      language,
+      found.page.id,
+      installedSite.pageComponents,
+    ),
+  };
+}
+
+export async function generateMetadata(
+  props: LanguagePageRouteProps,
+): Promise<Metadata> {
+  const { definition, page } = await loadLanguagePage(props);
+  return pageRouteMetadata(definition, page);
+}
+
+/**
+ * Each page below the home page that is shown in the language of `slug`,
+ * at its web address in that language. Next.js calls this once for each
+ * language home page that `app/[slug]/page.tsx` lists.
+ */
+export async function generateStaticParams({
+  params,
+}: {
+  params: { slug: string };
+}): Promise<Array<{ page: string }>> {
+  const stored = await installedSite.application.queries.getPublishedSite();
+  const language = addressLanguage(siteLanguages(stored), params.slug);
+  if (language === null) return [];
+  const view = publicLanguagePage(stored, language, homePageSlug)?.definition;
+  return (view?.pages ?? [])
+    .filter((page) => page.slug !== homePageSlug)
+    .map((page) => ({ page: page.slug }));
+}
+
+export default async function LanguagePageRoute(props: LanguagePageRouteProps) {
+  const { definition, page, language, publicLanguage } =
+    await loadLanguagePage(props);
+  return (
+    <>
+      <PhotoFallback />
+      <SiteRenderer
+        definition={definition}
+        page={page}
+        language={language}
+        publicLanguage={publicLanguage}
+      />
+      <PageViewBeacon />
+    </>
+  );
+}

@@ -47,6 +47,7 @@ export function SitePhoto({
   style,
   width,
   height,
+  lang,
 }: Readonly<{
   src: string;
   alt: string;
@@ -58,6 +59,11 @@ export function SitePhoto({
   style?: CSSProperties;
   width?: number;
   height?: number;
+  /**
+   * The language of `alt`, when it is not the page language: the default
+   * language, for an image description with no translation (ADR-0061).
+   */
+  lang?: string;
 }>) {
   const resolvedSrc = resolveMediaImageSrc(src, delivery, accessToken);
   const image = (
@@ -70,6 +76,7 @@ export function SitePhoto({
       decoding="async"
       width={width}
       height={height}
+      lang={lang}
     />
   );
   if (delivery !== "published" || mediaAssetIdFromPublishedPath(src) === null) {

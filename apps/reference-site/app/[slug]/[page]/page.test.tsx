@@ -1,0 +1,98 @@
+import { isValidElement, type ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getPublishedSite: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  notFound() {
+    throw new Error("not_found");
+  },
+}));
+vi.mock("@/foundry/site-definition.server", () => ({
+  installedSite: {
+    application: { queries: { getPublishedSite: mocks.getPublishedSite } },
+  },
+}));
+
+import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import { SiteRenderer } from "@/components/site-renderer";
+import { PageViewBeacon } from "@/components/page-view-beacon";
+import {
+  aboutPageId,
+  aboutQuoteFrench,
+  teamPageId,
+  twoLanguageSite,
+} from "@/src/test-support/two-language-site";
+import LanguagePageRoute, { dynamicParams, generateStaticParams } from "./page";
+
+type RendererProps = {
+  page: { id: string; sections: ReadonlyArray<{ quote?: string }> };
+  language: string;
+  publicLanguage?: { language: string };
+};
+
+async function routeChildren(slug: string, page: string): Promise<ReactElement[]> {
+  const element = await LanguagePageRoute({
+    params: Promise.resolve({ slug, page }),
+  });
+  const children = (element.props as { children: unknown }).children;
+  return [children].flat().filter(isValidElement) as ReactElement[];
+}
+
+async function route(slug: string, page: string): Promise<ReactElement<RendererProps>> {
+  const renderer = (await routeChildren(slug, page)).find(
+    (child) => child.type === SiteRenderer,
+  );
+  if (renderer === undefined) throw new Error("no_site_renderer");
+  return renderer as ReactElement<RendererProps>;
+}
+
+describe("the page at /<lang>/<slug>", () => {
+  beforeEach(() => {
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
+  });
+
+  it("lists each page shown in a language at its web address in that language", async () => {
+    expect(await generateStaticParams({ params: { slug: "en" } })).toEqual([
+      { page: "about" },
+      { page: "team" },
+    ]);
+    expect(await generateStaticParams({ params: { slug: "fr" } })).toEqual([
+      { page: "a-propos" },
+    ]);
+  });
+
+  it("serves no address it did not list, so every page is a static file", () => {
+    expect(dynamicParams).toBe(false);
+  });
+
+  it("draws the page from the language view of the address language", async () => {
+    const element = await route("fr", "a-propos");
+    expect(element.props.page.id).toBe(aboutPageId);
+    expect(element.props.page.sections[0]?.quote).toBe(aboutQuoteFrench);
+    expect(element.props.language).toBe("fr");
+    expect(element.props.publicLanguage?.language).toBe("fr");
+  });
+
+  it("does not serve a page that is not shown in the address language", async () => {
+    await expect(route("fr", "team")).rejects.toThrow("not_found");
+    expect((await route("en", "team")).props.page.id).toBe(teamPageId);
+  });
+
+  it("does not serve a page at its web address in another language", async () => {
+    await expect(route("fr", "about")).rejects.toThrow("not_found");
+  });
+
+  it("sends one page-view beacon", async () => {
+    const children = await routeChildren("en", "about");
+    expect(children.filter((child) => child.type === PageViewBeacon)).toHaveLength(1);
+  });
+
+  it("serves nothing on a single-language site", async () => {
+    mocks.getPublishedSite.mockResolvedValue(referenceSiteDefinition);
+    expect(await generateStaticParams({ params: { slug: "about" } })).toEqual([]);
+    await expect(route("en", "about")).rejects.toThrow("not_found");
+  });
+});

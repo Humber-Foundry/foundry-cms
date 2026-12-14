@@ -76,6 +76,17 @@ export type NewsletterSignupFormProps = Readonly<{
   previewOnly?: boolean;
   /** The language of the page, for the form's fixed text. Defaults to `en`. */
   language?: string;
+  /**
+   * The language of each owner text that is not in the page language: the
+   * default language, for a text with no translation (ADR-0061). Absent on
+   * every other page, so its page data stays the same.
+   */
+  textLanguages?: Readonly<{
+    title?: string;
+    body?: string;
+    actionLabel?: string;
+    consentNote?: string;
+  }>;
 }>;
 
 export function NewsletterSignupForm({
@@ -86,6 +97,7 @@ export function NewsletterSignupForm({
   titleId,
   previewOnly = false,
   language = fallbackProductLanguage,
+  textLanguages,
 }: NewsletterSignupFormProps) {
   const strings = productStringsFor(language).newsletterSignup;
   const fieldId = useId();
@@ -258,10 +270,10 @@ export function NewsletterSignupForm({
       onFocus={firstUse.onFocus}
       onInput={firstUse.onInput}
     >
-      <h2 className="newsletter-signup-title" id={titleId}>
+      <h2 className="newsletter-signup-title" id={titleId} lang={textLanguages?.title}>
         {title}
       </h2>
-      <p className="newsletter-signup-body">{body}</p>
+      <p className="newsletter-signup-body" lang={textLanguages?.body}>{body}</p>
 
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="newsletter-signup-form" onSubmit={submit} noValidate>
@@ -287,7 +299,13 @@ export function NewsletterSignupForm({
               type="submit"
               disabled={cannotSend}
             >
-              {status.state === "sending" ? strings.sending : actionLabel}
+              {status.state === "sending" ? (
+                strings.sending
+              ) : textLanguages?.actionLabel === undefined ? (
+                actionLabel
+              ) : (
+                <span lang={textLanguages.actionLabel}>{actionLabel}</span>
+              )}
             </button>
           </div>
           {previewOnly ? null : (
@@ -304,6 +322,8 @@ export function NewsletterSignupForm({
         ref={note}
         role="status"
         tabIndex={-1}
+        // Until something happens, the note is the owner's consent sentence.
+        lang={noteText(status, consentNote, strings) === consentNote ? textLanguages?.consentNote : undefined}
       >
         {noteText(status, consentNote, strings)}
       </p>
