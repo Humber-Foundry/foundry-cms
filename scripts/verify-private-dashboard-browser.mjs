@@ -562,10 +562,16 @@ async function main() {
     // Save lives in the Menu sheet at this width; open it (which closes the
     // side panel) so the control is in reach.
     await openControls();
-    const saveRevision = page.getByRole("button", { name: "Save" });
-    if ((await saveRevision.count()) === 1 && await saveRevision.isEnabled()) {
-      await saveRevision.click();
-    }
+    // Autosave may save the edit first. It then removes the Save button.
+    // Finding the button and pressing it happen in one step in the page, so
+    // the button cannot go between the two. A separate check and click left a
+    // click waiting 30 s for a button autosave had removed.
+    await page.evaluate(() => {
+      const save = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Save" && !button.disabled,
+      );
+      save?.click();
+    });
     const saved = await savedResponse;
     if (saved.status() !== 201) {
       throw new Error(
