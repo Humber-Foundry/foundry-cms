@@ -665,4 +665,38 @@ describe("a check made while a save runs (#300)", () => {
       { ...newer, baseValue: "Titre" },
     ]);
   });
+
+  it("keeps two closed tabs apart when they checked one French text against different English", async () => {
+    const { driver, records } = memoryDriver();
+    const checked = {
+      path: "section_hero.title",
+      language: "fr",
+      baseValue: "Titre",
+      value: "Titre",
+    };
+    await createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_first",
+    ).snapshot(2, [{ ...checked, basis: "English B" }]);
+    await createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_second",
+    ).snapshot(2, [{ ...checked, basis: "English C" }]);
+
+    const reopened = createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_reopened",
+    );
+    await expect(reopened.read(async () => false)).resolves.toEqual({
+      workspaceId: "workspace_two_checks",
+      baseRevision: 2,
+      edits: [{ ...checked, basis: "English B" }],
+    });
+    expect(records.get("workspace_two_checks::tab_second")?.edits).toEqual([
+      { ...checked, basis: "English C" },
+    ]);
+  });
 });
