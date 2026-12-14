@@ -1427,7 +1427,7 @@ describe("editing while an autosave runs", () => {
       expect(homePage(route.stored().definition).title).toBe(titleA);
     }, 60_000);
 
-    it("offers an edit back when the tab closed while its save attempt waited for the workspace lock another tab held (#364)", async () => {
+    it("offers an edit back and saves it when the tab closed while its save attempt waited for the workspace lock another tab held (#364)", async () => {
       const workspaceId = "workspace_closed_waiting_for_lock";
       // The same lock name as createContentEditorWorkspaceCoordinator uses.
       const workspaceLock = `foundry-cms:content-editor:${workspaceId}`;
@@ -1495,6 +1495,11 @@ describe("editing while an autosave runs", () => {
       );
       await waitFor(() => route.saves.length === 1, "recovered_edit_not_sent");
       expect(valueSent(route.saves[0]!.body, siteNamePath)).toBe(nameA);
+      route.saves[0]!.finish("ok");
+      await waitFor(
+        () => route.stored().revision === 5,
+        "recovered_edit_not_saved",
+      );
     }, 60_000);
 
     it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
