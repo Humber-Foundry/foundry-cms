@@ -6,7 +6,7 @@
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
   (section 3, section 5.2, decisions 3, 4 and 8)
 - **Amends:** [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md)
-  (the spike scaffolding of section 2),
+  (the temporary language home page of section 2),
   [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) (the table
   of static files),
   [ADR-0059](ADR-0059-registered-text-gets-field-paths-from-the-component-registry.md)
@@ -18,7 +18,7 @@
 
 ## Context
 
-ADR-0053 gave each language a home page at `/<lang>/`, as spike scaffolding.
+ADR-0053 gave each language a temporary home page at `/<lang>/`.
 That page showed the stored default-language text, `/` still showed the home
 page, and no other page had an address on a `prefixed` site.
 
@@ -64,7 +64,7 @@ The project orchestrator decided these for the product owner on 2026-12-13
 
 For each site language, in site order, the chooser shows the site name and
 the site description in that language, linked to `/<lang>/`. Both are
-translatable site fields already. A text with no translation shows the
+translatable site fields already. A missing translation shows the
 default-language text and carries `lang="<default>"`. A language whose
 description is empty shows the name only: no blank line, and no text from
 another language. The chooser has no photo. A separate ticket adds a shared
@@ -98,7 +98,7 @@ because it names the language in that language on every page.
 
 ### 4. Default-language text carries the default language's `lang`
 
-On a page in a language other than the default, a text with no translation
+On a page in a language other than the default, a missing translation
 shows the default-language text (decision 6). The element that holds it
 carries `lang="<default>"` (spec #291 section 5.2), so a screen reader reads
 it with the right voice. A translated text never carries it.
@@ -123,16 +123,17 @@ it with the right voice. A translated text never carries it.
   that a section-wide mark would label wrongly.
 - **A registered component that does not mark its own text.** When every
   text it shows is default-language text, the section is wrapped in
-  `<div class="lh-language-fallback" lang="<default>">`, which has
+  `<div class="lh-default-language-text" lang="<default>">`, which has
   `display: contents`. When none of its text is default-language text, it has
   no wrapper.
 - **A mixed section in a component that does not mark its own text.** Some
   of its text is translated and some is not. The section is not wrapped,
   because the wrapper would put the default language on the translated text.
-  Its missing texts then carry the page language. This is the one case where
-  a missing text is not marked. The owner must see those texts in the
-  editor's missing-text list. No such list exists yet. Issue #299 builds it,
-  and must build it from `listTranslatableSiteFields` with the registry,
+  Its missing translations then carry the page language. This is the one
+  case where a missing translation is not marked. The owner must see those
+  fields in the editor's list of missing translations. No such list exists
+  yet. Issue #299 builds it, and must build it from
+  `listTranslatableSiteFields` with the registry,
   which lists every registered text field (tested in
   `registered-translations.test.ts`).
 - **Image descriptions.** An `alt` is an attribute, so it cannot hold a
@@ -164,8 +165,9 @@ The page-view beacon (ADR-0055) maps an address to a page id with
 `publishedContentRoutes`. On a `prefixed` site it maps `/<lang>` and
 `/<lang>/<slug>` of every language to the one page id, so every language of a
 page counts against that page (spec #291 section 5.10). The Visitors screen
-names a page by its default-language address. `/` is the chooser and maps to
-no page. Issue #305 adds the language label.
+names a page by its default-language address. `/` is the chooser. It is not
+a page, so it maps to no page and sends no page view: a beacon request would
+run the Worker and count nothing. Issue #305 adds the language label.
 
 ## Consequences
 
@@ -190,7 +192,8 @@ no page. Issue #305 adds the language label.
 - **Send a visitor to a language by the browser's language** — rejected by
   decision 3.
 - **Mark every text of a registered section with the page language and say
-  nothing** — rejected. A missing text would be read with the wrong voice.
+  nothing** — rejected. A missing translation would be read with the wrong
+  voice.
 - **Wrap a mixed registered section in the default language** — rejected. The
   translated text inside it would carry the wrong language.
 - **The language name as a product string** — rejected. A language is named

@@ -1079,7 +1079,7 @@
 
 /* The wrapper that marks a registered section's text with the default
    language. It adds no box, so the section keeps its layout. */
-.lh-language-fallback {
+.lh-default-language-text {
   display: contents;
 }
 

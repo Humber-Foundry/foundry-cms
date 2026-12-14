@@ -15,6 +15,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { findPublicPage } from "./public-page";
+import { languagesDefaultFirst } from "./site-languages";
 
 /**
  * The public pages of a `prefixed` site: `/<lang>/` and `/<lang>/<slug>`.
@@ -48,7 +49,7 @@ export function languagePagePath(language: string, slug: string): string {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
-/** A link that may go to a page in another language (decision 8). */
+/** A link that may go to a page in another language (spec #291 decision 8). */
 export type PublicLink = Readonly<{
   href: string;
   /** The language of the target page, when it is not the page language. */
@@ -71,7 +72,7 @@ export type LanguageSwitchLink = Readonly<{
  * its default-language text. `SiteRenderer` passes it to the header and to
  * every section.
  */
-export type PublicLanguageLinks = Readonly<{
+export type PublicLanguageContext = Readonly<{
   language: string;
   homeHref: string;
   pageHref: PageHrefBuilder;
@@ -132,24 +133,49 @@ export function publicLanguagePage(
   return page === null ? null : { definition: view, page };
 }
 
+/**
+ * What a language page route draws: the page at `/<language>/<slug>` with
+ * the language and its public language context, or `null` when no page shown
+ * in that language has that web address. The empty slug names the home page.
+ */
+export function publicLanguageRoutePage(
+  definition: SiteDefinition,
+  language: string,
+  slug: string,
+  pageComponents?: PageComponentRegistry,
+): Readonly<{
+  definition: SiteDefinition;
+  page: SitePage;
+  language: string;
+  publicLanguage: PublicLanguageContext;
+}> | null {
+  const found = publicLanguagePage(definition, language, slug, pageComponents);
+  if (found === null) return null;
+  return {
+    ...found,
+    language,
+    publicLanguage: publicLanguageContext(
+      definition,
+      language,
+      found.page.id,
+      pageComponents,
+    ),
+  };
+}
+
 /** The links of the page `pageId` in `language`. */
-export function publicLanguageLinks(
+export function publicLanguageContext(
   definition: SiteDefinition,
   language: string,
   pageId: string,
   pageComponents?: PageComponentRegistry,
-): PublicLanguageLinks {
+): PublicLanguageContext {
   const languages = definition.site.languages;
   const view = languageView(definition, language, pageComponents);
   const inLanguage = (target: string): Omit<PublicLink, "href"> =>
     target === language
       ? {}
       : { hreflang: target, languageName: languageName(target) };
-  // The default language first, then the others in site order.
-  const fallbackOrder = [
-    languages.default,
-    ...languages.available.filter((candidate) => candidate !== languages.default),
-  ];
   return {
     language,
     homeHref: languagePagePath(language, homePageSlug),
@@ -170,7 +196,7 @@ export function publicLanguageLinks(
     pageInOtherLanguage(targetId) {
       const target = findPageById(definition, targetId);
       if (target === undefined) return null;
-      for (const candidate of fallbackOrder) {
+      for (const candidate of languagesDefaultFirst(languages)) {
         if (!isShownInLanguage(target, candidate)) continue;
         const slug = slugInLanguage(definition, candidate, targetId);
         if (slug === null) continue;
@@ -228,7 +254,7 @@ function untranslatedRegisteredSections(
  * (the text is in the page language).
  */
 export function defaultTextLanguage(
-  publicLanguage: PublicLanguageLinks | undefined,
+  publicLanguage: PublicLanguageContext | undefined,
   fieldPath: string,
 ): string | undefined {
   const defaultText = publicLanguage?.defaultText;
@@ -241,14 +267,14 @@ export function defaultTextLanguage(
  * With no `publicLanguage` (a `single` site, a preview), it is
  * `resolveSiteHref` alone. On a language page, a link to a page that is not
  * shown in the page language goes to that page in the default language, or
- * in the first language that shows it, and says which language (decision 8).
+ * in the first language that shows it, and says which language (spec #291 decision 8).
  * The Blog link goes to the default-language blog in the same way.
  */
 export function resolvePublicLink(
   definition: SiteDefinition,
   href: SiteHref,
   context: Parameters<typeof resolveSiteHref>[2],
-  publicLanguage: PublicLanguageLinks | undefined,
+  publicLanguage: PublicLanguageContext | undefined,
 ): PublicLink {
   const resolved = { href: resolveSiteHref(definition, href, context) };
   if (publicLanguage === undefined) return resolved;
@@ -277,9 +303,9 @@ export type LanguageChoice = Readonly<{
 }>;
 
 /**
- * The chooser at `/` of a `prefixed` site (decision 3): for each site
+ * The chooser at `/` of a `prefixed` site (spec #291 decision 3): for each site
  * language, the site name and the site description in that language, linked
- * to the language's home page. A text with no translation shows the
+ * to the language's home page. A missing translation shows the
  * default-language text, and says so with its own language.
  */
 export function languageChooser(

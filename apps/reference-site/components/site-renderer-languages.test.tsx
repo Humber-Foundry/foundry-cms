@@ -16,7 +16,7 @@ import {
   installedPageComponentRegistry,
   newsletterSignupComponent,
 } from "@/foundry/page-components";
-import { publicLanguageLinks, publicLanguagePage } from "@/src/public-language";
+import { publicLanguageContext, publicLanguagePage } from "@/src/public-language";
 import {
   aboutPageId,
   heroTitleFrench,
@@ -44,7 +44,7 @@ function renderPage(
       definition={found.definition}
       page={found.page}
       language={language}
-      publicLanguage={publicLanguageLinks(
+      publicLanguage={publicLanguageContext(
         definition,
         language,
         found.page.id,
@@ -76,7 +76,7 @@ describe("a page in a language other than the default", () => {
     expect(hero).toContain(`<p class="eyebrow"><span lang="en">${eyebrow}</span></p>`);
   });
 
-  it("marks missing text in nested items, button labels and rich text", () => {
+  it("marks missing translations in nested items, button labels and rich text", () => {
     const html = renderPage(twoLanguageSite(), "fr", "");
     const hero = homeHero();
     expect(html).toContain(`<span lang="en">${hero.primaryAction.label}</span>`);
@@ -172,7 +172,7 @@ describe("the text of a registered section in a language other than the default"
   it("wraps a section that does not mark its own text, when none of its text has French", () => {
     const html = renderPage(withSection(story, {}), "fr", "a-propos");
     expect(html).toContain(
-      `<div class="lh-language-fallback" lang="en"><section class="story-section"`,
+      `<div class="lh-default-language-text" lang="en"><section class="story-section"`,
     );
   });
 
@@ -189,7 +189,7 @@ describe("the text of a registered section in a language other than the default"
     );
     const section = sectionMarkup(html, storyId);
     expect(section).toContain("Faire place à une meilleure question");
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(section).not.toContain('lang="en"');
   });
 
@@ -201,7 +201,7 @@ describe("the text of a registered section in a language other than the default"
     );
     const section = sectionMarkup(html, storyId);
     expect(section).toContain("Faire place à une meilleure question");
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(section).not.toContain('lang="en"');
   });
 
@@ -212,7 +212,7 @@ describe("the text of a registered section in a language other than the default"
       "a-propos",
     );
     const section = sectionMarkup(html, attentionId);
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(section).toContain(`<h2 id="${attentionId}_title">Comment ça marche</h2>`);
     const props = attention.type === "registered" ? attention.props : {};
     expect(section).toContain(`<p><span lang="en">${String(props.introduction)}</span></p>`);
@@ -222,7 +222,7 @@ describe("the text of a registered section in a language other than the default"
     const form = contactFormComponent.createDefault("section_form");
     const html = renderPage(withSection(form, {}), "fr", "a-propos");
     const props = form.type === "registered" ? form.props : {};
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(html).toContain(
       `<h2 class="contact-form-title" id="section_form_title" lang="en">${String(props.title)}</h2>`,
     );
@@ -235,7 +235,7 @@ describe("the text of a registered section in a language other than the default"
     const form = newsletterSignupComponent.createDefault("section_signup");
     const html = renderPage(withSection(form, {}), "fr", "a-propos");
     const props = form.type === "registered" ? form.props : {};
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(html).toContain(
       `<h2 class="newsletter-signup-title" id="section_signup_title" lang="en">${String(props.title)}</h2>`,
     );
@@ -245,7 +245,7 @@ describe("the text of a registered section in a language other than the default"
 
   it("draws no wrapper around a section that marks its own text, even with no French", () => {
     const html = renderPage(withSection(attention, {}), "fr", "a-propos");
-    expect(html).not.toContain("lh-language-fallback");
+    expect(html).not.toContain("lh-default-language-text");
     expect(sectionMarkup(html, attentionId)).toContain('<span lang="en">');
   });
 });

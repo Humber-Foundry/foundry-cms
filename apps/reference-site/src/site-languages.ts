@@ -69,3 +69,15 @@ export function languageHomeSegments(
 ): readonly string[] {
   return languages.addressMode === "prefixed" ? languages.available : [];
 }
+
+/**
+ * The site languages with the default language first, then the others in
+ * site order. A link to a page that is not shown in the page language looks
+ * for it in this order (ADR-0061).
+ */
+export function languagesDefaultFirst(languages: SiteLanguages): readonly string[] {
+  return [
+    languages.default,
+    ...languages.available.filter((language) => language !== languages.default),
+  ];
+}

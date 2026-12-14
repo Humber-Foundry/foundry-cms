@@ -6,22 +6,21 @@ import {
 } from "@humber-foundry/site-definition";
 import type { ReactNode } from "react";
 
-import { publicLinkElement } from "../components/public-link";
+import { languageMarkedText, publicLinkElement } from "../components/public-link";
 import { formatProductString, productStringsFor } from "../src/product-strings";
 import {
   defaultTextLanguage,
   resolvePublicLink,
-  type PublicLanguageLinks,
+  type PublicLanguageContext,
 } from "../src/public-language";
 
 /** One site-wide text, marked with the default language when it shows default-language text. */
 function siteText(
-  publicLanguage: PublicLanguageLinks | undefined,
+  publicLanguage: PublicLanguageContext | undefined,
   fieldPath: string,
   text: string,
 ): ReactNode {
-  const lang = defaultTextLanguage(publicLanguage, fieldPath);
-  return lang === undefined ? text : <span lang={lang}>{text}</span>;
+  return languageMarkedText(defaultTextLanguage(publicLanguage, fieldPath), text);
 }
 
 export function SiteHeader({
@@ -50,7 +49,7 @@ export function SiteHeader({
    * The links and default-language text of a page with a language in its
    * address (ADR-0061). With it, the header also draws the language switch.
    */
-  publicLanguage?: PublicLanguageLinks;
+  publicLanguage?: PublicLanguageContext;
 }) {
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const strings = productStringsFor(language).siteShell;

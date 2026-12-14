@@ -16,8 +16,8 @@ Foundry foundation.
   canvas all dispatch through that registry; unknown or schema-invalid
   components are rejected before they can be saved or published.
 - On a site with more than one language, a page in a language other than the
-  default shows default-language text where a text has no translation. That
-  text must carry `lang="<default language>"`, so a screen reader reads it
+  default shows default-language text for each missing translation (see
+  `CONTEXT.md`). That text must carry `lang="<default language>"`, so a screen reader reads it
   with the right voice. A component in `page-components.tsx` can mark its own
   text (ADR-0061):
   - Set `marksDefaultText: true` as the third argument of
@@ -34,7 +34,7 @@ Foundry foundation.
   A component that does not mark its own text is wrapped in
   `<div lang="<default language>">` when none of its text has a translation.
   When only some of its text has a translation, it is not wrapped, and its
-  missing text carries the page language. A component that shows product
+  missing translations carry the page language. A component that shows product
   strings, such as a form label, must mark its own text, or the wrapper would
   mark the translated labels with the wrong language.
 - `public-forms.ts` is the browser-safe list of the forms this site publishes.

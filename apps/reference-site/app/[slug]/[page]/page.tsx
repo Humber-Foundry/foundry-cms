@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { homePageSlug } from "@humber-foundry/site-definition";
+import { homePageSlug, languageView } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { pageRouteMetadata } from "@/src/public-page";
-import {
-  publicLanguageLinks,
-  publicLanguagePage,
-} from "@/src/public-language";
+import { publicLanguageRoutePage } from "@/src/public-language";
 import {
   addressLanguage,
   languageHomeSegments,
@@ -44,20 +41,11 @@ async function loadLanguagePage(props: LanguagePageRouteProps) {
   const found =
     language === null || slug === homePageSlug
       ? null
-      : publicLanguagePage(stored, language, slug, installedSite.pageComponents);
-  if (language === null || found === null) {
+      : publicLanguageRoutePage(stored, language, slug, installedSite.pageComponents);
+  if (found === null) {
     notFound();
   }
-  return {
-    ...found,
-    language,
-    publicLanguage: publicLanguageLinks(
-      stored,
-      language,
-      found.page.id,
-      installedSite.pageComponents,
-    ),
-  };
+  return found;
 }
 
 export async function generateMetadata(
@@ -84,8 +72,8 @@ export async function generateStaticParams(): Promise<
   return languageHomeSegments(languages).flatMap((segment) => {
     const language = addressLanguage(languages, segment);
     if (language === null) return [];
-    const view = publicLanguagePage(stored, language, homePageSlug)?.definition;
-    return (view?.pages ?? [])
+    // A web address is never registered text, so the view needs no registry.
+    return languageView(stored, language).definition.pages
       .filter((page) => page.slug !== homePageSlug)
       .map((page) => ({ slug: segment, page: page.slug }));
   });

@@ -12,6 +12,7 @@ import {
   type AnalyticsEngineDataset,
 } from "./analytics-engine-source";
 import { pageViewBeaconPath } from "./page-view-beacon";
+import { languagesDefaultFirst } from "./site-languages";
 import { selectedWebTrafficSource } from "./web-traffic-source";
 
 /**
@@ -83,11 +84,7 @@ export function publishedContentRoutes(
   const routes = new Map<string, string>();
   const languages = definition.site.languages;
   if (languages.addressMode === "prefixed") {
-    const ordered = [
-      languages.default,
-      ...languages.available.filter((language) => language !== languages.default),
-    ];
-    for (const language of ordered) {
+    for (const language of languagesDefaultFirst(languages)) {
       for (const page of languageView(definition, language).definition.pages) {
         // The address as `readablePath` gives it: no trailing slash.
         routes.set(

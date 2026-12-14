@@ -7,10 +7,7 @@ import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
-import {
-  publicLanguageLinks,
-  publicLanguagePage,
-} from "@/src/public-language";
+import { publicLanguageRoutePage } from "@/src/public-language";
 import {
   addressLanguage,
   languageHomeSegments,
@@ -36,23 +33,14 @@ async function loadSitePage(props: SitePageRouteProps) {
   const languages = siteLanguages(stored);
   const language = addressLanguage(languages, slug);
   if (language !== null) {
-    const found = publicLanguagePage(
+    const found = publicLanguageRoutePage(
       stored,
       language,
       homePageSlug,
       installedSite.pageComponents,
     );
     if (found === null) notFound();
-    return {
-      ...found,
-      language,
-      publicLanguage: publicLanguageLinks(
-        stored,
-        language,
-        found.page.id,
-        installedSite.pageComponents,
-      ),
-    };
+    return found;
   }
   const page =
     languages.addressMode === "single" ? findPublicPage(stored, slug) : null;

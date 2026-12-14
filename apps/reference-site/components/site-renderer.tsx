@@ -16,7 +16,7 @@ import {
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
 import { productStringsFor } from "@/src/product-strings";
-import type { PublicLanguageLinks } from "@/src/public-language";
+import type { PublicLanguageContext } from "@/src/public-language";
 import {
   PublicBlogPostList,
   publicBlogPosts,
@@ -35,14 +35,14 @@ export function SiteSection(context: PageComponentRenderContext) {
     );
   }
   const drawn = registration.renderer(context);
-  const fallbackLanguage = sectionFallbackLanguage(
+  const wrapperLanguage = sectionDefaultTextLanguage(
     context,
     registration.marksDefaultText === true,
   );
-  return fallbackLanguage === undefined ? (
+  return wrapperLanguage === undefined ? (
     drawn
   ) : (
-    <div className="lh-language-fallback" lang={fallbackLanguage}>
+    <div className="lh-default-language-text" lang={wrapperLanguage}>
       {drawn}
     </div>
   );
@@ -59,7 +59,7 @@ export function SiteSection(context: PageComponentRenderContext) {
  * default-language text. A section with some translated text stays in the
  * page language, so a translated text never gets a wrong mark.
  */
-function sectionFallbackLanguage(
+function sectionDefaultTextLanguage(
   context: PageComponentRenderContext,
   marksDefaultText: boolean,
 ): string | undefined {
@@ -67,7 +67,8 @@ function sectionFallbackLanguage(
   const { section, definition } = context;
   if (
     marksDefaultText ||
-    defaultText == null ||
+    defaultText === undefined ||
+    defaultText === null ||
     section.type !== "registered" ||
     definition === undefined
   ) {
@@ -151,7 +152,7 @@ export function SiteRenderer({
    * language switch, and marks default-language text. Absent on a `single`
    * site and in a preview, which render as before.
    */
-  publicLanguage?: PublicLanguageLinks;
+  publicLanguage?: PublicLanguageContext;
 }) {
   // Inside the editor the host page owns the main landmark; the site's
   // wrapper becomes a plain region so landmarks do not nest.

@@ -14,7 +14,7 @@ import "../public.css";
 
 /**
  * The page at `/`. On a `single` site it is the home page. On a `prefixed`
- * site it is the language chooser (decision 3, ADR-0061), and each
+ * site it is the language chooser (spec #291 decision 3, ADR-0061), and each
  * language's home page is at `/<lang>/`.
  */
 export async function generateMetadata(): Promise<Metadata> {
@@ -37,12 +37,8 @@ export default async function PublicHomePage() {
     await installedSite.application.queries.getPublishedSite();
 
   if (siteLanguages(definition).addressMode === "prefixed") {
-    return (
-      <>
-        <LanguageChooser definition={definition} />
-        <PageViewBeacon />
-      </>
-    );
+    // The chooser is not a page, so it sends no page view (ADR-0061).
+    return <LanguageChooser definition={definition} />;
   }
   return (
     <>

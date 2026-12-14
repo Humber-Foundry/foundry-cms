@@ -87,7 +87,7 @@ export type ContactFormProps = Readonly<{
   language?: string;
   /**
    * The language of each owner text that is not in the page language: the
-   * default language, for a text with no translation (ADR-0061). Absent on
+   * default language, for a missing translation (ADR-0061). Absent on
    * every other page, so its page data stays the same.
    */
   textLanguages?: Readonly<{ title?: string; body?: string; actionLabel?: string }>;

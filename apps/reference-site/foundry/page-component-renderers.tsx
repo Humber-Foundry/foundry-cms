@@ -11,12 +11,16 @@ import {
 import type { ReactNode } from "react";
 
 import { MediaOccurrence } from "@/components/media-occurrence";
-import { langAttribute, publicLinkElement } from "@/components/public-link";
+import {
+  langAttribute,
+  languageMarkedText,
+  publicLinkElement,
+} from "@/components/public-link";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import {
   defaultTextLanguage,
   resolvePublicLink,
-  type PublicLanguageLinks,
+  type PublicLanguageContext,
   type PublicLink,
 } from "@/src/public-language";
 import { sectionAnchor } from "@/src/section-anchor";
@@ -97,7 +101,7 @@ export type PageComponentRenderContext = Readonly<{
    * A registered component can mark its own text with `propText` or
    * `propLanguage`. See `foundry/README.md`.
    */
-  publicLanguage?: PublicLanguageLinks;
+  publicLanguage?: PublicLanguageContext;
 }>;
 
 export type PageComponentRenderer = (
@@ -186,8 +190,7 @@ function markText(
   pathInPage: string,
   text: ReactNode,
 ): ReactNode {
-  const lang = textLanguage(context, pathInPage);
-  return lang === undefined ? text : <span lang={lang}>{text}</span>;
+  return languageMarkedText(textLanguage(context, pathInPage), text);
 }
 
 /**

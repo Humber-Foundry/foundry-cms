@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { isValidElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -119,5 +120,42 @@ describe("SiteHeader link resolution", () => {
     const markup = renderToStaticMarkup(<SiteHeader definition={definition} />);
     expect(markup).toContain('href="/about"');
     expect(markup).toContain('href="/#section_contact"');
+  });
+});
+
+/**
+ * Each prop of each element below `node` that is set but has no value, and
+ * each empty child (`null`, `undefined` or `false`), as a list of descriptions. Next.js writes both into the
+ * page data inside the HTML, so a one-language page would change.
+ */
+function emptyPropsAndChildren(node: ReactNode, where = "header"): string[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((child, index) =>
+      child === null || child === undefined || child === false
+        ? [`${where}[${index}] is empty`]
+        : emptyPropsAndChildren(child, where),
+    );
+  }
+  if (!isValidElement<Record<string, unknown>>(node)) return [];
+  const name = `${where} > ${String(node.type)}`;
+  return Object.entries(node.props).flatMap(([key, value]) =>
+    key === "children"
+      ? emptyPropsAndChildren(value as ReactNode, name)
+      : value === undefined
+        ? [`${name} sets ${key} with no value`]
+        : [],
+  );
+}
+
+describe("SiteHeader on a site with one language", () => {
+  it("draws the same elements as before languages existed: no prop with no value and no empty child", () => {
+    const header = SiteHeader({
+      definition: withNavigationFixture(),
+      currentPage: homePage(referenceSiteDefinition),
+    });
+
+    expect(emptyPropsAndChildren(header)).toEqual([]);
+    const children = (header.props as { children: ReactNode[] }).children;
+    expect(children).toHaveLength(3);
   });
 });

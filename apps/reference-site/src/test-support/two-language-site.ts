@@ -16,7 +16,7 @@ import {
  *   page has the web address `about` in English and `a-propos` in French.
  * - `page_team` is shown in English only.
  * - The home page's call to action links to `page_team`, so a French page
- *   holds a link to a page not shown in French (decision 8).
+ *   holds a link to a page not shown in French (spec #291 decision 8).
  * - The site name, the hero title and the about page's quote have French
  *   text. Every other text has none, so it shows the English text.
  *

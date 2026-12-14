@@ -10,7 +10,7 @@ import {
 import {
   languageChooser,
   languageName,
-  publicLanguageLinks,
+  publicLanguageContext,
   publicLanguagePage,
 } from "./public-language";
 import {
@@ -64,25 +64,25 @@ describe("publicLanguagePage", () => {
   });
 });
 
-describe("publicLanguageLinks", () => {
+describe("publicLanguageContext", () => {
   it("builds every page address inside the language", () => {
     const { definition } = publicLanguagePage(twoLanguageSite(), "fr", "")!;
-    const links = publicLanguageLinks(twoLanguageSite(), "fr", homeId);
+    const links = publicLanguageContext(twoLanguageSite(), "fr", homeId);
     expect(links.homeHref).toBe("/fr/");
     const about = definition.pages.find(({ id }) => id === aboutPageId)!;
     expect(links.pageHref(about)).toBe("/fr/a-propos");
   });
 
   it("lists the paths that show default-language text", () => {
-    const links = publicLanguageLinks(twoLanguageSite(), "fr", homeId);
+    const links = publicLanguageContext(twoLanguageSite(), "fr", homeId);
     expect(links.defaultText?.language).toBe("en");
     expect(links.defaultText?.paths.has("section_hero.eyebrow")).toBe(true);
     expect(links.defaultText?.paths.has("section_hero.title")).toBe(false);
-    expect(publicLanguageLinks(twoLanguageSite(), "en", homeId).defaultText).toBeNull();
+    expect(publicLanguageContext(twoLanguageSite(), "en", homeId).defaultText).toBeNull();
   });
 
   it("links the switch to the same page id in each language", () => {
-    const links = publicLanguageLinks(twoLanguageSite(), "fr", aboutPageId);
+    const links = publicLanguageContext(twoLanguageSite(), "fr", aboutPageId);
     expect(links.switchLinks).toEqual([
       { language: "en", href: "/en/about", name: "English", current: false },
       { language: "fr", href: "/fr/a-propos", name: "Français", current: true },
@@ -90,7 +90,7 @@ describe("publicLanguageLinks", () => {
   });
 
   it("links the switch to a language's home page when the page is not shown there", () => {
-    const links = publicLanguageLinks(twoLanguageSite(), "en", teamPageId);
+    const links = publicLanguageContext(twoLanguageSite(), "en", teamPageId);
     expect(links.switchLinks).toEqual([
       { language: "en", href: "/en/team", name: "English", current: true },
       { language: "fr", href: "/fr/", name: "Français", current: false },
@@ -98,7 +98,7 @@ describe("publicLanguageLinks", () => {
   });
 
   it("sends a link to a page not shown in the language to the default-language page", () => {
-    const links = publicLanguageLinks(twoLanguageSite(), "fr", homeId);
+    const links = publicLanguageContext(twoLanguageSite(), "fr", homeId);
     expect(links.pageInOtherLanguage(teamPageId)).toEqual({
       href: "/en/team",
       hreflang: "en",
@@ -113,7 +113,7 @@ describe("publicLanguageLinks", () => {
         page.id === aboutPageId ? { ...page, languages: ["fr"] } : page,
       ),
     };
-    const links = publicLanguageLinks(site, "en", homeId);
+    const links = publicLanguageContext(site, "en", homeId);
     expect(links.pageInOtherLanguage(aboutPageId)).toEqual({
       href: "/fr/a-propos",
       hreflang: "fr",
@@ -122,12 +122,12 @@ describe("publicLanguageLinks", () => {
   });
 
   it("sends the Blog link to the default-language blog, marked, outside the default language", () => {
-    expect(publicLanguageLinks(twoLanguageSite(), "fr", homeId).blog).toEqual({
+    expect(publicLanguageContext(twoLanguageSite(), "fr", homeId).blog).toEqual({
       href: "/blog",
       hreflang: "en",
       languageName: "English",
     });
-    expect(publicLanguageLinks(twoLanguageSite(), "en", homeId).blog).toEqual({
+    expect(publicLanguageContext(twoLanguageSite(), "en", homeId).blog).toEqual({
       href: "/blog",
     });
   });

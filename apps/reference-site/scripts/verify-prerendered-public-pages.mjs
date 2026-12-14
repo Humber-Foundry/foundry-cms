@@ -39,7 +39,7 @@ export function publishedSiteLanguages(definition) {
 /**
  * The web address of each page below the home page that is shown in
  * `language`. It is the page's translated web address, else its stored one
- * (decision 4). This is the rule of `languageView` in
+ * (spec #291 decision 4). This is the rule of `languageView` in
  * `@humber-foundry/site-definition`. Node runs this file without the
  * TypeScript loader, so it holds its own copy, and
  * `verify-prerendered-public-pages.test.mjs` checks that the two agree.

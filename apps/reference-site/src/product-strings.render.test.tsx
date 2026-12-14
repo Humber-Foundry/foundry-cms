@@ -39,7 +39,7 @@ import {
   newsletterUnsubscribeAction,
   newsletterUnsubscribePage,
 } from "./newsletter-unsubscribe-page";
-import { publicLanguageLinks } from "./public-language";
+import { publicLanguageContext } from "./public-language";
 import { untranslatedTwoLanguageSite } from "./test-support/two-language-site";
 import {
   formatProductString,
@@ -150,7 +150,7 @@ describe("each product string, rendered in fr", () => {
         <SiteHeader
           definition={twoLanguages}
           language="fr"
-          publicLanguage={publicLanguageLinks(twoLanguages, "fr", homePage(twoLanguages).id)}
+          publicLanguage={publicLanguageContext(twoLanguages, "fr", homePage(twoLanguages).id)}
         />,
       );
     expectEveryString("siteShell", rendered, {
