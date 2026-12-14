@@ -22,6 +22,24 @@ import {
 import { languageName } from "./editor-language";
 
 /**
+ * Every default-language field of a draft, registered-section text
+ * included. Each merge step uses this one list, so none of them misses a
+ * registered field.
+ */
+function editableFields(definition: SiteDefinition) {
+  return listEditableSiteFields(definition, installedPageComponentRegistry);
+}
+
+/** One default-language field edit, registered-section text included. */
+function applyFieldEdit(definition: SiteDefinition, edit: SiteDefinitionEdit) {
+  return updateEditableSiteField(
+    definition,
+    edit,
+    installedPageComponentRegistry,
+  );
+}
+
+/**
  * The structure of one page of a draft, as a comparable value. A page the
  * draft does not hold reads as an empty string, so an added or removed page
  * differs from every real structure.
@@ -100,28 +118,19 @@ function concurrentFieldConflicts(
   incoming: SiteDefinition,
 ): ReadonlyArray<string> {
   const persisted = new Map(
-    listEditableSiteFields(
-      state.persistedDefinition,
-      installedPageComponentRegistry,
-    ).map((field) => [
+    editableFields(state.persistedDefinition).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const external = new Map(
-    listEditableSiteFields(
-      incoming,
-      installedPageComponentRegistry,
-    ).map((field) => [
+    editableFields(incoming).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const working = new Map(
-    listEditableSiteFields(
-      state.workingDefinition,
-      installedPageComponentRegistry,
-    ).map((field) => [
+    editableFields(state.workingDefinition).map((field) => [
       field.path,
       field.value,
     ]),
@@ -201,8 +210,7 @@ function restoreLocalEditableOwner(
   path: string,
   listFields: (
     definition: SiteDefinition,
-  ) => ReadonlyArray<Readonly<{ path: string }>> = (definition) =>
-    listEditableSiteFields(definition, installedPageComponentRegistry),
+  ) => ReadonlyArray<Readonly<{ path: string }>> = editableFields,
 ): SiteDefinition | null {
   const baseFieldPaths = new Set(
     listFields(withoutAnySections(working)).map((field) => field.path),
@@ -268,18 +276,12 @@ function mergeExternalRevision(
   incoming: SiteDefinition,
 ) {
   const persisted = new Map(
-    listEditableSiteFields(
-      state.persistedDefinition,
-      installedPageComponentRegistry,
-    ).map((field) => [
+    editableFields(state.persistedDefinition).map((field) => [
       field.path,
       field.value,
     ]),
   );
-  const workingFields = listEditableSiteFields(
-    state.workingDefinition,
-    installedPageComponentRegistry,
-  );
+  const workingFields = editableFields(state.workingDefinition);
   const locallyDirtyPaths = new Set(
     workingFields
       .filter((field) => persisted.get(field.path) !== field.value)
@@ -298,7 +300,7 @@ function mergeExternalRevision(
   const incomingFields =
     concurrentCompositionConflicts(state, incoming).length > 0
       ? []
-      : listEditableSiteFields(incoming, installedPageComponentRegistry);
+      : editableFields(incoming);
   // An unsaved structural change is kept on whichever page it was made on.
   // Each page's sections are matched within that page alone, so the order the
   // owner set on one page is never written onto another.
@@ -327,11 +329,7 @@ function mergeExternalRevision(
   );
   for (const field of workingFields) {
     if (!locallyDirtyPaths.has(field.path)) continue;
-    const updated = updateEditableSiteField(
-      merged,
-      field,
-      installedPageComponentRegistry,
-    );
+    const updated = applyFieldEdit(merged, field);
     if (updated === null) {
       const restored = restoreLocalEditableOwner(
         merged,
@@ -345,16 +343,12 @@ function mergeExternalRevision(
         (definition, incomingField) =>
           locallyDirtyPaths.has(incomingField.path)
             ? definition
-            : (updateEditableSiteField(
-                definition,
-                incomingField,
-                installedPageComponentRegistry,
-              ) ??
+            : (applyFieldEdit(definition, incomingField) ??
               definition),
         restored,
       );
       merged =
-        updateEditableSiteField(merged, field, installedPageComponentRegistry) ??
+        applyFieldEdit(merged, field) ??
         merged;
       continue;
     }
@@ -512,11 +506,7 @@ export function contentEditorReducer(
     case "edit": {
       // The registry lets an edit that names a language translate the text
       // of a registered section (ADR-0059 section 3).
-      const workingDefinition = updateEditableSiteField(
-        state.workingDefinition,
-        action,
-        installedPageComponentRegistry,
-      );
+      const workingDefinition = applyFieldEdit(state.workingDefinition, action);
       if (workingDefinition === null) {
         return state;
       }
@@ -662,11 +652,7 @@ export function contentEditorReducer(
         compositionConflicts.length > 0 ||
         fieldConflicts.length > 0 ||
         translationConflicts.length > 0;
-      const status = hasConflict
-        ? "conflict"
-        : state.status === "saved"
-          ? "saved"
-          : state.status;
+      const status = hasConflict ? "conflict" : state.status;
       return {
         ...state,
         persistedDefinition: action.definition,

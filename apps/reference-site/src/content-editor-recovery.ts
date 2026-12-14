@@ -251,10 +251,12 @@ export function draftRecoveryEdits(
   const fieldEdits = changedFieldEdits(
     persistedFields,
     listEditableSiteFields(working),
-  ).map((edit) => ({
-    ...edit,
-    baseValue: baseFields.get(edit.path) ?? "",
-  })) as StaleRecoveryEdit[];
+  ).map(
+    (edit): StaleRecoveryEdit => ({
+      ...edit,
+      baseValue: baseFields.get(edit.path) ?? "",
+    }),
+  );
   // One structural record per changed page, written under that page's own
   // slot id. A crash recovery reads the slot id back and restores each
   // change to the page it was made on.
