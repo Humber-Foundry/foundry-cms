@@ -53,7 +53,6 @@ import { ContentEditor } from "./content-editor";
  *   took the attempt, the reload opens that revision and puts only the newer
  *   edits on it.
  *
- *
  * WHAT #364 AND #373 PROMISE
  * - The per-edit write does not wait for the workspace lock. A tab that
  *   closes while a locked write waits keeps its edits (#364).
@@ -1594,8 +1593,8 @@ describe("editing while an autosave runs", () => {
           editor.host.textContent?.includes("already in this draft") === true,
         "already_applied_message_missing",
       );
-      // The clear waits for the lock. The owner types a newer edit, and the
-      // per-edit write stores it without the lock.
+      // The clear waits for the lock. The owner types a more recent edit,
+      // and the per-edit write stores it without the lock.
       await waitFor(
         () => lock.waiting() === 1,
         "clear_did_not_wait_for_the_lock",
@@ -1605,7 +1604,7 @@ describe("editing while an autosave runs", () => {
       await waitForRecord(
         workspaceId,
         (record) => recordedValue(record, siteNamePath) === nameB,
-        "newer_edit_not_stored",
+        "recent_edit_not_stored",
       );
       // The clear gets the lock. The tab closes before any later locked
       // write, such as an autosave's, gets it.
@@ -1617,7 +1616,7 @@ describe("editing while an autosave runs", () => {
       const reloadedName = await siteNameField(reloaded.host);
       await waitFor(
         () => reloadedName().value === nameB,
-        "newer_edit_lost_to_the_late_clear",
+        "recent_edit_lost_to_the_late_clear",
       );
     }, 60_000);
 
@@ -1634,8 +1633,8 @@ describe("editing while an autosave runs", () => {
         "recovery_choice_missing",
       );
       // The snapshot of the owner's choice waits for the lock. The owner
-      // types a newer edit, and the per-edit write stores it without the
-      // lock.
+      // types a more recent edit, and the per-edit write stores it without
+      // the lock.
       await userEvent.click(toolbarButton(editor.host, "Use my value"));
       await waitFor(
         () => lock.waiting() === 1,
@@ -1647,7 +1646,7 @@ describe("editing while an autosave runs", () => {
       await waitForRecord(
         workspaceId,
         (record) => recordedValue(record, siteNamePath) === nameB,
-        "newer_edit_not_stored",
+        "recent_edit_not_stored",
       );
       // The snapshot gets the lock. The tab closes before any later locked
       // write, such as an autosave's, gets it.
@@ -1659,7 +1658,7 @@ describe("editing while an autosave runs", () => {
       const reloadedName = await siteNameField(reloaded.host);
       await waitFor(
         () => reloadedName().value === nameB,
-        "newer_edit_lost_to_the_late_snapshot",
+        "recent_edit_lost_to_the_late_snapshot",
       );
     }, 60_000);
 
