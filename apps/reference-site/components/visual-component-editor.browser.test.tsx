@@ -986,6 +986,7 @@ describe("visual component editor browser acceptance", () => {
   it("shows verified publication evidence with a restore-as-draft action", async () => {
     const publicationId = `publish_${"2".repeat(32)}`;
     const restoreKeys: string[] = [];
+    const restoreBodies: unknown[] = [];
     // Only restore requests are counted. Each other POST is kept with its
     // URL and body. It came from somewhere else, and the check at the end of
     // the test names it (#338).
@@ -1008,6 +1009,7 @@ describe("visual component editor browser acceptance", () => {
         restoreKeys.push(
           new Headers(init.headers).get("idempotency-key") ?? "",
         );
+        restoreBodies.push(body);
         if (restoreKeys.length > 2 && restoreKeys.length <= 4) {
           throw new Error("transport_response_lost");
         }
@@ -1159,6 +1161,7 @@ describe("visual component editor browser acceptance", () => {
     ) {
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
+    expect(restoreKeys).toHaveLength(4);
     expect(restoreKeys[3]).toBe(restoreKeys[2]);
     await userEvent.click(restoreButton);
     for (
@@ -1176,7 +1179,15 @@ describe("visual component editor browser acceptance", () => {
     ) {
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
+    expect(restoreKeys).toHaveLength(6);
     expect(restoreKeys[5]).toBe(restoreKeys[4]);
+    expect(restoreKeys.filter((key) => key === "")).toEqual([]);
+    expect(restoreBodies).toEqual(
+      Array.from({ length: 6 }, () => ({
+        operation: "restore",
+        sourcePublicationId: publicationId,
+      })),
+    );
     expect(otherPosts).toEqual([]);
   });
 
