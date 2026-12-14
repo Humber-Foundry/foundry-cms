@@ -393,6 +393,22 @@ describe("changing the default language", () => {
     expect(isBaseSiteDefinition(changed)).toBe(true);
   });
 
+  it("takes out an empty translation map of the replaced language", () => {
+    const definition: SiteDefinition = {
+      ...englishOnly,
+      site: { ...englishOnly.site, translations: { en: {} } },
+    };
+
+    const changed = changeSiteLanguages(
+      definition,
+      { kind: "set_default_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    expect("translations" in changed.site).toBe(false);
+    expect(isBaseSiteDefinition(changed)).toBe(true);
+  });
+
   it("refuses a default language the site does not have", () => {
     const error = refusal(() =>
       changeSiteLanguages(

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   homePage,
+  languageName,
   referenceSiteDefinition,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -10,7 +11,6 @@ import {
   conflictNote,
   errorsInLanguage,
   inlineFieldPath,
-  languageName,
   recoveredLanguagesNote,
   missingTranslationsInFieldOrder,
   nextMissingTranslation,

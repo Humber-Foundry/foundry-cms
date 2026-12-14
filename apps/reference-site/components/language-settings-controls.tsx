@@ -84,7 +84,14 @@ export function LanguageSettingsControls({
   // A one-language site can choose any offered language as its one language,
   // before it adds another (spec #291 section 2.5). A site with more
   // languages chooses among its own.
-  const defaultChoices = languages.length === 1 ? offered : languages;
+  // The site's own language stays a choice even when it is not offered.
+  const defaultChoices =
+    languages.length === 1
+      ? [
+          ...languages,
+          ...offered.filter(({ tag }) => tag !== languages[0]!.tag),
+        ]
+      : languages;
 
   useEffect(() => {
     const element = dialog.current;
@@ -232,6 +239,12 @@ export function LanguageSettingsControls({
           The default language holds the text you write first. Every other
           language is translated from it.
         </p>
+        {languages.length === 1 ? (
+          <p>
+            The site has one language. A new default language changes the
+            language of all its text. It does not translate the text.
+          </p>
+        ) : null}
         <form className="language-settings-form" onSubmit={setDefaultLanguage}>
           <label>
             Default language

@@ -1,4 +1,5 @@
 import {
+  languageName,
   clearTranslation,
   findPageById,
   listTranslatableSiteFields,
@@ -20,7 +21,6 @@ import {
   recoveryEditKey,
   translationRecoveryValues,
 } from "./content-editor-recovery";
-import { languageName } from "./editor-language";
 
 /**
  * Every default-language field of a draft, registered-section text

@@ -152,7 +152,11 @@ function requireNoPageAt(
   }
 }
 
-/** Each language list of the site with `from` written as `to`. */
+/**
+ * Each language list of the site with `from` written as `to`. The site has no
+ * translations when this runs, so a translation map left under `from` is
+ * empty, and it is taken out.
+ */
 function renameLanguage(
   definition: SiteDefinition,
   from: string,
@@ -160,10 +164,22 @@ function renameLanguage(
 ): SiteDefinition {
   const rename = (list: ReadonlyArray<string>) =>
     list.map((entry) => (entry === from ? to : entry));
+  const withoutMap = <Owner extends { translations?: Translations }>(
+    owner: Owner,
+  ): Owner => {
+    if (owner.translations === undefined || !(from in owner.translations)) {
+      return owner;
+    }
+    const { [from]: _empty, ...rest } = owner.translations;
+    if (Object.keys(rest).length > 0) return { ...owner, translations: rest };
+    const { translations: _dropped, ...withoutTranslations } = owner;
+    return withoutTranslations as Owner;
+  };
   return {
     ...definition,
+    site: withoutMap(definition.site),
     pages: definition.pages.map((page) => ({
-      ...page,
+      ...withoutMap(page),
       ...(page.languages === undefined
         ? {}
         : { languages: rename(page.languages) }),
@@ -177,8 +193,8 @@ function renameLanguage(
       ...definition.blog,
       posts: definition.blog.posts.map((post) =>
         post.languages === undefined
-          ? post
-          : { ...post, languages: rename(post.languages) },
+          ? withoutMap(post)
+          : { ...withoutMap(post), languages: rename(post.languages) },
       ),
     },
   };

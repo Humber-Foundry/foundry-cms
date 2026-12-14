@@ -1,5 +1,6 @@
 import {
   addressModeChanges,
+  languageName,
   siteTranslationCount,
 } from "@humber-foundry/site-definition";
 
@@ -11,7 +12,6 @@ import {
   loadMutationToken,
   loadPublishedDefinition,
 } from "@/src/dashboard-page-context";
-import { languageName } from "@/src/editor-language";
 import {
   addressModeConfirmLines,
   addressModeSentence,

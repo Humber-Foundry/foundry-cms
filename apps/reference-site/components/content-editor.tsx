@@ -16,6 +16,7 @@ import {
   editorLanguageView,
   findPageById,
   isPageCompositionSlotId,
+  languageName,
   listEditableSiteFields,
   listTranslatableSiteFields,
   setTranslation,
@@ -90,7 +91,6 @@ import {
 import {
   conflictNote,
   errorsInLanguage,
-  languageName,
   recoveredLanguagesNote,
   missingTranslationsInFieldOrder,
   nextMissingTranslation,

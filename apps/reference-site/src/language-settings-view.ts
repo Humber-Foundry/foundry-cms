@@ -1,9 +1,9 @@
 import {
   defaultLanguageLockedMessage,
+  languageName,
   type AddressModeChange,
 } from "@humber-foundry/site-definition";
 
-import { languageName } from "./editor-language";
 import type { SiteLanguages } from "./site-languages";
 
 /**

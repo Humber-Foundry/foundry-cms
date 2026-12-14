@@ -224,6 +224,19 @@ describe("Settings language controls", () => {
     ]);
   });
 
+  it("keeps a one-language site's own language as a choice when it is not offered", () => {
+    const host = mount([{ ...english, tag: "de", name: "German" }]);
+    const defaultForm = button(host, "Change default language").closest("form")!;
+    const defaultSelect = defaultForm.querySelector<HTMLSelectElement>("select")!;
+
+    expect([...defaultSelect.options].map((option) => option.value)).toEqual([
+      "de",
+      "en",
+      "fr",
+    ]);
+    expect(defaultSelect.value).toBe("de");
+  });
+
   it("resends the same request when the owner retries the same change", async () => {
     const keys: string[] = [];
     const original = globalThis.fetch;
@@ -254,6 +267,9 @@ describe("Settings language controls", () => {
       "en",
       "fr",
     ]);
+    expect(host.textContent).toContain(
+      "A new default language changes the language of all its text. It does not translate the text.",
+    );
     expect(defaultSelect.disabled).toBe(false);
     flushSync(() => {
       defaultSelect.value = "fr";

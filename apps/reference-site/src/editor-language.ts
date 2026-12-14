@@ -19,13 +19,6 @@ import { fieldsForEditorPage } from "./editor-page-selection";
  * `applyLanguageViewChange`, `translationSaveChanges`).
  */
 
-/**
- * The English name of a language, such as "French" for `fr`. The
- * `site-definition` package holds it, so Settings, the editor and the review
- * summary name a language the same way.
- */
-export { languageName };
-
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 
 /**
