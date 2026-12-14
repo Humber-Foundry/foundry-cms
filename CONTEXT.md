@@ -59,6 +59,18 @@ draft**; "workspace" names the stored record and the API operations. The page
 editor still says "workspace" to the owner in several places, which is a gap
 to close rather than the pattern to copy.
 
+**Save attempt** — One save request from the page editor: its body and its
+idempotency key. A retry sends the same key and the same body, so a server
+that already stored it answers from its receipt and nothing is saved twice.
+
+**Browser recovery record** — The copy of unsaved work that the page editor
+keeps in the browser (IndexedDB), so a closed or crashed tab loses nothing. It
+holds the pending edits on one revision. While a save attempt has no answer,
+it holds that attempt, the edits the attempt sends, and the **newer edits**:
+the edits made after the attempt started, on top of the draft it sends. After
+a reload the attempt is sent again first, and the newer edits go in a later
+save. In code it is the content editor outbox.
+
 **Rendered artifact** — The immutable output produced from one revision by one
 schema and renderer version for a specific channel.
 

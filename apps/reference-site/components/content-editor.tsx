@@ -33,7 +33,9 @@ import {
   contentEditorReducer,
   contentEditorStatusLocked,
   createContentEditorState,
+  definitionsAreEqual,
 } from "../src/content-editor-history";
+import { outboxRecordEdits } from "../src/content-editor-outbox";
 import {
   contentPublicationCanRetry,
   contentPublicationHistoryRefreshKey,
@@ -73,6 +75,7 @@ import {
   outboxAttemptMatchesWorkspace,
   useContentEditorAutosave,
   useContentEditorPersistence,
+  type ContentEditorAttemptEdits,
 } from "../src/content-editor-persistence";
 import { pageCompositionChanged } from "../src/page-composition-puck";
 import {
@@ -162,6 +165,12 @@ export const designFieldGroups = [
 function publicationIsActive(publication: PublicationRecord): boolean {
   return !["verified-live", "blocked", "failed"].includes(publication.status);
 }
+
+/** A save attempt's idempotency key, and the working draft it was built from. */
+type SentAttemptDraft = Readonly<{
+  idempotencyKey: string;
+  definition: SiteDefinition;
+}>;
 
 export function ContentEditor({
   csrfToken,
@@ -331,10 +340,21 @@ export function ContentEditor({
    * compares the result with the draft that attempt carries, not with a newer
    * one made since.
    */
-  const attemptDraft = useRef<{
-    idempotencyKey: string;
-    definition: SiteDefinition;
-  } | null>(null);
+  const attemptDraft = useRef<SentAttemptDraft | null>(null);
+  /**
+   * The same as `attemptDraft`, as state, so browser recovery storage is
+   * written again when it changes (#335).
+   */
+  const [attemptSent, setAttemptSent] = useState<SentAttemptDraft | null>(
+    null,
+  );
+  const rememberAttemptDraft = (draft: SentAttemptDraft) => {
+    attemptDraft.current = draft;
+    setAttemptSent(draft);
+  };
+  /** The working draft of the latest render, for a save that ends later. */
+  const latestWorkingDefinition = useRef(state.workingDefinition);
+  latestWorkingDefinition.current = state.workingDefinition;
   const latestRevisionHead = useRef(revisionHead.revision);
   latestRevisionHead.current = revisionHead.revision;
   const persistedFields = useMemo(
@@ -528,16 +548,54 @@ export function ContentEditor({
       state.workingDefinition,
     ],
   );
+  /**
+   * The recovery record of the attempt whose sent draft this page knows: the
+   * edits the attempt sends, and the edits made after it started, on the sent
+   * draft. An undo made during the save is a newer edit back to the start
+   * value, so it is kept (#335).
+   */
+  const attemptEdits = useMemo<ContentEditorAttemptEdits | null>(
+    () =>
+      attemptSent === null
+        ? null
+        : {
+            idempotencyKey: attemptSent.idempotencyKey,
+            edits: draftRecoveryEdits(
+              state.persistedDefinition,
+              attemptSent.definition,
+              state.conflictBaseDefinition,
+            ),
+            newerEdits: draftRecoveryEdits(
+              attemptSent.definition,
+              state.workingDefinition,
+            ),
+          },
+    [
+      attemptSent,
+      state.conflictBaseDefinition,
+      state.persistedDefinition,
+      state.workingDefinition,
+    ],
+  );
   const persistence = useContentEditorPersistence({
     workspaceId: initialRevision.workspaceId,
     baseRevision: state.persistedRevision,
     edits: recoverableEdits,
-    editorStatus: state.status,
+    attemptEdits,
     // A workspace that opened stale holds its recovered edits outside the
     // draft, so the stored record is their only copy.
     recoveryBlocked: recoveryConflicts.length > 0 || initialStale,
     onStorageError: setMessage,
   });
+  // The sent draft is needed only while its attempt is the stored one.
+  useEffect(() => {
+    if (
+      attemptSent !== null &&
+      persistence.attempt?.idempotencyKey !== attemptSent.idempotencyKey
+    ) {
+      setAttemptSent(null);
+    }
+  }, [attemptSent, persistence.attempt]);
   const discardPersistenceAttempt = useRef(persistence.discardAttempt);
   discardPersistenceAttempt.current = persistence.discardAttempt;
   const updateRichTextValidation = useCallback(
@@ -635,20 +693,33 @@ export function ContentEditor({
     void persistence
       .read()
       .then((record) => {
-        if (cancelled || record === null || record.edits.length === 0) {
+        const newerEdits = record?.newerEdits ?? [];
+        if (
+          cancelled ||
+          record === null ||
+          record.edits.length + newerEdits.length === 0
+        ) {
           return;
         }
+        const upgrade = (edit: StaleRecoveryEdit) =>
+          upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths);
         // A structure record written before #343 also gives a field record
-        // for each text it changes.
+        // for each text it changes. Newer edits are written only by an
+        // editor that already writes those field records (#335).
         const recoveredEdits = withFieldRecordsFromStructure(
           state.workingDefinition,
-          record.edits.map((edit) =>
-            upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths),
-          ),
+          record.edits.map(upgrade),
         );
+        const recoveredNewerEdits = newerEdits.map(upgrade);
+        // A fresh workspace takes every edit as one list on the stored
+        // revision. A newer edit replaces the attempt's edit at its path
+        // (#335).
         recoveryPending.current = mergeRecoverySources(
           recoveryPending.current,
-          recoveredEdits,
+          outboxRecordEdits({
+            edits: recoveredEdits,
+            newerEdits: recoveredNewerEdits,
+          }),
         );
         if (initialStale) {
           setMessage(
@@ -656,78 +727,95 @@ export function ContentEditor({
           );
           return;
         }
-        const {
-          orderedEdits,
-          destinationValues: currentValues,
-        } = planStructuralFirstRecovery(
-          state.workingDefinition,
-          recoveredEdits,
-        );
         const conflicts: StaleRecoveryConflict[] = [];
         const recovered: StaleRecoveryEdit[] = [];
         let alreadyAppliedCount = 0;
         let recoveryDefinition = state.workingDefinition;
-        for (const edit of orderedEdits) {
-          const currentValue = currentValues.get(recoveryEditKey(edit));
-          if (currentValue === undefined) {
-            conflicts.push({
-              ...edit,
-              currentValue: null,
-              reason: "missing",
-            });
-            continue;
-          }
-          if (currentValue === comparableRecoveryValue(edit)) {
-            alreadyAppliedCount += 1;
-            continue;
-          }
-          if (currentValue !== comparableRecoveryBaseValue(edit)) {
-            conflicts.push({
-              ...edit,
-              currentValue,
-              reason: "changed",
-            });
-            continue;
-          }
-          if (isPageCompositionSlotId(edit.path)) {
-            const result = applyStructuralRecovery(
-              recoveryDefinition,
-              edit,
-            );
-            if (result.ok) {
-              recoveryDefinition = result.definition;
-              dispatch({
-                type: "compose",
-                definition: result.definition,
-                refreshProjection: true,
+        /**
+         * Puts recovered edits back into the draft, each where its base value
+         * still stands. Returns how many edits had no conflict.
+         */
+        const applyRecovered = (
+          editsToApply: ReadonlyArray<StaleRecoveryEdit>,
+        ): number => {
+          const conflictsBefore = conflicts.length;
+          const {
+            orderedEdits,
+            destinationValues: currentValues,
+          } = planStructuralFirstRecovery(recoveryDefinition, editsToApply);
+          for (const edit of orderedEdits) {
+            const currentValue = currentValues.get(recoveryEditKey(edit));
+            if (currentValue === undefined) {
+              conflicts.push({
+                ...edit,
+                currentValue: null,
+                reason: "missing",
               });
-              recovered.push(edit);
-            } else {
+              continue;
+            }
+            if (currentValue === comparableRecoveryValue(edit)) {
+              alreadyAppliedCount += 1;
+              continue;
+            }
+            if (currentValue !== comparableRecoveryBaseValue(edit)) {
               conflicts.push({
                 ...edit,
                 currentValue,
                 reason: "changed",
               });
+              continue;
             }
-          } else {
-            const updatedDefinition = applyRecoveryEdit(
-              recoveryDefinition,
-              edit,
-            );
-            if (updatedDefinition === null) {
-              conflicts.push({
-                ...edit,
-                currentValue,
-                reason: "changed",
-              });
+            if (isPageCompositionSlotId(edit.path)) {
+              const result = applyStructuralRecovery(
+                recoveryDefinition,
+                edit,
+              );
+              if (result.ok) {
+                recoveryDefinition = result.definition;
+                dispatch({
+                  type: "compose",
+                  definition: result.definition,
+                  refreshProjection: true,
+                });
+                recovered.push(edit);
+              } else {
+                conflicts.push({
+                  ...edit,
+                  currentValue,
+                  reason: "changed",
+                });
+              }
             } else {
-              recoveryDefinition = updatedDefinition;
-              dispatchRecoveredEdit(edit, updatedDefinition);
-              recovered.push(edit);
+              const updatedDefinition = applyRecoveryEdit(
+                recoveryDefinition,
+                edit,
+              );
+              if (updatedDefinition === null) {
+                conflicts.push({
+                  ...edit,
+                  currentValue,
+                  reason: "changed",
+                });
+              } else {
+                recoveryDefinition = updatedDefinition;
+                dispatchRecoveredEdit(edit, updatedDefinition);
+                recovered.push(edit);
+              }
             }
           }
-        }
-        if (alreadyAppliedCount === orderedEdits.length) {
+          return conflicts.length - conflictsBefore;
+        };
+        // First the stored attempt's own edits. When the server already took
+        // the attempt, the page opens on that revision, and they read as
+        // already applied.
+        const attemptConflicts = applyRecovered(recoveredEdits);
+        const attemptDefinition = recoveryDefinition;
+        // Then the edits made after the attempt started, on top of it (#335).
+        applyRecovered(recoveredNewerEdits);
+        if (
+          alreadyAppliedCount ===
+          recoveredEdits.length + recoveredNewerEdits.length
+        ) {
           recoveryPending.current = [];
           void persistence.clear();
           setMessage(
@@ -739,13 +827,26 @@ export function ContentEditor({
           addRecoveryConflicts(current, conflicts),
         );
         if (
-          conflicts.length === 0 &&
+          attemptConflicts === 0 &&
           record.baseRevision === state.persistedRevision &&
           outboxAttemptMatchesWorkspace(
             record,
             initialRevision.workspaceId,
           )
         ) {
+          // The attempt is sent again unchanged. In a record with a newer
+          // edits list, the record's edits are exactly the attempt's edits,
+          // so the draft it sends is the stored revision with those edits.
+          // The edits made after it started then stay newer edits across
+          // more reloads and retries. A record from an older editor has no
+          // such list: its edits can hold more than the attempt sends, so
+          // the sent draft stays unknown, as before.
+          if (record.newerEdits !== undefined) {
+            rememberAttemptDraft({
+              idempotencyKey: record.attempt!.idempotencyKey,
+              definition: attemptDefinition,
+            });
+          }
           persistence.restoreAttempt(record.attempt!);
         }
         if (conflicts.length > 0) {
@@ -1092,7 +1193,7 @@ export function ContentEditor({
     // working draft. It may be older than this page: a reload restores it
     // from browser recovery storage.
     const resending = persistence.attempt !== null;
-    const attempt = await persistence.beginAttempt(
+    const { attempt, stored } = persistence.beginAttempt(
       JSON.stringify({
         workspaceId: initialRevision.workspaceId,
         schemaVersion: state.persistedDefinition.schemaVersion,
@@ -1104,12 +1205,16 @@ export function ContentEditor({
           : { clearedTranslations: translationSave.cleared }),
       }),
     );
+    // Named before anything renders, so an edit made while the save runs is
+    // stored as a newer edit beside this attempt (#335).
     if (!resending) {
-      attemptDraft.current = {
+      rememberAttemptDraft({
         idempotencyKey: attempt.idempotencyKey,
         definition: draftAtStart,
-      };
+      });
     }
+    // The request leaves after browser recovery storage holds the attempt.
+    await stored;
     // The draft this attempt was built from. Edits made while the save runs
     // are compared with it when the attempt ends. It is unknown (null) for an
     // attempt restored after a reload: this page never held that draft.
@@ -1207,12 +1312,22 @@ export function ContentEditor({
         throw new Error("content_revision_save_failed");
       }
       const saved = body as SaveResponse;
-      let outboxCleared = true;
-      try {
-        await persistence.acknowledge();
-      } catch {
-        outboxCleared = false;
-      }
+      // The edits still to save after this one: the working draft against
+      // the stored revision, as the "saved" step below works them out. One
+      // write replaces the record with them, before that step renders, so
+      // there is no moment with no record while they wait (#335).
+      const workingNow = latestWorkingDefinition.current;
+      const outboxCleared = persistence
+        .acknowledge(
+          saved.revision,
+          definitionsAreEqual(workingNow, sent ?? saved.definition)
+            ? []
+            : draftRecoveryEdits(saved.definition, workingNow),
+        )
+        .then(
+          () => true,
+          () => false,
+        );
       if (staleRecovery !== undefined) {
         try {
           const recoveryStorage = window.localStorage;
@@ -1257,11 +1372,15 @@ export function ContentEditor({
       pendingPublicationAttempt.current = null;
       pendingDeploymentRetryAttempt.current = null;
       onRevisionSaved(saved, saved.previewUrl);
-      setMessage(
-        outboxCleared
-          ? ""
-          : "Saved, but this browser could not clear its local recovery copy.",
-      );
+      // The message is cleared in the same step as the saved status. The
+      // write to browser recovery storage ends later, and only a failed write
+      // shows a message then.
+      setMessage("");
+      if (!(await outboxCleared)) {
+        setMessage(
+          "Saved, but this browser could not clear its local recovery copy.",
+        );
+      }
     } catch {
       dispatch({ type: "failed", errors: {} });
       setMessage(
