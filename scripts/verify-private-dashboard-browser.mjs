@@ -317,11 +317,11 @@ async function verifyDesignDestination(page) {
 }
 
 /**
- * An owner who changes their mind quickly keeps the second choice.
+ * A second design choice made soon after the first one is kept.
  *
  * Autosave starts 250 ms after each edit. Before #326 the editor refused every
- * edit while a save ran, without a word, so a second choice made just as the
- * save started was lost. Each of these tries makes its second choice a little
+ * edit while a save ran, and it showed no message. A second choice made just
+ * as the save started was lost. Each of these tries makes its second choice a little
  * later than the one before, so together they cross the moment the autosave
  * starts many times.
  */

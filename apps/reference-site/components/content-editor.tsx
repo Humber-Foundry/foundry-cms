@@ -312,11 +312,12 @@ export function ContentEditor({
   );
   const saveInFlight = useRef(false);
   /**
-   * The working draft each save attempt was built from, by its idempotency
-   * key. A retry sends the same attempt, so it must be compared with the draft
-   * that attempt carries, not with a newer one made since.
+   * The current save attempt's idempotency key, and the working draft that
+   * attempt was built from. A retry sends the same attempt, so the editor
+   * compares the result with the draft that attempt carries, not with a newer
+   * one made since.
    */
-  const sentDraft = useRef<{
+  const attemptDraft = useRef<{
     idempotencyKey: string;
     definition: SiteDefinition;
   } | null>(null);
@@ -972,13 +973,13 @@ export function ContentEditor({
         ...(compositions.length === 0 ? {} : { compositions }),
       }),
     );
-    if (sentDraft.current?.idempotencyKey !== attempt.idempotencyKey) {
-      sentDraft.current = {
+    if (attemptDraft.current?.idempotencyKey !== attempt.idempotencyKey) {
+      attemptDraft.current = {
         idempotencyKey: attempt.idempotencyKey,
         definition: draftAtStart,
       };
     }
-    const sent = sentDraft.current.definition;
+    const sent = attemptDraft.current.definition;
     try {
       const result = await sendContentRevisionAttempt({
         attempt,
@@ -1188,8 +1189,9 @@ export function ContentEditor({
   });
 
   /**
-   * Whether the draft will take an edit at all. It is the same rule as
-   * `editorLocked`. A running save is not in it: autosave starts a short time
+   * Whether the draft will take an edit at all. A running publication,
+   * storage that is not coordinated or not ready, and a conflict or stale
+   * status refuse it. A running save does not: autosave starts a short time
    * after each edit, and an edit made while it runs is kept and sent by the
    * next save (#326).
    */

@@ -15,15 +15,18 @@ touches:
 ---
 
 ## Decided
-The design-preview timeouts in the private dashboard check were a product bug. The editor refused every edit while an autosave ran, without a message. A design choice made just as the autosave started was lost. The fix lets the editor take edits while a save runs. The `saved` step keeps a newer working draft and leaves it marked as changed. The next autosave sends it on the revision the save returned.
+The private dashboard check timed out at three waits. Two of them, the design-preview waits, were a product bug. The editor refused every edit while an autosave ran, and it showed no message. A design choice made just as the autosave started was lost. The fix lets the editor take edits while a save runs. The `saved` step keeps a newer working draft and leaves it marked as changed. The next autosave sends it on the revision the save returned.
+
+The third wait, the Design link, is a full page load. Under `next dev` the first visit compiles the route, 4 to 7 s on a local machine. The script now requests each dashboard route once after the first Blog visit, so no timed step waits for a first compile.
 
 ## Tried and ruled out
-- First-visit route compile as the cause of the preview waits. A preview update takes 2 to 13 ms after the click.
+- First-visit route compile as the cause of the two preview waits. A preview update takes 2 to 13 ms after the click, and it makes no request.
 - Running the check on a production build. `next start` has no local Owner, and the Worker harness has no content revision setup for the draft screens.
 - Disabling the controls in the same step as the save start. Playwright does not re-check "enabled" when it sends a click, so the race stays.
 
 ## Watch out
 - An edit during a save must not call `discardAttempt()`. If the save fails, its retry must send the same attempt under the same key, because the server may already have stored it.
 - The status stays `saving` while a save runs, even after an edit, so a second save cannot start beside it.
+- An edit made during a save is not written to browser recovery storage until the save ends. The storage effect skips while a save attempt is stored. After a network failure it stays unwritten until the next edit or Save.
 
-In the code: `content-editor.tsx` (`editsAreAccepted`, `discardEvidenceForChangedDraft`, `save`, `sentDraft`), `content-editor-history.ts` (`contentEditorStatusLocked`, `statusAfterChange`, the `saved` case), `verifyQuickSecondChoices` in `scripts/verify-private-dashboard-browser.mjs`.
+In the code: `content-editor.tsx` (`editsAreAccepted`, `discardEvidenceForChangedDraft`, `save`, `attemptDraft`), `content-editor-history.ts` (`contentEditorStatusLocked`, `statusAfterChange`, the `saved` case), `verifyQuickSecondChoices` in `scripts/verify-private-dashboard-browser.mjs`.

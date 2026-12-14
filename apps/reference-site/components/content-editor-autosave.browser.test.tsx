@@ -464,7 +464,8 @@ describe("editing while an autosave runs", () => {
     );
     // The owner's click arrives in the same task that starts the autosave,
     // before the page has drawn again. That is the moment #326 lost it: the
-    // control still looked ready, and the edit was refused without a word.
+    // control still looked ready, and the editor refused the edit with no
+    // message.
     // Autosave waits 250 ms after an edit (`useContentEditorAutosave`).
     const realSetTimeout = window.setTimeout.bind(window);
     let armed = false;

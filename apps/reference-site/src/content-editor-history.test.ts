@@ -268,6 +268,7 @@ describe("content editor history", () => {
       type: "saved",
       definition: edited.workingDefinition,
       revision: 5,
+      sent: edited.workingDefinition,
     });
     const undone = contentEditorReducer(saved, { type: "undo" });
 

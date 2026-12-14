@@ -344,7 +344,7 @@ export type ContentEditorAction =
        * no longer this one, the owner changed it while the save ran, and the
        * editor keeps that newer draft instead of the stored one.
        */
-      sent?: SiteDefinition;
+      sent: SiteDefinition;
     }>
   | Readonly<{
       type: "externalRevision";
@@ -519,10 +519,7 @@ export function contentEditorReducer(
     case "saving":
       return { ...state, status: "saving", errors: {} };
     case "saved":
-      if (
-        action.sent !== undefined &&
-        state.workingDefinition !== action.sent
-      ) {
+      if (state.workingDefinition !== action.sent) {
         // Changed while the save ran. The stored revision becomes the base the
         // next save builds on, and the newer draft stays on screen to be sent.
         return {
