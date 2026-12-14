@@ -393,15 +393,15 @@ function acquireRefreshLock(repositoryRoot) {
       continue;
     }
     // Without a start time, this refresher cannot tell whether the lease is
-    // still active. The lock may belong to a live refresh, so this refresher
-    // never takes it over. A person removes it by hand.
+    // still active. So it never takes the lock over.
     const startedAt = refreshLockStartTime(existing.owner);
     if (startedAt === null) {
       fail(
-        `The Graphify refresh lock ${refreshLockRef} has an owner that cannot be read or has no valid start time. ` +
-          "Another refresh may be running. " +
-          "Check that no Graphify refresh is running. " +
-          `Then remove the lock with: git update-ref -d ${refreshLockRef}`,
+        `The Graphify refresh lock ${refreshLockRef} has an unreadable owner. ` +
+          "The owner cannot be read, or it has no valid start time. " +
+          "Another refresh may still hold the lock. " +
+          "Remove the lock by hand only after you check that no Graphify refresh runs: " +
+          `git update-ref -d ${refreshLockRef}`,
       );
     }
     const age = Date.now() - startedAt;

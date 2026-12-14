@@ -89,16 +89,20 @@ function commitAll(repository, message) {
   return git(repository, "rev-parse", "HEAD");
 }
 
-function writeLockOwner(repository, owner) {
+function writeBlob(repository, content) {
   return execFileSync(
     "git",
     ["hash-object", "-w", "--stdin"],
     {
       cwd: repository,
       encoding: "utf8",
-      input: JSON.stringify(owner),
+      input: content,
     },
   ).trim();
+}
+
+function writeLockOwner(repository, owner) {
+  return writeBlob(repository, JSON.stringify(owner));
 }
 
 function setRefreshLock(repository, owner) {
@@ -1440,47 +1444,45 @@ describe("commit-pinned Graphify index", () => {
     expect(getRefreshLock(root)).toBe(liveOid);
   });
 
-  // A lock whose owner cannot be read may belong to a live refresh. The
-  // refresher must not take it over. A person removes it by hand.
-  function expectUnreadableLockFailsClosed(root, lockOid) {
+  // A lock owner that cannot be read, or has no valid start time, may
+  // belong to a live refresh. The refresher must not take the lock over.
+  function expectRefreshFailsOnInvalidLockOwner(root, lockOid) {
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
 
     const result = runIndex(root, ["refresh"], { cache });
 
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(
-      `The Graphify refresh lock ${refreshLockRef} has an owner that cannot be read`,
+      `The Graphify refresh lock ${refreshLockRef} has an unreadable owner.`,
     );
-    expect(result.output).toContain(
-      `git update-ref -d ${refreshLockRef}`,
-    );
+    expect(result.output).toContain(`git update-ref -d ${refreshLockRef}`);
     expect(getRefreshLock(root)).toBe(lockOid);
   }
 
   it("fails closed when the refresh lock owner is not valid JSON", () => {
     const { root } = createRepository();
-    const lockOid = execFileSync(
-      "git",
-      ["hash-object", "-w", "--stdin"],
-      { cwd: root, encoding: "utf8", input: "not JSON" },
-    ).trim();
+    const lockOid = writeBlob(root, "not JSON");
     git(root, "update-ref", refreshLockRef, lockOid);
 
-    expectUnreadableLockFailsClosed(root, lockOid);
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
   });
 
-  it("fails closed when the refresh lock owner has no valid start time", () => {
-    for (const owner of [
-      { pid: 999_999, hostname: hostname() },
+  it.each([
+    ["no startedAt", { pid: 999_999, hostname: hostname() }],
+    [
+      "a startedAt that is not a date",
       { pid: 999_999, hostname: hostname(), startedAt: "not a date" },
+    ],
+    [
+      "a number as startedAt",
       { pid: 999_999, hostname: hostname(), startedAt: 0 },
-      null,
-    ]) {
-      const { root } = createRepository();
-      const lockOid = setRefreshLock(root, owner);
+    ],
+    ["null as the owner", null],
+  ])("fails closed when the refresh lock owner has %s", (_case, owner) => {
+    const { root } = createRepository();
+    const lockOid = setRefreshLock(root, owner);
 
-      expectUnreadableLockFailsClosed(root, lockOid);
-    }
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
   });
 
   // The lock ref points at a commit, not a blob, so "git cat-file blob"
@@ -1490,7 +1492,7 @@ describe("commit-pinned Graphify index", () => {
     const lockOid = git(root, "rev-parse", "HEAD");
     git(root, "update-ref", refreshLockRef, lockOid);
 
-    expectUnreadableLockFailsClosed(root, lockOid);
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
   });
 
   it("releases the refresh lock when temporary source setup fails", () => {
