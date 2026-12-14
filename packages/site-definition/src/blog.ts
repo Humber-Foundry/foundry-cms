@@ -4,9 +4,7 @@ import {
   type BlogPostId,
   type SiteDefinition,
   type SiteId,
-  type Translations,
 } from "./index";
-import { listTranslatableSiteFields } from "./editable-fields";
 import { pruneTranslations } from "./languages";
 
 export class BlogPostSchemaError extends Error {
@@ -75,38 +73,6 @@ export function createBlogPostDefinition(
   }, isDefinition);
 }
 
-/**
- * The translations of a stored post whose field the post has now. A stored
- * post can hold a translation whose field is gone: the main image
- * description of a post with no main image still loads (#374). Such a
- * translation must be taken out before an edit is applied, because the edit
- * can make the field exist again, such as a new main image. The old text
- * would then describe a different picture.
- */
-function translationsOfCurrentFields(
-  definition: SiteDefinition,
-  post: BlogPost,
-): Translations | undefined {
-  const paths = new Set(
-    listTranslatableSiteFields(definition)
-      .filter(
-        ({ owner }) => owner.kind === "post" && owner.postId === post.id,
-      )
-      .map(({ path }) => path),
-  );
-  const kept = Object.entries(post.translations ?? {}).flatMap(
-    ([language, entries]) => {
-      const current = Object.entries(entries).filter(([path]) =>
-        paths.has(path),
-      );
-      return current.length === 0
-        ? []
-        : [[language, Object.fromEntries(current)] as const];
-    },
-  );
-  return kept.length === 0 ? undefined : Object.fromEntries(kept);
-}
-
 export function editBlogPostDefinition(
   definition: SiteDefinition,
   siteId: SiteId,
@@ -133,13 +99,15 @@ export function editBlogPostDefinition(
   const posts = [...definition.blog.posts];
   // The replacement is the default-language post. Every translation is kept,
   // so an older client that names no language deletes no French text (spec
-  // #291 section 4.6). A translation whose field the stored post does not
-  // have is taken out first, so a new main image cannot bring back the
-  // description of an old one. A translation whose field the replacement no
-  // longer has, such as the description of a removed main image, is taken
-  // out after. `languages` is kept unless the replacement names it.
+  // #291 section 4.6). `languages` is kept unless the replacement names it.
+  //
+  // Translations are pruned twice. First the stored post: it can hold a main
+  // image description with no main image, which still loads (#374). A new
+  // main image must not bring that old text back. Then the new post: a
+  // translation whose field the replacement no longer has, such as the
+  // description of a removed main image, is taken out.
   const languages = replacement.languages ?? current.languages;
-  const translations = translationsOfCurrentFields(definition, current);
+  const { translations } = pruneTranslations(definition).blog.posts[index]!;
   posts[index] = {
     id: current.id,
     revision: current.revision + 1,

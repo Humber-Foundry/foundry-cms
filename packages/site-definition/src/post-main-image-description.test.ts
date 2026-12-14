@@ -277,7 +277,7 @@ describe("a French main image description whose picture is gone", () => {
     expect(storedPost(saved).title).toBe("Open day, moved");
   });
 
-  it("does not come back when a new main image is added (Codex round 1)", () => {
+  it("does not come back when a new main image is added (#374)", () => {
     const stored = storedWithoutPicture();
     const saved = editBlogPostDefinition(stored, stored.site.id, postId, {
       ...storedPost(stored),
