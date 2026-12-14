@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyLanguageViewChange,
   applySiteDefinitionEdits,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
@@ -11,6 +12,7 @@ import {
   languageView,
   listEditableSiteFields,
   listTranslatableSiteFields,
+  pruneTranslations,
   referenceSiteDefinition,
   setTranslation,
   translationWork,
@@ -330,5 +332,101 @@ describe("a French main image description whose picture is gone", () => {
         basis: "Open day",
       },
     });
+  });
+});
+
+describe("another post's stored French main image description", () => {
+  // Post B lost its picture and still holds its French description, which
+  // loads (#374). Only a write to post B may take it out. A write to anything
+  // else must leave post B exactly as it is, or B's content hash would change
+  // with no new revision of B.
+  const otherId = createBlogPostId("00000000-0000-4000-8000-000000000377");
+  const otherPath = `${otherId}.mainImage.alt`;
+
+  function siteWithOtherOrphan(): SiteDefinition {
+    const base = site();
+    const other: BlogPost = {
+      ...post(null),
+      id: otherId,
+      slug: "other-post",
+      title: "Other post",
+      translations: {
+        fr: {
+          [otherPath]: { value: "La vieille porte", basis: "The old door" },
+          [`${otherId}.title`]: { value: "Autre article", basis: "Other post" },
+        },
+      },
+    };
+    return { ...base, blog: { ...base.blog, posts: [...base.blog.posts, other] } };
+  }
+  const otherPost = (definition: SiteDefinition) =>
+    definition.blog.posts.find(({ id }) => id === otherId)!;
+
+  it("loads", () => {
+    expect(isSiteDefinition(siteWithOtherOrphan())).toBe(true);
+  });
+
+  it("is kept by a default-language edit of another post", () => {
+    const stored = siteWithOtherOrphan();
+    const saved = editBlogPostDefinition(stored, stored.site.id, postId, {
+      ...storedPost(stored),
+      title: "Open day, moved",
+    });
+    expect(otherPost(saved)).toEqual(otherPost(stored));
+  });
+
+  it("is kept by a French language view save of another post", () => {
+    const stored = siteWithOtherOrphan();
+    const view = editorLanguageView(stored, "fr").definition;
+    const after: SiteDefinition = {
+      ...view,
+      blog: {
+        ...view.blog,
+        posts: view.blog.posts.map((candidate) =>
+          candidate.id === postId ? { ...candidate, title: "Journée portes ouvertes" } : candidate,
+        ),
+      },
+    };
+    const saved = applyLanguageViewChange(stored, "fr", view, after);
+    expect(storedPost(saved).translations?.fr?.[`${postId}.title`]?.value).toBe(
+      "Journée portes ouvertes",
+    );
+    expect(otherPost(saved)).toEqual(otherPost(stored));
+  });
+
+  it("is kept by a French language view save of a page", () => {
+    const stored = siteWithOtherOrphan();
+    const view = editorLanguageView(stored, "fr").definition;
+    const after: SiteDefinition = {
+      ...view,
+      site: { ...view.site, name: "Référence" },
+    };
+    const saved = applyLanguageViewChange(stored, "fr", view, after);
+    expect(otherPost(saved)).toEqual(otherPost(stored));
+  });
+
+  it("is kept by a whole-definition prune, which still takes out every other translation with no field", () => {
+    const stored = siteWithOtherOrphan();
+    const withOtherOrphan: SiteDefinition = {
+      ...stored,
+      blog: {
+        ...stored.blog,
+        posts: stored.blog.posts.map((candidate) =>
+          candidate.id !== otherId
+            ? candidate
+            : {
+                ...candidate,
+                translations: {
+                  fr: {
+                    ...candidate.translations!.fr,
+                    [`${otherId}.nothing`]: { value: "x", basis: "x" },
+                  },
+                },
+              },
+        ),
+      },
+    };
+    const pruned = pruneTranslations(withOtherOrphan);
+    expect(otherPost(pruned)).toEqual(otherPost(stored));
   });
 });

@@ -548,8 +548,9 @@ export function assertSiteLanguagesValid(
       continue;
     }
     // A main image description whose picture is gone still loads, as text.
-    // The field exists only while the post has a main image (#374), and the
-    // next save of the post takes the translation out (`pruneTranslations`).
+    // The field exists only while the post has a main image (#374). A
+    // default-language save of the post takes the translation out
+    // (`prunePostTranslations`).
     // Refusing it here would refuse the read. Every other translation of the
     // post is checked as usual.
     const description = postMainImageAltPath(post.id);
@@ -745,36 +746,54 @@ export function clearTranslation(
 }
 
 /**
- * The definition with every translation taken out whose field no longer
- * exists on its owner. A section removed in any language is removed from the
- * shared layout, so its translations go with it (spec #291 section 4.5,
- * ADR-0056 "Consequences"). The same is true for a removed list item.
- *
- * Without `pageComponents`, a translation inside a registered section is
- * kept, because only the registry knows which of its props are text.
+ * Whether a post translation is the main image description of a post that
+ * has no main image. It is the one translation with no field that still
+ * loads (#374). Only a save of its own post takes it out
+ * (`prunePostTranslations`), so a write to anything else leaves that post,
+ * and its content hash, as it is.
  */
-export function pruneTranslations(
+function isDescriptionWithoutPicture(post: BlogPost, path: string): boolean {
+  return post.mainImage === null && path === postMainImageAltPath(post.id);
+}
+
+/** One translation whose field no longer exists on its owner. */
+type TranslationWithNoField = TranslationClear &
+  Readonly<{ postId?: BlogPost["id"]; descriptionWithoutPicture: boolean }>;
+
+/**
+ * Every translation whose field no longer exists on its owner. Without
+ * `pageComponents`, a translation inside a registered section is not listed,
+ * because only the registry knows which of its props are text.
+ */
+function translationsWithNoField(
   definition: SiteDefinition,
-  pageComponents?: PageComponentRegistry,
-): SiteDefinition {
+  pageComponents: PageComponentRegistry | undefined,
+): TranslationWithNoField[] {
   const fields = new Map(
     listTranslatableSiteFields(definition, pageComponents).map((field) => [
       field.path,
       field,
     ]),
   );
-  const orphans: TranslationClear[] = [];
+  const found: TranslationWithNoField[] = [];
   const collect = (
     translations: Translations | undefined,
     owns: (owner: TranslatableFieldOwner) => boolean,
     keepWithoutRegistry: (path: string) => boolean = () => false,
+    post?: BlogPost,
   ) => {
     for (const [language, entries] of Object.entries(translations ?? {})) {
       for (const path of Object.keys(entries)) {
         const field = fields.get(path);
         if (field !== undefined && owns(field.owner)) continue;
         if (pageComponents === undefined && keepWithoutRegistry(path)) continue;
-        orphans.push({ language, path });
+        found.push({
+          language,
+          path,
+          ...(post === undefined ? {} : { postId: post.id }),
+          descriptionWithoutPicture:
+            post !== undefined && isDescriptionWithoutPicture(post, path),
+        });
       }
     }
   };
@@ -790,11 +809,63 @@ export function pruneTranslations(
     collect(
       post.translations,
       (owner) => owner.kind === "post" && owner.postId === post.id,
+      undefined,
+      post,
     );
   }
-  return orphans.reduce(
+  return found;
+}
+
+function withoutTranslations(
+  definition: SiteDefinition,
+  translations: ReadonlyArray<TranslationClear>,
+): SiteDefinition {
+  return translations.reduce(
     (result, { language, path }) => clearTranslation(result, language, path),
     definition,
+  );
+}
+
+/**
+ * The definition with every translation taken out whose field no longer
+ * exists on its owner. A section removed in any language is removed from the
+ * shared layout, so its translations go with it (spec #291 section 4.5,
+ * ADR-0056 "Consequences"). The same is true for a removed list item.
+ *
+ * Without `pageComponents`, a translation inside a registered section is
+ * kept, because only the registry knows which of its props are text.
+ *
+ * The main image description of a post with no main image is kept. It still
+ * loads, and only a save of its own post takes it out
+ * (`prunePostTranslations`, #374).
+ */
+export function pruneTranslations(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  return withoutTranslations(
+    definition,
+    translationsWithNoField(definition, pageComponents).filter(
+      ({ descriptionWithoutPicture }) => !descriptionWithoutPicture,
+    ),
+  );
+}
+
+/**
+ * The definition with every translation of one post taken out whose field
+ * the post no longer has, including the main image description of a post
+ * with no main image (#374). Nothing outside that post changes. A save of
+ * the post calls this, so the save changes no other post.
+ */
+export function prunePostTranslations(
+  definition: SiteDefinition,
+  postId: BlogPost["id"],
+): SiteDefinition {
+  return withoutTranslations(
+    definition,
+    translationsWithNoField(definition, undefined).filter(
+      (translation) => translation.postId === postId,
+    ),
   );
 }
 

@@ -556,8 +556,9 @@ post, and its `languages` unless the post names `languages`. A translation
 whose field is gone is taken out. The main image description
 (`mainImage.alt`) is a field only while the post has a main image, so an
 update that takes the main image out also takes out the translations of its
-description. The share image description stays a field when the share image
-is removed, so today its translations are kept (#384).
+description. An update changes the translations of its own post only. The
+share image description stays a field when the share image is removed, so
+today its translations are kept (#384).
 
 Both tools take an optional `language`, the language the post's text is
 written in. Without it, or in the default language, they write the

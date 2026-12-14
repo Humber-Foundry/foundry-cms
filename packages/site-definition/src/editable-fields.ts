@@ -1168,8 +1168,8 @@ function editableFieldBindings(
     // The main image description is text, so it is a field and it is
     // translatable (spec #291 section 6, issue #374). The main image address
     // is shared by every language and is not a field. A post with no main
-    // image has no description field, so removing the picture takes its
-    // translations with it (`pruneTranslations`).
+    // image has no description field, so a save of the post that removes the
+    // picture takes its translations with it (`prunePostTranslations`).
     const { mainImage } = post;
     if (mainImage !== null) {
       fields.push(

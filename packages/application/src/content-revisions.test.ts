@@ -31,6 +31,7 @@ import {
   compositionWithStoredSectionStyles,
   isContentRevisionRenderableBy,
 } from "./content-revisions";
+import { sha256CanonicalJson } from "./deterministic-hash";
 
 const editorActorId = createContentActorId("membership-editor");
 const collaboratorActorId = createContentActorId(
@@ -410,6 +411,114 @@ describe("content revision application", () => {
 
     expect(saved.definition.blog.posts[0]!.translations?.fr).toEqual({
       [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+    });
+  });
+
+  describe("another post's stored French main image description (#374)", () => {
+    // Post B lost its picture and still holds its French description, which
+    // loads. Only a write to post B may take it out. A write to anything else
+    // must leave B, and so B's content hash, exactly as it is.
+    const postA = createBlogPostId("00000000-0000-4000-8000-000000000378");
+    const postB = createBlogPostId("00000000-0000-4000-8000-000000000379");
+    const content = (slug: string, title: string) => ({
+      slug,
+      title,
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    });
+    const stored: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postA,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("open-day", "Open day"),
+            mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+          },
+          {
+            id: postB,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("other-post", "Other post"),
+            mainImage: null,
+            translations: {
+              fr: {
+                [`${postB}.mainImage.alt`]: { value: "La vieille porte", basis: "The old door" },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const storedB = stored.blog.posts[1]!;
+
+    async function opened(key: string) {
+      const application = createContentRevisionApplication({
+        siteDefinition: stored,
+        store: createInMemoryContentRevisionStore(),
+        ...applicationInputs,
+      });
+      await createWorkspace(application, key);
+      return application;
+    }
+
+    async function expectBUnchanged(definition: SiteDefinition) {
+      const after = definition.blog.posts.find(({ id }) => id === postB)!;
+      expect(after).toEqual(storedB);
+      await expect(sha256CanonicalJson(after)).resolves.toBe(
+        await sha256CanonicalJson(storedB),
+      );
+    }
+
+    it("is kept when the composer saves another post", async () => {
+      const application = await opened("orphan-other-post-blog-0001");
+      const saved = await application.commands.editBlogPost({
+        actorId: editorActorId,
+        ...commandInputs,
+        siteId: stored.site.id,
+        baseRevision: 0,
+        postId: postA,
+        post: {
+          ...content("open-day", "Open day, moved"),
+          mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+        },
+        idempotencyKey: "orphan-other-post-blog-edit-0001",
+      });
+      expect(saved.definition.blog.posts[0]!.title).toBe("Open day, moved");
+      await expectBUnchanged(saved.definition);
+    });
+
+    it("is kept when a page composition is saved", async () => {
+      const application = await opened("orphan-other-post-compose-0001");
+      const composition = {
+        ...toPageComposition(homePage(stored)),
+        components: [...homePage(stored).sections] as PageSection[],
+      };
+      composition.components.splice(
+        0,
+        1,
+        createDefaultPageSection("proof", "section_new_proof"),
+      );
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        compositions: [composition],
+        idempotencyKey: "orphan-other-post-compose-save-0001",
+      });
+      expect(homePage(saved.definition).sections[0]!.id).toBe("section_new_proof");
+      await expectBUnchanged(saved.definition);
     });
   });
 

@@ -5,7 +5,7 @@ import {
   type SiteDefinition,
   type SiteId,
 } from "./index";
-import { pruneTranslations } from "./languages";
+import { prunePostTranslations } from "./languages";
 
 export class BlogPostSchemaError extends Error {
   constructor(
@@ -101,13 +101,15 @@ export function editBlogPostDefinition(
   // so an older client that names no language deletes no French text (spec
   // #291 section 4.6). `languages` is kept unless the replacement names it.
   //
-  // Translations are pruned twice. First the stored post: it can hold a main
-  // image description with no main image, which still loads (#374). A new
-  // main image must not bring that old text back. Then the new post: a
+  // This post's translations are pruned twice, and no other post's are, so
+  // the save changes no other post (#374). First the stored post: it can
+  // hold a main image description with no main image, which still loads. A
+  // new main image must not bring that old text back. Then the new post: a
   // translation whose field the replacement no longer has, such as the
   // description of a removed main image, is taken out.
   const languages = replacement.languages ?? current.languages;
-  const { translations } = pruneTranslations(definition).blog.posts[index]!;
+  const { translations } = prunePostTranslations(definition, postId).blog
+    .posts[index]!;
   posts[index] = {
     id: current.id,
     revision: current.revision + 1,
@@ -123,10 +125,13 @@ export function editBlogPostDefinition(
     ...(translations === undefined ? {} : { translations }),
   };
   return requireValid(
-    pruneTranslations({
-      ...definition,
-      blog: { ...definition.blog, posts },
-    }),
+    prunePostTranslations(
+      {
+        ...definition,
+        blog: { ...definition.blog, posts },
+      },
+      postId,
+    ),
     isDefinition,
   );
 }

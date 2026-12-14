@@ -384,13 +384,18 @@ copies of the text, plus about 45 bytes for each entry's path key and
   its post (spec #291 section 6: image descriptions are translations). No
   stored path changes (ADR-0017); this adds a path. The field exists only
   while the post has a main image, because a description with no picture
-  describes nothing. So a save that takes the main image out also takes out
-  its translations (`pruneTranslations`), and an old translation cannot come
-  back with a later, different picture. A write to the description of a post
-  with no main image is refused with a sentence that says so. A stored
-  translation of it on a post with no main image still loads: the validator
-  accepts it as text, and the next save of the post takes it out. A refusal
-  there would refuse a read. The main image address stays shared, so
+  describes nothing. A write to the description of a post with no main
+  image is refused with a sentence that says so. A stored translation of it
+  on a post with no main image still loads: the validator accepts it as
+  text. A refusal there would refuse a read. Only a default-language save of
+  its own post (`editBlogPostDefinition`) takes it out, through
+  `prunePostTranslations`. That save prunes the stored post before it
+  applies the edit and the new post after, so an old translation cannot come
+  back with a later, different picture, and a save that takes the main image
+  out also takes out its translations. Every other write keeps it:
+  `pruneTranslations` over the whole definition leaves it in place, so a
+  write to another post or to a page changes no post it does not write, and
+  no post's content hash changes without a new revision of that post. The main image address stays shared, so
   `foundry.blog.update` in another language may change the description and
   is still refused for a change to the picture. The share image description
   keeps its field when the share image is removed, so its translation is
