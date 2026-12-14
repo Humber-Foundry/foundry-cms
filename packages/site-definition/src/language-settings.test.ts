@@ -4,6 +4,9 @@ import {
   addPageToDefinition,
   addressModeChanges,
   changeSiteLanguages,
+  editorLanguageView,
+  languageName,
+  translatedTextCount,
   mintedPageId,
   homePage,
   isBaseSiteDefinition,
@@ -95,6 +98,19 @@ describe("adding a site language", () => {
     expect(isBaseSiteDefinition(changed)).toBe(true);
     // Nothing else in the definition changes.
     expect(changed.pages).toEqual(englishOnly.pages);
+  });
+
+  it("gives the editor a French view with every French text missing", () => {
+    const changed = changeSiteLanguages(
+      englishOnly,
+      { kind: "add_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    const view = editorLanguageView(changed, "fr");
+
+    expect(view.missingPaths.has(`${otherPage.id}.title`)).toBe(true);
+    expect(view.missingPaths.has(`${changed.site.id}.name`)).toBe(true);
   });
 
   it("shows the home page in the new language when it lists its languages", () => {
@@ -351,16 +367,43 @@ describe("changing the default language", () => {
     expect(siteTranslationCount(translated)).toBe(1);
   });
 
+  it("replaces the only language of a one-language site (spec section 2.5)", () => {
+    const definition = withPage(englishOnly, homeId, (page) => ({
+      ...page,
+      sections: page.sections.map((section, index) =>
+        index === 0 ? { ...section, hiddenIn: ["en"] } : section,
+      ),
+    }));
+
+    const changed = changeSiteLanguages(
+      definition,
+      { kind: "set_default_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+
+    expect(changed.site.languages).toEqual({
+      default: "fr",
+      available: ["fr"],
+      addressMode: "single",
+    });
+    // The section was hidden in the one language, and still is.
+    expect(
+      changed.pages.find(({ id }) => id === homeId)!.sections[0]!.hiddenIn,
+    ).toEqual(["fr"]);
+    expect(isBaseSiteDefinition(changed)).toBe(true);
+  });
+
   it("refuses a default language the site does not have", () => {
     const error = refusal(() =>
       changeSiteLanguages(
-        englishOnly,
-        { kind: "set_default_language", language: "fr" },
+        englishAndFrench,
+        { kind: "set_default_language", language: "de" },
         isBaseSiteDefinition,
       ),
     );
 
     expect(error.code).toBe("language_not_added");
+    expect(error.message).toBe("The site is not in German.");
   });
 });
 
@@ -398,6 +441,28 @@ describe("changing the address mode", () => {
     expect(error.code).toBe("language_slug_taken");
     expect(error.message).toBe(
       "The page “About us” has the web address /en. Give it another web address, then turn on language addresses.",
+    );
+  });
+
+  it("refuses language addresses when a translated web address is a language tag", () => {
+    const definition = setTranslation(
+      englishAndFrench,
+      "fr",
+      `${otherPage.id}.slug`,
+      "en",
+    );
+
+    const error = refusal(() =>
+      changeSiteLanguages(
+        definition,
+        { kind: "set_address_mode", addressMode: "prefixed" },
+        isBaseSiteDefinition,
+      ),
+    );
+
+    expect(error.code).toBe("language_slug_taken");
+    expect(error.message).toBe(
+      "The page “About us” has the web address /en in French. Give it another web address, then turn on language addresses.",
     );
   });
 
@@ -450,5 +515,17 @@ describe("changing the address mode", () => {
       { from: "/fr/", to: null },
       { from: "/fr/a-propos", to: null },
     ]);
+  });
+});
+
+describe("the words for languages", () => {
+  it("names a language in English", () => {
+    expect(languageName("fr")).toBe("French");
+    expect(languageName("fr-CA")).toBe("Canadian French");
+  });
+
+  it("counts translated texts", () => {
+    expect(translatedTextCount(1)).toBe("1 translated text");
+    expect(translatedTextCount(3)).toBe("3 translated texts");
   });
 });

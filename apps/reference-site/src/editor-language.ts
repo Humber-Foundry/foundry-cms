@@ -1,4 +1,5 @@
 import {
+  languageName,
   listEditableSiteFields,
   pageFieldPath,
   type PageSection,
@@ -18,15 +19,12 @@ import { fieldsForEditorPage } from "./editor-page-selection";
  * `applyLanguageViewChange`, `translationSaveChanges`).
  */
 
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
 /**
- * The English name of a language, such as "French" for `fr`. The dashboard
- * is English only in v1 (decision 10), so the name is always in English.
+ * The English name of a language, such as "French" for `fr`. The
+ * `site-definition` package holds it, so Settings, the editor and the review
+ * summary name a language the same way.
  */
-export function languageName(tag: string): string {
-  return languageNames.of(tag) ?? tag;
-}
+export { languageName };
 
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 

@@ -58,8 +58,11 @@ export default async function DashboardSettingsLanguagesPage({
   const draftUsable =
     dashboardWorkspace.schemaRecovery === undefined &&
     !dashboardWorkspace.contentStale;
+  const live = published.site.languages;
   const notLiveYet =
-    JSON.stringify(published.site.languages) !== JSON.stringify(languages);
+    live.default !== languages.default ||
+    live.addressMode !== languages.addressMode ||
+    live.available.join(",") !== languages.available.join(",");
   const nextAddressMode =
     languages.addressMode === "single" ? "prefixed" : "single";
 
@@ -100,7 +103,6 @@ export default async function DashboardSettingsLanguagesPage({
           addressMode={languages.addressMode}
           addressModeLines={addressModeConfirmLines(
             nextAddressMode,
-            languages.default,
             addressModeChanges(definition, nextAddressMode),
           )}
           workspaceId={contentRevision.workspaceId}

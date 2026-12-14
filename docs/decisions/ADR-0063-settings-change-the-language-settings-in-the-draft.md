@@ -45,16 +45,21 @@ holds the rules. There are four changes:
 
 - **Add a language.** The language must be one the product ships strings for
   (`en` and `fr`, decision 11). The revisions route checks this list. A page
-  whose web address is the language tag is refused, because the tag is a
-  reserved first path segment once the site has two languages (ADR-0056
-  section 4). The home page is shown in the new language too.
+  whose web address is the language tag, in any language, is refused,
+  because the tag is a reserved first path segment once the site has two
+  languages (ADR-0056 section 4). Turning on language addresses has the same
+  check. The home page is shown in the new language too.
 - **Remove a language.** The default language cannot be removed. A language
   with no translations is removed, and it is taken out of each
   `page.languages`, `post.languages` and `section.hiddenIn` list. A list that
   then names every site language is dropped, because absent is the only way
   to say "every language" (ADR-0056 section 5).
 - **Choose the default language.** Only while the site has no translations
-  (decision 15).
+  (decision 15). A one-language site can choose any offered language as its
+  one language, before it adds another (spec section 2.5). Its text then
+  counts as text in that language, and each language list that named the old
+  language names the new one. A site with more languages chooses among its
+  own.
 - **Choose the address mode.** `single` or `prefixed`.
 
 ### 2. A language with translations is not removed

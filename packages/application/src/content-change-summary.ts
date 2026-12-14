@@ -1,4 +1,5 @@
 import {
+  languageName,
   listEditableSiteFields,
   pageDisplayTitle,
   pagePath,
@@ -56,13 +57,6 @@ const siteSettingsTitle = "Site settings";
 const blogTitle = "Blog";
 
 const reviewDisclaimer = "This review does not approve or publish anything.";
-
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
-/** The English name of a language. The dashboard is English only (decision 10). */
-function languageName(tag: string): string {
-  return languageNames.of(tag) ?? tag;
-}
 
 /**
  * The language settings lines under "Site settings" (#376): each added or

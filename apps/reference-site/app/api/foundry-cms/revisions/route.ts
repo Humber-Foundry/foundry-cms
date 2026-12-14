@@ -32,7 +32,6 @@ import {
   type LanguageSettingsChange,
   homePage,
 } from "@humber-foundry/site-definition";
-import { offeredSiteLanguages } from "../../../../src/product-strings";
 
 import { AccessIdentityError } from "../../../../src/access-identity";
 import {
@@ -61,6 +60,7 @@ import {
   loadMediaAssetApplication,
 } from "../../../../src/media-asset-runtime";
 import { revisionPreviewGatewayUrl } from "../../../../src/content-revision-links";
+import { offeredSiteLanguages } from "../../../../src/product-strings";
 import { createRevisionPreviewCapability } from "../../../../src/preview-capability-runtime";
 
 type SaveBody = {
@@ -369,8 +369,9 @@ function parsePageMutation(value: unknown): PageMutationBody | null {
 
 /**
  * A language settings change asked for from Settings (#376). It carries the
- * same three things as a page operation, plus the change. A language to add
- * must be one the product ships strings for (decision 11).
+ * same three things as a page operation, plus the change. A language to add,
+ * or to make the default, must be one the product ships strings for
+ * (decision 11).
  */
 type LanguageSettingsBody = PageMutationCommon &
   Readonly<{
@@ -397,8 +398,10 @@ function parseLanguageSettingsChange(value: unknown): LanguageSettingsChange {
   ) {
     throw new TypeError("language_settings_invalid");
   }
+  // A language the site takes on, as an added language or as the one
+  // language of a one-language site, must be one the product ships.
   if (
-    change.kind === "add_language" &&
+    change.kind !== "remove_language" &&
     !offeredSiteLanguages.includes(change.language)
   ) {
     throw new TypeError("language_not_offered");

@@ -65,7 +65,7 @@ describe("the default language lock", () => {
 describe("the address mode confirm", () => {
   it("names each address that stops working when language addresses turn on", () => {
     expect(
-      addressModeConfirmLines("prefixed", "en", [
+      addressModeConfirmLines("prefixed", [
         { from: "/", to: "/en/" },
         { from: "/about-us", to: "/en/about-us" },
       ]),
@@ -78,7 +78,7 @@ describe("the address mode confirm", () => {
 
   it("names each language address that stops working when they turn off", () => {
     expect(
-      addressModeConfirmLines("single", "en", [
+      addressModeConfirmLines("single", [
         { from: "/en/", to: "/" },
         { from: "/en/about-us", to: "/about-us" },
         { from: "/fr/", to: null },

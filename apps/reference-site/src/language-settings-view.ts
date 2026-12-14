@@ -57,14 +57,15 @@ export function defaultLanguageLock(translationCount: number): string | null {
  */
 export function addressModeConfirmLines(
   addressMode: SiteLanguages["addressMode"],
-  defaultLanguage: string,
   changes: ReadonlyArray<AddressModeChange>,
 ): string[] {
   const lines: string[] = [];
   for (const { from, to } of changes) {
-    if (from === "/") {
+    // Only turning language addresses on lists `/`, and the home page then
+    // moves to its language address.
+    if (from === "/" && to !== null) {
       lines.push(
-        `/ will show a list of the languages. The home page moves to ${to ?? `/${defaultLanguage}/`}.`,
+        `/ will show a list of the languages. The home page moves to ${to}.`,
       );
       continue;
     }

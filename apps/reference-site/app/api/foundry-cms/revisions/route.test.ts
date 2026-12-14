@@ -1271,6 +1271,11 @@ describe("content revision endpoint", () => {
 
       expect(response.status).toBe(400);
       expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
+      const asDefault = await POST(
+        request(body({ kind: "set_default_language", language: "de" })),
+      );
+      expect(asDefault.status).toBe(400);
+      expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
     });
 
     it("refuses a malformed change", async () => {

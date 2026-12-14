@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import type { LanguageSettingsChange } from "@humber-foundry/site-definition";
+import {
+  translatedTextCount,
+  type LanguageSettingsChange,
+} from "@humber-foundry/site-definition";
 
 import {
   revisionRefusalSentence,
@@ -62,13 +65,26 @@ export function LanguageSettingsControls({
   const [message, setMessage] = useState<string | null>(null);
   const [mutationToken, setMutationToken] = useState(csrfToken);
   const [confirmingAddressMode, setConfirmingAddressMode] = useState(false);
-  const pendingAttempt = useRef<ContentRevisionAttempt | null>(null);
+  // The request whose result is not yet known, kept with its change. Only a
+  // retry of the same change resends it; another change gets its own request.
+  const pendingAttempt = useRef<{
+    change: string;
+    attempt: ContentRevisionAttempt;
+  } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const nextAddressMode = addressMode === "single" ? "prefixed" : "single";
+  const addressModeLabel =
+    nextAddressMode === "prefixed"
+      ? "Turn on language addresses"
+      : "Turn off language addresses";
   const toAdd = offered.filter(
     ({ tag }) => !languages.some((language) => language.tag === tag),
   );
   const currentDefault = languages.find(({ isDefault }) => isDefault);
+  // A one-language site can choose any offered language as its one language,
+  // before it adds another (spec #291 section 2.5). A site with more
+  // languages chooses among its own.
+  const defaultChoices = languages.length === 1 ? offered : languages;
 
   useEffect(() => {
     const element = dialog.current;
@@ -80,19 +96,23 @@ export function LanguageSettingsControls({
   async function send(change: LanguageSettingsChange) {
     setBusy(true);
     setMessage(null);
-    // A retry after an unknown result resends the same key and body, so the
-    // draft never gets the change twice.
-    const attempt: ContentRevisionAttempt = pendingAttempt.current ?? {
-      body: JSON.stringify({
-        operation: "change_language_settings",
-        workspaceId,
-        schemaVersion,
-        baseRevision,
-        change,
-      }),
-      idempotencyKey: `language_settings:${crypto.randomUUID()}`,
-    };
-    pendingAttempt.current = attempt;
+    // A retry of the same change after an unknown result resends the same
+    // key and body, so the draft never gets the change twice.
+    const changeKey = JSON.stringify(change);
+    const attempt: ContentRevisionAttempt =
+      pendingAttempt.current?.change === changeKey
+        ? pendingAttempt.current.attempt
+        : {
+            body: JSON.stringify({
+              operation: "change_language_settings",
+              workspaceId,
+              schemaVersion,
+              baseRevision,
+              change,
+            }),
+            idempotencyKey: `language_settings:${crypto.randomUUID()}`,
+          };
+    pendingAttempt.current = { change: changeKey, attempt };
     try {
       const result = await sendContentRevisionAttempt({
         attempt,
@@ -161,10 +181,8 @@ export function LanguageSettingsControls({
                   <span className="state-label">Default language</span>
                 ) : language.translationCount === 0 ? (
                   "No translated texts yet"
-                ) : language.translationCount === 1 ? (
-                  "1 translated text"
                 ) : (
-                  `${language.translationCount} translated texts`
+                  translatedTextCount(language.translationCount)
                 )}
               </span>
               <span role="cell" className="language-settings-actions">
@@ -220,10 +238,10 @@ export function LanguageSettingsControls({
             <select
               name="language"
               defaultValue={currentDefault?.tag}
-              disabled={defaultLock !== null || languages.length < 2}
+              disabled={defaultLock !== null}
               aria-describedby={defaultLock === null ? undefined : "default-language-lock"}
             >
-              {languages.map(({ tag, name }) => (
+              {defaultChoices.map(({ tag, name }) => (
                 <option key={tag} value={tag}>
                   {name}
                 </option>
@@ -233,16 +251,12 @@ export function LanguageSettingsControls({
           <button
             className="copy-button"
             type="submit"
-            disabled={busy || defaultLock !== null || languages.length < 2}
+            disabled={busy || defaultLock !== null}
           >
             Change default language
           </button>
         </form>
-        {defaultLock === null ? (
-          languages.length < 2 ? (
-            <p>Add a language first. Then you can choose which one is the default.</p>
-          ) : null
-        ) : (
+        {defaultLock === null ? null : (
           <p id="default-language-lock">{defaultLock}</p>
         )}
       </section>
@@ -258,13 +272,11 @@ export function LanguageSettingsControls({
             setConfirmingAddressMode(true);
           }}
         >
-          {nextAddressMode === "prefixed"
-            ? "Turn on language addresses"
-            : "Turn off language addresses"}
+          {addressModeLabel}
         </button>
       </section>
 
-      <p role="status" aria-live="polite" className="language-settings-message">
+      <p role="status" aria-live="polite">
         {message}
       </p>
 
@@ -277,11 +289,7 @@ export function LanguageSettingsControls({
       >
         {confirmingAddressMode ? (
           <>
-            <h2 id="address-mode-confirm-title">
-              {nextAddressMode === "prefixed"
-                ? "Turn on language addresses?"
-                : "Turn off language addresses?"}
-            </h2>
+            <h2 id="address-mode-confirm-title">{addressModeLabel}?</h2>
             <p>
               Every page gets a new address. Old addresses are not sent on to
               the new ones, so links and bookmarks to them stop working:
@@ -312,11 +320,7 @@ export function LanguageSettingsControls({
                   void send({ kind: "set_address_mode", addressMode: nextAddressMode })
                 }
               >
-                {busy
-                  ? "Working…"
-                  : nextAddressMode === "prefixed"
-                    ? "Turn on language addresses"
-                    : "Turn off language addresses"}
+                {busy ? "Working…" : addressModeLabel}
               </button>
             </div>
           </>

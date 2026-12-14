@@ -4,9 +4,9 @@ import { homePageSlug } from "./pages";
 import { pageDisplayTitle } from "./seo";
 
 /**
- * The owner's changes to the language settings of a site: add a site
- * language, remove one, or choose the default language (#376, spec #291
- * section 2.5).
+ * The owner's changes to the language settings of a site (#376, spec #291
+ * sections 2.5 and 3): add a site language, remove one, choose the default
+ * language, or choose the address mode.
  *
  * Each change gives a new draft definition, or a refusal the owner reads in
  * Settings. Like every other draft change, it reaches the live site only when
@@ -48,11 +48,12 @@ const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
  * The English name of a language, such as "French" for `fr`. The dashboard
  * is English only in v1 (decision 10).
  */
-function languageName(tag: string): string {
+export function languageName(tag: string): string {
   return languageNames.of(tag) ?? tag;
 }
 
-function texts(count: number): string {
+/** How many translated texts there are, in words: "1 translated text". */
+export function translatedTextCount(count: number): string {
   return count === 1 ? "1 translated text" : `${count} translated texts`;
 }
 
@@ -114,9 +115,10 @@ function requireAdded(languages: SiteLanguages, language: string): void {
 }
 
 /**
- * Refuse when a page has a language tag as its web address. With language
- * addresses a tag is a reserved first path segment, so no page may use one
- * (ADR-0056 section 4). `then` names what the owner can do afterwards.
+ * Refuse when a page has a language tag as its web address, in any language.
+ * With language addresses a tag is a reserved first path segment, so no page
+ * may use one (ADR-0056 section 4). `then` names what the owner can do
+ * afterwards.
  */
 function requireNoPageAt(
   definition: SiteDefinition,
@@ -124,15 +126,62 @@ function requireNoPageAt(
   then: string,
 ): void {
   const tags = new Set(languages.map((language) => language.toLowerCase()));
-  const clash = definition.pages.find(({ slug }) =>
-    tags.has(slug.toLowerCase()),
-  );
-  if (clash !== undefined) {
-    throw new LanguageSettingsError(
-      "language_slug_taken",
-      `The page “${pageDisplayTitle(clash)}” has the web address /${clash.slug}. Give it another web address, then ${then}.`,
-    );
+  const { default: defaultLanguage } = definition.site.languages;
+  for (const page of definition.pages) {
+    // The stored slug is the web address in the default language. A
+    // different web address in another language is a translation of
+    // `<pageId>.slug` (spec #291 section 2.4).
+    const addresses: Array<readonly [string, string]> = [
+      [defaultLanguage, page.slug],
+      ...Object.entries(page.translations ?? {}).flatMap(
+        ([language, entries]) => {
+          const value = entries[`${page.id}.slug`]?.value;
+          return typeof value === "string" ? [[language, value] as const] : [];
+        },
+      ),
+    ];
+    for (const [language, slug] of addresses) {
+      if (!tags.has(slug.toLowerCase())) continue;
+      const where =
+        language === defaultLanguage ? "" : ` in ${languageName(language)}`;
+      throw new LanguageSettingsError(
+        "language_slug_taken",
+        `The page “${pageDisplayTitle(page)}” has the web address /${slug}${where}. Give it another web address, then ${then}.`,
+      );
+    }
   }
+}
+
+/** Each language list of the site with `from` written as `to`. */
+function renameLanguage(
+  definition: SiteDefinition,
+  from: string,
+  to: string,
+): SiteDefinition {
+  const rename = (list: ReadonlyArray<string>) =>
+    list.map((entry) => (entry === from ? to : entry));
+  return {
+    ...definition,
+    pages: definition.pages.map((page) => ({
+      ...page,
+      ...(page.languages === undefined
+        ? {}
+        : { languages: rename(page.languages) }),
+      sections: page.sections.map((section) =>
+        section.hiddenIn === undefined
+          ? section
+          : { ...section, hiddenIn: rename(section.hiddenIn) },
+      ),
+    })),
+    blog: {
+      ...definition.blog,
+      posts: definition.blog.posts.map((post) =>
+        post.languages === undefined
+          ? post
+          : { ...post, languages: rename(post.languages) },
+      ),
+    },
+  };
 }
 
 function addLanguage(
@@ -180,7 +229,7 @@ function removeLanguage(
   if (count > 0) {
     throw new LanguageSettingsError(
       "language_has_translations",
-      `${name} has ${texts(count)}, so it was not removed. Removing ${name} would delete them. Take out each ${name} text first, then remove ${name}.`,
+      `${name} has ${translatedTextCount(count)}, so it was not removed. Removing ${name} would delete them. Take out each ${name} text first, then remove ${name}.`,
     );
   }
   const onlyHere = (owner: { languages?: ReadonlyArray<string> }) =>
@@ -230,7 +279,7 @@ function removeLanguage(
  * sentence beside the locked control.
  */
 export function defaultLanguageLockedMessage(translationCount: number): string {
-  return `The default language cannot change, because the site has ${texts(translationCount)}. The default language holds the text every translation was written from.`;
+  return `The default language cannot change, because the site has ${translatedTextCount(translationCount)}. The default language holds the text every translation was written from.`;
 }
 
 function setDefaultLanguage(
@@ -238,7 +287,11 @@ function setDefaultLanguage(
   language: string,
 ): SiteDefinition {
   const { languages } = definition.site;
-  requireAdded(languages, language);
+  // A one-language site can change its one language before it adds another
+  // (spec #291 section 2.5). Its text then counts as text in that language.
+  const replacesOnlyLanguage =
+    languages.available.length === 1 && !languages.available.includes(language);
+  if (!replacesOnlyLanguage) requireAdded(languages, language);
   // The default language holds the text every translation was written from,
   // so it cannot change once there is one (decision 15).
   const count = siteTranslationCount(definition);
@@ -247,6 +300,19 @@ function setDefaultLanguage(
       "default_language_locked",
       defaultLanguageLockedMessage(count),
     );
+  }
+  if (replacesOnlyLanguage) {
+    if (languages.addressMode === "prefixed") {
+      requireNoPageAt(definition, [language], `use ${languageName(language)}`);
+    }
+    const renamed = renameLanguage(definition, languages.default, language);
+    return {
+      ...renamed,
+      site: {
+        ...renamed.site,
+        languages: { ...languages, default: language, available: [language] },
+      },
+    };
   }
   return {
     ...definition,
@@ -297,8 +363,10 @@ export type AddressModeChange = Readonly<{
  * The page addresses of this site that stop working when its address mode
  * becomes `addressMode`, in page order, each with its new address.
  *
- * `/` itself is not listed: it changes from the home page to the language
- * chooser, or back. Blog addresses do not change (ADR-0061 section 5).
+ * Turning language addresses on lists the home page at `/`, because `/`
+ * then shows the language chooser. Turning them off does not list `/`,
+ * because `/` then shows the home page again. Blog addresses do not change
+ * (ADR-0061 section 5).
  * Redirects are out of scope for v1 (spec #291 section 8), so a visitor at an
  * old address gets "page not found".
  */

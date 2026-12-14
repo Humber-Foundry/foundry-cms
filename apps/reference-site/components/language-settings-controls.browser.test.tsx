@@ -85,6 +85,18 @@ function refuseWith(status: number, body: unknown) {
   });
 }
 
+/** Fail every request the way a dropped network does. */
+function failNetwork() {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    throw new TypeError("network_down");
+  }) as typeof fetch;
+  restoreFetch.push(() => {
+    globalThis.fetch = original;
+  });
+}
+
 afterEach(() => {
   for (const { host, root } of mounted.splice(0)) {
     flushSync(() => root.unmount());
@@ -192,6 +204,66 @@ describe("Settings language controls", () => {
     expect(sent[0]?.change).toEqual({
       kind: "set_address_mode",
       addressMode: "prefixed",
+    });
+  });
+
+  it("sends a new change after an unknown result, not the earlier one", async () => {
+    failNetwork();
+    const host = mount([english, { ...french, translationCount: 0 }]);
+
+    flushSync(() => button(host, "Remove French").click());
+    await until(() => status(host).startsWith("The result is not yet known."));
+    flushSync(() => button(host, "Turn on language addresses").click());
+    const dialog = host.querySelector<HTMLDialogElement>(".language-settings-dialog")!;
+    flushSync(() => button(dialog, "Turn on language addresses").click());
+    await until(() => sent.length === 2);
+
+    expect(sent.map(({ change }) => change)).toEqual([
+      { kind: "remove_language", language: "fr" },
+      { kind: "set_address_mode", addressMode: "prefixed" },
+    ]);
+  });
+
+  it("resends the same request when the owner retries the same change", async () => {
+    const keys: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      keys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+      throw new TypeError("network_down");
+    }) as typeof fetch;
+    restoreFetch.push(() => {
+      globalThis.fetch = original;
+    });
+    const host = mount([english, { ...french, translationCount: 0 }]);
+
+    flushSync(() => button(host, "Remove French").click());
+    await until(() => keys.length === 1 && status(host) !== "");
+    flushSync(() => button(host, "Remove French").click());
+    await until(() => keys.length === 2);
+
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("lets a one-language site choose another language as its one language", async () => {
+    refuseWith(409, { error: "revision_conflict", currentRevision: 4 });
+    const host = mount([english]);
+    const defaultForm = button(host, "Change default language").closest("form")!;
+    const defaultSelect = defaultForm.querySelector<HTMLSelectElement>("select")!;
+
+    expect([...defaultSelect.options].map((option) => option.value)).toEqual([
+      "en",
+      "fr",
+    ]);
+    expect(defaultSelect.disabled).toBe(false);
+    flushSync(() => {
+      defaultSelect.value = "fr";
+    });
+    flushSync(() => button(host, "Change default language").click());
+    await until(() => sent.length === 1);
+
+    expect(sent[0]?.change).toEqual({
+      kind: "set_default_language",
+      language: "fr",
     });
   });
 });
