@@ -8,12 +8,16 @@ import {
   applyPageComposition,
   applySiteDefinitionEdits,
   clearTranslation,
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
   editorLanguageView,
   findPageByCompositionSlotId,
   findTranslation,
   homePage,
   isSiteDefinitionWithPageComponents,
+  listTranslatableSiteFields,
   pruneTranslations,
+  serializeRichTextDocument,
   setTranslation,
   type PageComposition,
   type SiteDefinition,
@@ -1468,6 +1472,426 @@ describe("a text styled in capitals in the French view (#349)", () => {
           ({ path, language }) => path !== eyebrowPath || language !== "fr",
         ),
     ).toEqual([]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Issue #300 in a real browser: out-of-date marks with the old and the new
+ * English side by side, "Still correct", the hint on English text that has
+ * French, and the section and page language controls. Screenshots go under
+ * `__screenshots__/cms-300-evidence/`, which Git ignores.
+ */
+describe("out-of-date marks and language controls (#300)", () => {
+  const evidence300 = "__screenshots__/cms-300-evidence";
+  const newEnglishTitle = "A site you can grow, now and later";
+  const newEnglishBody = createRichTextDocumentFromPlainText(
+    "Write to us today. We answer within two days.",
+  );
+  const newEnglishEmailLabel = "Write to the studio";
+
+  /**
+   * The two-language site where three French texts were written before their
+   * English changed: the hero title (plain text on the canvas), the contact
+   * body (rich text on the canvas) and the email button label (plain text in
+   * the side panel's field list).
+   */
+  function outOfDateSite(): SiteDefinition {
+    let site = twoLanguageSite();
+    site = setTranslation(
+      site,
+      "fr",
+      "section_contact.body",
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+      registry,
+    );
+    site = setTranslation(site, "fr", "action_email.label", "Écrire au studio", registry);
+    const edited = applySiteDefinitionEdits(
+      site,
+      [
+        { path: "section_hero.title", value: newEnglishTitle },
+        {
+          path: "section_contact.body",
+          format: "richText",
+          value: serializeRichTextDocument(newEnglishBody),
+        },
+        { path: "action_email.label", value: newEnglishEmailLabel },
+      ],
+      (value): value is SiteDefinition =>
+        isSiteDefinitionWithPageComponents(value, registry),
+      registry,
+    );
+    if (!edited.ok) throw new Error("expected the English edits to apply");
+    return edited.definition;
+  }
+
+  const englishContactBody = (() => {
+    const contact = homePage(installedSiteDefinition).sections.find(
+      ({ id }) => id === "section_contact",
+    );
+    if (contact?.type !== "callToAction") throw new Error("expected_contact_fixture");
+    return contact.body;
+  })();
+
+  function stripCheck(host: HTMLElement): HTMLElement | null {
+    return host.querySelector<HTMLElement>(".language-strip-check .translation-check");
+  }
+
+  function sides(check: HTMLElement) {
+    return [...check.querySelectorAll<HTMLElement>(".translation-check-side")].map(
+      (side) => ({
+        label: side.querySelector(".translation-check-label")?.textContent,
+        text: side.querySelector(".translation-check-text")?.textContent,
+      }),
+    );
+  }
+
+  it("marks a French plain text whose English changed, shows the old and the new English side by side, and 'Still correct' confirms it", async () => {
+    const workspaceId = "workspace_out_of_date_plain";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(outOfDateSite());
+    const { host } = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(() => canvasText(host, "section_hero.title") !== null, "the hero title");
+
+    const title = canvasText(host, "section_hero.title")!;
+    expect(title.textContent).toBe("Un site que vous pouvez faire évoluer");
+    expect(title.nextElementSibling?.textContent).toBe("↻ English changed — check this");
+    expect(host.querySelector(".language-strip-count")?.textContent).toMatch(
+      / · 3 to check$/u,
+    );
+
+    title.focus();
+    await waitFor(() => stripCheck(host) !== null, "the check of the hero title");
+    expect(sides(stripCheck(host)!)).toEqual([
+      { label: "Old English", text: englishHeroTitle },
+      { label: "New English", text: newEnglishTitle },
+    ]);
+    await page.screenshot({ path: `${evidence300}/01-check-plain-text.png` });
+
+    await userEvent.click(buttonNamed(host, "✓ Still correct")!);
+    await waitFor(
+      () => canvasText(host, "section_hero.title")?.nextElementSibling === null,
+      "the mark to go",
+    );
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", "section_hero.title", registry)?.basis ===
+        newEnglishTitle,
+      "the stored basis",
+    );
+    expect(findTranslation(route.stored(), "fr", "section_hero.title", registry)?.value).toBe(
+      "Un site que vous pouvez faire évoluer",
+    );
+    expect(
+      route.saves.some((save) =>
+        save.edits.some(
+          (edit) => edit.path === "section_hero.title" && edit.language === "fr",
+        ),
+      ),
+    ).toBe(true);
+    expect(host.querySelector(".language-strip-count")?.textContent).toMatch(
+      / · 2 to check$/u,
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the old and the new English of a rich text side by side, and 'Still correct' stores the new document", async () => {
+    const workspaceId = "workspace_out_of_date_rich";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(outOfDateSite());
+    const { host } = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(host);
+    const holder = () =>
+      canvasOf(host)?.querySelector<HTMLElement>(
+        '[data-field-path="section_contact.body"]',
+      ) ?? null;
+    await waitFor(() => holder() !== null, "the contact body");
+    expect(holder()!.querySelector(".check-translation-mark")?.textContent).toBe(
+      "↻ English changed — check this",
+    );
+
+    holder()!.querySelector<HTMLElement>("[contenteditable]")!.focus();
+    await waitFor(() => stripCheck(host) !== null, "the check of the contact body");
+    const [before, after] = sides(stripCheck(host)!);
+    expect(before!.label).toBe("Old English");
+    expect(after!.label).toBe("New English");
+    expect(after!.text).toBe("Write to us today. We answer within two days.");
+    expect(before!.text).not.toBe(after!.text);
+    expect(stripCheck(host)!.querySelectorAll(".translation-check-rich p").length).toBe(
+      englishContactBody.children.filter((block) => block.type === "paragraph").length + 1,
+    );
+    canvasOf(host)!.getElementById("section_contact")!.scrollIntoView({ behavior: "instant" });
+    await page.screenshot({ path: `${evidence300}/02-check-rich-text.png` });
+
+    await userEvent.click(buttonNamed(host, "✓ Still correct")!);
+    await waitFor(
+      () =>
+        JSON.stringify(
+          findTranslation(route.stored(), "fr", "section_contact.body", registry)?.basis,
+        ) === JSON.stringify(newEnglishBody),
+      "the stored basis of the rich text",
+    );
+    expect(
+      findTranslation(route.stored(), "fr", "section_contact.body", registry)?.value,
+    ).toEqual(createRichTextDocumentFromPlainText("Écrivez-nous."));
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("opens the old and the new English from the mark in the field list, and an edit of the French clears the mark", async () => {
+    const workspaceId = "workspace_out_of_date_panel";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(outOfDateSite());
+    const { host } = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(host);
+    const field = () =>
+      document.querySelector<HTMLElement>('[data-field-path="action_email.label"]');
+    await waitFor(() => field() !== null, "the email label field");
+    const mark = field()!.querySelector<HTMLButtonElement>("button.check-translation-mark")!;
+    expect(mark.textContent).toBe("↻ English changed — check this");
+    expect(mark.getAttribute("aria-expanded")).toBe("false");
+
+    await userEvent.click(mark);
+    await waitFor(
+      () => field()!.querySelector(".translation-check") !== null,
+      "the check in the field list",
+    );
+    expect(mark.getAttribute("aria-expanded")).toBe("true");
+    const check = field()!.querySelector<HTMLElement>(".translation-check")!;
+    expect(sides(check)[1]).toEqual({ label: "New English", text: newEnglishEmailLabel });
+    // The check sits next to the French field, before its input.
+    expect(
+      check.compareDocumentPosition(field()!.querySelector("input")!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    field()!.scrollIntoView({ block: "center" });
+    await page.screenshot({ path: `${evidence300}/03-check-in-field-list.png` });
+
+    // Editing the French text confirms it too.
+    await userEvent.fill(field()!.querySelector("input")!, "Écrire à l'atelier");
+    await waitFor(
+      () => field()!.querySelector(".check-translation-mark") === null,
+      "the mark to go after the edit",
+    );
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", "action_email.label", registry)?.basis ===
+        newEnglishEmailLabel,
+      "the stored basis after the edit",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says in English that French exists for a text and will be marked for checking", async () => {
+    const workspaceId = "workspace_out_of_date_hint";
+    await clearContentEditorOutbox(workspaceId);
+    const site = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      "action_email.label",
+      "Écrire au studio",
+      registry,
+    );
+    fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site);
+    await enterEditMode(host);
+    const hint = "French exists for this text. It will be marked for checking.";
+    await waitFor(
+      () =>
+        document
+          .querySelector('[data-field-path="action_email.label"] .editor-field-hint')
+          ?.textContent?.includes(hint) === true,
+      "the hint on the email label",
+    );
+    // A text with no French has no such hint.
+    expect(
+      document
+        .querySelector('[data-field-path="action_start.label"] .editor-field-hint')
+        ?.textContent ?? "",
+    ).not.toContain("French exists");
+
+    await waitFor(() => canvasText(host, "section_hero.title") !== null, "the hero title");
+    canvasText(host, "section_hero.title")!.focus();
+    await waitFor(
+      () => host.querySelector(".language-strip-count")?.textContent === hint,
+      "the hint for the canvas text",
+    );
+    await page.screenshot({ path: `${evidence300}/04-english-hint.png` });
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("starts a section added in the French view hidden in English, until it is shown there", async () => {
+    const workspaceId = "workspace_section_added_french";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    const sectionsBefore = homePage(twoLanguageSite()).sections.map(({ id }) => id);
+
+    await userEvent.click(host.querySelector<HTMLElement>(".add-section-menu summary")!);
+    const choice = host.querySelector<HTMLButtonElement>(
+      '.add-section-menu [role="group"] button',
+    )!;
+    await userEvent.click(choice);
+    const added = () =>
+      homePage(route.stored()).sections.find(({ id }) => !sectionsBefore.includes(id));
+    await waitFor(() => added() !== undefined, "the saved new section");
+    expect(added()!.hiddenIn).toEqual(["en"]);
+
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("dims a section hidden in English in the English view, with 'Show in English'", async () => {
+    const workspaceId = "workspace_section_show_english";
+    await clearContentEditorOutbox(workspaceId);
+    const site: SiteDefinition = {
+      ...twoLanguageSite(),
+      pages: twoLanguageSite().pages.map((sitePage) =>
+        sitePage.id !== homePage(twoLanguageSite()).id
+          ? sitePage
+          : {
+              ...sitePage,
+              sections: sitePage.sections.map((section) =>
+                section.id === "section_proof" ? { ...section, hiddenIn: ["en"] } : section,
+              ),
+            },
+      ),
+    };
+    const route = fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site);
+    await enterEditMode(host);
+    const note = () =>
+      canvasOf(host)?.querySelector<HTMLElement>(".section-hidden-note") ?? null;
+    await waitFor(() => note() !== null, "the hidden section note in English");
+    expect(note()!.textContent).toBe("Shown in French only — Show in English");
+    note()!.scrollIntoView({ behavior: "instant", block: "center" });
+    await page.screenshot({ path: `${evidence300}/05-shown-in-french-only.png` });
+
+    await userEvent.click(note()!.querySelector("button")!);
+    const proof = () =>
+      homePage(route.stored()).sections.find(({ id }) => id === "section_proof");
+    await waitFor(() => proof()?.hiddenIn === undefined, "the section shown in English");
+    await waitFor(() => note() === null, "the note to go");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("hides a section in French from the section menu, and says so in the French view", async () => {
+    const workspaceId = "workspace_section_hide_french";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    await selectSection(host, "section_proof");
+
+    const menu = host.querySelector<HTMLElement>(".section-language-menu summary")!;
+    expect(menu.textContent).toBe("ENFR");
+    await userEvent.click(menu);
+    await page.screenshot({ path: `${evidence300}/06-section-language-menu.png` });
+    await userEvent.click(buttonNamed(host, "Hide in French")!);
+
+    const proof = () =>
+      homePage(route.stored()).sections.find(({ id }) => id === "section_proof");
+    await waitFor(() => proof()?.hiddenIn?.[0] === "fr", "the saved hidden section");
+    const note = () =>
+      canvasOf(host)?.querySelector<HTMLElement>(".section-hidden-note") ?? null;
+    await waitFor(() => note() !== null, "the hidden section note in French");
+    expect(note()!.textContent).toBe("Shown in English only — Show in French");
+    // The last language a section is shown in cannot be hidden.
+    await selectSection(host, "section_proof");
+    await userEvent.click(host.querySelector<HTMLElement>(".section-language-menu summary")!);
+    expect(buttonNamed(host, "Hide in English")?.disabled).toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says once in a session that layout and photos are shared", async () => {
+    window.sessionStorage.removeItem("foundry-cms:editor:shared-layout-note");
+    const workspaceId = "workspace_shared_layout_note";
+    await clearContentEditorOutbox(workspaceId);
+    fakeRevisionsRoute(twoLanguageSite());
+    const first = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await waitFor(
+      () => first.host.querySelector(".language-strip-note") !== null,
+      "the shared layout note",
+    );
+    expect(first.host.querySelector(".language-strip-note")?.textContent).toBe(
+      "Layout and photos are shared by English and French. OK",
+    );
+    unmount(first);
+
+    const second = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await waitFor(
+      () => second.host.querySelector(".language-strip") !== null,
+      "the language strip",
+    );
+    expect(second.host.querySelector(".language-strip-note")).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("does not count a post's missing French title on the page, and 'Next missing text' never stops on it", async () => {
+    const workspaceId = "workspace_post_not_on_page";
+    await clearContentEditorOutbox(workspaceId);
+    const postId = createBlogPostId("11111111-1111-4111-8111-111111111111");
+    let site: SiteDefinition = {
+      ...twoLanguageSite(),
+      blog: {
+        ...twoLanguageSite().blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            slug: "first-post",
+            title: "First post",
+            excerpt: "A first published post.",
+            seo: {
+              title: "First post",
+              description: "A first published post.",
+              keywords: [],
+              shareImage: null,
+            },
+            mainImage: null,
+            body: createRichTextDocumentFromPlainText("A first post."),
+          },
+        ],
+      },
+    };
+    // Every text of the site has French, except the proof quote and the
+    // post's texts.
+    for (const field of listTranslatableSiteFields(site, registry)) {
+      if (
+        field.owner.kind === "post" ||
+        field.path === "section_proof.quote" ||
+        field.value === "" ||
+        findTranslation(site, "fr", field.path, registry) !== undefined
+      ) {
+        continue;
+      }
+      site = setTranslation(site, "fr", field.path, field.value, registry);
+    }
+    expect(editorLanguageView(site, "fr", registry).missingPaths.has(`${postId}.title`)).toBe(
+      true,
+    );
+    fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site, { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(
+      () =>
+        host.querySelector(".language-strip-count")?.textContent ===
+        "1 text needs French on this page",
+      "the page count without the post",
+    );
+
+    const next = buttonNamed(host, "Next missing text →")!;
+    for (let press = 0; press < 3; press += 1) {
+      next.focus();
+      next.click();
+      await waitFor(
+        () => markedCopies(host, "section_proof.quote").length > 0,
+        `press ${press + 1} on the proof quote`,
+      );
+      expect(document.querySelector(`[data-field-path^="${postId}."]`)).toBeNull();
+    }
     await clearContentEditorOutbox(workspaceId);
   });
 });

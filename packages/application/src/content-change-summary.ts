@@ -1,4 +1,5 @@
 import {
+  isShownInLanguage,
   listEditableSiteFields,
   pageDisplayTitle,
   pagePath,
@@ -78,6 +79,36 @@ function fieldName(field: EditableSiteField) {
  */
 function removedName(field: EditableSiteField) {
   return `${field.section ?? field.label} removed`;
+}
+
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/**
+ * The English name of a site language, such as "French". The dashboard is
+ * English only in v1 (decision 10).
+ */
+function languageName(tag: string) {
+  return languageNames.of(tag) ?? tag;
+}
+
+/**
+ * The lines for one section's languages: "Hero hidden in French" for each
+ * language the draft hides it in that the base did not, and "Hero shown in
+ * French" for each language it is shown in again (spec #291 section 5.1).
+ */
+function sectionLanguageLines(
+  label: string,
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+) {
+  return [
+    ...after
+      .filter((tag) => !before.includes(tag))
+      .map((tag) => `${label} hidden in ${languageName(tag)}`),
+    ...before
+      .filter((tag) => !after.includes(tag))
+      .map((tag) => `${label} shown in ${languageName(tag)}`),
+  ];
 }
 
 function uniqueInOrder(values: ReadonlyArray<string>) {
@@ -205,8 +236,30 @@ export function createContentChangeSummary(input: {
     }
     goneSections.set(page.id, gone);
     for (const section of page.sections) {
-      if (beforeSectionIds.has(section.id)) continue;
-      entries.content.push(`${sectionLabel(section)} added`);
+      const previous = before.sections.find(({ id }) => id === section.id);
+      if (previous === undefined) {
+        entries.content.push(`${sectionLabel(section)} added`);
+      }
+      // A section hidden in a language, or shown in it again (#300). A new
+      // section that starts hidden in some languages says so too.
+      entries.content.push(
+        ...sectionLanguageLines(
+          sectionLabel(section),
+          previous?.hiddenIn ?? [],
+          section.hiddenIn ?? [],
+        ),
+      );
+    }
+    // The languages the page is shown in ("This page in", #300).
+    for (const tag of input.draft.site.languages.available) {
+      const was = isShownInLanguage(before, tag);
+      const is = isShownInLanguage(page, tag);
+      if (was === is) continue;
+      entries.content.push(
+        is
+          ? `Page now shown in ${languageName(tag)}`
+          : `Page no longer shown in ${languageName(tag)}`,
+      );
     }
     // Order is only a change when the same sections are in a new order. A
     // section that came or went is already one line of its own.

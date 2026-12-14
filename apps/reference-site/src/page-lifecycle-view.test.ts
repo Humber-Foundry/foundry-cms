@@ -15,9 +15,15 @@ import {
   type McpConnectionPrincipal,
   type McpExecutionContext,
 } from "@humber-foundry/application";
-import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import {
+  referenceSiteDefinition,
+  setTranslation,
+  translationCounts,
+  updateEditableSiteField,
+} from "@humber-foundry/site-definition";
 
-import { listPageActions } from "./page-lifecycle-view";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { listPageActions, pageLanguageCountLine } from "./page-lifecycle-view";
 
 /**
  * A page a connected agent adds through MCP shows up in the Pages list.
@@ -217,5 +223,70 @@ describe("the Pages list", () => {
       "/",
       "/what-we-offer",
     ]);
+  });
+});
+
+/**
+ * Issue #300: the Pages list shows each page once, with its languages and,
+ * for each other language, the texts to write and the texts to check, for
+ * example "French: 12 to write, 2 to check". The counts are the page
+ * editor's counts (`translationCounts`).
+ */
+describe("the languages of each page in the Pages list", () => {
+  const twoLanguages = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: {
+        default: "en",
+        available: ["en", "fr"],
+        addressMode: "prefixed" as const,
+      },
+    },
+  };
+
+  it("lists each page once, with the counts of each language that is not the default", () => {
+    const definition = updateEditableSiteField(
+      setTranslation(twoLanguages, "fr", "section_hero.title", "Une bonne idée."),
+      { path: "section_hero.title", value: "A new idea." },
+    )!;
+    const rows = listPageActions(definition, workspaceUrl);
+    const home = rows.find(({ isHome }) => isHome)!;
+    const counts = translationCounts(definition, "fr", installedPageComponentRegistry).page(
+      home.id,
+    );
+
+    expect(rows.map(({ id }) => id)).toEqual(definition.pages.map(({ id }) => id));
+    expect(home.languages).toEqual([
+      { tag: "en", name: "English", shown: true },
+      {
+        tag: "fr",
+        name: "French",
+        shown: true,
+        toWrite: counts.missing,
+        toCheck: 1,
+      },
+    ]);
+    expect(counts.missing).toBeGreaterThan(0);
+    expect(pageLanguageCountLine(home.languages[1]!)).toBe(
+      `French: ${counts.missing} to write, 1 to check`,
+    );
+  });
+
+  it("says when a language has nothing left, and when a page is not shown in it", () => {
+    expect(
+      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, toWrite: 0, toCheck: 0 }),
+    ).toBe("French: all written");
+    expect(
+      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, toWrite: 3, toCheck: 0 }),
+    ).toBe("French: 3 to write");
+    expect(pageLanguageCountLine({ tag: "fr", name: "French", shown: false })).toBe(
+      "Not shown in French",
+    );
+  });
+
+  it("gives a one-language site no language line", () => {
+    const rows = listPageActions(referenceSiteDefinition, workspaceUrl);
+    expect(rows.every(({ languages }) => languages.length === 1)).toBe(true);
   });
 });

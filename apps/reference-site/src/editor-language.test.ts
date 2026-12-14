@@ -29,7 +29,11 @@ import {
   recoveredLanguagesNote,
   missingTranslationsInFieldOrder,
   nextMissingTranslation,
+  hideOutsideLanguage,
   sectionIdOfFieldPath,
+  sectionShownOnlyNote,
+  translatedLanguagesByPath,
+  translationExistsHint,
 } from "./editor-language";
 import { withSecondPage } from "./test-support/two-page-site-definition";
 
@@ -224,10 +228,9 @@ describe("the note a conflict shows (#299)", () => {
 
 /**
  * Issue #298: the count of missing translations MCP gives for a page is the
- * count the page editor shows. Both call `editorPageFieldPaths`. Today that
- * count holds the page's own texts, the texts of the whole site, and the
- * texts of every post shown in the language; #300 decides whether post texts
- * stay in it.
+ * count the page editor shows. Both read `editorPageFieldPaths`. The count
+ * holds the page's own texts and the texts of the whole site. Issue #300 took
+ * the texts of the posts out: a post counts them on its own.
  */
 describe("a page's missing translations in the editor and through MCP", () => {
   const registry = installedPageComponentRegistry;
@@ -341,13 +344,88 @@ describe("a page's missing translations in the editor and through MCP", () => {
     });
   });
 
-  it("counts an untranslated post title on the page and on the post, as the editor does today", async () => {
+  it("counts an untranslated post title on the post and on no page, the same in both", async () => {
     const definition = translatedExcept([`${postId}.title`]);
-    const homeId = homePage(definition).id;
     const counts = await mcpCounts(definition);
 
-    expect(editorCount(definition, homeId)).toBe(1);
-    expect(counts("page", homeId)).toMatchObject({ missing: 1 });
+    for (const page of definition.pages) {
+      expect(editorCount(definition, page.id)).toBe(0);
+      expect(counts("page", page.id)).toMatchObject({ missing: 0 });
+    }
     expect(counts("post", postId)).toMatchObject({ missing: 1 });
+  });
+
+  it("never sends Next missing text to a post text, which the Pages editor does not show", () => {
+    const definition = translatedExcept(["section_hero.title", `${postId}.title`]);
+    const view = editorLanguageView(definition, "fr", registry);
+    const homeId = homePage(definition).id;
+
+    expect(view.missingPaths.has(`${postId}.title`)).toBe(true);
+    expect(
+      nextMissingTranslation(view.definition, homeId, view.missingPaths, undefined),
+    ).toBe("section_hero.title");
+    expect(
+      nextMissingTranslation(
+        view.definition,
+        homeId,
+        view.missingPaths,
+        "section_hero.title",
+      ),
+    ).toBe("section_hero.title");
+    expect(
+      nextMissingTranslation(view.definition, homeId, new Set([`${postId}.title`]), undefined),
+    ).toBeUndefined();
+  });
+});
+
+/** Issue #300: the editor's words about translations and section languages. */
+describe("the language controls of the editor", () => {
+  const threeLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr", "de"], addressMode: "prefixed" },
+    },
+  };
+  const homeId = homePage(referenceSiteDefinition).id;
+
+  it("names the languages a default-language text has a translation in", () => {
+    const definition = setTranslation(
+      setTranslation(threeLanguages, "fr", "section_hero.title", "Titre"),
+      "de",
+      "section_hero.title",
+      "Titel",
+    );
+
+    expect(translatedLanguagesByPath(definition).get("section_hero.title")).toEqual([
+      "fr",
+      "de",
+    ]);
+    expect(translatedLanguagesByPath(definition).has("section_hero.summary")).toBe(false);
+    expect(translationExistsHint(["fr"])).toBe(
+      "French exists for this text. It will be marked for checking.",
+    );
+    expect(translationExistsHint(["fr", "de"])).toBe(
+      "French and German exist for this text. They will be marked for checking.",
+    );
+  });
+
+  it("hides a section added in French in every other language (decision 13)", () => {
+    const hidden = hideOutsideLanguage(threeLanguages, homeId, "section_hero", "fr");
+
+    expect(
+      homePage(hidden).sections.find(({ id }) => id === "section_hero")?.hiddenIn,
+    ).toEqual(["en", "de"]);
+  });
+
+  it("says where a hidden section is shown", () => {
+    const section = { ...homePage(threeLanguages).sections[0]!, hiddenIn: ["en", "de"] };
+
+    expect(sectionShownOnlyNote(section, threeLanguages.site.languages)).toBe(
+      "Shown in French only",
+    );
+    expect(
+      sectionShownOnlyNote({ ...section, hiddenIn: ["en"] }, threeLanguages.site.languages),
+    ).toBe("Shown in French and German only");
   });
 });

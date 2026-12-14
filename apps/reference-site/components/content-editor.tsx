@@ -18,6 +18,7 @@ import {
   isPageCompositionSlotId,
   listEditableSiteFields,
   listTranslatableSiteFields,
+  setSectionHiddenIn,
   setTranslation,
   pageCompositionSlotId,
   translationSaveChanges,
@@ -25,6 +26,7 @@ import {
   toPageCompositionIdentity,
   updateEditableSiteField,
   type EditableSiteField,
+  type OutOfDateTranslation,
   type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
@@ -92,10 +94,15 @@ import {
   errorsInLanguage,
   languageName,
   recoveredLanguagesNote,
+  hideOutsideLanguage,
+  listOfLanguageNames,
   missingTranslationsInFieldOrder,
   nextMissingTranslation,
+  translatedLanguagesByPath,
+  translationExistsHint,
   sectionIdOfFieldPath,
 } from "../src/editor-language";
+import { outOfDateLabel, TranslationCheck } from "./translation-check";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
 import { DesignDestination } from "./design-destination";
@@ -421,10 +428,64 @@ export function ContentEditor({
           ),
     [inDefaultLanguage, languageView, selectedPage.id],
   );
+  // The translations to check on this page.
+  const outOfDatePaths = useMemo(
+    () => new Set(languageView.outOfDate.keys()),
+    [languageView],
+  );
+  const checkTexts = useMemo(
+    () =>
+      inDefaultLanguage
+        ? []
+        : missingTranslationsInFieldOrder(
+            languageView.definition,
+            selectedPage.id,
+            outOfDatePaths,
+          ),
+    [inDefaultLanguage, languageView, selectedPage.id, outOfDatePaths],
+  );
+  // In the default language: which texts have a translation, so the field
+  // hint can say a change marks it for checking (spec #291 section 4.3).
+  const translatedByPath = useMemo(
+    () =>
+      inDefaultLanguage
+        ? translatedLanguagesByPath(state.workingDefinition)
+        : undefined,
+    [inDefaultLanguage, state.workingDefinition],
+  );
+  const translatedHint = useCallback(
+    (path: string) => {
+      const languages = translatedByPath?.get(path);
+      return languages === undefined || languages.length === 0
+        ? undefined
+        : translationExistsHint(languages);
+    },
+    [translatedByPath],
+  );
   const missingLabel = `needs ${languageName(language)}`;
+  const checkLabel = outOfDateLabel(languageName(siteLanguages.default));
   // The text the owner last moved to or put the caret in, so "Next missing
   // text" goes on from there and "Same in French" knows which text it means.
   const [focusedText, setFocusedText] = useState<string | undefined>();
+  // The sections the owner added from "Add section" while editing a language
+  // that is not the default. Each starts hidden in the other languages
+  // (decision 13). A duplicate is not here: it is shared like a move.
+  const addedInLanguage = useRef(new Map<string, string>());
+  // "Layout and photos are shared by English and French": said once in each
+  // browser session, the first time the owner edits another language (spec
+  // #291 section 4.5).
+  const [sharedLayoutNoteShown, setSharedLayoutNoteShown] = useState(false);
+  useEffect(() => {
+    if (inDefaultLanguage) return;
+    try {
+      if (window.sessionStorage.getItem(sharedLayoutNoteKey) !== null) return;
+      window.sessionStorage.setItem(sharedLayoutNoteKey, "said");
+    } catch {
+      // Without session storage the note is said each time; that is better
+      // than never.
+    }
+    setSharedLayoutNoteShown(true);
+  }, [inDefaultLanguage]);
   // "Next missing text": the text the owner asked to see. The editor
   // selects its place, scrolls it into view and marks it; the owner clicks
   // to edit it. The mark ends when the owner acts, or at the next press.
@@ -1538,6 +1599,52 @@ export function ContentEditor({
   }
 
   /**
+   * "Still correct" (spec #291 section 4.3): keep the translation as it is,
+   * and store a copy of the current default-language text as its `basis`.
+   * This is the same write as "Same in French" and as an edit of the
+   * translation, so the save carries it through `translationSaveChanges`.
+   */
+  function stillCorrect(path: string): void {
+    if (inDefaultLanguage || !editsAreAccepted()) return;
+    const check = languageView.outOfDate.get(path);
+    if (check === undefined) return;
+    discardEvidenceForChangedDraft();
+    dispatch({
+      type: "compose",
+      definition: setTranslation(
+        state.workingDefinition,
+        language,
+        path,
+        check.value,
+        installedPageComponentRegistry,
+      ),
+    });
+  }
+
+  /**
+   * "Hide in French" and "Show in French" from the section menu, and "Show
+   * in English" on a section another language hides (spec #291 section 4.5).
+   * The section stays in the shared layout; only the language list changes.
+   */
+  function setSectionShown(
+    sectionId: string,
+    tag: string,
+    shown: boolean,
+  ): void {
+    if (!editsAreAccepted()) return;
+    const next = setSectionHiddenIn(
+      state.workingDefinition,
+      selectedPage.id,
+      sectionId,
+      tag,
+      !shown,
+    );
+    if (next === state.workingDefinition) return;
+    discardEvidenceForChangedDraft();
+    dispatch({ type: "compose", definition: next });
+  }
+
+  /**
    * Put one recovered edit into the draft. A translation edit can also take a
    * translation out, so it is applied as a whole definition and the canvas
    * draws it again.
@@ -2345,14 +2452,15 @@ export function ContentEditor({
   }
 
   /**
-   * "Next missing text": select its place, scroll it into view and mark it.
-   * The caret stays where it is (#350).
+   * "Next missing text" and "Next text to check": select the place of the
+   * next text in `paths`, scroll it into view and mark it. The caret stays
+   * where it is (#350).
    */
-  function goToNextMissingText() {
+  function goToNextText(paths: ReadonlySet<string>) {
     const path = nextMissingTranslation(
       languageView.definition,
       selectedPage.id,
-      languageView.missingPaths,
+      paths,
       focusedText,
     );
     if (path === undefined) return;
@@ -2394,30 +2502,61 @@ export function ContentEditor({
     );
 
   const editedLanguageName = languageName(language);
+  const defaultLanguageName = languageName(siteLanguages.default);
   const focusedTextIsMissing =
     focusedText !== undefined && languageView.missingPaths.has(focusedText);
+  const focusedCheck =
+    focusedText === undefined ? undefined : languageView.outOfDate.get(focusedText);
+  const focusedTranslatedHint =
+    focusedText === undefined ? undefined : translatedHint(focusedText);
+  const pageCount = [
+    missingTexts.length === 0
+      ? `Every text on this page is in ${editedLanguageName}.`
+      : `${missingTexts.length} ${
+          missingTexts.length === 1 ? "text needs" : "texts need"
+        } ${editedLanguageName} on this page`,
+    ...(checkTexts.length === 0
+      ? []
+      : [`${checkTexts.length} to check`]),
+  ].join(" · ");
   // In another language: how many texts on this page still show the default
-  // text, and the way to the next one (spec #291 section 4.2).
-  const missingTextNode = inDefaultLanguage ? null : (
+  // text or must be checked, and the way to the next one (spec #291 sections
+  // 4.2 and 4.3). A post's texts are not on the page, so they are not here.
+  const missingTextNode = inDefaultLanguage ? (
+    // In the default language the strip shows only while the caret is in a
+    // canvas text that has a translation (spec #291 section 4.3).
+    focusedTranslatedHint === undefined ? null : (
+      <div className="language-strip" role="group" aria-label="Translations">
+        <p className="language-strip-count" role="status" aria-live="polite">
+          {focusedTranslatedHint}
+        </p>
+      </div>
+    )
+  ) : (
     <div
       className="language-strip"
       role="group"
       aria-label={`${editedLanguageName} text`}
     >
       <p className="language-strip-count" role="status" aria-live="polite">
-        {missingTexts.length === 0
-          ? `Every text on this page is in ${editedLanguageName}.`
-          : `${missingTexts.length} ${
-              missingTexts.length === 1 ? "text needs" : "texts need"
-            } ${editedLanguageName} on this page`}
+        {pageCount}
       </p>
       {missingTexts.length === 0 ? null : (
         <button
           type="button"
           className="copy-button language-strip-next"
-          onClick={goToNextMissingText}
+          onClick={() => goToNextText(languageView.missingPaths)}
         >
           Next missing text <span aria-hidden="true">→</span>
+        </button>
+      )}
+      {checkTexts.length === 0 ? null : (
+        <button
+          type="button"
+          className="copy-button language-strip-next"
+          onClick={() => goToNextText(outOfDatePaths)}
+        >
+          Next text to check <span aria-hidden="true">→</span>
         </button>
       )}
       {focusedTextIsMissing ? (
@@ -2425,12 +2564,40 @@ export function ContentEditor({
           type="button"
           className="copy-button"
           disabled={editorLocked}
-          title={`Keep the ${languageName(siteLanguages.default)} text as the ${editedLanguageName} text`}
+          title={`Keep the ${defaultLanguageName} text as the ${editedLanguageName} text`}
           onClick={() => sameInLanguage(focusedText!)}
         >
           Same in {editedLanguageName}
         </button>
       ) : null}
+      {sharedLayoutNoteShown ? (
+        <p className="language-strip-note">
+          Layout and photos are shared by{" "}
+          {listOfLanguageNames(siteLanguages.available)}.{" "}
+          <button
+            type="button"
+            className="editor-field-same"
+            onClick={() => setSharedLayoutNoteShown(false)}
+          >
+            OK
+          </button>
+        </p>
+      ) : null}
+      {focusedCheck === undefined ? null : (
+        // The text the caret is in changed in the default language: its old
+        // and new text, next to it on the strip (decision 14).
+        <div className="language-strip-check">
+          <span className="check-translation-mark" aria-hidden="true">
+            <span>↻</span> {checkLabel}
+          </span>
+          <TranslationCheck
+            check={focusedCheck}
+            defaultLanguageName={defaultLanguageName}
+            disabled={editorLocked}
+            onStillCorrect={() => stillCorrect(focusedText!)}
+          />
+        </div>
+      )}
     </div>
   );
 
@@ -2487,6 +2654,11 @@ export function ContentEditor({
       sameLabel={`Same in ${editedLanguageName}`}
       onSame={sameInLanguage}
       highlight={highlightControl}
+      outOfDate={languageView.outOfDate}
+      outOfDateMark={checkLabel}
+      defaultLanguageName={defaultLanguageName}
+      onStillCorrect={stillCorrect}
+      translatedHint={translatedHint}
     />
   );
 
@@ -2685,6 +2857,15 @@ export function ContentEditor({
             language={language}
             missingPaths={languageView.missingPaths}
             missingLabel={missingLabel}
+            outOfDatePaths={outOfDatePaths}
+            outOfDateLabel={checkLabel}
+            siteLanguages={siteLanguages}
+            onSectionShown={setSectionShown}
+            onSectionAdded={(sectionId) => {
+              if (!inDefaultLanguage) {
+                addedInLanguage.current.set(sectionId, language);
+              }
+            }}
             onTextFocus={setFocusedText}
             missingTextHighlight={highlightControl}
             disabled={editorLocked}
@@ -2711,13 +2892,21 @@ export function ContentEditor({
               }
               // A change made in another language keeps the shared layout and
               // turns changed text into translations (spec #291 section 4.6).
-              const next = applyLanguageViewChange(
+              let next = applyLanguageViewChange(
                 state.workingDefinition,
                 language,
                 languageView.definition,
                 definition,
                 installedPageComponentRegistry,
               );
+              for (const [sectionId, addedIn] of addedInLanguage.current) {
+                const added = findPageById(next, selectedPage.id)?.sections.find(
+                  ({ id }) => id === sectionId,
+                );
+                if (added === undefined) continue;
+                addedInLanguage.current.delete(sectionId);
+                next = hideOutsideLanguage(next, selectedPage.id, sectionId, addedIn);
+              }
               if (
                 JSON.stringify(next) ===
                 JSON.stringify(state.workingDefinition)
@@ -2747,6 +2936,11 @@ function EditorFieldGroups({
   sameLabel = "",
   onSame = () => undefined,
   highlight,
+  outOfDate = noOutOfDate,
+  outOfDateMark = "",
+  defaultLanguageName = "",
+  onStillCorrect = () => undefined,
+  translatedHint = () => undefined,
 }: {
   groups: ReadonlyArray<EditableFieldGroup>;
   collapsed: boolean;
@@ -2764,7 +2958,28 @@ function EditorFieldGroups({
   onSame?(path: string): void;
   /** The text "Next missing text" marks, if it is in this list. */
   highlight?: MissingTextHighlightControl;
+  /**
+   * The translations shown whose default-language text changed, keyed by
+   * field path (spec #291 section 4.3). Each gets the out-of-date mark, and
+   * the mark opens the old and the new default-language text side by side.
+   */
+  outOfDate?: ReadonlyMap<string, OutOfDateTranslation>;
+  /** The out-of-date mark, such as "English changed — check this". */
+  outOfDateMark?: string;
+  /** The name of the default language, such as "English". */
+  defaultLanguageName?: string;
+  /** "Still correct": keep the translation, and confirm it. */
+  onStillCorrect?(path: string): void;
+  /**
+   * In the default language: the hint on a text that has a translation, such
+   * as "French exists for this text. It will be marked for checking."
+   */
+  translatedHint?(path: string): string | undefined;
 }) {
+  // The out-of-date fields whose old and new text the owner has opened.
+  const [openChecks, setOpenChecks] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const highlightedPath = highlight?.highlight?.fieldPath;
   const { highlighted: hasHighlight, ref: highlightRef } =
     useMissingTextHighlight(highlight, highlightedPath);
@@ -2845,9 +3060,33 @@ function EditorFieldGroups({
                 // default-language text dimmed, with a mark, and offers to keep
                 // that text as the translation (spec #291 sections 4.2, 4.4).
                 const missing = missingPaths.has(field.path);
+                const check = outOfDate.get(field.path);
+                const checkOpen = check !== undefined && openChecks.has(field.path);
                 const fieldLabel = (
                   <>
                     <span id={labelId}>{field.label}</span>
+                    {check === undefined ? null : (
+                      <span className="editor-field-translation">
+                        <button
+                          type="button"
+                          className="check-translation-mark"
+                          id={`${field.path}-outofdate`}
+                          aria-expanded={checkOpen}
+                          aria-controls={`${field.path}-check`}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setOpenChecks((current) => {
+                              const next = new Set(current);
+                              if (next.has(field.path)) next.delete(field.path);
+                              else next.add(field.path);
+                              return next;
+                            });
+                          }}
+                        >
+                          <span aria-hidden="true">↻</span> {outOfDateMark}
+                        </button>
+                      </span>
+                    )}
                     {missing ? (
                       <span className="editor-field-translation">
                         <span
@@ -2881,21 +3120,38 @@ function EditorFieldGroups({
                   : {};
                 // An optional field needs to say what happens when it is left
                 // blank, or the owner cannot tell "empty" from "broken".
+                // In the default language, a text with a translation also
+                // says that a change marks the translation for checking.
+                const hintText = [field.hint, translatedHint(field.path)]
+                  .filter((part): part is string => part !== undefined)
+                  .join(" ");
                 const fieldHint =
-                  field.hint === undefined ? null : (
+                  hintText === "" ? null : (
                     <small
                       className="editor-field-hint"
                       id={`${field.path}-hint`}
                     >
-                      {field.hint}
+                      {hintText}
                     </small>
                   );
+                // The old and the new default-language text, side by side,
+                // next to the translation (decision 14). Shown on demand.
+                const fieldCheck = checkOpen ? (
+                  <TranslationCheck
+                    id={`${field.path}-check`}
+                    check={check!}
+                    defaultLanguageName={defaultLanguageName}
+                    disabled={editorLocked}
+                    onStillCorrect={() => onStillCorrect(field.path)}
+                  />
+                ) : null;
                 // A hint a screen reader never reaches is not a hint. Name it
                 // ahead of the error so the control reads out what the field
                 // is for before what is wrong with it.
                 const fieldDescribedBy = [
                   ...(missing ? [`${field.path}-missing`] : []),
-                  ...(field.hint === undefined ? [] : [`${field.path}-hint`]),
+                  ...(check === undefined ? [] : [`${field.path}-outofdate`]),
+                  ...(hintText === "" ? [] : [`${field.path}-hint`]),
                   `${field.path}-error`,
                 ].join(" ");
                 const fieldError = (
@@ -2921,6 +3177,7 @@ function EditorFieldGroups({
                     >
                       {fieldLabel}
                       {fieldHint}
+                      {fieldCheck}
                       <RichTextEditor
                         id={`${field.path}-editor`}
                         disabled={editorLocked}
@@ -2961,6 +3218,7 @@ function EditorFieldGroups({
                   >
                     {fieldLabel}
                     {fieldHint}
+                    {fieldCheck}
                     {field.siteHrefTargets !== undefined ? (
                       <SiteHrefField
                         id={`${field.path}-field`}
@@ -3053,6 +3311,10 @@ function EditorFieldGroups({
 }
 
 const noMissingPaths: ReadonlySet<string> = new Set();
+const noOutOfDate: ReadonlyMap<string, OutOfDateTranslation> = new Map();
+
+/** The session storage key that says the shared-layout note was said. */
+const sharedLayoutNoteKey = "foundry-cms:editor:shared-layout-note";
 
 function displayEditableValue(edit: SiteDefinitionEdit): string {
   return edit.format === "richText"

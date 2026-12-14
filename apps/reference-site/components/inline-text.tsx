@@ -43,6 +43,7 @@ export function InlineText({
   label,
   fieldPath,
   needsTranslation,
+  needsCheck,
   onCommit,
   onSelectSection,
 }: {
@@ -63,6 +64,12 @@ export function InlineText({
    * translation (spec #291 section 4.2).
    */
   needsTranslation?: string;
+  /**
+   * Set while the owner edits in another language and this text's
+   * default-language text changed after it was translated, for example
+   * "English changed — check this" (spec #291 section 4.3).
+   */
+  needsCheck?: string;
   /** Returns false when the value is not allowed; the text reverts. */
   onCommit(next: string): boolean;
   /**
@@ -197,7 +204,10 @@ export function InlineText({
       }}
       role="textbox"
       aria-label={
-        needsTranslation === undefined ? label : `${label} (${needsTranslation})`
+        [label, needsTranslation, needsCheck]
+          .filter((part) => part !== undefined)
+          .map((part, index) => (index === 0 ? part : `(${part})`))
+          .join(" ")
       }
       aria-multiline={multiline}
       tabIndex={0}
@@ -237,15 +247,22 @@ export function InlineText({
       }}
     />
   );
-  if (needsTranslation === undefined) return text;
+  if (needsTranslation === undefined && needsCheck === undefined) return text;
   return (
     <>
       {text}
       {/* The mark is outside the editable text, so typing never touches it.
         * The text's own name already says it, so screen readers skip this. */}
-      <span className="needs-translation-mark" aria-hidden="true">
-        {needsTranslation}
-      </span>
+      {needsTranslation === undefined ? null : (
+        <span className="needs-translation-mark" aria-hidden="true">
+          {needsTranslation}
+        </span>
+      )}
+      {needsCheck === undefined ? null : (
+        <span className="check-translation-mark" aria-hidden="true">
+          <span>↻</span> {needsCheck}
+        </span>
+      )}
     </>
   );
 }
@@ -259,11 +276,24 @@ export function InlineText({
 export function MissingTranslationText({
   value,
   needsTranslation,
+  needsCheck,
 }: {
   value: string;
   /** The mark, such as "needs French", or undefined when the text is translated. */
   needsTranslation: string | undefined;
+  /** The out-of-date mark, such as "English changed — check this". */
+  needsCheck?: string;
 }) {
+  if (needsCheck !== undefined) {
+    return (
+      <>
+        {value}
+        <span className="check-translation-mark">
+          <span aria-hidden="true">↻</span> {needsCheck}
+        </span>
+      </>
+    );
+  }
   if (needsTranslation === undefined) return <>{value}</>;
   return (
     <>

@@ -20,6 +20,7 @@ import {
   languageView,
   listTranslatableSiteFields,
   referenceSiteDefinition,
+  setSectionHiddenIn,
   setTranslation,
   TranslationRefusedError,
   updateEditableSiteField,
@@ -555,5 +556,38 @@ describe("a field edit that names a language", () => {
       ok: false,
       errors: { "section_hero.title": "This site has no other language de." },
     });
+  });
+});
+
+/**
+ * Issue #300: "Hide in French" in the section menu, and a section added in
+ * the French view that starts hidden in the other languages (decision 13).
+ */
+describe("hiding a section in one language", () => {
+  const twoLanguages = (): SiteDefinition => ({
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  });
+  const homeId = homePage(referenceSiteDefinition).id;
+  const hiddenIn = (definition: SiteDefinition) =>
+    homePage(definition).sections.find(({ id }) => id === "section_hero")?.hiddenIn;
+
+  it("adds the language to the section's list, and takes it out again", () => {
+    const hidden = setSectionHiddenIn(twoLanguages(), homeId, "section_hero", "fr", true);
+    expect(hiddenIn(hidden)).toEqual(["fr"]);
+
+    const shown = setSectionHiddenIn(hidden, homeId, "section_hero", "fr", false);
+    expect(hiddenIn(shown)).toBeUndefined();
+    expect(homePage(shown).sections.find(({ id }) => id === "section_hero")).not.toHaveProperty(
+      "hiddenIn",
+    );
+  });
+
+  it("changes nothing for a section the page does not hold", () => {
+    const definition = twoLanguages();
+    expect(setSectionHiddenIn(definition, homeId, "section_none", "fr", true)).toBe(definition);
   });
 });

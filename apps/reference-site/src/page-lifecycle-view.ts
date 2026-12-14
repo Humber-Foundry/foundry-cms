@@ -3,10 +3,15 @@ import {
   findPageHrefReferences,
   homePage,
   homePageSlug,
+  isShownInLanguage,
   pageLinkReferenceName,
   suggestPageSlug,
+  translationCounts,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { languageName } from "./editor-language";
 
 import {
   editorPageHref,
@@ -27,6 +32,35 @@ export type PageDeleteBlocker = Readonly<{
 }>;
 
 /**
+ * One site language on one row of the Pages list (spec #291 section 4.1).
+ * The default language has no counts: its text is the text. Another language
+ * the page is shown in has the count of texts to write (missing translations)
+ * and texts to check (out-of-date translations), from the page editor's own
+ * count (`translationCounts`).
+ */
+export type PageLanguageSummary = Readonly<{
+  tag: string;
+  /** The English name, such as "French". */
+  name: string;
+  shown: boolean;
+  toWrite?: number;
+  toCheck?: number;
+}>;
+
+/**
+ * The line a page row shows for one language, for example "French: 12 to
+ * write, 2 to check".
+ */
+export function pageLanguageCountLine(language: PageLanguageSummary): string {
+  if (!language.shown) return `Not shown in ${language.name}`;
+  const parts = [
+    ...((language.toWrite ?? 0) > 0 ? [`${language.toWrite} to write`] : []),
+    ...((language.toCheck ?? 0) > 0 ? [`${language.toCheck} to check`] : []),
+  ];
+  return `${language.name}: ${parts.length === 0 ? "all written" : parts.join(", ")}`;
+}
+
+/**
  * One row of the Pages list, with what the owner may do to it.
  *
  * `blockedBy` is empty when nothing points at the page. It is worked out on
@@ -45,6 +79,11 @@ export type PageActionSummary = EditorPageSummary &
     /** The name and address the Duplicate dialog opens with. */
     duplicateTitle: string;
     duplicateSlug: string;
+    /**
+     * Every site language, in the site's order, the default language first.
+     * A one-language site has one entry and the row shows no language line.
+     */
+    languages: ReadonlyArray<PageLanguageSummary>;
   }>;
 
 /**
@@ -60,6 +99,16 @@ export function listPageActions(
   publishedDefinition?: SiteDefinition,
 ): PageActionSummary[] {
   const home = homePage(definition);
+  const siteLanguages = definition.site.languages;
+  // One count per language, read once for every row.
+  const countsByLanguage = new Map(
+    siteLanguages.available
+      .filter((tag) => tag !== siteLanguages.default)
+      .map((tag) => [
+        tag,
+        translationCounts(definition, tag, installedPageComponentRegistry),
+      ]),
+  );
   return listEditorPages(definition, publishedDefinition).map((summary) => {
     const page = findPageById(definition, summary.id)!;
     // The name comes from `pageLinkReferenceName`, the same one the refused
@@ -80,6 +129,22 @@ export function listPageActions(
       blockedBy,
       duplicateTitle: duplicate.title,
       duplicateSlug: duplicate.slug,
+      languages: [
+        siteLanguages.default,
+        ...siteLanguages.available.filter((tag) => tag !== siteLanguages.default),
+      ].map((tag): PageLanguageSummary => {
+        const shown = isShownInLanguage(page, tag);
+        const counts = countsByLanguage.get(tag)?.page(page.id);
+        return counts === undefined || !shown
+          ? { tag, name: languageName(tag), shown }
+          : {
+              tag,
+              name: languageName(tag),
+              shown,
+              toWrite: counts.missing,
+              toCheck: counts.outOfDate,
+            };
+      }),
     };
   });
 }

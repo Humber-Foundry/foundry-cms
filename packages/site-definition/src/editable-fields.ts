@@ -1403,6 +1403,22 @@ export function serializeSiteDefinitionRichTextForPublication(
     }));
 }
 
+/**
+ * The paths of every field that belongs to a blog post, text or not (for
+ * example the post's share image address too). A page's translation count
+ * leaves them out (`editorPageFieldPaths`, issue #300).
+ */
+export function blogPostFieldPaths(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): ReadonlySet<string> {
+  return new Set(
+    editableFieldBindings(definition, pageComponents)
+      .filter(({ blogPostId }) => blogPostId !== undefined)
+      .map(({ field }) => field.path),
+  );
+}
+
 export function blogPostIdsForSiteDefinitionEdits(
   definition: SiteDefinition,
   edits: ReadonlyArray<SiteDefinitionEdit>,

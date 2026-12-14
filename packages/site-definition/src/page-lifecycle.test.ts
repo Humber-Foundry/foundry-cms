@@ -21,6 +21,7 @@ import {
   PageLifecycleError,
   referenceSiteDefinition,
   removePageFromDefinition,
+  setPageLanguages,
   suggestPageSlug,
   type SiteDefinition,
   type SiteLink,
@@ -794,5 +795,74 @@ describe("planPageSectionRestructure", () => {
   it("leaves the page it was planned from untouched", () => {
     plan([{ op: "remove", sectionId: `${firstPageId}_services` }]);
     expect(findPageById(definition, firstPageId)!.sections).toHaveLength(3);
+  });
+});
+
+/**
+ * Issue #300: "This page in: English, French" in the page settings. The page
+ * is listed once; `languages` says where it is shown, and absent means every
+ * site language (ADR-0056 section 5).
+ */
+describe("setPageLanguages", () => {
+  const twoLanguages = () => {
+    const withPage = addPageToDefinition(
+      {
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" as const },
+        },
+      },
+      {
+        pageId: "page_aaaaaaaaaaaaaaaaaaaa",
+        title: "About us",
+        slug: "about-us",
+        startingLayout: pageStartingLayouts[0]!.id,
+      },
+    );
+    return withPage;
+  };
+
+  it("shows a page in some languages only, and in every language again", () => {
+    const definition = twoLanguages();
+    const englishOnly = setPageLanguages(definition, "page_aaaaaaaaaaaaaaaaaaaa", ["en"]);
+    expect(findPageById(englishOnly, "page_aaaaaaaaaaaaaaaaaaaa")?.languages).toEqual(["en"]);
+    expect(isBaseSiteDefinition(englishOnly)).toBe(true);
+
+    const every = setPageLanguages(englishOnly, "page_aaaaaaaaaaaaaaaaaaaa", ["fr", "en"]);
+    expect(findPageById(every, "page_aaaaaaaaaaaaaaaaaaaa")).not.toHaveProperty("languages");
+  });
+
+  it("keeps the site's order of languages", () => {
+    const three = {
+      ...twoLanguages(),
+      site: {
+        ...twoLanguages().site,
+        languages: { default: "en", available: ["en", "fr", "de"], addressMode: "prefixed" as const },
+      },
+    };
+    expect(
+      findPageById(setPageLanguages(three, "page_aaaaaaaaaaaaaaaaaaaa", ["de", "en"]), "page_aaaaaaaaaaaaaaaaaaaa")
+        ?.languages,
+    ).toEqual(["en", "de"]);
+  });
+
+  it("refuses no language, a language the site does not have, and a home page not in every language", () => {
+    const definition = twoLanguages();
+    expect(() => setPageLanguages(definition, "page_aaaaaaaaaaaaaaaaaaaa", [])).toThrow(
+      PageLifecycleError,
+    );
+    expect(() => setPageLanguages(definition, "page_aaaaaaaaaaaaaaaaaaaa", ["de"])).toThrow(
+      PageLifecycleError,
+    );
+    expect(() => setPageLanguages(definition, homePage(definition).id, ["en"])).toThrow(
+      expect.objectContaining({
+        code: "page_is_home",
+        fields: { languages: "The home page is shown in every language." },
+      }),
+    );
+    expect(() => setPageLanguages(definition, "page_missing_page_x", ["en"])).toThrow(
+      expect.objectContaining({ code: "page_not_found" }),
+    );
   });
 });

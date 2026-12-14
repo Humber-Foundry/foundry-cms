@@ -286,6 +286,8 @@ type PageMutationBody =
         pageId: string;
         title: string;
         slug: string;
+        /** "This page in": the languages the page is shown in (#300). */
+        languages?: ReadonlyArray<string>;
       }>)
   | (PageMutationCommon &
       Readonly<{
@@ -355,6 +357,22 @@ function parsePageMutation(value: unknown): PageMutationBody | null {
   if (typeof candidate.pageId !== "string") {
     throw new TypeError("page_command_invalid");
   }
+  if (candidate.operation === "rename_page" && candidate.languages !== undefined) {
+    if (
+      !Array.isArray(candidate.languages) ||
+      !candidate.languages.every((language) => typeof language === "string")
+    ) {
+      throw new TypeError("page_command_invalid");
+    }
+    return {
+      operation: "rename_page",
+      ...common,
+      pageId: candidate.pageId,
+      title: candidate.title,
+      slug: candidate.slug,
+      languages: candidate.languages as ReadonlyArray<string>,
+    };
+  }
   return {
     operation: candidate.operation,
     ...common,
@@ -389,6 +407,9 @@ async function savePageMutation(
         pageId: mutation.pageId,
         title: mutation.title,
         slug: mutation.slug,
+        ...(mutation.languages === undefined
+          ? {}
+          : { languages: mutation.languages }),
       });
     case "duplicate_page":
       return application.commands.duplicatePage({

@@ -28,10 +28,15 @@ import {
   type PageComponentField,
   type PageSection,
   type SiteDefinition,
+  type SiteLanguages,
   type SitePage,
 } from "@humber-foundry/site-definition";
 
-import { inlineFieldPath } from "../src/editor-language";
+import {
+  inlineFieldPath,
+  languageName,
+  sectionShownOnlyNote,
+} from "../src/editor-language";
 import { pageCompositionFailureMessage } from "../src/page-composition-failure-message";
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
@@ -66,6 +71,18 @@ type CanvasTextContext = Readonly<{
   missingPaths: ReadonlySet<string>;
   /** The mark beside a missing text, such as "needs French". */
   missingLabel: string;
+  /**
+   * The field paths whose translation must be checked, because the
+   * default-language text changed after it was written (#300).
+   */
+  outOfDatePaths: ReadonlySet<string>;
+  /** The out-of-date mark, such as "English changed — check this". */
+  outOfDateLabel: string;
+  /** The site's languages, and the one the owner edits in. */
+  siteLanguages: SiteLanguages | undefined;
+  language: string | undefined;
+  /** Shows or hides one section of the page in one language. */
+  onSectionShown(sectionId: string, language: string, shown: boolean): void;
   onTextFocus(fieldPath: string): void;
 }>;
 
@@ -73,6 +90,11 @@ const CanvasText = createContext<CanvasTextContext>({
   page: undefined,
   missingPaths: new Set(),
   missingLabel: "",
+  outOfDatePaths: new Set(),
+  outOfDateLabel: "",
+  siteLanguages: undefined,
+  language: undefined,
+  onSectionShown: () => undefined,
   onTextFocus: () => undefined,
 });
 
@@ -92,6 +114,10 @@ function useCanvasTextProps(section: PageSection) {
       needsTranslation:
         fieldPath !== undefined && context.missingPaths.has(fieldPath)
           ? context.missingLabel
+          : undefined,
+      needsCheck:
+        fieldPath !== undefined && context.outOfDatePaths.has(fieldPath)
+          ? context.outOfDateLabel
           : undefined,
       onFocusText: () => {
         if (fieldPath !== undefined) context.onTextFocus(fieldPath);
@@ -142,6 +168,11 @@ function TranslatableTextHolder({
     >
       {missing ? (
         <span className="needs-translation-mark">{context.missingLabel}</span>
+      ) : null}
+      {context.outOfDatePaths.has(fieldPath) ? (
+        <span className="check-translation-mark">
+          <span aria-hidden="true">↻</span> {context.outOfDateLabel}
+        </span>
       ) : null}
       {children}
     </div>
@@ -248,7 +279,7 @@ function EditableTypedSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -258,6 +289,7 @@ function EditableTypedSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
+        needsCheck={needsCheck}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -384,7 +416,7 @@ function EditableRegisteredSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -394,6 +426,7 @@ function EditableRegisteredSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
+        needsCheck={needsCheck}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -410,6 +443,7 @@ function EditableRegisteredSection({
       key={path}
       value={value}
       needsTranslation={textProps(path).needsTranslation}
+      needsCheck={textProps(path).needsCheck}
     />
   );
 
@@ -451,6 +485,8 @@ function newStableComponentId(type: string): string {
 const useVisualPuck = createUsePuck();
 const ignoreRichTextValidation = () => undefined;
 const ignoreTextFocus = () => undefined;
+const ignoreSectionShown = () => undefined;
+const ignoreSectionAdded = () => undefined;
 const noMissingPaths: ReadonlySet<string> = new Set();
 /**
  * Every plain text field in the side panel shows its translation state, the
@@ -531,7 +567,7 @@ function RenderedCallToActionSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -541,6 +577,7 @@ function RenderedCallToActionSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
+        needsCheck={needsCheck}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -747,7 +784,123 @@ function SelectedSectionActions({
         >
           Remove
         </button>
+        <SectionLanguageMenu sectionId={id} disabled={disabled} />
       </span>
+    </div>
+  );
+}
+
+/**
+ * "Hide in French" and "Show in French" for the selected section (spec #291
+ * section 4.5). Its button names the languages the section is shown in, such
+ * as "EN FR", so the state reads at a glance and the actions are one click
+ * away. A section must stay shown in one language at least. Only a site with
+ * more than one language has it.
+ */
+function SectionLanguageMenu({
+  sectionId,
+  disabled,
+}: {
+  sectionId: string;
+  disabled: boolean;
+}) {
+  const { page, siteLanguages, onSectionShown } = useContext(CanvasText);
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const section = page?.sections.find(({ id }) => id === sectionId);
+  if (
+    siteLanguages === undefined ||
+    siteLanguages.available.length < 2 ||
+    section === undefined
+  ) {
+    return null;
+  }
+  const hidden = section.hiddenIn ?? [];
+  const shown = siteLanguages.available.filter((tag) => !hidden.includes(tag));
+  return (
+    <details className="section-language-menu" ref={menuRef}>
+      <summary
+        aria-label={`Section languages: shown in ${shown.map(languageName).join(", ")}`}
+        title="Languages this section is shown in"
+      >
+        {siteLanguages.available.map((tag) => (
+          <span
+            key={tag}
+            className="section-language-tag"
+            data-shown={hidden.includes(tag) ? "false" : "true"}
+          >
+            {tag.toUpperCase()}
+          </span>
+        ))}
+      </summary>
+      <div role="group" aria-label="Languages of this section">
+        {siteLanguages.available.map((tag) => {
+          const isShown = !hidden.includes(tag);
+          return (
+            <button
+              key={tag}
+              type="button"
+              disabled={disabled || (isShown && shown.length === 1)}
+              onClick={() => {
+                onSectionShown(sectionId, tag, !isShown);
+                if (menuRef.current !== null) menuRef.current.open = false;
+              }}
+            >
+              {isShown ? "Hide" : "Show"} in {languageName(tag)}
+            </button>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+/**
+ * One section on the canvas. A section hidden in the language shown is
+ * dimmed, with where it is shown and a way to show it here, for example
+ * "Shown in French only — Show in English" (spec #291 section 4.5). The
+ * owner still edits the layout every language shares, so the section stays.
+ */
+function SectionLanguageFrame({
+  sectionId,
+  children,
+}: {
+  sectionId: string;
+  children: ReactNode;
+}) {
+  const { page, siteLanguages, language, onSectionShown } =
+    useContext(CanvasText);
+  const noteRef = useRef<HTMLParagraphElement>(null);
+  const section = page?.sections.find(({ id }) => id === sectionId);
+  const hiddenHere =
+    section !== undefined &&
+    siteLanguages !== undefined &&
+    language !== undefined &&
+    (section.hiddenIn ?? []).includes(language);
+  // The canvas treats a press inside a section as a selection. The note's
+  // button must take the press itself, as an in-place text does.
+  useEffect(() => {
+    if (!hiddenHere || noteRef.current === null) return;
+    return registerOverlayPortal(noteRef.current, { disableDrag: true });
+  }, [hiddenHere]);
+  if (!hiddenHere) {
+    return <>{children}</>;
+  }
+  const note = sectionShownOnlyNote(section, siteLanguages);
+  return (
+    <div className="section-hidden-in-language" data-hidden-in={language}>
+      <p className="section-hidden-note" ref={noteRef}>
+        {note} —{" "}
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSectionShown(sectionId, language, true);
+          }}
+        >
+          Show in {languageName(language)}
+        </button>
+      </p>
+      <div className="section-hidden-body">{children}</div>
     </div>
   );
 }
@@ -757,7 +910,14 @@ function SelectedSectionActions({
  * one — or at the end when nothing is selected — and becomes the selection, so
  * its fields are immediately in front of the owner.
  */
-function AddSectionMenu({ disabled }: { disabled: boolean }) {
+function AddSectionMenu({
+  disabled,
+  onAdded,
+}: {
+  disabled: boolean;
+  /** Told the id of the new section before the canvas reports the change. */
+  onAdded(sectionId: string): void;
+}) {
   const dispatch = useVisualPuck((state) => state.dispatch);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const contentLength = useVisualPuck((state) => state.appState.data.content.length);
@@ -778,12 +938,14 @@ function AddSectionMenu({ disabled }: { disabled: boolean }) {
             type="button"
             disabled={disabled}
             onClick={() => {
+              const id = newStableComponentId(type);
+              onAdded(id);
               dispatch({
                 type: "insert",
                 componentType: type,
                 destinationIndex,
                 destinationZone: rootZone,
-                id: newStableComponentId(type),
+                id,
                 recordHistory: true,
               });
               dispatch({
@@ -939,20 +1101,24 @@ export function createVisualComponentConfig(
           defaultProps,
           render: (props: Record<string, unknown>) => {
             const section = puckPropsToSection(registration, defaultSection, props);
-            if (section.type === "callToAction") {
-              return <RenderedCallToActionSection definition={getDefinition()} section={section} disabled={getDisabled()} onValidationChange={onValidationChange} />;
-            }
-            if (section.type === "registered") {
-              return <EditableRegisteredSection definition={getDefinition()} section={section} disabled={getDisabled()} media={getMediaContext()} openPhotoPicker={getOpenPhotoPicker()} />;
-            }
+            const drawn =
+              section.type === "callToAction" ? (
+                <RenderedCallToActionSection definition={getDefinition()} section={section} disabled={getDisabled()} onValidationChange={onValidationChange} />
+              ) : section.type === "registered" ? (
+                <EditableRegisteredSection definition={getDefinition()} section={section} disabled={getDisabled()} media={getMediaContext()} openPhotoPicker={getOpenPhotoPicker()} />
+              ) : (
+                <EditableTypedSection
+                  definition={getDefinition()}
+                  section={section}
+                  puckProps={props}
+                  registration={registration}
+                  disabled={getDisabled()}
+                />
+              );
             return (
-              <EditableTypedSection
-                definition={getDefinition()}
-                section={section}
-                puckProps={props}
-                registration={registration}
-                disabled={getDisabled()}
-              />
+              <SectionLanguageFrame sectionId={section.id}>
+                {drawn}
+              </SectionLanguageFrame>
             );
           },
           resolvePermissions: (data: { props: { id: string } }) => ({
@@ -1351,6 +1517,11 @@ export function VisualComponentEditor({
   language,
   missingPaths = noMissingPaths,
   missingLabel = "",
+  outOfDatePaths = noMissingPaths,
+  outOfDateLabel = "",
+  siteLanguages,
+  onSectionShown = ignoreSectionShown,
+  onSectionAdded = ignoreSectionAdded,
   onTextFocus = ignoreTextFocus,
   missingTextHighlight,
 }: {
@@ -1397,6 +1568,20 @@ export function VisualComponentEditor({
   missingPaths?: ReadonlySet<string>;
   /** The mark beside a text with no translation, such as "needs French". */
   missingLabel?: string;
+  /** The field paths whose translation must be checked (#300). */
+  outOfDatePaths?: ReadonlySet<string>;
+  /** The mark beside such a text, such as "English changed — check this". */
+  outOfDateLabel?: string;
+  /**
+   * The site's languages. With more than one, the section menu offers "Hide
+   * in French", and a section hidden in the language shown is dimmed with a
+   * way to show it (spec #291 section 4.5).
+   */
+  siteLanguages?: SiteLanguages;
+  /** Shows or hides one section of this page in one language. */
+  onSectionShown?(sectionId: string, language: string, shown: boolean): void;
+  /** Called with the id of a section "Add section" puts on the page. */
+  onSectionAdded?(sectionId: string): void;
   /** Called when the owner puts the caret in a text on the canvas. */
   onTextFocus?(fieldPath: string): void;
   /** Brings one text in front of the owner ("Next missing text"). */
@@ -1404,14 +1589,22 @@ export function VisualComponentEditor({
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
+  const sectionShownRef = useRef(onSectionShown);
+  sectionShownRef.current = onSectionShown;
   const canvasText = useMemo<CanvasTextContext>(
     () => ({
       page,
       missingPaths,
       missingLabel,
+      outOfDatePaths,
+      outOfDateLabel,
+      siteLanguages,
+      language,
+      onSectionShown: (sectionId, tag, shown) =>
+        sectionShownRef.current(sectionId, tag, shown),
       onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),
     }),
-    [page, missingPaths, missingLabel],
+    [page, missingPaths, missingLabel, outOfDatePaths, outOfDateLabel, siteLanguages, language],
   );
   const initialData = useMemo(
     () => definitionToPuckData(page, installedPageComponentRegistry),
@@ -1579,7 +1772,7 @@ export function VisualComponentEditor({
                 />
                 <PanelFields />
                 <PanelWhenEmpty>{panelWhenEmpty}</PanelWhenEmpty>
-                <AddSectionMenu disabled={disabled} />
+                <AddSectionMenu disabled={disabled} onAdded={onSectionAdded} />
               </aside>
             </div>
           </Puck.Layout>

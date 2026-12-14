@@ -9,6 +9,7 @@ import type {
   Translations,
 } from "./index";
 import {
+  blogPostFieldPaths,
   listEditableSiteFields,
   listTranslatableSiteFields,
   serializeSiteDefinitionRichTextForPublication,
@@ -779,6 +780,47 @@ export function pruneTranslations(
   );
 }
 
+/**
+ * The definition with one section hidden in, or shown in, one language
+ * (spec #291 section 4.5). An empty `hiddenIn` list is taken out, because
+ * "shown in every language" has one stored form (ADR-0056 section 5). A
+ * section the page does not hold is no change.
+ *
+ * Which languages a section is hidden in is a layout choice, so a save
+ * carries it in the page composition.
+ */
+export function setSectionHiddenIn(
+  definition: SiteDefinition,
+  pageId: string,
+  sectionId: string,
+  language: string,
+  hidden: boolean,
+): SiteDefinition {
+  const page = definition.pages.find(({ id }) => id === pageId);
+  if (page === undefined || !page.sections.some(({ id }) => id === sectionId)) {
+    return definition;
+  }
+  const withList = (section: PageSection): PageSection => {
+    const others = (section.hiddenIn ?? []).filter((tag) => tag !== language);
+    const hiddenIn = hidden ? [...others, language] : others;
+    const { hiddenIn: _previous, ...rest } = section;
+    return (hiddenIn.length === 0 ? rest : { ...rest, hiddenIn }) as PageSection;
+  };
+  return {
+    ...definition,
+    pages: definition.pages.map((candidate) =>
+      candidate.id !== pageId
+        ? candidate
+        : {
+            ...candidate,
+            sections: candidate.sections.map((section) =>
+              section.id === sectionId ? withList(section) : section,
+            ),
+          },
+    ),
+  };
+}
+
 /** What the editor draws for one language. */
 export type EditorLanguageView = Readonly<{
   /**
@@ -796,6 +838,25 @@ export type EditorLanguageView = Readonly<{
    * still has to write it. Empty in the default language.
    */
   missingPaths: ReadonlySet<string>;
+  /**
+   * The translations shown in this language whose default-language text
+   * changed after they were written or last confirmed (decision 14), keyed
+   * by field path. Each holds the old default-language text (`basis`), the
+   * current one (`current`) and the translation (`value`), so the editor can
+   * show the old and the new text side by side. Empty in the default
+   * language.
+   */
+  outOfDate: ReadonlyMap<string, OutOfDateTranslation>;
+}>;
+
+/** One translation to check: what it was written against, and what is there now. */
+export type OutOfDateTranslation = Readonly<{
+  /** The default-language text when the translation was written. */
+  basis: TranslationText;
+  /** The default-language text now. */
+  current: TranslationText;
+  /** The translation as it is stored. */
+  value: TranslationText;
 }>;
 
 /**
@@ -809,7 +870,7 @@ export function editorLanguageView(
   pageComponents?: PageComponentRegistry,
 ): EditorLanguageView {
   if (language === definition.site.languages.default) {
-    return { definition, missingPaths: new Set() };
+    return { definition, missingPaths: new Set(), outOfDate: new Map() };
   }
   const shownPaths = new Set(
     listTranslatableSiteFields(
@@ -818,8 +879,9 @@ export function editorLanguageView(
     ).map(({ path }) => path),
   );
   const stored = translationsInLanguage(definition, language);
+  const fields = listTranslatableSiteFields(definition, pageComponents);
   const missingPaths = new Set(
-    listTranslatableSiteFields(definition, pageComponents)
+    fields
       .filter(
         (field) =>
           field.role !== "slug" &&
@@ -829,9 +891,26 @@ export function editorLanguageView(
       )
       .map(({ path }) => path),
   );
+  const outOfDate = new Map<string, OutOfDateTranslation>();
+  for (const field of fields) {
+    const translation = stored.get(field.path);
+    if (
+      translation === undefined ||
+      !shownPaths.has(field.path) ||
+      !isTranslationOutOfDate(translation, field.value)
+    ) {
+      continue;
+    }
+    outOfDate.set(field.path, {
+      basis: translation.basis,
+      current: field.value,
+      value: translation.value,
+    });
+  }
   return {
     definition: translatedDefinition(definition, language, pageComponents),
     missingPaths,
+    outOfDate,
   };
 }
 
@@ -854,21 +933,80 @@ export type TranslationWorkItem = Readonly<{
   );
 
 /**
- * The field paths of one page in field-list order, as the page editor lists
- * them: every field whose page is this page, and every field that names no
- * page. The fields that name no page are the texts of the whole site and the
- * texts of every post, so a page's count of missing translations includes
- * them. The page editor's count and the MCP page count both use this list
- * (issue #298). Issue #300 decides whether post texts stay in a page's count.
+ * The field paths a page's translation count covers, in field-list order:
+ * every field whose page is this page, and every field of the whole site (the
+ * site name, the navigation, the footer), because those show on every page.
+ *
+ * A post's texts are not here. They are not on the page, and a post counts
+ * its own texts (`translationCounts`). Issue #300 decided this: before, one
+ * missing post title counted on every page.
+ *
+ * The page editor's count, the page list and the MCP page count all use this
+ * list, so the three never differ.
  */
 export function editorPageFieldPaths(
   definition: SiteDefinition,
   pageId: string,
   pageComponents?: PageComponentRegistry,
 ): string[] {
+  const postPaths = blogPostFieldPaths(definition, pageComponents);
   return listEditableSiteFields(definition, pageComponents)
-    .filter((field) => field.pageId === undefined || field.pageId === pageId)
+    .filter(
+      (field) =>
+        !postPaths.has(field.path) &&
+        (field.pageId === undefined || field.pageId === pageId),
+    )
     .map(({ path }) => path);
+}
+
+/** How many texts of one page or post one language still needs. */
+export type TranslationCounts = Readonly<{
+  /** Texts with no translation: the texts "to write". */
+  missing: number;
+  /** Translations whose default-language text changed: the texts "to check". */
+  outOfDate: number;
+}>;
+
+function countWork(items: ReadonlyArray<TranslationWorkItem>): TranslationCounts {
+  return {
+    missing: items.filter(({ status }) => status === "missing").length,
+    outOfDate: items.filter(({ status }) => status === "outOfDate").length,
+  };
+}
+
+/**
+ * The counts of texts to write and texts to check in one language, for each
+ * page and each post (spec #291 sections 4.1 and 5.9).
+ *
+ * A page counts the paths `editorPageFieldPaths` gives: its own texts and the
+ * texts of the whole site. A post counts its own texts. This is the one count:
+ * the page list, the page editor and MCP all read it. Every count is zero in
+ * the default language.
+ */
+export function translationCounts(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents?: PageComponentRegistry,
+): Readonly<{
+  page(pageId: string): TranslationCounts;
+  post(postId: string): TranslationCounts;
+}> {
+  const work = translationWork(definition, language, pageComponents);
+  return {
+    page(pageId) {
+      const paths = new Set(
+        editorPageFieldPaths(definition, pageId, pageComponents),
+      );
+      return countWork(work.filter(({ path }) => paths.has(path)));
+    },
+    post(postId) {
+      return countWork(
+        work.filter(
+          ({ owner }) => owner.kind === "post" && owner.postId === postId,
+        ),
+      );
+    },
+  };
 }
 
 /**
@@ -884,14 +1022,11 @@ export function translationWork(
   pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<TranslationWorkItem> {
   if (language === definition.site.languages.default) return [];
-  const { missingPaths } = editorLanguageView(definition, language, pageComponents);
-  const shownPaths = new Set(
-    listTranslatableSiteFields(
-      languageView(definition, language, pageComponents).definition,
-      pageComponents,
-    ).map(({ path }) => path),
+  const { missingPaths, outOfDate } = editorLanguageView(
+    definition,
+    language,
+    pageComponents,
   );
-  const stored = translationsInLanguage(definition, language);
   return listTranslatableSiteFields(definition, pageComponents).flatMap(
     (field): TranslationWorkItem[] => {
       const base = {
@@ -901,21 +1036,10 @@ export function translationWork(
         defaultValue: field.value,
       };
       if (missingPaths.has(field.path)) return [{ ...base, status: "missing" }];
-      const translation = stored.get(field.path);
-      if (
-        translation === undefined ||
-        !shownPaths.has(field.path) ||
-        !isTranslationOutOfDate(translation, field.value)
-      ) {
-        return [];
-      }
+      const check = outOfDate.get(field.path);
+      if (check === undefined) return [];
       return [
-        {
-          ...base,
-          status: "outOfDate",
-          basis: translation.basis,
-          value: translation.value,
-        },
+        { ...base, status: "outOfDate", basis: check.basis, value: check.value },
       ];
     },
   );

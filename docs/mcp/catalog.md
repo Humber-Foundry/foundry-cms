@@ -352,10 +352,9 @@ is that language view: translated text, and no page, post or section hidden
 in it. `foundry.site.get` adds `translationCounts`, one entry per page and
 post, and each list item and document adds `translations`, with the count of
 `missing` and `outOfDate` texts. A post counts its own texts. A page counts
-what the page editor counts for it: its own texts, the texts of the whole
-site, and the texts of every post shown in that language. So one missing
-post title counts on every page and on its post. #300 decides whether post
-texts stay in a page's count. A slug with no translation uses the
+what the page editor and the Pages list count for it: its own texts and the
+texts of the whole site. A post's texts are not in a page's count (#300), so
+one missing post title counts on its post only. A slug with no translation uses the
 default-language slug, so it is never counted as missing. A cursor is bound
 to its language. A language the site does not have is refused with
 `language_not_on_site`.

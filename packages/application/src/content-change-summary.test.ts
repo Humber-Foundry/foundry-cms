@@ -518,3 +518,87 @@ describe("content change summary for an installation-registered section", () => 
     expect(summary.changedDocuments).toEqual(["About us — Card grid removed"]);
   });
 });
+
+/**
+ * Issue #300: "Hide in French" in the section menu and "This page in:
+ * English, French" in the page settings appear in the review summary.
+ */
+describe("content change summary of section and page languages", () => {
+  const twoLanguages: SiteDefinition = {
+    ...twoPages,
+    site: {
+      ...twoPages.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+
+  it("names a section hidden in a language, and shown again", () => {
+    const hidden = editAboutHero(twoLanguages, { hiddenIn: ["fr"] });
+
+    expect(
+      createContentChangeSummary({ base: twoLanguages, draft: hidden }).changedDocuments,
+    ).toEqual(["About us — Hero hidden in French"]);
+    expect(
+      createContentChangeSummary({ base: hidden, draft: twoLanguages }).changedDocuments,
+    ).toEqual(["About us — Hero shown in French"]);
+  });
+
+  it("names where a section added in one language is hidden", () => {
+    const about = aboutPage(twoLanguages);
+    const added: SiteDefinition = {
+      ...twoLanguages,
+      pages: twoLanguages.pages.map((page) =>
+        page.id !== "page_about"
+          ? page
+          : {
+              ...page,
+              sections: [
+                ...page.sections,
+                {
+                  ...(about.sections[0]! as Extract<SitePage["sections"][number], { type: "hero" }>),
+                  id: "section_about_more",
+                  primaryAction: {
+                    id: "action_more_start",
+                    label: "Start",
+                    href: "#section_about_hero" as const,
+                  },
+                  ...(about.sections[0]!.type === "hero" &&
+                  about.sections[0]!.secondaryAction !== undefined
+                    ? {
+                        secondaryAction: {
+                          ...about.sections[0]!.secondaryAction,
+                          id: "action_more_explore",
+                        },
+                      }
+                    : {}),
+                  hiddenIn: ["en"],
+                },
+              ],
+            },
+      ),
+    };
+
+    const [line] = createContentChangeSummary({
+      base: twoLanguages,
+      draft: added,
+    }).changedDocuments;
+    expect(line).toMatch(/^About us — /u);
+    expect(line).toMatch(/Hero added, Hero hidden in English$/u);
+  });
+
+  it("names a page no longer shown in a language, and shown again", () => {
+    const englishOnly: SiteDefinition = {
+      ...twoLanguages,
+      pages: twoLanguages.pages.map((page) =>
+        page.id === "page_about" ? { ...page, languages: ["en"] } : page,
+      ),
+    };
+
+    const hidden = createContentChangeSummary({ base: twoLanguages, draft: englishOnly });
+    expect(hidden.changedDocuments).toEqual(["About us — Page no longer shown in French"]);
+    expect(hidden.publicEffect).toContain("The page at /about changes.");
+    expect(
+      createContentChangeSummary({ base: englishOnly, draft: twoLanguages }).changedDocuments,
+    ).toEqual(["About us — Page now shown in French"]);
+  });
+});

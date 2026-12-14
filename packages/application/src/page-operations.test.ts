@@ -704,3 +704,100 @@ describe("restructurePage", () => {
     ).rejects.toBeInstanceOf(ContentWorkspaceAccessError);
   });
 });
+
+/**
+ * Issue #300: "This page in: English, French". The page settings dialog
+ * sends the page's languages with its name and address.
+ */
+describe("renamePage with the page's languages", () => {
+  async function twoLanguageDraftWithPage() {
+    const application = createContentRevisionApplication({
+      siteDefinition: {
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+      },
+      store: createInMemoryContentRevisionStore({}),
+      workspaceId,
+      actorId,
+      rendererVersion: "renderer-commit-a",
+      productionBase: "published:site_foundry_reference@1.1.0",
+    });
+    await application.commands.create({
+      actorId,
+      workspaceId,
+      idempotencyKey: "open-the-draft-0000001",
+    });
+    const created = await createPage(application);
+    return { application, created };
+  }
+
+  it("shows the page in the languages it names, and in every language again", async () => {
+    const { application, created } = await twoLanguageDraftWithPage();
+    const englishOnly = await application.commands.renamePage({
+      ...commandInputs,
+      baseRevision: created.revision.revision,
+      idempotencyKey: "page-languages-english-1",
+      pageId: created.pageId,
+      title: "About us",
+      slug: "about-us",
+      languages: ["en"],
+    });
+    expect(findPageById(englishOnly.revision.definition, created.pageId)?.languages).toEqual([
+      "en",
+    ]);
+
+    const every = await application.commands.renamePage({
+      ...commandInputs,
+      baseRevision: englishOnly.revision.revision,
+      idempotencyKey: "page-languages-every-001",
+      pageId: created.pageId,
+      title: "About us",
+      slug: "about-us",
+      languages: ["en", "fr"],
+    });
+    expect(findPageById(every.revision.definition, created.pageId)).not.toHaveProperty(
+      "languages",
+    );
+  });
+
+  it("keeps the languages when the rename names none", async () => {
+    const { application, created } = await twoLanguageDraftWithPage();
+    const englishOnly = await application.commands.renamePage({
+      ...commandInputs,
+      baseRevision: created.revision.revision,
+      idempotencyKey: "page-languages-english-1",
+      pageId: created.pageId,
+      title: "About us",
+      slug: "about-us",
+      languages: ["en"],
+    });
+    const renamed = await application.commands.renamePage({
+      ...commandInputs,
+      baseRevision: englishOnly.revision.revision,
+      idempotencyKey: "rename-about-page-000001",
+      pageId: created.pageId,
+      title: "Our story",
+      slug: "our-story",
+    });
+    expect(findPageById(renamed.revision.definition, created.pageId)?.languages).toEqual(["en"]);
+  });
+
+  it("refuses to take the home page out of a language", async () => {
+    const { application, created } = await twoLanguageDraftWithPage();
+    const error = await refusal(() =>
+      application.commands.renamePage({
+        ...commandInputs,
+        baseRevision: created.revision.revision,
+        idempotencyKey: "page-languages-home-0001",
+        pageId: homePage(referenceSiteDefinition).id,
+        title: homePage(referenceSiteDefinition).title,
+        slug: "",
+        languages: ["en"],
+      }),
+    );
+    expect(error.fields.languages).toBe("The home page is shown in every language.");
+  });
+});

@@ -777,6 +777,46 @@ function withSectionVariant(
 }
 
 /**
+ * The definition with one page shown in `languages` (spec #291 section 4.5,
+ * "This page in: English, French"). The list is stored in the site's order.
+ * A list of every site language is stored as no list, because "every
+ * language" has one stored form (ADR-0056 section 5).
+ *
+ * The home page is shown in every language, because each language needs a
+ * home page at `/<lang>/` (ADR-0056 section 4), so a shorter list for it is
+ * refused.
+ */
+export function setPageLanguages(
+  definition: SiteDefinition,
+  pageId: string,
+  languages: ReadonlyArray<string>,
+): SiteDefinition {
+  const page = definition.pages.find(({ id }) => id === pageId);
+  if (page === undefined) {
+    throw new PageLifecycleError("page_not_found", {
+      pageId: "That page is not in this draft any more.",
+    });
+  }
+  pageLanguages(definition, languages);
+  const { available } = definition.site.languages;
+  const ordered = available.filter((tag) => languages.includes(tag));
+  if (page.slug === homePageSlug && ordered.length !== available.length) {
+    throw new PageLifecycleError("page_is_home", {
+      languages: "The home page is shown in every language.",
+    });
+  }
+  const { languages: _previous, ...rest } = page;
+  const next: SitePage =
+    ordered.length === available.length ? rest : { ...rest, languages: ordered };
+  return {
+    ...definition,
+    pages: definition.pages.map((candidate) =>
+      candidate.id === pageId ? next : candidate,
+    ),
+  };
+}
+
+/**
  * The section with `language` added to or taken out of its `hiddenIn` list.
  * An empty list is taken out, because "shown everywhere" has one stored form.
  */
