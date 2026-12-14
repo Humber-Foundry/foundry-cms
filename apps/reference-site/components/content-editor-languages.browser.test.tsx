@@ -86,6 +86,63 @@ function twoLanguageSite(): SiteDefinition {
   );
 }
 
+/**
+ * The two-language site with an attention story after the hero. Its texts on
+ * the canvas already have French, so its first missing text is the image
+ * description, which is only in the story's own fields. Those fields draw
+ * after the story is selected.
+ */
+function withAttentionStory(site: SiteDefinition): SiteDefinition {
+  const story = {
+    id: "section_story",
+    type: "registered",
+    component: "attentionStory",
+    props: {
+      title: "How it works",
+      introduction: "People call it many things.",
+      statementBefore: "What it comes down to is ",
+      statementHighlight: "paying attention",
+      body: "To what is said, and to what sits beneath it.",
+      attentionLabel: "Worth paying attention to:",
+      attentionHint: "go on, move them around",
+      notes: [{ id: "note_space", body: "the space between people", tone: "green" }],
+      quote: "That is not accidental.",
+      imageSrc: "/foundry-workshop.svg",
+      imageAlt: "A presenter writing on a whiteboard.",
+    },
+  } as unknown as SiteDefinition["pages"][number]["sections"][number];
+  const home = homePage(site);
+  let withStory: SiteDefinition = {
+    ...site,
+    pages: site.pages.map((page) =>
+      page.id === home.id
+        ? { ...page, sections: [page.sections[0]!, story, ...page.sections.slice(1)] }
+        : page,
+    ),
+  };
+  const french: Record<string, string> = {
+    title: "Comment ça marche",
+    introduction: "On lui donne bien des noms.",
+    statementBefore: "Au fond, il s'agit de ",
+    statementHighlight: "prêter attention",
+    body: "À ce qui est dit, et à ce qui se cache dessous.",
+    attentionLabel: "À surveiller :",
+    attentionHint: "allez-y, déplacez-les",
+    "notes.note_space.body": "l'espace entre les gens",
+    quote: "Ce n'est pas un hasard.",
+  };
+  for (const [key, value] of Object.entries(french)) {
+    withStory = setTranslation(
+      withStory,
+      "fr",
+      `section_story.props.${key}`,
+      value,
+      registry,
+    );
+  }
+  return withStory;
+}
+
 const englishHeroTitle = (() => {
   const hero = homePage(installedSiteDefinition).sections.find(
     ({ id }) => id === "section_hero",
@@ -323,6 +380,12 @@ async function selectSection(host: HTMLElement, sectionId: string) {
     () => host.querySelector(".section-actions") !== null,
     "the selected section's controls",
   );
+}
+
+/** Whether a field is drawn in the side panel. */
+function fieldIsDrawn(fieldPath: string): boolean {
+  const holder = document.querySelector(`[data-field-path="${fieldPath}"]`);
+  return holder !== null && holder.getClientRects().length > 0;
 }
 
 /**
@@ -685,6 +748,39 @@ describe("editing a two-language site (#299)", () => {
     // needs more than the default 15 seconds.
   }, 60_000);
 
+  it("stores nothing when the owner only visits a missing canvas text whose style shows it in capitals", async () => {
+    const workspaceId = "workspace_languages_visit_only";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasText(host, "section_hero.eyebrow") !== null,
+      "the hero eyebrow on the canvas",
+    );
+    // The eyebrow's style shows it in capitals. The owner puts the caret in
+    // it and leaves without typing.
+    canvasText(host, "section_hero.eyebrow")!.focus();
+    await waitFor(
+      () => focusedFieldPath() === "section_hero.eyebrow",
+      "the caret in the eyebrow",
+    );
+    await userEvent.click(buttonNamed(host, "Next missing text →")!);
+    await waitFor(
+      () => focusedFieldPath() !== "section_hero.eyebrow",
+      "the caret out of the eyebrow",
+    );
+    // Long enough for an autosave to start.
+    await new Promise((resolve) => window.setTimeout(resolve, 1_500));
+    expect(
+      route.saves.flatMap((body) => body.edits).map((edit) => edit.path),
+    ).not.toContain("section_hero.eyebrow");
+    expect(
+      findTranslation(route.stored(), "fr", "section_hero.eyebrow", registry),
+    ).toBeUndefined();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("stops 'Next missing text' when the owner clicks another text and types, so the caret, the text and the selection stay theirs", async () => {
     const workspaceId = "workspace_languages_owner_acts";
     await clearContentEditorOutbox(workspaceId);
@@ -737,6 +833,127 @@ describe("editing a two-language site (#299)", () => {
       document.querySelector('[data-field-path="section_newsletter.props.title"]'),
     ).toBeNull();
     expect(document.querySelector(".editor-side-page")).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  /**
+   * Walks "Next missing text" to the hero's last missing text, so the next
+   * one is the story's image description. Then the browser is slowed ten
+   * times and "Next" is clicked: the story is selected, and its fields draw
+   * late.
+   */
+  async function requestStoryImageDescription(host: HTMLElement) {
+    const next = buttonNamed(host, "Next missing text →")!;
+    for (let step = 0; focusedFieldPath() !== "action_explore.label"; step += 1) {
+      expect(step, "steps to action_explore.label").toBeLessThan(40);
+      next.focus();
+      next.click();
+      await waitFor(
+        () => focusedFieldPath() !== null,
+        "the caret in the next missing text",
+      );
+    }
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
+    next.focus();
+    next.click();
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+  }
+
+  async function mountStorySite(workspaceId: string) {
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(withAttentionStory(twoLanguageSite()));
+    const { host } = mount(workspaceId, withAttentionStory(twoLanguageSite()), {
+      language: "fr",
+    });
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasText(host, "section_story.props.title") !== null,
+      "the story title on the canvas",
+    );
+    return { host, route };
+  }
+
+  it("leaves the caret with the owner who clicks and types in the same section while the next missing text draws", async () => {
+    const workspaceId = "workspace_languages_same_section";
+    const { host } = await mountStorySite(workspaceId);
+    await requestStoryImageDescription(host);
+    // The owner clicks the story's title on the canvas, in the same section,
+    // and types. The story stays selected, so its image description still
+    // draws after that.
+    const title = canvasText(host, "section_story.props.title")!;
+    title.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    title.focus();
+    await userEvent.keyboard("Oui");
+    await waitFor(
+      () => fieldIsDrawn("section_story.props.imageAlt"),
+      "the story's image description in its fields",
+    );
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    expect(focusedFieldPath()).toBe("section_story.props.title");
+    expect(canvasText(host, "section_story.props.title")?.textContent).toContain(
+      "Oui",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("ends 'Next missing text' when the focus moves without a pointer or a key", async () => {
+    const workspaceId = "workspace_languages_focus_only";
+    const { host } = await mountStorySite(workspaceId);
+    await requestStoryImageDescription(host);
+    // Something moves the focus to the story's title, with no pointer press
+    // and no key press, for example a screen reader or a script.
+    canvasText(host, "section_story.props.title")!.focus();
+    await waitFor(
+      () => fieldIsDrawn("section_story.props.imageAlt"),
+      "the story's image description in its fields",
+    );
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    expect(focusedFieldPath()).toBe("section_story.props.title");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("does not start 'Next missing text' again after Undo rebuilds the editor", async () => {
+    const workspaceId = "workspace_languages_undo_rebuild";
+    const { host, route } = await mountStorySite(workspaceId);
+    // An edit, so that Undo has something to undo. The editor is rebuilt
+    // after it, as after any edit in the page's field list.
+    const pageTitle = document.querySelector<HTMLInputElement>(
+      '[data-field-path="page_home.title"] input',
+    )!;
+    await userEvent.fill(pageTitle, "Accueil");
+    const undo = buttonNamed(host, "Undo")!;
+    await waitFor(() => !undo.disabled, "Undo to be on");
+    await waitFor(
+      () => canvasText(host, "section_story.props.title") !== null,
+      "the rebuilt canvas",
+    );
+    // The edit is saved, and the editor is open for typing again.
+    await waitFor(() => route.saves.length > 0, "the save of the edit");
+    await waitFor(
+      () =>
+        document.querySelector<HTMLInputElement>(
+          '[data-field-path="page_home.title"] input',
+        )?.disabled === false,
+      "the editor to open again after the save",
+    );
+
+    await requestStoryImageDescription(host);
+    // The owner presses Undo while the story's fields draw. Undo changes
+    // the draft from outside the canvas, so the editor is rebuilt.
+    undo.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    undo.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    // The rebuilt editor has no section selected, and nothing selected the
+    // story again or put the caret in its image description.
+    expect(focusedFieldPath()).not.toBe("section_story.props.imageAlt");
+    expect(document.querySelector(".editor-side-page")).not.toBeNull();
     await clearContentEditorOutbox(workspaceId);
   });
 

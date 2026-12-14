@@ -101,8 +101,17 @@ export function InlineText({
     return multiline ? trimmed : trimmed.replaceAll("\n", " ");
   };
 
+  // What the text read as when the caret went in. `innerText` follows the
+  // text's style, so a text shown in capitals reads in capitals. Leaving a
+  // text without typing must store nothing, so a commit compares with this,
+  // not only with the stored value.
+  const readAtFocus = useRef<string | undefined>(undefined);
+
   const commit = () => {
     const next = readValue();
+    const atFocus = readAtFocus.current;
+    readAtFocus.current = undefined;
+    if (next === atFocus) return;
     if (next === lastCommitted.current) return;
     if (onCommit(next)) {
       lastCommitted.current = next;
@@ -135,7 +144,10 @@ export function InlineText({
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
-      onFocus={() => onSelectSection?.()}
+      onFocus={() => {
+        readAtFocus.current = readValue();
+        onSelectSection?.();
+      }}
       onBlur={commit}
       onClick={(event) => {
         // Some of this text lives inside real links and buttons; a click here

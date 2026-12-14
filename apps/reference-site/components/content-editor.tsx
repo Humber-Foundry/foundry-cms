@@ -106,7 +106,8 @@ import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
   VisualComponentEditor,
-  type CanvasFocusRequest,
+  type PendingFocus,
+  type PendingFocusControl,
 } from "./visual-component-editor";
 // Type only — erased at compile, so the server-only module is never bundled
 // into this client component.
@@ -392,9 +393,23 @@ export function ContentEditor({
   // The text the owner last moved to or put the caret in, so "Next missing
   // text" goes on from there and "Same in French" knows which text it means.
   const [focusedText, setFocusedText] = useState<string | undefined>();
-  const [focusRequest, setFocusRequest] = useState<
-    CanvasFocusRequest | undefined
-  >();
+  // "Next missing text": the text that takes the caret when it is drawn. It
+  // is kept here, above the editor, so a rebuilt editor does not start it
+  // again. It is used once, and any action of the owner ends it.
+  const [pendingFocus, setPendingFocus] = useState<PendingFocus | undefined>();
+  const pendingFocusIds = useRef(0);
+  const pendingFocusSelectedFor = useRef<number | undefined>(undefined);
+  const endPendingFocus = useCallback((id: number) => {
+    setPendingFocus((current) => (current?.id === id ? undefined : current));
+  }, []);
+  const pendingFocusControl = useMemo<PendingFocusControl>(
+    () => ({
+      pending: pendingFocus,
+      selectedFor: pendingFocusSelectedFor,
+      end: endPendingFocus,
+    }),
+    [pendingFocus, endPendingFocus],
+  );
   /** The language to put in an address: none for the default language. */
   const addressLanguage = inDefaultLanguage ? undefined : language;
   /**
@@ -544,6 +559,20 @@ export function ContentEditor({
     contentEditorStatusLocked(state.status) ||
     recoveryConflicts.length > 0 ||
     publicationBusy;
+
+  // A pending "Next missing text" ends when the language or the page
+  // changes, and when a recovery choice opens: the text it named is no
+  // longer the one in front of the owner.
+  const recoveryOpen =
+    state.status === "conflict" ||
+    state.status === "stale" ||
+    recoveryConflicts.length > 0;
+  useEffect(() => {
+    setPendingFocus(undefined);
+  }, [language, selectedPage.id]);
+  useEffect(() => {
+    if (recoveryOpen) setPendingFocus(undefined);
+  }, [recoveryOpen]);
 
   useEffect(() => {
     if (revisionHead.revision > state.persistedRevision) {
@@ -2150,12 +2179,14 @@ export function ContentEditor({
     setEditorMode("edit");
     setMobileControlsOpen(false);
     setFocusedText(path);
-    setFocusRequest((previous) => ({
+    // A new request replaces a pending one; there is never a queue.
+    pendingFocusIds.current += 1;
+    setPendingFocus({
+      id: pendingFocusIds.current,
       fieldPath: path,
       sectionId: sectionIdOfFieldPath(viewPage, path),
       inPageList: shownFields.some((field) => field.path === path),
-      nonce: (previous?.nonce ?? 0) + 1,
-    }));
+    });
   }
 
   // EN | FR in the top bar. Only a site with more than one language has it.
@@ -2473,7 +2504,7 @@ export function ContentEditor({
             missingPaths={languageView.missingPaths}
             missingLabel={missingLabel}
             onTextFocus={setFocusedText}
-            focusRequest={focusRequest}
+            pendingFocus={pendingFocusControl}
             disabled={editorLocked}
             media={{
               csrfToken: mutationToken,
