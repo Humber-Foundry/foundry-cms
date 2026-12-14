@@ -3,7 +3,9 @@ import {
   clearTranslation,
   findPageById,
   listTranslatableSiteFields,
+  findTranslation,
   setTranslation,
+  setTranslationEntry,
   translationChanges,
   listEditableSiteFields,
   pageCompositionSlotId,
@@ -354,6 +356,58 @@ function localTranslationChanges(
   };
 }
 
+/** The languages a section is hidden in, as one comparable string. */
+function sectionLanguagesKey(
+  definition: SiteDefinition | undefined,
+  pageId: string,
+  sectionId: string,
+): string {
+  const section = definition
+    ?.pages.find(({ id }) => id === pageId)
+    ?.sections.find(({ id }) => id === sectionId);
+  return JSON.stringify(section?.hiddenIn ?? []);
+}
+
+/**
+ * `merged` with each section's hidden languages that this tab changed and
+ * has not saved: "Hide in French" or "Show in French" (#300). A section this
+ * tab did not change keeps the languages of the incoming revision, so a hide
+ * saved in another tab is kept too. A section the incoming revision removed
+ * is left out.
+ */
+function withLocalSectionLanguages(
+  merged: SiteDefinition,
+  state: ContentEditorState,
+  sent: SiteDefinition | undefined,
+): SiteDefinition {
+  let result = merged;
+  for (const page of state.workingDefinition.pages) {
+    for (const section of page.sections) {
+      const working = sectionLanguagesKey(state.workingDefinition, page.id, section.id);
+      const changed =
+        working !== sectionLanguagesKey(state.persistedDefinition, page.id, section.id) ||
+        (sent !== undefined &&
+          working !== sectionLanguagesKey(sent, page.id, section.id));
+      if (!changed) continue;
+      const target = result.pages.find(({ id }) => id === page.id);
+      if (!target?.sections.some(({ id }) => id === section.id)) continue;
+      result = replacePage(result, {
+        ...target,
+        sections: target.sections.map((candidate) => {
+          if (candidate.id !== section.id) return candidate;
+          const { hiddenIn: _incoming, ...rest } = candidate;
+          return (
+            section.hiddenIn === undefined || section.hiddenIn.length === 0
+              ? rest
+              : { ...rest, hiddenIn: [...section.hiddenIn] }
+          ) as typeof candidate;
+        }),
+      });
+    }
+  }
+  return result;
+}
+
 function mergeExternalRevision(
   state: ContentEditorState,
   incoming: SiteDefinition,
@@ -421,6 +475,7 @@ function mergeExternalRevision(
     },
     incoming,
   );
+  merged = withLocalSectionLanguages(merged, state, sent);
   for (const field of workingFields) {
     if (!locallyDirtyPaths.has(field.path)) continue;
     const updated = applyFieldEdit(merged, field);
@@ -455,14 +510,32 @@ function mergeExternalRevision(
   // a local change too (#326).
   const { written, cleared } = localTranslationChanges(state, sent);
   for (const { language, path, value } of written) {
+    // The local entry is written whole, with the English the owner checked
+    // it against. With `setTranslation`, a "Still correct" made against
+    // English B would be stored against the English C this revision brings,
+    // and C was never checked (#300).
+    const local = findTranslation(
+      state.workingDefinition,
+      language,
+      path,
+      installedPageComponentRegistry,
+    );
     const translate = (definition: SiteDefinition) =>
-      setTranslation(
-        definition,
-        language,
-        path,
-        value,
-        installedPageComponentRegistry,
-      );
+      local === undefined
+        ? setTranslation(
+            definition,
+            language,
+            path,
+            value,
+            installedPageComponentRegistry,
+          )
+        : setTranslationEntry(
+            definition,
+            language,
+            path,
+            local,
+            installedPageComponentRegistry,
+          );
     try {
       merged = translate(merged);
     } catch {

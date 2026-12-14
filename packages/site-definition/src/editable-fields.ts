@@ -39,7 +39,11 @@ import type {
   PageComponentRegistry,
 } from "./page-component-registry";
 import { parseSiteHref } from "./site-href";
-import { isTranslationLanguage, setTranslation } from "./languages";
+import {
+  isTranslationLanguage,
+  setTranslation,
+  setTranslationEntry,
+} from "./languages";
 
 /**
  * One field edit. `language` names the site language the text is in. Absent,
@@ -54,12 +58,20 @@ export type SiteDefinitionEdit =
       format?: "plainText";
       value: string;
       language?: string;
+      /**
+       * Only on a translation edit: the default-language text the owner
+       * checked the translation against, in the same format as `value`.
+       * Absent: the translation's `basis` is the text this save leaves in
+       * the field (#300).
+       */
+      basis?: string;
     }>
   | Readonly<{
       path: string;
       format: "richText";
       value: SerializedRichTextDocument;
       language?: string;
+      basis?: SerializedRichTextDocument;
     }>;
 
 /** Whether an edit writes a translation instead of the field itself. */
@@ -78,6 +90,43 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
   return edit.format === "richText"
     ? parseSerializedRichTextDocument(edit.value)
     : edit.value;
+}
+
+/** The `basis` of an edit as a translation stores it. */
+function translationBasis(
+  edit: SiteDefinitionEdit & Readonly<{ basis: string }>,
+): string | RichTextDocument {
+  return edit.format === "richText"
+    ? parseSerializedRichTextDocument(edit.basis)
+    : edit.basis;
+}
+
+/**
+ * Why the `basis` an edit carries is refused, or `null` when it is accepted
+ * or absent. A basis is accepted only on a translation edit. It has the
+ * format of the field and passes the same checks as the field's text.
+ */
+function basisRefusal(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  validate: ((value: string) => string | null) | undefined,
+): string | null {
+  if (edit.basis === undefined) return null;
+  if (!isTranslationEdit(definition, edit)) {
+    return "Only a translation keeps the text it was checked against.";
+  }
+  if (typeof edit.basis !== "string") {
+    return "The checked text does not match the field's format.";
+  }
+  if (edit.format === "richText") {
+    try {
+      parseSerializedRichTextDocument(edit.basis);
+    } catch {
+      return "The checked text does not match the field's format.";
+    }
+    return null;
+  }
+  return validate?.(edit.basis) ?? null;
 }
 
 type EditableSiteFieldBase = Readonly<{
@@ -1578,6 +1627,16 @@ export function applySiteDefinitionEdits(
         errors[edit.path] = failure;
       }
     }
+    if (errors[edit.path] === undefined) {
+      const failure = basisRefusal(
+        definition,
+        edit,
+        bindings.get(edit.path)?.validate,
+      );
+      if (failure !== null) {
+        errors[edit.path] = failure;
+      }
+    }
   }
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
@@ -1601,13 +1660,27 @@ export function applySiteDefinitionEdits(
   let translated = draft as unknown as SiteDefinition;
   for (const edit of edits) {
     if (!isTranslationEdit(definition, edit)) continue;
-    translated = setTranslation(
-      translated,
-      edit.language,
-      edit.path,
-      translationValue(edit),
-      pageComponents,
-    );
+    translated =
+      edit.basis === undefined
+        ? setTranslation(
+            translated,
+            edit.language,
+            edit.path,
+            translationValue(edit),
+            pageComponents,
+          )
+        : setTranslationEntry(
+            translated,
+            edit.language,
+            edit.path,
+            {
+              value: translationValue(edit),
+              basis: translationBasis(
+                edit as SiteDefinitionEdit & Readonly<{ basis: string }>,
+              ),
+            },
+            pageComponents,
+          );
   }
   if (translated !== (draft as unknown as SiteDefinition)) {
     Object.assign(draft, structuredClone(translated));

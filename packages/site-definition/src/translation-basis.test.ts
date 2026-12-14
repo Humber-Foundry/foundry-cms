@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  applySiteDefinitionEdits,
+  createRichTextDocumentFromPlainText,
+  findTranslation,
+  referenceSiteDefinition,
+  serializeRichTextDocument,
+  setTranslation,
+  setTranslationEntry,
+  translationSaveChanges,
+  updateEditableSiteField,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+} from "./index";
+
+/**
+ * Codex round 1 on #300, finding 1: a translation keeps the default-language
+ * text the translator checked (`basis`) through a save. A save edit may carry
+ * that `basis`. Without it, the server sets `basis` to the text the save
+ * leaves in the field, as before.
+ */
+const path = "section_hero.title";
+const richPath = "section_contact.body";
+
+function twoLanguageSite(): SiteDefinition {
+  return {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+}
+
+function withEnglish(definition: SiteDefinition, value: string): SiteDefinition {
+  const result = updateEditableSiteField(definition, { path, value });
+  if (result === null) throw new Error("no hero title");
+  return result;
+}
+
+function apply(definition: SiteDefinition, edits: ReadonlyArray<SiteDefinitionEdit>) {
+  return applySiteDefinitionEdits(definition, edits);
+}
+
+describe("a translation edit that carries its basis", () => {
+  it("stores the basis it carries, not the current English", () => {
+    const site = withEnglish(twoLanguageSite(), "English C");
+
+    const result = apply(site, [
+      { path, value: "Français", language: "fr", basis: "English B" },
+    ]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)).toEqual({
+      value: "Français",
+      basis: "English B",
+    });
+    expect(
+      updateEditableSiteField(result.definition, { path, value: "English C" }),
+    ).toEqual(result.definition);
+  });
+
+  it("stores a rich-text basis as a document", () => {
+    const basis = createRichTextDocumentFromPlainText("Write to us.");
+    const result = apply(twoLanguageSite(), [
+      {
+        path: richPath,
+        format: "richText",
+        value: serializeRichTextDocument(createRichTextDocumentFromPlainText("Écrivez-nous.")),
+        language: "fr",
+        basis: serializeRichTextDocument(basis),
+      },
+    ]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", richPath)?.basis).toEqual(basis);
+  });
+
+  it("sets the basis to the English the save leaves when the edit carries none", () => {
+    const result = apply(twoLanguageSite(), [
+      { path, value: "English C" },
+      { path, value: "Français", language: "fr" },
+    ]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)?.basis).toBe("English C");
+  });
+
+  it("refuses a basis on a default-language edit", () => {
+    const result = apply(twoLanguageSite(), [
+      { path, value: "English", basis: "English B" },
+    ]);
+
+    expect(result).toEqual({
+      ok: false,
+      errors: { [path]: "Only a translation keeps the text it was checked against." },
+    });
+  });
+
+  it("refuses a basis on an edit in the default language", () => {
+    const result = apply(twoLanguageSite(), [
+      { path, value: "English", language: "en", basis: "English B" },
+    ]);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("refuses a plain basis on a rich-text field", () => {
+    const result = apply(twoLanguageSite(), [
+      {
+        path: richPath,
+        format: "richText",
+        value: serializeRichTextDocument(createRichTextDocumentFromPlainText("Écrivez-nous.")),
+        language: "fr",
+        basis: "Write to us." as never,
+      },
+    ]);
+
+    expect(result).toEqual({
+      ok: false,
+      errors: { [richPath]: "The checked text does not match the field's format." },
+    });
+  });
+});
+
+describe("the basis a save sends", () => {
+  it("sends no basis when the translation was checked against the English the save leaves", () => {
+    const stored = setTranslation(withEnglish(twoLanguageSite(), "English A"), "fr", path, "Vieux");
+    const working = setTranslation(stored, "fr", path, "Français");
+
+    expect(translationSaveChanges(stored, working, undefined).edits).toEqual([
+      { path, format: "plainText", value: "Français", language: "fr" },
+    ]);
+  });
+
+  it("sends the basis the owner checked when the English changed after the check", () => {
+    const stored = setTranslation(withEnglish(twoLanguageSite(), "English A"), "fr", path, "Vieux");
+    const checked = setTranslation(withEnglish(stored, "English B"), "fr", path, "Vieux");
+    const working = withEnglish(checked, "English C");
+
+    expect(translationSaveChanges(stored, working, undefined).edits).toEqual([
+      { path, format: "plainText", value: "Vieux", language: "fr", basis: "English B" },
+    ]);
+  });
+
+  it("stores what the owner confirmed when one save changes the English and confirms the French", () => {
+    const stored = setTranslation(withEnglish(twoLanguageSite(), "English A"), "fr", path, "Vieux");
+    // The owner changes the English to B, then confirms the French against B.
+    const working = setTranslation(withEnglish(stored, "English B"), "fr", path, "Vieux");
+    const { edits } = translationSaveChanges(stored, working, undefined);
+
+    const result = apply(stored, [{ path, value: "English B" }, ...edits]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)).toEqual({
+      value: "Vieux",
+      basis: "English B",
+    });
+  });
+
+  it("compares a rich-text basis in its stored form", () => {
+    const stored = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      richPath,
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+    );
+    // The English the translation was written against: the current English.
+    const english = findTranslation(stored, "fr", richPath)!.basis;
+    const working = setTranslationEntry(stored, "fr", richPath, {
+      value: createRichTextDocumentFromPlainText("Écrivez-nous !"),
+      basis: structuredClone(english),
+    });
+
+    expect(
+      translationSaveChanges(stored, working, undefined).edits.every(
+        (edit) => !("basis" in edit),
+      ),
+    ).toBe(true);
+  });
+});

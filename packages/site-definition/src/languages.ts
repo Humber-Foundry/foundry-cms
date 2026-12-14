@@ -181,9 +181,54 @@ export function setTranslation(
   if ((typeof value === "string") !== (field.format === "plainText")) {
     throw new TranslationRefusedError("translation_value_invalid");
   }
+  return withTranslationEntry(definition, field, language, {
+    value,
+    basis: field.value,
+  });
+}
+
+/**
+ * The definition with one translation written or replaced, with the `basis`
+ * given: the default-language text the translator checked. `setTranslation`
+ * gives the current default-language text. A save that carries the basis
+ * the owner checked gives that one, so a later change of the default text
+ * still marks the translation for checking (#300). `basis` never changes the
+ * default-language text.
+ */
+export function setTranslationEntry(
+  definition: SiteDefinition,
+  language: string,
+  path: string,
+  { value, basis }: Translation,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  if (!isTranslationLanguage(definition.site.languages, language)) {
+    throw new TranslationRefusedError("translation_language_invalid");
+  }
+  const field = listTranslatableSiteFields(definition, pageComponents).find(
+    (candidate) => candidate.path === path,
+  );
+  if (field === undefined) {
+    throw new TranslationRefusedError("translation_field_invalid");
+  }
+  const plain = field.format === "plainText";
+  if ((typeof value === "string") !== plain || (typeof basis === "string") !== plain) {
+    throw new TranslationRefusedError("translation_value_invalid");
+  }
+  return withTranslationEntry(definition, field, language, { value, basis });
+}
+
+/** `definition` with `entry` stored on the owner of `field`. */
+function withTranslationEntry(
+  definition: SiteDefinition,
+  field: TranslatableSiteField,
+  language: string,
+  { value, basis }: Translation,
+): SiteDefinition {
+  const path = field.path;
   const entry: Translation = {
     value: structuredClone(value),
-    basis: structuredClone(field.value),
+    basis: structuredClone(basis),
   };
   const withEntry = <Owner extends Readonly<{ translations?: Translations }>>(
     owner: Owner,
@@ -1227,7 +1272,8 @@ export type TranslationSaveChanges = Readonly<{
  * The translations a save must carry, as the save command takes them. Each
  * translation `working` writes becomes a field edit that names its language,
  * with rich text serialized. Each translation it takes out from a stored
- * field is listed in `cleared`. The server sets each `basis` again when it writes.
+ * field is listed in `cleared`. The server sets each `basis` again when it
+ * writes, unless the edit carries the `basis` the owner checked (#300).
  *
  * This is the only function that turns translation changes into save edits.
  * The page editor calls it. The MCP write tools (#298) must call it too.
@@ -1242,12 +1288,26 @@ export function translationSaveChanges(
   working: SiteDefinition,
   pageComponents: PageComponentRegistry | undefined,
 ): TranslationSaveChanges {
+  const workingFields = listTranslatableSiteFields(working, pageComponents);
   const formats = new Map(
-    listTranslatableSiteFields(working, pageComponents).map((field) => [
-      field.path,
-      field.format,
-    ]),
+    workingFields.map((field) => [field.path, field.format]),
   );
+  // The default-language text this save leaves in each field: the server
+  // writes the save's own default-language edits first (#300).
+  const savedDefault = new Map(
+    workingFields.map((field) => [field.path, canonicalJson(field.value)]),
+  );
+  const workingTranslations = everyTranslation(working);
+  // A translation checked against other text than the save leaves carries
+  // that text as its `basis`, compared in its stored form. Otherwise the
+  // server sets the same basis itself, so the edit carries none.
+  const checkedAgainst = (language: string, path: string) => {
+    const basis = workingTranslations.get(JSON.stringify([language, path]))
+      ?.translation.basis;
+    return basis === undefined || canonicalJson(basis) === savedDefault.get(path)
+      ? undefined
+      : basis;
+  };
   // A translation can only be cleared from a field the stored draft has.
   const storedPaths = new Set(
     listTranslatableSiteFields(persisted, pageComponents).map(({ path }) => path),
@@ -1257,6 +1317,7 @@ export function translationSaveChanges(
     edits: written.flatMap(({ language, path, value }): SiteDefinitionEdit[] => {
       const format = formats.get(path);
       if (format === undefined) return [];
+      const basis = checkedAgainst(language, path);
       return [
         format === "richText"
           ? {
@@ -1264,8 +1325,17 @@ export function translationSaveChanges(
               format,
               value: serializeRichTextDocument(value as RichTextDocument),
               language,
+              ...(basis === undefined
+                ? {}
+                : { basis: serializeRichTextDocument(basis as RichTextDocument) }),
             }
-          : { path, format, value: value as string, language },
+          : {
+              path,
+              format,
+              value: value as string,
+              language,
+              ...(basis === undefined ? {} : { basis: basis as string }),
+            },
       ];
     }),
     cleared: cleared.filter(({ path }) => storedPaths.has(path)),

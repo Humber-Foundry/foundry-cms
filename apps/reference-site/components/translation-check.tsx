@@ -1,7 +1,8 @@
-import type {
-  OutOfDateTranslation,
-  RichTextDocument,
-  TranslationText,
+import {
+  languageName,
+  type OutOfDateTranslation,
+  type RichTextDocument,
+  type TranslationText,
 } from "@humber-foundry/site-definition";
 
 import { RichTextRenderer } from "./rich-text-renderer";
@@ -14,11 +15,18 @@ export function outOfDateLabel(defaultLanguageName: string): string {
   return `${defaultLanguageName} changed — check this`;
 }
 
-function TextOf({ value }: { value: TranslationText }) {
+/**
+ * One default-language text. `lang` is the default language's tag, so a
+ * screen reader reads it in that language. The labels around it stay in
+ * English, the dashboard's language (decision 10).
+ */
+function TextOf({ value, lang }: { value: TranslationText; lang: string }) {
   return typeof value === "string" ? (
-    <p className="translation-check-text">{value === "" ? "(empty)" : value}</p>
+    <p className="translation-check-text" lang={lang}>
+      {value === "" ? "(empty)" : value}
+    </p>
   ) : (
-    <div className="translation-check-text translation-check-rich">
+    <div className="translation-check-text translation-check-rich" lang={lang}>
       <RichTextRenderer document={value as RichTextDocument} mediaDelivery="authenticated" />
     </div>
   );
@@ -33,17 +41,18 @@ function TextOf({ value }: { value: TranslationText }) {
 export function TranslationCheck({
   id,
   check,
-  defaultLanguageName,
+  defaultLanguage,
   disabled,
   onStillCorrect,
 }: {
   id?: string;
   check: OutOfDateTranslation;
-  /** The name of the default language, such as "English". */
-  defaultLanguageName: string;
+  /** The default language's BCP 47 tag, such as `en`. */
+  defaultLanguage: string;
   disabled: boolean;
   onStillCorrect(): void;
 }) {
+  const defaultLanguageName = languageName(defaultLanguage);
   return (
     <div
       className="translation-check"
@@ -54,11 +63,11 @@ export function TranslationCheck({
       <div className="translation-check-texts">
         <div className="translation-check-side">
           <p className="translation-check-label">Old {defaultLanguageName}</p>
-          <TextOf value={check.basis} />
+          <TextOf value={check.basis} lang={defaultLanguage} />
         </div>
         <div className="translation-check-side">
           <p className="translation-check-label">New {defaultLanguageName}</p>
-          <TextOf value={check.current} />
+          <TextOf value={check.current} lang={defaultLanguage} />
         </div>
       </div>
       <button

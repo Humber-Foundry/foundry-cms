@@ -1685,6 +1685,103 @@ describe("out-of-date marks and language controls (#300)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("keeps an unsaved 'Still correct' through a reload before the save", async () => {
+    const workspaceId = "workspace_out_of_date_reload";
+    await clearContentEditorOutbox(workspaceId);
+    // The first page never gets an answer: no check reaches the server.
+    const first = fakeRevisionsRoute(outOfDateSite(), { hang: true });
+    const closing = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(closing.host);
+    await waitFor(
+      () => canvasText(closing.host, "section_hero.title") !== null,
+      "the hero title",
+    );
+    canvasText(closing.host, "section_hero.title")!.focus();
+    await waitFor(() => stripCheck(closing.host) !== null, "the check of the hero title");
+    await userEvent.click(buttonNamed(closing.host, "✓ Still correct")!);
+    // Browser recovery storage holds the check, with the English it was
+    // checked against, before any save answers.
+    let record = await readContentEditorOutbox(workspaceId);
+    const holdsCheck = () =>
+      [...(record?.edits ?? []), ...(record?.newerEdits ?? [])].some(
+        (edit) =>
+          edit.path === "section_hero.title" &&
+          edit.language === "fr" &&
+          edit.basis === newEnglishTitle,
+      );
+    for (let index = 0; index < 50 && !holdsCheck(); index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      record = await readContentEditorOutbox(workspaceId);
+    }
+    expect(holdsCheck()).toBe(true);
+    expect(
+      findTranslation(first.stored(), "fr", "section_hero.title", registry)?.basis,
+    ).not.toBe(newEnglishTitle);
+    unmount(closing);
+    vi.unstubAllGlobals();
+
+    // Reload on the same stored draft: the check comes back and is saved.
+    const route = fakeRevisionsRoute(outOfDateSite());
+    const reloaded = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(reloaded.host);
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", "section_hero.title", registry)?.basis ===
+        newEnglishTitle,
+      "the stored basis after the reload",
+    );
+    await waitFor(
+      () => canvasText(reloaded.host, "section_hero.title")?.nextElementSibling === null,
+      "no mark on the hero title after the reload",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the name of an out-of-date field on its input, and works the check from the keyboard", async () => {
+    const workspaceId = "workspace_out_of_date_keyboard";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(outOfDateSite());
+    const { host } = mount(workspaceId, outOfDateSite(), { language: "fr" });
+    await enterEditMode(host);
+    const field = () =>
+      document.querySelector<HTMLElement>('[data-field-path="action_email.label"]');
+    await waitFor(() => field() !== null, "the email label field");
+    const input = field()!.querySelector<HTMLInputElement>("input")!;
+    const name = field()!.querySelector("label")!.textContent!;
+
+    // The input is named by the field's label alone. No button sits inside
+    // a label, so no button can take the input's name.
+    expect(name).not.toBe("");
+    expect([...input.labels!].map((label) => label.textContent)).toEqual([name]);
+    expect(field()!.querySelector("label button")).toBeNull();
+    await expect.element(page.getByRole("textbox", { name, exact: true })).toBe(input);
+
+    // The mark opens the check with Enter, and "Still correct" confirms it.
+    const mark = field()!.querySelector<HTMLButtonElement>("button.check-translation-mark")!;
+    mark.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(
+      () => field()!.querySelector(".translation-check") !== null,
+      "the check opened from the keyboard",
+    );
+    const confirm = field()!.querySelector<HTMLButtonElement>(
+      ".translation-check-confirm",
+    )!;
+    confirm.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(
+      () => field()!.querySelector(".check-translation-mark") === null,
+      "the mark to go after Still correct",
+    );
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", "action_email.label", registry)?.basis ===
+        newEnglishEmailLabel,
+      "the stored basis after Still correct",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("says in English that French exists for a text and will be marked for checking", async () => {
     const workspaceId = "workspace_out_of_date_hint";
     await clearContentEditorOutbox(workspaceId);

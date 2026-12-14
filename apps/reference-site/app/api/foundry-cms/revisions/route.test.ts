@@ -1127,6 +1127,72 @@ describe("content revision endpoint", () => {
     expect(response.status).toBe(201);
   });
 
+  it("passes on the text a translation was checked against (#300)", async () => {
+    mocks.save.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 3,
+      bookmark: "d1-bookmark",
+      definition: { schemaVersion: "1.8.0" },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: "1.8.0",
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const edit = {
+      path: "section_hero.title",
+      format: "plainText",
+      value: "Titre",
+      language: "fr",
+      basis: "Old English",
+    };
+
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits: [edit],
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({ edits: [edit] }),
+    );
+  });
+
+  it("rejects a checked text that is not text or not safe rich text (#300)", async () => {
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits: [
+          { path: "section_hero.title", value: "Titre", language: "fr", basis: 7 },
+          {
+            path: "section_contact.body",
+            format: "richText",
+            value: JSON.stringify({ version: "1.0.0", type: "doc", content: [] }),
+            language: "fr",
+            basis: "<script>",
+          },
+        ],
+      }),
+    );
+
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { fields: Record<string, string> };
+    expect(body.fields["section_hero.title"]).toBe(
+      "Provide the checked text as text.",
+    );
+    expect(body.fields["section_contact.body"]).toBe(
+      "Rich text is invalid or contains unsupported or unsafe content.",
+    );
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
   it("rejects a malformed language or cleared translation", async () => {
     const response = await POST(
       request({

@@ -25,7 +25,6 @@ import {
   pageTranslationTexts,
   translationSaveChanges,
   toPageComposition,
-  toPageCompositionIdentity,
   updateEditableSiteField,
   type EditableSiteField,
   type OutOfDateTranslation,
@@ -56,6 +55,8 @@ import {
   clearStaleEdits,
   comparableRecoveryBaseValue,
   comparableRecoveryValue,
+  recoveryBasisApplied,
+  recoveryCompositionIdentity,
   changedFieldEdits,
   draftRecoveryEdits,
   mergeStaleRecoveryEdits,
@@ -807,7 +808,10 @@ export function ContentEditor({
               });
               continue;
             }
-            if (currentValue === comparableRecoveryValue(edit)) {
+            if (
+              currentValue === comparableRecoveryValue(edit) &&
+              recoveryBasisApplied(recoveryDefinition, edit)
+            ) {
               alreadyAppliedCount += 1;
               continue;
             }
@@ -1046,12 +1050,7 @@ export function ContentEditor({
       // stored record is compared with the page it was made on.
       ...state.workingDefinition.pages.map(
         (page) =>
-          [
-            pageCompositionSlotId(page),
-            JSON.stringify(
-              toPageCompositionIdentity(page, installedPageComponentRegistry),
-            ),
-          ] as const,
+          [pageCompositionSlotId(page), recoveryCompositionIdentity(page)] as const,
       ),
     ]);
     let recovery = recoverStaleEdits(
@@ -2583,7 +2582,7 @@ export function ContentEditor({
           <OutOfDateMark label={outOfDateMarkLabel} labelledElsewhere />
           <TranslationCheck
             check={focusedOutOfDate}
-            defaultLanguageName={defaultLanguageName}
+            defaultLanguage={siteLanguages.default}
             disabled={editorLocked}
             onStillCorrect={() => stillCorrect(focusedText!)}
           />
@@ -2647,7 +2646,7 @@ export function ContentEditor({
       highlight={highlightControl}
       outOfDate={languageView.outOfDate}
       outOfDateMark={outOfDateMarkLabel}
-      defaultLanguageName={defaultLanguageName}
+      defaultLanguage={siteLanguages.default}
       onStillCorrect={stillCorrect}
       translatedHint={translatedHint}
     />
@@ -2929,7 +2928,7 @@ function EditorFieldGroups({
   highlight,
   outOfDate = noOutOfDate,
   outOfDateMark = "",
-  defaultLanguageName = "",
+  defaultLanguage = "",
   onStillCorrect = () => undefined,
   translatedHint = () => undefined,
 }: {
@@ -2957,8 +2956,8 @@ function EditorFieldGroups({
   outOfDate?: ReadonlyMap<string, OutOfDateTranslation>;
   /** The out-of-date mark, such as "English changed — check this". */
   outOfDateMark?: string;
-  /** The name of the default language, such as "English". */
-  defaultLanguageName?: string;
+  /** The default language's tag, such as `en`, for the old and new texts. */
+  defaultLanguage?: string;
   /** "Still correct": keep the translation, and confirm it. */
   onStillCorrect?(path: string): void;
   /**
@@ -3053,9 +3052,23 @@ function EditorFieldGroups({
                 const missing = missingPaths.has(field.path);
                 const check = outOfDate.get(field.path);
                 const checkOpen = check !== undefined && openChecks.has(field.path);
+                // A field with an out-of-date mark holds buttons: the mark and
+                // "Still correct". Buttons inside a <label> take its name from
+                // the input, so such a field is a <div> and only its name is
+                // a <label>, tied to the input by id (#300).
+                // A rich-text field is a group named by its label already.
+                const hasCheck =
+                  check !== undefined && field.format !== "richText";
+                const inputId = `${field.path}-field`;
                 const fieldLabel = (
                   <>
-                    <span id={labelId}>{field.label}</span>
+                    {hasCheck ? (
+                      <label id={labelId} htmlFor={inputId}>
+                        {field.label}
+                      </label>
+                    ) : (
+                      <span id={labelId}>{field.label}</span>
+                    )}
                     {check === undefined ? null : (
                       <span className="editor-field-translation">
                         <button
@@ -3131,7 +3144,7 @@ function EditorFieldGroups({
                   <TranslationCheck
                     id={`${field.path}-check`}
                     check={check!}
-                    defaultLanguageName={defaultLanguageName}
+                    defaultLanguage={defaultLanguage}
                     disabled={editorLocked}
                     onStillCorrect={() => onStillCorrect(field.path)}
                   />
@@ -3191,13 +3204,15 @@ function EditorFieldGroups({
                     </div>
                   );
                 }
+                const FieldWrapper = hasCheck ? "div" : "label";
                 return (
-                  <label
+                  <FieldWrapper
                     key={field.path}
                     {...highlightProps(field.path)}
                     data-field-path={field.path}
                     className={
                       [
+                        hasCheck ? "editor-field" : "",
                         missing ? "editor-field-missing" : "",
                         highlightedPath === field.path
                           ? "editor-field-highlight"
@@ -3228,6 +3243,7 @@ function EditorFieldGroups({
                       />
                     ) : field.values !== undefined ? (
                       <select
+                        id={inputId}
                         {...missingNaming}
                         disabled={editorLocked}
                         value={field.value}
@@ -3249,6 +3265,7 @@ function EditorFieldGroups({
                       </select>
                     ) : field.multiline ? (
                       <textarea
+                        id={inputId}
                         rows={3}
                         {...missingNaming}
                         className="editor-field-textarea"
@@ -3266,6 +3283,7 @@ function EditorFieldGroups({
                       />
                     ) : (
                       <input
+                        id={inputId}
                         {...missingNaming}
                         disabled={editorLocked}
                         value={field.value}
@@ -3281,7 +3299,7 @@ function EditorFieldGroups({
                       />
                     )}
                     {fieldError}
-                  </label>
+                  </FieldWrapper>
                 );
               })}
             </div>
