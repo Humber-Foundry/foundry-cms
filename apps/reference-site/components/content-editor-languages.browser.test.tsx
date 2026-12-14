@@ -43,6 +43,7 @@ import {
 } from "../src/test-support/two-page-site-definition";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
 
 /**
  * Issue #299 in a real browser: the editor on a site in English and French.
@@ -528,12 +529,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // One test slows the browser; the next test runs at full speed.
-  await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
-  while (mounted.length > 0) unmount(mounted[0]!);
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  window.history.replaceState(null, "", addressBefore);
+  try {
+    // One test slows the browser; the next test runs at full speed.
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    while (mounted.length > 0) unmount(mounted[0]!);
+    // A save that started before unmount must finish while this test's
+    // fetch stand-in is still in place (#338).
+    await waitForSavesInFlight();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", addressBefore);
+  }
 });
 
 describe("editing a two-language site (#299)", () => {
@@ -1256,6 +1263,130 @@ describe("editing a two-language site (#299)", () => {
     expect(route.saves.every((save) =>
       save.edits.every((edit) => edit.language === "fr"),
     )).toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("a text styled in capitals in the French view (#349)", () => {
+  const eyebrowPath = "section_hero.eyebrow";
+  const titlePath = "section_hero.title";
+
+  /**
+   * Selects the whole canvas text, types over it with real key presses, and
+   * leaves it. The file's typeOnCanvas sets the text directly; key presses
+   * type the letters the way the owner does, so the case-only edit is a
+   * real edit.
+   */
+  async function typeOverOnCanvas(
+    host: HTMLElement,
+    fieldPath: string,
+    next: string,
+  ): Promise<void> {
+    const target = canvasText(host, fieldPath);
+    expect(target).not.toBeNull();
+    target!.focus();
+    target!.ownerDocument.getSelection()!.selectAllChildren(target!);
+    await userEvent.keyboard(next);
+    target!.blur();
+  }
+
+  /** The hero eyebrow on the canvas, checked to show in capitals. */
+  async function capitalsEyebrow(host: HTMLElement): Promise<HTMLElement> {
+    await waitFor(() => canvasText(host, eyebrowPath) !== null, "the eyebrow");
+    const eyebrow = canvasText(host, eyebrowPath)!;
+    // The public stylesheet shows every eyebrow in capitals. The test is only
+    // meaningful while that is so.
+    expect(
+      eyebrow.ownerDocument.defaultView!.getComputedStyle(eyebrow).textTransform,
+    ).toBe("uppercase");
+    return eyebrow;
+  }
+
+  it("stores no French when the caret only visits a text with no French yet", async () => {
+    const workspaceId = "workspace_languages_capitals_visit";
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    const eyebrow = await capitalsEyebrow(host);
+    expect(eyebrow.classList.contains("inline-text-missing")).toBe(true);
+    const english = eyebrow.textContent;
+
+    eyebrow.focus();
+    expect(eyebrow.ownerDocument.activeElement).toBe(eyebrow);
+    eyebrow.blur();
+
+    // A real French edit to another text starts a save. That save carries
+    // every edit the editor holds, so the visit must not be in it.
+    await typeOverOnCanvas(host, titlePath, "Un autre titre");
+    await waitFor(() => route.saves.length > 0, "the save of the French title");
+    expect(route.saves).toHaveLength(1);
+    expect(route.saves[0]!.edits).toEqual([
+      {
+        path: titlePath,
+        format: "plainText",
+        value: "Un autre titre",
+        language: "fr",
+      },
+    ]);
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", titlePath, registry)?.value ===
+        "Un autre titre",
+      "the stored French title",
+    );
+    expect(findTranslation(route.stored(), "fr", eyebrowPath, registry))
+      .toBeUndefined();
+    expect(canvasText(host, eyebrowPath)!.textContent).toBe(english);
+    expect(
+      canvasText(host, eyebrowPath)!.classList.contains("inline-text-missing"),
+    ).toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores a French edit that only changes letter case", async () => {
+    const workspaceId = "workspace_languages_capitals_case";
+    await clearContentEditorOutbox(workspaceId);
+    const french = "Un travail indépendant";
+    const site = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      eyebrowPath,
+      french,
+      registry,
+    );
+    const route = fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site, { language: "fr" });
+    await enterEditMode(host);
+    const eyebrow = await capitalsEyebrow(host);
+    expect(eyebrow.textContent).toBe(french);
+
+    await typeOverOnCanvas(host, eyebrowPath, french.toLowerCase());
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", eyebrowPath, registry)?.value ===
+        french.toLowerCase(),
+      "the French eyebrow in small letters",
+    );
+
+    // On screen this reads the same as before; the typed capitals are stored.
+    await typeOverOnCanvas(host, eyebrowPath, french.toUpperCase());
+    await waitFor(
+      () =>
+        findTranslation(route.stored(), "fr", eyebrowPath, registry)?.value ===
+        french.toUpperCase(),
+      "the French eyebrow in capitals",
+    );
+    // Every save holds only the French eyebrow. Any other edit is named.
+    expect(
+      route.saves
+        .flatMap(({ workspaceId: saved, edits }) =>
+          edits.map((edit) => ({ workspaceId: saved, ...edit })),
+        )
+        .filter(
+          ({ path, language }) => path !== eyebrowPath || language !== "fr",
+        ),
+    ).toEqual([]);
     await clearContentEditorOutbox(workspaceId);
   });
 });

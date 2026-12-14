@@ -95,7 +95,35 @@ export function InlineText({
   }, []);
 
   const readValue = (): string => {
-    const text = ref.current?.innerText ?? "";
+    const element = ref.current;
+    if (element === null) return "";
+    // innerText keeps the line breaks the owner typed, but it also follows
+    // CSS text-transform: a text styled in capitals reads in capitals. The
+    // transform is turned off for the read, so the value is the text as it
+    // was typed and stored, never as it is displayed (#349). It is turned off
+    // on every element inside the text too: the fallback editing mode keeps
+    // pasted markup, and that markup can carry its own transform.
+    // Each element gets its exact style attribute back after the read, or no
+    // style attribute when it had none.
+    const parts = [element, ...element.querySelectorAll<HTMLElement>("*")];
+    const saved = parts.map((part) => ({
+      part,
+      style: part.getAttribute("style"),
+    }));
+    let text: string;
+    try {
+      for (const { part } of saved) {
+        part.style.setProperty("text-transform", "none", "important");
+      }
+      text = element.innerText;
+    } finally {
+      for (const { part, style } of saved) {
+        // The attribute is set before it is removed. Without that, Chrome
+        // writes the changed inline style back as an empty style attribute.
+        part.setAttribute("style", style ?? "");
+        if (style === null) part.removeAttribute("style");
+      }
+    }
     // innerText represents trailing block boundaries as a newline.
     const trimmed = text.replace(/\n+$/u, "");
     return multiline ? trimmed : trimmed.replaceAll("\n", " ");
