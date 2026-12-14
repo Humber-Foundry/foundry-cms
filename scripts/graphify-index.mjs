@@ -35,6 +35,7 @@ const recentSnapshotRetention = 20;
 const snapshotGcGraceMs = 24 * 60 * 60 * 1_000;
 const refreshLockRef = "refs/graphify/refresh-lock";
 const maximumRefreshLockRetries = 20;
+const maximumUnchangedLockFailures = 3;
 
 function fail(message) {
   throw new Error(message);
@@ -336,18 +337,30 @@ function acquireRefreshLock(repositoryRoot) {
   };
   let ownerOid = writeLockOwner(repositoryRoot, owner);
   let failedAttempts = 0;
+  let unchangedFailures = 0;
   let lastError = "";
   // After a failed compare-and-swap, this refresher reads the lock ref again.
   // If another refresher changed the ref, this refresher tries again, up to
-  // maximumRefreshLockRetries tries. If the ref did not change, Git could not
-  // update it, for example because of a stale ref .lock file. Another try
-  // cannot succeed, and each try waits for Git's ref lock timeout (100 ms by
-  // default). So this refresher fails closed at once (#340).
-  // Trade-off: this refresher also fails closed at once in two rare races.
-  // In the first, another refresher holds Git's ref .lock for more than
-  // 100 ms before it writes. In the second, another refresher creates and
-  // releases the lock between the failed update and the new read. Both are
-  // safe, because no refresh runs twice.
+  // maximumRefreshLockRetries tries in total.
+  // If the ref did not change, Git could not update it. A stale ref .lock
+  // file causes this, and then no try can succeed. Each try also waits for
+  // Git's ref lock timeout (100 ms by default). So this refresher fails
+  // closed after maximumUnchangedLockFailures consecutive unchanged
+  // failures (#340). A changed ref starts that count again.
+  // Remaining risk: another refresher can hold Git's ref .lock for more
+  // than about 3 x 100 ms before it writes. This refresher then fails
+  // closed. That is safe, because no refresh runs twice.
+  const recordFailure = (error, expectedOid) => {
+    failedAttempts += 1;
+    lastError = error;
+    const lockRefUnchanged =
+      (currentRefreshLock(repositoryRoot)?.oid ?? null) === expectedOid;
+    unchangedFailures = lockRefUnchanged ? unchangedFailures + 1 : 0;
+    return (
+      unchangedFailures >= maximumUnchangedLockFailures ||
+      failedAttempts >= maximumRefreshLockRetries
+    );
+  };
   while (true) {
     const existing = currentRefreshLock(repositoryRoot);
     if (existing === null) {
@@ -359,12 +372,7 @@ function acquireRefreshLock(repositoryRoot) {
       if (acquisition.updated) {
         break;
       }
-      failedAttempts += 1;
-      lastError = acquisition.error;
-      if (
-        currentRefreshLock(repositoryRoot) === null ||
-        failedAttempts >= maximumRefreshLockRetries
-      ) {
+      if (recordFailure(acquisition.error, null)) {
         fail(
           "Could not atomically acquire the Graphify refresh lock: " +
             lastError,
@@ -388,12 +396,7 @@ function acquireRefreshLock(repositoryRoot) {
     if (takeover.updated) {
       break;
     }
-    failedAttempts += 1;
-    lastError = takeover.error;
-    if (
-      currentRefreshLock(repositoryRoot)?.oid === existing.oid ||
-      failedAttempts >= maximumRefreshLockRetries
-    ) {
+    if (recordFailure(takeover.error, existing.oid)) {
       fail(
         "Could not atomically reclaim the Graphify refresh lock: " +
           lastError,
