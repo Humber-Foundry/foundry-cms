@@ -166,17 +166,27 @@ function stopServer(child) {
   }
 }
 
+/** True for a 201 answer from the content route. */
+function isAcceptedRevision(response) {
+  return (
+    response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/api/foundry-cms/revisions" &&
+    response.status() === 201
+  );
+}
+
 /**
- * The saved revision that holds one expected change.
+ * The saved revision that holds one expected editor change.
  *
  * An edit can start an autosave while an earlier autosave is still on its
  * way, so the first answer from the content route may hold an older value
- * (#354). This waits for the 201 answer that `holds` accepts. `holds` gets the
- * parsed request and the parsed saved revision. Other answers are skipped.
+ * (#354). This waits for the 201 answer whose saved revision `holds`
+ * accepts. Other answers are skipped.
  *
  * `saved` gives the saved revision, or null when no answer held the change
- * before the wait ended. `last` gives the last saved revision seen, so a
- * failure can say what was saved instead.
+ * before the wait ended. The body is read once, inside the match. `last`
+ * gives the last saved revision seen, so a failure can say what was saved
+ * instead.
  *
  * The wait is started before the action that causes it, so its rejection is
  * turned into null here: an unhandled rejection would end the process before
@@ -184,25 +194,42 @@ function stopServer(child) {
  */
 function savedRevision(page, holds) {
   let last;
+  let matched = null;
   const saved = page
     .waitForResponse(async (response) => {
-      if (
-        response.request().method() !== "POST" ||
-        new URL(response.url()).pathname !== "/api/foundry-cms/revisions" ||
-        response.status() !== 201
-      ) {
-        return false;
-      }
-      const request = parsedJson(response.request().postData());
+      if (!isAcceptedRevision(response)) return false;
       const revision = await response.json().catch(() => null);
       last = revision;
-      return holds({ request, revision });
+      if (!holds(revision)) return false;
+      matched = revision;
+      return true;
     })
     .then(
-      (response) => response.json(),
+      () => matched,
       () => null,
     );
   return { saved, last: () => last };
+}
+
+/**
+ * True once the content route accepts one page operation on one page.
+ *
+ * It matches the request and the 201 status only. A rename or a delete sends
+ * the browser to the list at once, so the answer's body may no longer be
+ * readable. Like savedRevision, a wait that ends without a match gives false
+ * instead of a rejection.
+ */
+function pageOperationAccepted(page, operation, pageId) {
+  return page
+    .waitForResponse((response) => {
+      if (!isAcceptedRevision(response)) return false;
+      const request = parsedJson(response.request().postData());
+      return request?.operation === operation && request?.pageId === pageId;
+    })
+    .then(
+      () => true,
+      () => false,
+    );
 }
 
 function parsedJson(text) {
@@ -226,11 +253,6 @@ function heroOf(revision, pageId) {
     (candidate) => candidate.id === pageId,
   );
   return (savedPage?.sections ?? []).find((section) => section.type === "hero");
-}
-
-/** True when a request asks for one page operation on one page. */
-function isPageOperation(request, operation, pageId) {
-  return request?.operation === operation && request?.pageId === pageId;
 }
 
 /** Opens one field card if it is not open already; safe on desktop or phone. */
@@ -452,7 +474,7 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await heroTitle.waitFor({ state: "visible" });
   const edited = savedRevision(
     page,
-    ({ revision }) => heroOf(revision, pageId)?.title === "What we do for you",
+    (revision) => heroOf(revision, pageId)?.title === "What we do for you",
   );
   await heroTitle.fill("What we do for you");
   if ((await edited.saved) === null) {
@@ -477,8 +499,7 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await openFieldCard(page, "Navigation");
   const linked = savedRevision(
     page,
-    ({ revision }) =>
-      borrowedNavigationItem(revision)?.href === `page:${pageId}`,
+    (revision) => borrowedNavigationItem(revision)?.href === `page:${pageId}`,
   );
   await selects.nth(1).selectOption(pageId);
   const linkedBody = await linked.saved;
@@ -559,11 +580,9 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await page.locator("#page-lifecycle-name").fill("Old news");
   await page.locator("#page-lifecycle-address").fill(`${slug}-old`);
   await shot("rename-dialog");
-  const renamed = savedRevision(page, ({ request }) =>
-    isPageOperation(request, "rename_page", copyId),
-  );
+  const renamed = pageOperationAccepted(page, "rename_page", copyId);
   await page.getByRole("button", { name: "Save changes" }).click();
-  if ((await renamed.saved) === null) {
+  if (!(await renamed)) {
     throw new Error(
       `page_lifecycle_rename_refused:${JSON.stringify(routeAnswers)}`,
     );
@@ -579,13 +598,11 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
     { timeout: 20_000 },
   );
 
-  const copyDeleted = savedRevision(page, ({ request }) =>
-    isPageOperation(request, "delete_page", copyId),
-  );
+  const copyDeleted = pageOperationAccepted(page, "delete_page", copyId);
   await chooseRowAction(page, "Old news", "Delete");
   await dialog.waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Delete page" }).click();
-  if ((await copyDeleted.saved) === null) {
+  if (!(await copyDeleted)) {
     throw new Error(
       `page_lifecycle_copy_delete_refused:${JSON.stringify(routeAnswers)}`,
     );
@@ -677,7 +694,7 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   await hrefField.waitFor({ state: "visible" });
   const unlinked = savedRevision(
     page,
-    ({ revision }) => borrowedNavigationItem(revision)?.href === "blog",
+    (revision) => borrowedNavigationItem(revision)?.href === "blog",
   );
   await hrefField.locator("select").first().selectOption("blog");
   if ((await unlinked.saved) === null) {
@@ -699,11 +716,9 @@ async function runJourney(origin, browser, viewport, schemaVersion) {
   // browser is already on, so waiting for the address to change would prove
   // nothing. Wait for the answer, then for the row to leave the reloaded
   // list.
-  const deleted = savedRevision(page, ({ request }) =>
-    isPageOperation(request, "delete_page", pageId),
-  );
+  const deleted = pageOperationAccepted(page, "delete_page", pageId);
   await dialog.getByRole("button", { name: "Delete page" }).click();
-  if ((await deleted.saved) === null) {
+  if (!(await deleted)) {
     throw new Error(
       `page_lifecycle_delete_refused:${JSON.stringify(routeAnswers)}`,
     );
