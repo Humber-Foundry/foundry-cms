@@ -1,11 +1,11 @@
 import {
+  maximumRecoveryEdits,
   recoveryEditKey,
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 
 const databaseName = "foundry-cms-content-editor";
 const storeName = "workspace-outbox";
-const maximumOutboxEdits = 500;
 
 /**
  * One tab's browser recovery record.
@@ -184,12 +184,7 @@ function parseOutboxCandidate(
         candidate.attempt === undefined ||
         !Array.isArray(candidate.newerEdits) ||
         !candidate.newerEdits.every(isOutboxEdit) ||
-        !hasUniqueEditKeys(candidate.newerEdits))) ||
-    candidate.edits.length +
-      ("newerEdits" in candidate && Array.isArray(candidate.newerEdits)
-        ? candidate.newerEdits.length
-        : 0) >
-      maximumOutboxEdits
+        !hasUniqueEditKeys(candidate.newerEdits)))
   ) {
     return null;
   }
@@ -342,9 +337,9 @@ export function createContentEditorOutboxController(
     newerEdits?: ReadonlyArray<StaleRecoveryEdit>,
   ): Promise<void> =>
     // A record with more edits could not be read back, so the write is
-    // refused and the record already stored stays. The attempt's edits and
-    // the newer edits count together.
-    outboxRecordSize({ edits, newerEdits }) > maximumOutboxEdits
+    // refused and the record already stored stays (#343). The attempt's
+    // edits and the newer edits count together (#335).
+    outboxRecordSize({ edits, newerEdits }) > maximumRecoveryEdits
       ? Promise.reject(new Error("content_editor_outbox_too_large"))
       : serialize(() =>
           driver.write({
@@ -381,6 +376,16 @@ export function createContentEditorOutboxController(
               ? []
               : [own]
           : await driver.list(workspaceId);
+      // A stored record with too many edits is not read. The read stops, so
+      // the record is not claimed, replaced or cleared, and its edits stay
+      // in storage (#343).
+      if (
+        candidates.some(
+          (candidate) => outboxRecordSize(candidate) > maximumRecoveryEdits,
+        )
+      ) {
+        throw new Error("content_editor_outbox_too_large");
+      }
       const recoverable: ContentEditorOutboxRecord[] = [];
       for (const candidate of candidates) {
         if (candidate.workspaceId === storageId) {
@@ -464,7 +469,7 @@ export function createContentEditorOutboxController(
           ? { newerEdits: latest.newerEdits }
           : {}),
       };
-      if (outboxRecordSize(stored) > maximumOutboxEdits) {
+      if (outboxRecordSize(stored) > maximumRecoveryEdits) {
         throw new Error("content_editor_outbox_too_large");
       }
       if (

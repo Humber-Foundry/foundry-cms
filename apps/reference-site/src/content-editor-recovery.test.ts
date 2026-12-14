@@ -22,6 +22,7 @@ import {
   translationRecoveryEdits,
   comparableRecoveryValue,
   clearStaleEdits,
+  draftRecoveryEdits,
   excludeCompositionOwnedEdits,
   mergeRecoverySources,
   mergeStaleRecoveryEdits,
@@ -32,7 +33,10 @@ import {
   resolveStructuralRecovery,
   synchronizeStaleEdits,
   upgradeLegacyRichTextRecoveryEdit,
+  withFieldRecordsFromStructure,
 } from "./content-editor-recovery";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 function createStorage() {
   const values = new Map<string, string>();
@@ -1124,3 +1128,328 @@ describe("the conflicts from two recovery sources (#299)", () => {
     ]);
   });
 });
+
+describe("the text of a registered section (#343)", () => {
+  const titlePath = "section_newsletter.props.title";
+  const registry = installedPageComponentRegistry;
+
+  function withNewsletterTitle(
+    definition: SiteDefinition,
+    title: string,
+  ): SiteDefinition {
+    return {
+      ...definition,
+      pages: definition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_newsletter" && section.type === "registered"
+            ? { ...section, props: { ...section.props, title } }
+            : section,
+        ),
+      })),
+    };
+  }
+
+  const start = installedSiteDefinition;
+  const startTitle = (() => {
+    const section = homePage(start).sections.find(
+      ({ id }) => id === "section_newsletter",
+    );
+    if (section?.type !== "registered") throw new Error("expected_newsletter");
+    return section.props.title as string;
+  })();
+  const typed = withNewsletterTitle(start, "Typed title");
+  const elsewhere = withNewsletterTitle(start, "Title saved elsewhere");
+
+  it("keeps a registered text edit as a field record beside the structure record", () => {
+    const edits = draftRecoveryEdits(start, typed);
+
+    expect(edits).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    expect(
+      edits.some(({ path }) => path === pageCompositionSlotIdOfHome()),
+    ).toBe(true);
+  });
+
+  it("keeps the start draft as the base when another draft was saved meanwhile", () => {
+    // After the merge keeps the owner's value, the stored draft is the one
+    // saved elsewhere, and the base stays the draft from before it.
+    expect(draftRecoveryEdits(elsewhere, typed, start)).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+  });
+
+  it("reads a structure record as the page it was made on when the page holds a registered section", () => {
+    const record = {
+      path: toPageComposition(homePage(typed)).slotId,
+      value: JSON.stringify(toPageComposition(homePage(typed))),
+      baseValue: JSON.stringify(toPageComposition(homePage(start))),
+    };
+    const identity = JSON.stringify(
+      toPageCompositionIdentity(homePage(start), registry),
+    );
+    // The text is not part of a page's structure, so the record names the
+    // structure the page already has.
+    expect(comparableRecoveryValue(record)).toBe(identity);
+    expect(
+      planStructuralFirstRecovery(start, [record]).destinationValues.get(
+        record.path,
+      ),
+    ).toBe(identity);
+  });
+
+  describe("a record written by an editor before #343", () => {
+    // Such an editor kept registered text only inside the page's structure
+    // record, with no field record.
+    const oldRecord = (working: SiteDefinition) => ({
+      path: toPageComposition(homePage(working)).slotId,
+      value: JSON.stringify(toPageComposition(homePage(working))),
+      baseValue: JSON.stringify(toPageComposition(homePage(start))),
+    });
+    const titleRecord = {
+      path: titlePath,
+      format: "plainText" as const,
+      value: "Typed title",
+      baseValue: startTitle,
+    };
+    const recover = (
+      record: ReturnType<typeof oldRecord>,
+      destination: SiteDefinition,
+    ) => {
+      const storage = createStorage();
+      preserveStaleEdits(storage, "recovery-old", "workspace-old", [record]);
+      return recoverStaleEdits(
+        storage,
+        "recovery-old",
+        "workspace-old",
+        planStructuralFirstRecovery(destination, []).destinationValues,
+        new Set(),
+        destination,
+      );
+    };
+
+    it("offers its registered text back when the draft still holds the start text", () => {
+      expect(recover(oldRecord(typed), start).recovered).toContainEqual(
+        titleRecord,
+      );
+    });
+
+    it("offers its registered text as a conflict when another draft changed it", () => {
+      expect(recover(oldRecord(typed), elsewhere).conflicts).toContainEqual({
+        ...titleRecord,
+        currentValue: "Title saved elsewhere",
+        reason: "changed",
+      });
+    });
+
+    it("offers its registered text back when the record also moves the section", () => {
+      const home = homePage(typed);
+      const at = home.sections.findIndex(({ id }) => id === "section_newsletter");
+      const sections = [...home.sections];
+      [sections[at - 1], sections[at]] = [sections[at]!, sections[at - 1]!];
+      const moved: SiteDefinition = {
+        ...typed,
+        pages: typed.pages.map((page) =>
+          page.id === home.id ? { ...page, sections } : page,
+        ),
+      };
+      const { recovered } = recover(oldRecord(moved), start);
+      expect(recovered).toContainEqual(titleRecord);
+      expect(recovered.some(({ path }) => path === oldRecord(moved).path)).toBe(
+        true,
+      );
+    });
+
+    it("gives no field record for the text of a built-in section", () => {
+      // An editor before #343 kept its own field record for that text.
+      const heroTyped: SiteDefinition = {
+        ...start,
+        pages: start.pages.map((page) => ({
+          ...page,
+          sections: page.sections.map((section) =>
+            section.type === "hero" ? { ...section, title: "Typed hero" } : section,
+          ),
+        })),
+      };
+      expect(withFieldRecordsFromStructure(start, [oldRecord(heroTyped)])).toEqual([
+        oldRecord(heroTyped),
+      ]);
+    });
+
+    it("gives a list item the record adds a record with no earlier text", () => {
+      const story = (notes: ReadonlyArray<{ id: string; body: string; tone: string }>) =>
+        ({
+          id: "section_story",
+          type: "registered",
+          component: "attentionStory",
+          props: {
+            title: "How it works",
+            introduction: "Intro",
+            statementBefore: "Before ",
+            statementHighlight: "attention",
+            body: "Body",
+            attentionLabel: "Label",
+            attentionHint: "Hint",
+            notes,
+            quote: "Quote",
+            imageSrc: "/foundry-workshop.svg",
+            imageAlt: "A presenter writing on a whiteboard.",
+          },
+        }) as unknown as SiteDefinition["pages"][number]["sections"][number];
+      const withStory = (section: ReturnType<typeof story>): SiteDefinition => ({
+        ...start,
+        pages: start.pages.map((page) =>
+          page.id === homePage(start).id
+            ? { ...page, sections: [...page.sections, section] }
+            : page,
+        ),
+      });
+      const note = { id: "note_one", body: "First", tone: "green" };
+      const added = { id: "note_two", body: "Second", tone: "green" };
+      const before = withStory(story([note]));
+      const after = withStory(story([note, added]));
+      const record = {
+        path: "slot_home_sections",
+        value: JSON.stringify(toPageComposition(homePage(after))),
+        baseValue: JSON.stringify(toPageComposition(homePage(before))),
+      };
+      expect(withFieldRecordsFromStructure(before, [record])).toContainEqual({
+        path: "section_story.props.notes.note_two.body",
+        format: "plainText",
+        value: "Second",
+        baseValue: "",
+      });
+    });
+
+    it("gives no record for a stored section with text of the wrong type, and still gives the others", () => {
+      const unreadable = {
+        id: "section_unreadable",
+        type: "registered",
+        component: "attentionStory",
+        props: { title: 42 },
+      } as unknown as SiteDefinition["pages"][number]["sections"][number];
+      const withUnreadable = (definition: SiteDefinition): SiteDefinition => ({
+        ...definition,
+        pages: definition.pages.map((page) =>
+          page.id === homePage(definition).id
+            ? { ...page, sections: [...page.sections, unreadable] }
+            : page,
+        ),
+      });
+      const record = {
+        path: "slot_home_sections",
+        value: JSON.stringify(toPageComposition(homePage(withUnreadable(typed)))),
+        baseValue: JSON.stringify(toPageComposition(homePage(withUnreadable(start)))),
+      };
+      const edits = withFieldRecordsFromStructure(start, [record]);
+      expect(edits).toContainEqual(titleRecord);
+      expect(edits.some(({ path }) => path.startsWith("section_unreadable."))).toBe(
+        false,
+      );
+    });
+
+    it("keeps a field record the record already holds", () => {
+      const own = { ...titleRecord, value: "Field record title" };
+      expect(
+        withFieldRecordsFromStructure(start, [oldRecord(typed), own]),
+      ).toEqual([oldRecord(typed), own]);
+    });
+  });
+
+  it("offers the current value of a registered text to recovery", () => {
+    const plan = planStructuralFirstRecovery(elsewhere, []);
+    expect(plan.destinationValues.get(titlePath)).toBe("Title saved elsewhere");
+  });
+
+  it("puts the owner's registered text back into a draft", () => {
+    const recovered = applyRecoveryEdit(elsewhere, {
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    expect(recovered).toEqual(typed);
+  });
+
+  it("keeps the French text of the section when the English text changes", () => {
+    const french = (definition: SiteDefinition) =>
+      setTranslation(definition, "fr", titlePath, "Titre en français", registry);
+    const twoLanguages = (definition: SiteDefinition): SiteDefinition =>
+      french({
+        ...definition,
+        site: {
+          ...definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+        },
+      });
+    const edits = draftRecoveryEdits(twoLanguages(start), twoLanguages(typed));
+
+    expect(edits).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    // The French text is not changed by the English edit.
+    expect(
+      edits
+        .filter(({ language }) => language !== undefined)
+        .every(({ value, baseValue }) => value === baseValue),
+    ).toBe(true);
+  });
+
+  function pageCompositionSlotIdOfHome(): string {
+    return toPageComposition(homePage(start)).slotId;
+  }
+});
+
+describe("a stored recovery record at the size limit (#343)", () => {
+  const edits = (count: number, prefix = "Value") =>
+    Array.from({ length: count }, (_, index) => ({
+      path: `section_hero.title_${index}`,
+      baseValue: "Base",
+      value: `${prefix} ${index}`,
+    }));
+
+  it("refuses to store more than 500 edits and keeps the record it holds", () => {
+    const storage = createStorage();
+    expect(preserveStaleEdits(storage, "recovery-limit", "workspace-limit", edits(500))).toBe(
+      true,
+    );
+    expect(
+      preserveStaleEdits(storage, "recovery-limit", "workspace-limit", edits(501, "Newer")),
+    ).toBe(false);
+    expect(
+      synchronizeStaleEdits(storage, "recovery-limit", "workspace-limit", edits(501, "Newer")),
+    ).toBe(false);
+    const kept = recoverStaleEdits(
+      storage,
+      "recovery-limit",
+      "workspace-limit",
+      new Map(edits(500).map(({ path }) => [path, "Base"] as const)),
+    );
+    expect(kept.recovered).toEqual(edits(500));
+  });
+
+  it("stops recovery from a stored record with more than 500 edits, and keeps it", () => {
+    const storage = createStorage();
+    const key = "foundry-cms:stale-edit-recovery:workspace-limit:recovery-limit";
+    const stored = JSON.stringify({
+      sourceWorkspaceId: "workspace-limit",
+      edits: edits(501),
+    });
+    storage.setItem(key, stored);
+    expect(
+      recoverStaleEdits(storage, "recovery-limit", "workspace-limit", new Map()),
+    ).toEqual({ available: false, recovered: [], conflicts: [] });
+    expect(storage.getItem(key)).toBe(stored);
+  });
+});
+

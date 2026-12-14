@@ -27,7 +27,13 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import { pageCompositionChanged } from "./page-composition-puck";
 
 const staleEditRecoveryPrefix = "foundry-cms:stale-edit-recovery";
-const maximumRecoveredEdits = 500;
+/**
+ * The most edits one browser recovery record holds: a "Reload latest"
+ * record or a browser outbox record. No write stores more. A stored record
+ * with more is kept and is not read, so recovery stops and the edits stay
+ * in storage (#343).
+ */
+export const maximumRecoveryEdits = 500;
 
 type RecoveryStorage = Pick<Storage, "getItem" | "removeItem" | "setItem">;
 
@@ -138,6 +144,35 @@ export function translationRecoveryValues(
 }
 
 /**
+ * Every default-language field of a draft, registered-section text included.
+ * Each recovery source lists fields with this one function, so none of them
+ * misses the text of a registered section (#343).
+ */
+export function recoveryFields(
+  definition: SiteDefinition,
+): ReadonlyArray<EditableSiteField> {
+  return listEditableSiteFields(definition, installedPageComponentRegistry);
+}
+
+/**
+ * The current value of every field a recovery edit can name: each
+ * default-language field, registered-section text included, and each
+ * translation under its language and path. Both recovery sources, the
+ * browser outbox and the "Reload latest" record, compare with this one list,
+ * so a registered text record is never read as "missing" (#343).
+ */
+export function recoveryFieldValues(
+  definition: SiteDefinition,
+): Array<readonly [string, string]> {
+  return [
+    ...recoveryFields(definition).map(
+      (field) => [field.path, field.value] as const,
+    ),
+    ...translationRecoveryValues(definition),
+  ];
+}
+
+/**
  * The translations `working` writes or takes out compared with `persisted`,
  * as recovery edits. The ordinary field edits carry only default-language
  * text, so without these a crash would lose the owner's French text.
@@ -230,6 +265,11 @@ export function changedFieldEdits(
  * structural record per changed page, the field edits those records do not
  * already carry, and each translation under its language and path.
  *
+ * The field edits include the text of a registered section. A structural
+ * record restores the sections a page holds and their order, and keeps the
+ * text of a section the page already holds. So without its own field edit, a
+ * change to registered text would be lost on recovery (#343).
+ *
  * The editor keeps these in the browser, so a crash or "Reload latest" does
  * not lose the owner's work.
  *
@@ -244,13 +284,12 @@ export function draftRecoveryEdits(
   working: SiteDefinition,
   base: SiteDefinition = persisted,
 ): StaleRecoveryEdit[] {
-  const persistedFields = listEditableSiteFields(persisted);
   const baseFields = new Map(
-    listEditableSiteFields(base).map((field) => [field.path, field.value]),
+    recoveryFields(base).map((field) => [field.path, field.value]),
   );
   const fieldEdits = changedFieldEdits(
-    persistedFields,
-    listEditableSiteFields(working),
+    recoveryFields(persisted),
+    recoveryFields(working),
   ).map(
     (edit): StaleRecoveryEdit => ({
       ...edit,
@@ -417,11 +456,20 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
         !("id" in component) ||
         typeof component.id !== "string" ||
         !("type" in component) ||
-        typeof component.type !== "string"
+        typeof component.type !== "string" ||
+        (component.type === "registered" &&
+          !("component" in component && typeof component.component === "string"))
       ) {
         throw new Error("invalid_component");
       }
-      return { id: component.id, type: component.type };
+      // The type `toPageCompositionIdentity` gives with the registry, so a
+      // registered section is named by its component. Without this, a record
+      // for a page that holds a registered section never matched the page
+      // (#343).
+      return {
+        id: component.id,
+        type: installedPageComponentRegistry.keyFor(component as PageSection),
+      };
     });
     return JSON.stringify({
       slotId: composition.slotId,
@@ -620,10 +668,7 @@ export function planStructuralFirstRecovery(
     // Every page offers its own structure, so a record made on one page is
     // compared with that page and never with another.
     destinationValues: new Map([
-      ...listEditableSiteFields(projectedDefinition).map(
-        (field) => [field.path, field.value] as const,
-      ),
-      ...translationRecoveryValues(projectedDefinition),
+      ...recoveryFieldValues(projectedDefinition),
       ...definition.pages.map(
         (page) =>
           [
@@ -680,6 +725,132 @@ export function excludeCompositionOwnedEdits(
     }
     return true;
   });
+}
+
+/**
+ * The sections of a stored page structure, or `null` when it is not one.
+ * Only an object with a string `id` and a string `type` counts as a section.
+ */
+function storedCompositionSections(
+  serialized: string,
+): PageSection[] | null {
+  try {
+    const composition: unknown = JSON.parse(serialized);
+    if (
+      typeof composition !== "object" ||
+      composition === null ||
+      !("components" in composition) ||
+      !Array.isArray(composition.components) ||
+      !composition.components.every(
+        (component: unknown) =>
+          typeof component === "object" &&
+          component !== null &&
+          "id" in component &&
+          typeof component.id === "string" &&
+          "type" in component &&
+          typeof component.type === "string",
+      )
+    ) {
+      return null;
+    }
+    return composition.components as PageSection[];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The recovery edits, with a field record for each text a structure record
+ * changes in a registered section the page already holds.
+ *
+ * A structure record restores the sections of a page and their order, and
+ * keeps the text of a section the page already holds. An editor before #343
+ * kept the text of a registered section only inside the structure record. So
+ * each such text gets its own field record here, and it is compared and
+ * applied like any other field. A field record already in `edits` stays as it
+ * is. `definition` is the draft the edits are recovered into: it names the
+ * page of each structure record, and so the field paths.
+ */
+export function withFieldRecordsFromStructure(
+  definition: SiteDefinition,
+  edits: ReadonlyArray<StaleRecoveryEdit>,
+): StaleRecoveryEdit[] {
+  const keys = new Set(edits.map((edit) => recoveryEditKey(edit)));
+  const added: StaleRecoveryEdit[] = [];
+  for (const edit of edits) {
+    if (!isPageCompositionSlotId(edit.path) || edit.language !== undefined) {
+      continue;
+    }
+    const page = findPageByCompositionSlotId(definition, edit.path);
+    if (page === undefined) continue;
+    const record = upgradeLegacyStructuralRecoveryEdit(edit);
+    const target = storedCompositionSections(record.value);
+    const base = storedCompositionSections(record.baseValue);
+    if (target === null || base === null) continue;
+    const baseById = new Map(base.map((section) => [section.id, section]));
+    // The fields of one section, as the page would hold it, or `null` when
+    // the field list cannot read the stored section.
+    const fieldsOf = (section: PageSection) => {
+      try {
+        const prefix = pageFieldPath(page, `${section.id}.`);
+        return recoveryFields({
+          ...definition,
+          pages: definition.pages.map((candidate) =>
+            candidate.id === page.id
+              ? { ...candidate, sections: [section] }
+              : candidate,
+          ),
+        }).filter(({ path }) => path.startsWith(prefix));
+      } catch {
+        return null;
+      }
+    };
+    for (const section of target) {
+      const before = baseById.get(section.id);
+      // Only a registered section both sides hold, as the same component.
+      // An editor before #343 kept a field record for the text of a
+      // built-in section. A section the record adds travels whole inside
+      // the structure record.
+      if (
+        section.type !== "registered" ||
+        before === undefined ||
+        installedPageComponentRegistry.keyFor(before) !==
+          installedPageComponentRegistry.keyFor(section)
+      ) {
+        continue;
+      }
+      const earlierFields = fieldsOf(before);
+      const fields = fieldsOf(section);
+      // A side the field list cannot read gives this section no records. The
+      // structure record still reports it, and other sections go on.
+      if (earlierFields === null || fields === null) continue;
+      const earlier = new Map(
+        earlierFields.map((field) => [field.path, field] as const),
+      );
+      for (const field of fields) {
+        const previous = earlier.get(field.path);
+        if (
+          (previous !== undefined &&
+            (previous.format !== field.format ||
+              JSON.stringify(previous.value) ===
+                JSON.stringify(field.value))) ||
+          keys.has(field.path)
+        ) {
+          continue;
+        }
+        keys.add(field.path);
+        // A list item the record adds has no earlier text, as in
+        // `draftRecoveryEdits`.
+        added.push({
+          path: field.path,
+          format: field.format,
+          value: field.value,
+          baseValue: previous?.value ?? "",
+        } as StaleRecoveryEdit);
+      }
+    }
+  }
+  return [...edits, ...added];
 }
 
 export function recoveryToForward(
@@ -784,13 +955,21 @@ function parseRecovery(encoded: string | null) {
   try {
     const parsed: unknown = JSON.parse(encoded);
     if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "edits" in parsed &&
+      Array.isArray(parsed.edits) &&
+      parsed.edits.length > maximumRecoveryEdits
+    ) {
+      return "too_large" as const;
+    }
+    if (
       typeof parsed !== "object" ||
       parsed === null ||
       !("sourceWorkspaceId" in parsed) ||
       typeof parsed.sourceWorkspaceId !== "string" ||
       !("edits" in parsed) ||
       !Array.isArray(parsed.edits) ||
-      parsed.edits.length > maximumRecoveredEdits ||
       !parsed.edits.every(isStaleRecoveryEdit) ||
       new Set(
         (parsed.edits as StaleRecoveryEdit[]).map((edit) =>
@@ -815,6 +994,11 @@ export function preserveStaleEdits(
   sourceWorkspaceId: string,
   edits: ReadonlyArray<StaleRecoveryEdit>,
 ): boolean {
+  // A record with more edits could not be read back, so the write is refused
+  // and the record already stored stays.
+  if (edits.length > maximumRecoveryEdits) {
+    return false;
+  }
   try {
     storage.setItem(
       recoveryKey(sourceWorkspaceId, recoveryId),
@@ -832,6 +1016,9 @@ export function recoverStaleEdits(
   sourceWorkspaceId: string,
   destinationValues: ReadonlyMap<string, string>,
   richTextPaths: ReadonlySet<string> = new Set(),
+  // The draft the edits are recovered into. With it, a structure record
+  // written before #343 gives a field record for each text it changes.
+  destination?: SiteDefinition,
 ): Readonly<{
   available: boolean;
   recovered: StaleRecoveryEdit[];
@@ -840,6 +1027,11 @@ export function recoverStaleEdits(
   try {
     const key = recoveryKey(sourceWorkspaceId, recoveryId);
     const recovery = parseRecovery(storage.getItem(key));
+    // A record with too many edits is kept, and recovery stops, so its edits
+    // are not deleted.
+    if (recovery === "too_large") {
+      return { available: false, recovered: [], conflicts: [] };
+    }
     if (
       recovery === null ||
       recovery.sourceWorkspaceId !== sourceWorkspaceId
@@ -849,11 +1041,12 @@ export function recoverStaleEdits(
     }
     const recovered: StaleRecoveryEdit[] = [];
     const conflicts: StaleRecoveryConflict[] = [];
-    for (const persistedEdit of recovery.edits) {
-      const edit = upgradeLegacyRichTextRecoveryEdit(
-        persistedEdit,
-        richTextPaths,
-      );
+    const upgraded = recovery.edits.map((edit) =>
+      upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths),
+    );
+    for (const edit of destination === undefined
+      ? upgraded
+      : withFieldRecordsFromStructure(destination, upgraded)) {
       const currentValue = destinationValues.get(recoveryEditKey(edit));
       if (currentValue === undefined) {
         conflicts.push({ ...edit, currentValue: null, reason: "missing" });

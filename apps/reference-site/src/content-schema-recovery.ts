@@ -7,7 +7,6 @@ import {
   findPageById,
   homePage,
   isPageCompositionSlotId,
-  listEditableSiteFields,
   toPageComposition,
   type PageSection,
   type SiteDefinition,
@@ -17,6 +16,8 @@ import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
 import {
   excludeCompositionOwnedEdits,
   mergeRecoverySources,
+  recoveryFields,
+  translationRecoveryEdits,
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 
@@ -32,6 +33,16 @@ import {
 export const mediaManifestRecoveryPath = "home.media";
 
 function upgradeLegacyPageComponent(component: unknown): PageSection {
+  // A registered section has no design variant to add, so it is kept as it
+  // is. Before #343 this refused every page that held one.
+  if (
+    typeof component === "object" &&
+    component !== null &&
+    "type" in component &&
+    component.type === "registered"
+  ) {
+    return component as PageSection;
+  }
   if (
     typeof component !== "object" ||
     component === null ||
@@ -87,10 +98,13 @@ export function durableSchemaRecoveryEdits(
 ): StaleRecoveryEdit[] {
   const base = upgradeSiteDefinitionForCurrentSchema(baseDefinition);
   const current = upgradeSiteDefinitionForCurrentSchema(currentDefinition);
+  // The text of a registered section is a field record of its own. The
+  // page's structure record keeps the text of a section the page already
+  // holds, so without it that text would be lost (#343).
   const baseFields = new Map(
-    listEditableSiteFields(base).map((field) => [field.path, field]),
+    recoveryFields(base).map((field) => [field.path, field]),
   );
-  const fieldEdits = listEditableSiteFields(current).flatMap(
+  const fieldEdits = recoveryFields(current).flatMap(
     ({ path, value, format }) => {
       const baseField = baseFields.get(path);
       if (baseField === undefined || baseField.value === value) {
@@ -160,7 +174,14 @@ export function durableSchemaRecoveryEdits(
       ),
     );
   }
-  return [...compositionEdits, ...mediaEdits, ...keptFieldEdits];
+  return [
+    ...compositionEdits,
+    ...mediaEdits,
+    ...keptFieldEdits,
+    // Each translation under its language and path, so a French change
+    // saved in the old workspace is carried too (#343).
+    ...translationRecoveryEdits(base, current),
+  ];
 }
 
 export function mergeDurableAndOutboxRecoveryEdits(
