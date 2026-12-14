@@ -315,6 +315,38 @@ describe("site-scoped MCP read application", () => {
     expect(
       callToAction.fields.find(({ name }) => name === "body")!.format,
     ).toBe("richText");
+    // Each field names the path `foundry.content.patch` accepts for it. A
+    // built-in section keeps its text at `<sectionId>.<name>`.
+    expect(hero.fields.map(({ path }) => path)).toEqual([
+      "<sectionId>.eyebrow",
+      "<sectionId>.title",
+      "<sectionId>.summary",
+    ]);
+    // A registered section keeps its text under `props`. Its protected form
+    // id is not text an agent may write, so it is not listed.
+    const contactForm = listed.result.sections.find(
+      ({ sectionType }) => sectionType === "contactForm",
+    )!;
+    expect(contactForm.fields).toEqual([
+      {
+        name: "title",
+        label: "Heading",
+        format: "plainText",
+        path: "<sectionId>.props.title",
+      },
+      {
+        name: "body",
+        label: "Sentence under the heading",
+        format: "plainText",
+        path: "<sectionId>.props.body",
+      },
+      {
+        name: "actionLabel",
+        label: "Button label",
+        format: "plainText",
+        path: "<sectionId>.props.actionLabel",
+      },
+    ]);
     expect(audit.at(-1)?.operation).toBe("foundry.section.list");
   });
 

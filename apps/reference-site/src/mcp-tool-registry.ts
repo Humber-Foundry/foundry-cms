@@ -2205,8 +2205,11 @@ const descriptors = {
                     name: { type: "string", minLength: 1 },
                     label: { type: "string", minLength: 1 },
                     format: { enum: ["plainText", "richText"] },
+                    // The path `foundry.content.patch` accepts, as a template:
+                    // `<sectionId>` and `<itemId>` stand for the real ids.
+                    path: { type: "string", minLength: 1 },
                   },
-                  required: ["name", "label", "format"],
+                  required: ["name", "label", "format", "path"],
                 },
               },
             },

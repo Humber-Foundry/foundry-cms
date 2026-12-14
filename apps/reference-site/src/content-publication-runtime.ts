@@ -1,5 +1,6 @@
 import "server-only";
 import { isInstalledSiteDefinition } from "../foundry/site-definition";
+import { installedPageComponentRegistry } from "../foundry/page-components";
 
 import {
   ContentRevisionConfigurationError,
@@ -113,6 +114,7 @@ export async function loadContentPublicationApplication(
   ) {
     return createContentPublicationApplication({
       isDefinition: isInstalledSiteDefinition,
+      pageComponents: installedPageComponentRegistry,
       store: localRuntime.__foundryContentPublicationStore!,
       revisions: {
         async getRevision(targetWorkspaceId, revision) {

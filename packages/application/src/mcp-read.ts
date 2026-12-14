@@ -3,6 +3,7 @@ import {
   findPageById,
   foundationPageComponentRegistry,
   resolvePageSeo,
+  sectionTypeTextFields,
   siteDefinitionSchema,
   type PageComponentRegistry,
   type SiteDefinition,
@@ -358,10 +359,11 @@ function isAuthenticConnection(
  * The section types a page can hold, as an agent needs to read them.
  *
  * Each one carries the words an owner reads for it, the section styles it
- * offers, and the fields an agent may write with `foundry.content.patch`. A
- * field that the Site Definition protects, such as a section's nested item
- * list, is left out, because naming it would invite an edit that is always
- * refused. See ADR-0035.
+ * offers, and the text fields an agent may write with `foundry.content.patch`,
+ * each with its path. A field that the Site Definition protects, such as a
+ * built-in section's nested item list, and a field that is not text, such as
+ * a photo, are left out, because naming them would invite an edit that is
+ * always refused. See ADR-0035.
  */
 function siteSectionTypes(registry: PageComponentRegistry) {
   return registry.allowedComponents.map((sectionType) => {
@@ -382,17 +384,9 @@ function siteSectionTypes(registry: PageComponentRegistry) {
               label,
               description,
             })),
-      fields: registration.editableFields.map((name) => {
-        const field = registration.fields[name]!;
-        return {
-          name,
-          label: field.label,
-          format:
-            field.control === "richText"
-              ? ("richText" as const)
-              : ("plainText" as const),
-        };
-      }),
+      // The same rule that gives a section's text its field paths, so every
+      // path listed here is one `foundry.content.patch` accepts.
+      fields: sectionTypeTextFields(registration),
     };
   });
 }

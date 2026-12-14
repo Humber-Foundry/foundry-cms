@@ -139,7 +139,14 @@ const results: Record<string, unknown> = {
             description: "Title and buttons sit against the left margin.",
           },
         ],
-        fields: [{ name: "title", label: "Title", format: "plainText" }],
+        fields: [
+          {
+            name: "title",
+            label: "Title",
+            format: "plainText",
+            path: "<sectionId>.title",
+          },
+        ],
       },
     ],
   },

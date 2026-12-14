@@ -16,6 +16,7 @@ import {
 } from "@humber-foundry/application";
 import { createContentRevisionApplicationForEnvironment } from "./content-revision-environment-runtime";
 import { createD1ContentPublicationStore } from "./d1-content-publication-store";
+import { installedPageComponentRegistry } from "../foundry/page-components";
 import {
   findContentRevision,
   findVerifiedPublicationOrder,
@@ -40,6 +41,7 @@ export function createD1ContentPublicationApplication(input: {
 }) {
   return createContentPublicationApplication({
     isDefinition: isInstalledSiteDefinition,
+    pageComponents: installedPageComponentRegistry,
     store: createD1ContentPublicationStore(input.database),
     revisions: input.revisions,
     publisher: input.publisher,

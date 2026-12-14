@@ -10,6 +10,7 @@ import { designContract } from "./design-tokens";
 import {
   assignRegisteredItemIds,
   projectedItemIdPattern,
+  registeredArrayItems,
 } from "./site-definition-projection.mjs";
 import {
   RICH_TEXT_VERSION,
@@ -188,6 +189,79 @@ function hasImplicitItemId(field: ArrayField): boolean {
   return !Object.hasOwn(field.fields, "id");
 }
 
+/**
+ * The shape of one field key: one segment of a field path (ADR-0059). It is
+ * the segment shape that the MCP `foundry.content.patch` field path accepts,
+ * and it is safe in a published rich-text file name. A key with "." would make
+ * a path that also names a field inside an object, and a key with "/" would
+ * make a file name that also names a file inside a folder.
+ */
+const fieldKeyPattern = /^[a-z][A-Za-z0-9_]*$/u;
+
+/** What an installation does to change a stored field key (ADR-0059). */
+const fieldKeyRenameSteps =
+  "Rename the key in the registration. Rename the stored prop in each page that uses the component. Then save the draft, approve it and publish it.";
+
+/**
+ * Throws when a field key, at any depth, does not have the field key shape,
+ * or when two keys at one level differ only in letter case. The field list
+ * joins the keys with "." to make a field path, and publication turns the
+ * path into a rich-text file name. On a file system that ignores letter case,
+ * `fooBar` and `foobar` give one file.
+ */
+function requireFieldPathSegmentKeys(
+  type: string,
+  fields: Readonly<Record<string, PageComponentField>>,
+  parent = "",
+  itemsGetId = false,
+): void {
+  // A list item that does not declare `id` gets one in its stored props
+  // (ADR-0052 section 2), so `id` is a key at that level too.
+  const keysByLowerCase = new Map<string, string>(
+    itemsGetId ? [["id", "id"]] : [],
+  );
+  for (const [key, field] of Object.entries(fields)) {
+    const name = `${parent}${key}`;
+    if (!fieldKeyPattern.test(key)) {
+      throw new TypeError(
+        `page_component_field_key_invalid: component "${type}", key "${name}". A field key starts with a lowercase letter and holds only letters, digits and "_". ${fieldKeyRenameSteps}`,
+      );
+    }
+    const twin = keysByLowerCase.get(key.toLowerCase());
+    if (twin !== undefined) {
+      throw new TypeError(
+        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}"${itemsGetId && twin === "id" ? " (the id each list item gets)" : ""} and "${name}". These keys differ only in letter case. This applies to every key, because a key can be part of a published rich-text file name, and a file system that ignores letter case gives the two names one file. ${fieldKeyRenameSteps}`,
+      );
+    }
+    keysByLowerCase.set(key.toLowerCase(), key);
+    if (field.control === "object") {
+      requireFieldPathSegmentKeys(type, field.fields, `${name}.`);
+    } else if (field.control === "array") {
+      requireFieldPathSegmentKeys(
+        type,
+        field.fields,
+        `${name}.`,
+        hasImplicitItemId(field),
+      );
+    }
+  }
+}
+
+/**
+ * The first item id that two items of one section share, or `null`. Each
+ * item id is part of a field path, so two items with one id would give two
+ * texts the same path.
+ */
+function repeatedItemId(props: Readonly<Record<string, unknown>>): string | null {
+  const seen = new Set<string>();
+  for (const item of registeredArrayItems(props)) {
+    if (typeof item.id !== "string") continue;
+    if (seen.has(item.id)) return item.id;
+    seen.add(item.id);
+  }
+  return null;
+}
+
 function validateField(
   field: PageComponentField,
   value: unknown,
@@ -248,12 +322,19 @@ function validateField(
           (key) =>
             !Object.hasOwn(field.fields, key) && !(itemId && key === "id"),
         ) ||
-        Object.keys(field.fields).some((key) => !Object.hasOwn(item, key)) ||
-        (itemId &&
-          (typeof item.id !== "string" ||
-            !projectedItemIdPattern.test(item.id)))
+        Object.keys(field.fields).some((key) => !Object.hasOwn(item, key))
       ) {
         errors[itemPath] = "Use only fields registered for this item.";
+        return;
+      }
+      // In registered props, each item id is one field path segment, also
+      // when the list declares its own `id` field (ADR-0059).
+      if (
+        registeredProp &&
+        (typeof item.id !== "string" || !projectedItemIdPattern.test(item.id))
+      ) {
+        errors[itemPath] =
+          'Give this item an id that starts with a lowercase letter and holds only lowercase letters, digits and "_".';
         return;
       }
       Object.entries(field.fields).forEach(([key, itemField]) =>
@@ -325,6 +406,7 @@ export function createRegisteredPageComponent<
   if (!/^[a-z][A-Za-z0-9]*$/u.test(input.type)) {
     throw new TypeError("page_component_type_invalid");
   }
+  requireFieldPathSegmentKeys(input.type, input.fields);
   const editableFields = Object.freeze(
     Object.entries(input.fields)
       .filter(([, field]) => field.editable !== false)
@@ -379,6 +461,11 @@ export function createRegisteredPageComponent<
       Object.entries(input.fields).forEach(([key, field]) =>
         validateField(field, props[key], `${id}.props.${key}`, errors, true),
       );
+      const repeated = repeatedItemId(props);
+      if (repeated !== null && errors[`${id}.props`] === undefined) {
+        errors[`${id}.props`] =
+          `Give each item its own id: ${repeated} is used twice.`;
+      }
       return Object.keys(errors).length === 0
         ? { ok: true }
         : { ok: false, errors };
@@ -642,6 +729,11 @@ const foundationComponents = {
 function registryFromComponents(
   components: Readonly<Record<string, PageComponentRegistration>>,
 ): PageComponentRegistry {
+  // A registration made by hand does not pass through
+  // `createRegisteredPageComponent`, so its keys are checked here too.
+  for (const registration of Object.values(components)) {
+    requireFieldPathSegmentKeys(registration.type, registration.fields);
+  }
   const frozen = Object.freeze({ ...components });
   return Object.freeze({
     components: frozen,

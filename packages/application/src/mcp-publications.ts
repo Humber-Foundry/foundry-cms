@@ -1,4 +1,8 @@
-import type { SiteId } from "@humber-foundry/site-definition";
+import {
+  foundationPageComponentRegistry,
+  type PageComponentRegistry,
+  type SiteId,
+} from "@humber-foundry/site-definition";
 
 import {
   BlogPostOperationError,
@@ -327,10 +331,16 @@ export function createMcpPublicationApplication({
   base,
   runtime,
   now = () => new Date().toISOString(),
+  pageComponents = foundationPageComponentRegistry,
 }: {
   base: McpPublicationApplicationBase;
   runtime: McpPublicationRuntime;
   now?: () => string;
+  /**
+   * The section types this installation registers. With it, a changed text
+   * inside an installation-registered section needs the content draft scope.
+   */
+  pageComponents?: PageComponentRegistry;
 }) {
   async function exactRevision(
     principal: McpConnectionPrincipal,
@@ -367,6 +377,7 @@ export function createMcpPublicationApplication({
       baseRevision,
       revision,
       draftFallback(principal),
+      pageComponents,
     );
     requireMcpRevisionScopes(principal, requiredDraftScopes);
     return {
@@ -405,6 +416,7 @@ export function createMcpPublicationApplication({
       baseRevision,
       revision,
       draftFallback(principal),
+      pageComponents,
     );
     requireMcpRevisionScopes(principal, requiredDraftScopes);
     return {

@@ -30,7 +30,9 @@ the page itself reads it with `homePage`. See ADR-0016.
 MCP `content.patch` field list are all named after it. A field of a page below
 the home page starts with that page's id, so two pages may hold sections with
 the same id. A home page field has no prefix, so an installation that upgrades
-publishes the same files it published before. See ADR-0017.
+publishes the same files it published before. See ADR-0017. The text of an
+installation-registered section is at `<sectionId>.props.<key>`, and the text
+of one list item at `<sectionId>.props.<key>.<itemId>.<field>` (ADR-0059).
 
 **Item id** — The stable id of one item in a list inside a section, such as
 one service, one metric or one card of an installation-registered section. It

@@ -4,6 +4,8 @@ import {
   pagePath,
   pageSectionLabel,
   type EditableSiteField,
+  type PageComponentRegistry,
+  type PageSection,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -129,9 +131,18 @@ export function contentChangeVisitorEffect(
 export function createContentChangeSummary(input: {
   base: SiteDefinition;
   draft: SiteDefinition;
+  /**
+   * The installation's section registry. With it, a changed text inside an
+   * installation-registered section is named by its section and field, and
+   * the section by its own label.
+   */
+  pageComponents?: PageComponentRegistry;
 }): ContentChangeSummary {
-  const baseFields = listEditableSiteFields(input.base);
-  const draftFields = listEditableSiteFields(input.draft);
+  const { pageComponents } = input;
+  const baseFields = listEditableSiteFields(input.base, pageComponents);
+  const draftFields = listEditableSiteFields(input.draft, pageComponents);
+  const sectionLabel = (section: PageSection) =>
+    pageSectionLabel(section, pageComponents);
   const baseValues = new Map(
     baseFields.map((field) => [field.path, fieldValueKey(field)]),
   );
@@ -189,13 +200,13 @@ export function createContentChangeSummary(input: {
     const gone = new Set<string>();
     for (const section of before.sections) {
       if (draftSectionIds.has(section.id)) continue;
-      entries.content.push(`${pageSectionLabel(section)} removed`);
-      gone.add(pageSectionLabel(section));
+      entries.content.push(`${sectionLabel(section)} removed`);
+      gone.add(sectionLabel(section));
     }
     goneSections.set(page.id, gone);
     for (const section of page.sections) {
       if (beforeSectionIds.has(section.id)) continue;
-      entries.content.push(`${pageSectionLabel(section)} added`);
+      entries.content.push(`${sectionLabel(section)} added`);
     }
     // Order is only a change when the same sections are in a new order. A
     // section that came or went is already one line of its own.
