@@ -1677,21 +1677,21 @@ describe("visual component editor browser acceptance", () => {
     ).toBe("Text formatting for Body");
   });
 
-  it("never sends another workspace's pending draft and keeps it for that workspace", async () => {
+  it("never sends another workspace's browser recovery record and keeps it for that workspace", async () => {
     const workspaceId = "workspace_browser_own_draft";
     const neighbourWorkspaceId = "workspace_browser_own_draft_neighbour";
     const otherWorkspaceId = "workspace_browser_other_draft";
     const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
     const descriptionPath = `${referenceSiteDefinition.site.id}.description`;
     const footerPath = `${referenceSiteDefinition.site.id}.footer`;
-    // Two foreign records: a pending draft with an unanswered save attempt
-    // for a workspace whose id starts with this one's, and a closed tab of
-    // an unrelated workspace.
+    // Two foreign browser recovery records: one with an unanswered save
+    // attempt for a workspace whose id starts with this one's, and a closed
+    // tab of an unrelated workspace.
     const neighbourEdits = [
       {
         path: descriptionPath,
         baseValue: referenceSiteDefinition.site.description,
-        value: "Neighbour workspace draft",
+        value: "Neighbour workspace edit",
       },
     ];
     const foreignRecords = [
@@ -1732,7 +1732,7 @@ describe("visual component editor browser acceptance", () => {
         {
           path: siteNamePath,
           baseValue: referenceSiteDefinition.site.name,
-          value: "Own workspace draft",
+          value: "Own workspace edit",
         },
       ],
     });
@@ -1774,7 +1774,7 @@ describe("visual component editor browser acceptance", () => {
         edits: [
           expect.objectContaining({
             path: siteNamePath,
-            value: "Own workspace draft",
+            value: "Own workspace edit",
           }),
         ],
       }),

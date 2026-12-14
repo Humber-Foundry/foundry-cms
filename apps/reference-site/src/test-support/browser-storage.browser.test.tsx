@@ -4,12 +4,12 @@ import {
   listContentEditorOutboxRecords,
   writeContentEditorOutbox,
 } from "../content-editor-outbox";
-import { clearBrowserDraftStorage } from "./browser-draft-storage";
+import { clearBrowserStorage } from "./browser-storage";
 
-const workspaceId = "workspace_browser_draft_storage";
+const workspaceId = "workspace_browser_storage";
 
-describe("browser draft storage between tests", () => {
-  it("deletes the outbox records and empties local storage", async () => {
+describe("browser storage between tests", () => {
+  it("deletes the browser recovery records and empties local storage", async () => {
     await writeContentEditorOutbox({
       workspaceId: `${workspaceId}::left-behind-tab`,
       baseRevision: 4,
@@ -20,7 +20,7 @@ describe("browser draft storage between tests", () => {
       "[]",
     );
 
-    await clearBrowserDraftStorage();
+    await clearBrowserStorage();
 
     expect(await indexedDB.databases()).toEqual([]);
     expect(await listContentEditorOutboxRecords(workspaceId)).toEqual([]);
@@ -51,7 +51,7 @@ describe("browser draft storage between tests", () => {
     });
     window.setTimeout(() => releaseLock(), 100);
 
-    await clearBrowserDraftStorage();
+    await clearBrowserStorage();
     events.push("storage cleared");
 
     expect(events).toEqual(["lock released", "storage cleared"]);
