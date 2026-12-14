@@ -97,6 +97,12 @@ try {
 }
 ```
 
+A check that calls MCP tools uses `connectMcp(harness, request, { scope })`
+from `scripts/lib/mcp-client.mjs`. It registers a client, has the Owner
+approve it, and returns `send(id, method, params)` for an MCP session.
+`toolResult(answer, toolName)` returns a tool's result, or throws with what
+came back.
+
 Rules:
 
 - Throw at the first value that does not match, with a short error code and
