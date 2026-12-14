@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
+  revisionRefusalSentence,
   sendContentRevisionAttempt,
   type ContentRevisionAttempt,
 } from "@/src/content-revision-client";
@@ -217,13 +218,13 @@ export function PageLifecycleList({
             ? loose.map(([, sentence]) => sentence).join(" ")
             : Object.keys(fields).length > 0
               ? null
-              : refusalSentence(result.response.status, body),
+              : revisionRefusalSentence(result.response.status, body),
         );
         setBusy(false);
         return;
       }
       pendingAttempt.current = null;
-      setMessage(refusalSentence(result.response.status, body));
+      setMessage(revisionRefusalSentence(result.response.status, body));
       setBusy(false);
     } catch {
       setMessage(
@@ -448,25 +449,4 @@ function DeleteExplanation({ page }: { page: PageActionSummary }) {
         : "It was never published, so nothing on your live site changes."}
     </p>
   );
-}
-
-/** One sentence for a refusal that names no single box. */
-function refusalSentence(
-  status: number,
-  body: Record<string, unknown> | null,
-): string {
-  const reason = typeof body?.error === "string" ? body.error : "";
-  if (status === 409 && reason === "revision_conflict") {
-    return "This draft changed somewhere else — maybe in another tab. Reload this page before trying again.";
-  }
-  if (status === 409 && reason === "revision_stale") {
-    return "This draft is behind your live site. Reload this page to start from the latest.";
-  }
-  if (status === 409) {
-    return "That change was already sent with different details. Reload this page and try again.";
-  }
-  if (status === 403) {
-    return "We could not check that request. Reload this page and try again.";
-  }
-  return "That did not work. Reload this page and try again.";
 }

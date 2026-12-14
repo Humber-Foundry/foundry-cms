@@ -1,5 +1,6 @@
 /**
- * Settings' four sections: Users, Connected agents, Email and Site.
+ * Settings' five sections: Users, Connected agents, Email, Languages and
+ * Site.
  *
  * Each section is its own route, so a link can point at one section and the
  * browser's own Back button works between them. This is a plain module rather
@@ -11,7 +12,12 @@
  * "app"; in Settings and on the Connect an agent screen the owner's own word
  * for the thing they connect is "agent" (CONTEXT.md).
  */
-export type SettingsSection = "users" | "agents" | "email" | "site";
+export type SettingsSection =
+  | "users"
+  | "agents"
+  | "email"
+  | "languages"
+  | "site";
 
 export type SettingsTab = Readonly<{
   section: SettingsSection;
@@ -42,6 +48,12 @@ export const settingsTabs: ReadonlyArray<SettingsTab> = Object.freeze([
       "Whether email can be sent, what every email says at the bottom, and alerts about new messages.",
   },
   {
+    section: "languages",
+    href: "/dash/settings/languages",
+    label: "Languages",
+    description: "The languages of your site, and the addresses visitors use.",
+  },
+  {
     section: "site",
     href: "/dash/settings/site",
     label: "Site",
@@ -49,7 +61,7 @@ export const settingsTabs: ReadonlyArray<SettingsTab> = Object.freeze([
   },
 ]);
 
-/** The same four tabs by name, for the route that is showing one of them. */
+/** The same five tabs by name, for the route that is showing one of them. */
 export const settingsTab: Readonly<Record<SettingsSection, SettingsTab>> =
   Object.freeze(
     Object.fromEntries(settingsTabs.map((tab) => [tab.section, tab])),

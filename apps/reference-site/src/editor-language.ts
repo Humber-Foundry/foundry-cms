@@ -1,5 +1,6 @@
 import {
   editorPageFieldPaths,
+  languageName,
   pageFieldPath,
   type PageSection,
   type SiteDefinition,
@@ -16,16 +17,6 @@ import { parseRecoveryEditKey } from "./content-editor-recovery";
  * carries are in the `site-definition` package (`editorLanguageView`,
  * `applyLanguageViewChange`, `translationSaveChanges`).
  */
-
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
-/**
- * The English name of a language, such as "French" for `fr`. The dashboard
- * is English only in v1 (decision 10), so the name is always in English.
- */
-export function languageName(tag: string): string {
-  return languageNames.of(tag) ?? tag;
-}
 
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 

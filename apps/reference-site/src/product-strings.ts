@@ -231,6 +231,14 @@ export const shippedProductStrings: Readonly<{
   fr: ProductStrings;
 }> = deepFreeze({ en, fr });
 
+/**
+ * The languages an owner can add to the site in Settings: the languages the
+ * product ships strings for (decision 11, #376).
+ */
+export const offeredSiteLanguages: ReadonlyArray<string> = Object.freeze(
+  Object.keys(shippedProductStrings),
+);
+
 /** The language the strings fall back to when the product does not ship one. */
 export const fallbackProductLanguage = "en" satisfies keyof typeof shippedProductStrings;
 

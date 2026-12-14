@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AccessDeniedError,
   ContentApprovalInvalidError,
+  ContentLanguageSettingsAuthorityError,
 } from "@humber-foundry/application";
 
 vi.mock("server-only", () => ({}));
@@ -23,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   listHistory: vi.fn(),
   workspaceIdForMutation: vi.fn(),
   requireExistingAccess: vi.fn(),
+  requireCapability: vi.fn(),
 }));
 
 vi.mock("../../../../src/human-access-runtime", () => ({
@@ -67,6 +70,7 @@ describe("content publication endpoint", () => {
       role: "editor",
       status: "active",
     },
+    application: { queries: { requireCapability: mocks.requireCapability } },
   };
 
   beforeEach(() => {
@@ -335,6 +339,7 @@ describe("content publication endpoint", () => {
     expect(mocks.loadRestoreApplication).toHaveBeenCalledWith(
       source.id,
       "membership-editor",
+      { authorizeLanguageSettings: expect.any(Function) },
     );
     expect(mocks.loadApplication).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toEqual({
@@ -417,6 +422,77 @@ describe("content publication endpoint", () => {
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
       error: "workspace_access_denied",
+    });
+  });
+
+  describe("the Owner check for the site languages (#376)", () => {
+    /** The Owner check the route gave the application, called once. */
+    async function runGivenCheck(options: unknown) {
+      const { authorizeLanguageSettings } = options as {
+        authorizeLanguageSettings: () => Promise<unknown>;
+      };
+      return authorizeLanguageSettings();
+    }
+
+    it("gives a restore the check that asks for site.languages.manage", async () => {
+      mocks.requireCapability.mockRejectedValue(
+        new AccessDeniedError("capability_not_authorized"),
+      );
+      await POST(
+        request({
+          operation: "restore",
+          sourcePublicationId: `publish_${"2".repeat(32)}`,
+        }),
+      );
+
+      const options = mocks.loadRestoreApplication.mock.calls[0]![2];
+      await expect(runGivenCheck(options)).rejects.toBeInstanceOf(
+        AccessDeniedError,
+      );
+      expect(mocks.requireCapability).toHaveBeenCalledWith({
+        actor: identityContext.identity,
+        capability: "site.languages.manage",
+      });
+    });
+
+    it("gives an approval the same check", async () => {
+      mocks.approve.mockResolvedValue({ id: `approval_${"1".repeat(32)}` });
+      mocks.requireCapability.mockResolvedValue({ id: "membership-owner" });
+      await POST(
+        request({
+          operation: "approve",
+          workspaceId: "workspace_publish",
+          revision: 3,
+          previewConfirmed: true,
+        }),
+      );
+
+      const options = mocks.loadApplication.mock.calls[0]![4];
+      await runGivenCheck(options);
+      expect(mocks.requireCapability).toHaveBeenCalledWith({
+        actor: identityContext.identity,
+        capability: "site.languages.manage",
+      });
+    });
+
+    it("answers a refused language change with 403 and the plain sentence", async () => {
+      mocks.restore.mockRejectedValue(
+        new ContentLanguageSettingsAuthorityError("restore"),
+      );
+
+      const response = await POST(
+        request({
+          operation: "restore",
+          sourcePublicationId: `publish_${"2".repeat(32)}`,
+        }),
+      );
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: "language_settings_owner_only",
+        message:
+          "Only the Owner can restore a version with different site languages.",
+      });
     });
   });
 });

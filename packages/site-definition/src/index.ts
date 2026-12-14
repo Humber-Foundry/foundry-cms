@@ -1327,6 +1327,7 @@ export * from "./page-lifecycle";
 export * from "./seo";
 export * from "./site-href";
 export * from "./languages";
+export * from "./language-settings";
 export {
   assignRegisteredItemIds,
   ReservedPageSlugError,

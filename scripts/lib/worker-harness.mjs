@@ -10,6 +10,8 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { chromium } from "playwright";
 import { unstable_startWorker } from "wrangler";
 
+import { harnessProductionBase } from "./harness-production-base.mjs";
+
 /**
  * Whole-path browser checks against the built Worker.
  *
@@ -226,7 +228,7 @@ export async function prepareLocalState(accessStandIn) {
  * Every setting the Worker reads that `wrangler.jsonc` leaves to a secret or
  * to guided provisioning. Each secret is random for this run.
  */
-function workerSettings({ origin, accessStandIn }) {
+function workerSettings({ origin, accessStandIn, productionBase }) {
   const plainText = (value) => ({ type: "plain_text", value });
   const secretText = (value) => ({ type: "secret_text", value });
   const randomSecret = () => secretText(randomBytes(32).toString("hex"));
@@ -240,6 +242,9 @@ function workerSettings({ origin, accessStandIn }) {
     FOUNDRY_SUBSCRIBER_IDENTITY_SECRET: randomSecret(),
     FOUNDRY_NEWSLETTER_DELIVERY_SECRET: randomSecret(),
     FOUNDRY_MCP_OAUTH_SIGNING_KEY: randomSecret(),
+    // A harness build has no release marker, so the Worker uses this
+    // installation setting as its production base (README).
+    FOUNDRY_PRODUCTION_BASE: plainText(productionBase),
   };
 }
 
@@ -252,12 +257,14 @@ function workerSettings({ origin, accessStandIn }) {
  * Worker's do.
  */
 export async function startBuiltWorker({ persistTo, accessStandIn, outbound }) {
+  // Read before anything starts: without it the Worker must not run.
+  const productionBase = harnessProductionBase();
   const port = await availablePort();
   const origin = `https://127.0.0.1:${port}`;
   const worker = await unstable_startWorker({
     config: wranglerConfig,
     envFiles: [],
-    bindings: workerSettings({ origin, accessStandIn }),
+    bindings: workerSettings({ origin, accessStandIn, productionBase }),
     dev: {
       persist: persistTo,
       server: { hostname: "127.0.0.1", port, secure: true },

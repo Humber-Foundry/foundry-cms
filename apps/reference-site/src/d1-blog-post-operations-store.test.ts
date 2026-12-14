@@ -2592,6 +2592,7 @@ describe("D1 blog post operations store", () => {
       },
     } satisfies ContentPublisher;
     const publicationApplication = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createD1ContentPublicationStore(database),
       revisions: {
         getRevision: (targetWorkspaceId, revision) =>

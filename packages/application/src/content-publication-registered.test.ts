@@ -153,6 +153,7 @@ describe("publication of a registered rich-text prop", () => {
       "2026-07-27T10:04:00.000Z",
     ];
     return createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,

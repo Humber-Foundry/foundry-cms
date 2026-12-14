@@ -87,3 +87,24 @@ export async function sendContentRevisionAttempt({
     fetcher,
   });
 }
+
+/** One sentence for a refusal that names no single box. */
+export function revisionRefusalSentence(
+  status: number,
+  body: Record<string, unknown> | null,
+): string {
+  const reason = typeof body?.error === "string" ? body.error : "";
+  if (status === 409 && reason === "revision_conflict") {
+    return "This draft changed somewhere else — maybe in another tab. Reload this page before trying again.";
+  }
+  if (status === 409 && reason === "revision_stale") {
+    return "This draft is behind your live site. Reload this page to start from the latest.";
+  }
+  if (status === 409) {
+    return "That change was already sent with different details. Reload this page and try again.";
+  }
+  if (status === 403) {
+    return "We could not check that request. Reload this page and try again.";
+  }
+  return "That did not work. Reload this page and try again.";
+}

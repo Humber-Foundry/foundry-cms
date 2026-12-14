@@ -32,7 +32,12 @@ It:
    migration in `apps/reference-site/migrations` to a local D1 database there,
    and adds one active Owner;
 3. serves the built Worker on `https://127.0.0.1:<port>` with the bindings in
-   `apps/reference-site/wrangler.jsonc` and random secrets for this run;
+   `apps/reference-site/wrangler.jsonc` and random secrets for this run. A
+   harness build has no release marker, so the harness also sets
+   `FOUNDRY_PRODUCTION_BASE` to `git rev-parse HEAD` of the tree it builds.
+   Without that setting every dashboard editing page answers 404. If Git does
+   not give a 40- or 64-character commit, the harness stops before the Worker
+   starts;
 4. launches headless Chromium;
 5. calls `check(harness)`;
 6. closes the browser, stops the Worker and removes the directory, whether
@@ -96,6 +101,12 @@ try {
   process.exitCode = 1;
 }
 ```
+
+A check that calls MCP tools uses `connectMcp(harness, request, { scope })`
+from `scripts/lib/mcp-client.mjs`. It registers a client, has the Owner
+approve it, and returns `send(id, method, params)` for an MCP session.
+`toolResult(answer, toolName)` returns a tool's result, or throws with what
+came back.
 
 Rules:
 

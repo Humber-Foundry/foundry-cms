@@ -28,7 +28,10 @@ import {
   readGitHubContentPublisherConfiguration,
 } from "./github-content-publisher";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
-import { isInstalledSiteDefinition } from "../foundry/site-definition";
+import {
+  installedSiteDefinition,
+  isInstalledSiteDefinition,
+} from "../foundry/site-definition";
 import { datesForPublication } from "./published-dates";
 
 export function createD1ContentPublicationApplication(input: {
@@ -38,10 +41,19 @@ export function createD1ContentPublicationApplication(input: {
   publishedRevisions?: ContentPublishedRevisionReader;
   draftRestorer?: ContentPublicationDraftRestorer;
   restoreSourcePublication?: ContentPublication;
+  /** The Owner check for a change to the site languages (#376). */
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
   return createContentPublicationApplication({
     isDefinition: isInstalledSiteDefinition,
     pageComponents: installedPageComponentRegistry,
+    // The installed definition is the live site that each draft starts
+    // from, so its language settings are the ones a restore or a publish
+    // may change only for the Owner.
+    publishedSiteLanguages: installedSiteDefinition.site.languages,
+    ...(input.authorizeLanguageSettings === undefined
+      ? {}
+      : { authorizeLanguageSettings: input.authorizeLanguageSettings }),
     store: createD1ContentPublicationStore(input.database),
     revisions: input.revisions,
     publisher: input.publisher,
