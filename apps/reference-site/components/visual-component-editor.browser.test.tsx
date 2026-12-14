@@ -37,11 +37,14 @@ import {
   withSecondPage,
 } from "../src/test-support/two-page-site-definition";
 import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
-function browserRevision(workspaceId: string) {
+function browserRevision(
+  workspaceId: string,
+  definition: SiteDefinition = referenceSiteDefinition,
+) {
   return {
     workspaceId,
     revision: 4,
-    definition: referenceSiteDefinition,
+    definition,
     inputs: {
       contentHash: "browser-content-hash",
       schemaVersion: "1.2.0",
@@ -1824,6 +1827,124 @@ describe("editing a page below the home page", () => {
   });
 });
 
+/** A save request: a revisions POST that is not a preview or other operation. */
+function isSave([input, init]: [RequestInfo | URL, RequestInit?]): boolean {
+  return (
+    String(input).includes("/api/foundry-cms/revisions") &&
+    init?.method === "POST" &&
+    typeof init.body === "string" &&
+    !("operation" in (JSON.parse(init.body) as object))
+  );
+}
+
+/** The save requests sent so far, after waiting up to a second for one. */
+async function waitForSaves(fetchMock: {
+  mock: { calls: Array<[RequestInfo | URL, RequestInit?]> };
+}): Promise<Array<[RequestInfo | URL, RequestInit?]>> {
+  let saves = fetchMock.mock.calls.filter(isSave);
+  for (let index = 0; index < 50 && saves.length === 0; index += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    saves = fetchMock.mock.calls.filter(isSave);
+  }
+  return saves;
+}
+
+/**
+ * Finds a text on the editor canvas. The editor can draw a new canvas
+ * document, so the canvas is found again on each try.
+ */
+async function findOnCanvas(
+  host: HTMLElement,
+  selector: string,
+): Promise<HTMLElement> {
+  for (let index = 0; index < 100; index += 1) {
+    const found = (await editorCanvasDocument(host))
+      .querySelector<HTMLElement>(selector);
+    if (found !== null) return found;
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  throw new Error(`canvas_text_not_found:${selector}`);
+}
+
+/**
+ * Mounts the whole editor in edit mode on a draft of `definition`. Every
+ * request hangs except the publication lookup, so a save that starts is seen
+ * and never finishes. The root goes into `mountedRoots` for the test's
+ * afterEach to unmount.
+ */
+async function mountInlineTextEditor(
+  workspaceId: string,
+  mountedRoots: Array<ReturnType<typeof createRoot>>,
+  definition: SiteDefinition = referenceSiteDefinition,
+) {
+  await clearContentEditorOutbox(workspaceId);
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (
+        String(input).includes("/api/foundry-cms/publications?") &&
+        init?.method === undefined
+      ) {
+        return new Response(JSON.stringify({ publication: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Promise<Response>(() => undefined);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mountedRoots.push(root);
+  flushSync(() => {
+    root.render(
+      createElement(ContentEditor, {
+        csrfToken: "csrf-browser-test",
+        initialRevision: browserRevision(workspaceId, definition),
+        initialPreviewUrl: "/preview/browser",
+        activeWorkspaceUrl: "/dash?workspace=browser",
+      }),
+    );
+  });
+  await enterEditMode(host);
+  return { host, fetchMock };
+}
+
+/** Selects the whole text and types over it, the way the owner does. */
+async function typeOver(target: HTMLElement, next: string): Promise<void> {
+  target.focus();
+  target.ownerDocument.getSelection()!.selectAllChildren(target);
+  await userEvent.keyboard(next);
+}
+
+/** Types over the whole text, then leaves it, which commits the value. */
+async function typeOverAndLeave(
+  target: HTMLElement,
+  next: string,
+): Promise<void> {
+  await typeOver(target, next);
+  target.blur();
+}
+
+/**
+ * The value the editor recorded for one section field, such as
+ * "section_hero.eyebrow", or undefined when it recorded none within a
+ * second.
+ */
+async function outboxValue(
+  workspaceId: string,
+  field = "section_hero.eyebrow",
+): Promise<unknown> {
+  for (let index = 0; index < 100; index += 1) {
+    const record = await readContentEditorOutbox(workspaceId);
+    const edit = record?.edits.find(({ path }) => path === field);
+    if (edit !== undefined) return edit.value;
+    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  }
+  return undefined;
+}
+
 describe("editing a text styled in capitals (#349)", () => {
   const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
   const eyebrow = "Independent work, thoughtfully made";
@@ -1843,85 +1964,18 @@ describe("editing a text styled in capitals (#349)", () => {
     }
   });
 
-  /** A save request: a revisions POST that is not a preview or other operation. */
-  function isSave([input, init]: [RequestInfo | URL, RequestInit?]): boolean {
-    return (
-      String(input).includes("/api/foundry-cms/revisions") &&
-      init?.method === "POST" &&
-      typeof init.body === "string" &&
-      !("operation" in (JSON.parse(init.body) as object))
-    );
-  }
-
-  /** The save requests sent so far, after waiting up to a second for one. */
-  async function waitForSaves(fetchMock: {
-    mock: { calls: Array<[RequestInfo | URL, RequestInit?]> };
-  }): Promise<Array<[RequestInfo | URL, RequestInit?]>> {
-    let saves = fetchMock.mock.calls.filter(isSave);
-    for (let index = 0; index < 50 && saves.length === 0; index += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-      saves = fetchMock.mock.calls.filter(isSave);
-    }
-    return saves;
-  }
-
-  /**
-   * Finds a text on the editor canvas. The editor can draw a new canvas
-   * document, so the canvas is found again on each try.
-   */
-  async function findOnCanvas(
-    host: HTMLElement,
-    selector: string,
-  ): Promise<HTMLElement> {
-    for (let index = 0; index < 100; index += 1) {
-      const found = (await editorCanvasDocument(host))
-        .querySelector<HTMLElement>(selector);
-      if (found !== null) return found;
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    }
-    throw new Error(`canvas_text_not_found:${selector}`);
-  }
-
   /**
    * Mounts the editor and adds a style rule to its canvas that shows two texts
    * in capitals: the hero eyebrow and the services introduction. The public
    * stylesheet shows every eyebrow in capitals; the test adds the rule itself
    * so the test does not depend on that stylesheet. The introduction is a
-   * multiline text. Every request hangs except the publication lookup, so a
-   * save that starts is seen and never finishes.
+   * multiline text.
    */
   async function mountCapitalsEditor(workspaceId: string) {
-    await clearContentEditorOutbox(workspaceId);
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (
-          String(input).includes("/api/foundry-cms/publications?") &&
-          init?.method === undefined
-        ) {
-          return new Response(JSON.stringify({ publication: null }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        return new Promise<Response>(() => undefined);
-      },
+    const { host, fetchMock } = await mountInlineTextEditor(
+      workspaceId,
+      mountedRoots,
     );
-    vi.stubGlobal("fetch", fetchMock);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    mountedRoots.push(root);
-    flushSync(() => {
-      root.render(
-        createElement(ContentEditor, {
-          csrfToken: "csrf-browser-test",
-          initialRevision: browserRevision(workspaceId),
-          initialPreviewUrl: "/preview/browser",
-          activeWorkspaceUrl: "/dash?workspace=browser",
-        }),
-      );
-    });
-    await enterEditMode(host);
     const canvasDocument = await editorCanvasDocument(host);
     const style = canvasDocument.createElement("style");
     style.textContent =
@@ -1933,40 +1987,6 @@ describe("editing a text styled in capitals (#349)", () => {
       .toBe("uppercase");
     expect(target.innerText).toBe(eyebrow.toUpperCase());
     return { host, target, fetchMock };
-  }
-
-  /** Selects the whole text and types over it, the way the owner does. */
-  async function typeOver(target: HTMLElement, next: string): Promise<void> {
-    target.focus();
-    target.ownerDocument.getSelection()!.selectAllChildren(target);
-    await userEvent.keyboard(next);
-  }
-
-  /** Types over the whole text, then leaves it, which commits the value. */
-  async function typeOverAndLeave(
-    target: HTMLElement,
-    next: string,
-  ): Promise<void> {
-    await typeOver(target, next);
-    target.blur();
-  }
-
-  /**
-   * The value the editor recorded for one section field, such as
-   * "section_hero.eyebrow", or undefined when it recorded none within a
-   * second.
-   */
-  async function outboxValue(
-    workspaceId: string,
-    field = "section_hero.eyebrow",
-  ): Promise<unknown> {
-    for (let index = 0; index < 100; index += 1) {
-      const record = await readContentEditorOutbox(workspaceId);
-      const edit = record?.edits.find(({ path }) => path === field);
-      if (edit !== undefined) return edit.value;
-      await new Promise((resolve) => window.setTimeout(resolve, 10));
-    }
-    return undefined;
   }
 
   it("stores nothing when the caret only visits the text", async () => {
@@ -2096,6 +2116,207 @@ describe("editing a text styled in capitals (#349)", () => {
     expect(target.isConnected).toBe(true);
     expect(target.ownerDocument.activeElement).not.toBe(target);
     expect(await outboxValue(workspaceId)).toBe("One line");
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Chrome gives a `plaintext-only` editable text `white-space: pre-wrap`, so
+ * innerText keeps its spaces and line breaks. A browser without
+ * `plaintext-only` gets the fallback `contentEditable = "true"`, where the
+ * text has `white-space: normal` unless the editor sets it. These tests switch
+ * a text to that fallback mode, as such a browser would have it.
+ */
+describe("editing a text with spaces the page does not show (#357)", () => {
+  const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
+  const doubleSpaced = "Independent  work, thoughtfully made";
+
+  afterEach(async () => {
+    try {
+      while (mountedRoots.length > 0) {
+        const root = mountedRoots.pop()!;
+        flushSync(() => root.unmount());
+      }
+      await waitForSavesInFlight();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      document.body.replaceChildren();
+    }
+  });
+
+  /** The reference site with these home page section texts stored instead. */
+  function withSectionTexts(
+    texts: ReadonlyArray<{ section: string; field: string; value: string }>,
+  ): SiteDefinition {
+    const definition = structuredClone(referenceSiteDefinition) as SiteDefinition;
+    for (const { section, field, value } of texts) {
+      const target = homePage(definition).sections.find(
+        ({ id }) => id === section,
+      ) as unknown as Record<string, unknown> | undefined;
+      expect(target?.[field]).toBeTypeOf("string");
+      target![field] = value;
+    }
+    return definition;
+  }
+
+  /** Finds a canvas text and switches it to the fallback editing mode. */
+  async function fallbackText(
+    host: HTMLElement,
+    selector: string,
+  ): Promise<HTMLElement> {
+    const target = await findOnCanvas(host, selector);
+    target.contentEditable = "true";
+    return target;
+  }
+
+  /** Puts the caret at `offset` in the text's only text node. */
+  function placeCaret(target: HTMLElement, offset: number): void {
+    target.focus();
+    const range = target.ownerDocument.createRange();
+    range.setStart(target.firstChild!, offset);
+    range.collapse(true);
+    const selection = target.ownerDocument.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  it("stores nothing when the caret only visits texts with double, leading or trailing spaces or line breaks", async () => {
+    const workspaceId = "workspace_browser_spaces_visit";
+    const stored = [
+      { section: "section_hero", field: "eyebrow", value: doubleSpaced },
+      {
+        section: "section_hero",
+        field: "title",
+        value: "Turn a good idea into something people can use. ",
+      },
+      {
+        section: "section_services",
+        field: "eyebrow",
+        value: " A practical studio model",
+      },
+      {
+        section: "section_services",
+        field: "introduction",
+        value:
+          "Small teams do their best work\nwhen strategy, design, and engineering stay in the same conversation.\n",
+      },
+      {
+        section: "section_proof",
+        field: "attribution",
+        value: "A studio partner\nFoundry Reference",
+      },
+    ];
+    const { host, fetchMock } = await mountInlineTextEditor(
+      workspaceId,
+      mountedRoots,
+      withSectionTexts(stored),
+    );
+
+    // Each text is visited in Chrome's own mode and in the fallback mode.
+    for (const mode of ["plaintext-only", "true"]) {
+      for (const { section, field, value } of stored) {
+        const target = await findOnCanvas(
+          host,
+          `#${section} [data-inline-edit="${field}"]`,
+        );
+        target.contentEditable = mode;
+        expect(target.textContent).toBe(value);
+        target.focus();
+        expect(target.ownerDocument.activeElement).toBe(target);
+        target.blur();
+        expect(target.textContent).toBe(value);
+      }
+    }
+
+    // A real edit to another text starts a save. That save carries every
+    // edit the editor holds, so none of the visits may be in it.
+    const title = await findOnCanvas(
+      host,
+      '#section_services [data-inline-edit="title"]',
+    );
+    await typeOverAndLeave(title, "A new title");
+    expect(await outboxValue(workspaceId, "section_services.title")).toBe(
+      "A new title",
+    );
+    const saves = await waitForSaves(fetchMock);
+    expect(saves).toHaveLength(1);
+    const sent = JSON.parse(saves[0]![1]!.body as string) as {
+      edits: Array<{ path: string; value: unknown }>;
+    };
+    expect(sent.edits).toEqual([
+      expect.objectContaining({ path: "section_services.title" }),
+    ]);
+    const record = await readContentEditorOutbox(workspaceId);
+    expect(record?.edits.map(({ path }) => path)).toEqual([
+      "section_services.title",
+    ]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a double space when the owner types elsewhere in the text", async () => {
+    const workspaceId = "workspace_browser_spaces_elsewhere";
+    const { host } = await mountInlineTextEditor(
+      workspaceId,
+      mountedRoots,
+      withSectionTexts([
+        { section: "section_hero", field: "eyebrow", value: doubleSpaced },
+      ]),
+    );
+    const target = await fallbackText(
+      host,
+      '#section_hero [data-inline-edit="eyebrow"]',
+    );
+
+    placeCaret(target, doubleSpaced.length);
+    await userEvent.keyboard("!");
+    target.blur();
+
+    expect(await outboxValue(workspaceId)).toBe(`${doubleSpaced}!`);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores spaces the owner types as spaces", async () => {
+    const workspaceId = "workspace_browser_spaces_typed";
+    const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
+    const target = await fallbackText(
+      host,
+      '#section_hero [data-inline-edit="eyebrow"]',
+    );
+    const stored = target.textContent!;
+
+    placeCaret(target, stored.length);
+    await userEvent.keyboard("  now ");
+    target.blur();
+
+    expect(await outboxValue(workspaceId)).toBe(`${stored}  now `);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores the removal of one space of a double space", async () => {
+    // The page shows one space either way, so the text reads the same before
+    // and after on screen. The stored value still changes, because the owner
+    // deleted a space.
+    const workspaceId = "workspace_browser_spaces_remove";
+    const { host } = await mountInlineTextEditor(
+      workspaceId,
+      mountedRoots,
+      withSectionTexts([
+        { section: "section_hero", field: "eyebrow", value: doubleSpaced },
+      ]),
+    );
+    const target = await fallbackText(
+      host,
+      '#section_hero [data-inline-edit="eyebrow"]',
+    );
+
+    placeCaret(target, "Independent  ".length);
+    await userEvent.keyboard("{Backspace}");
+    target.blur();
+
+    expect(await outboxValue(workspaceId)).toBe(
+      "Independent work, thoughtfully made",
+    );
     await clearContentEditorOutbox(workspaceId);
   });
 });

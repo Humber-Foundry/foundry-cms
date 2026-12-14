@@ -94,6 +94,16 @@ export function InlineText({
     }
   }, []);
 
+  /**
+   * The form every read takes. innerText represents trailing block
+   * boundaries as a newline, so trailing line breaks are dropped. A
+   * single-line text reads its line breaks as spaces.
+   */
+  const normalize = (text: string): string => {
+    const trimmed = text.replace(/\n+$/u, "");
+    return multiline ? trimmed : trimmed.replaceAll("\n", " ");
+  };
+
   const readValue = (): string => {
     const element = ref.current;
     if (element === null) return "";
@@ -124,14 +134,20 @@ export function InlineText({
         if (style === null) part.removeAttribute("style");
       }
     }
-    // innerText represents trailing block boundaries as a newline.
-    const trimmed = text.replace(/\n+$/u, "");
-    return multiline ? trimmed : trimmed.replaceAll("\n", " ");
+    return normalize(text);
   };
 
   const commit = () => {
     const next = readValue();
-    if (next === lastCommitted.current) return;
+    // A stored value with a trailing line break, or a single-line value with
+    // a line break, reads differently with no typing at all. So the stored
+    // value is also compared in the form a read takes (#357).
+    if (
+      next === lastCommitted.current ||
+      next === normalize(lastCommitted.current)
+    ) {
+      return;
+    }
     if (onCommit(next)) {
       lastCommitted.current = next;
       return;
@@ -154,7 +170,17 @@ export function InlineText({
       // the exception: dragging across it selects it, the way it does in any
       // editor. Set here rather than in a stylesheet so the rule travels with
       // the component and cannot be lost by a specificity change elsewhere.
-      style={{ userSelect: "text", WebkitUserSelect: "text" }}
+      //
+      // white-space: pre-wrap shows the text's own spaces and line breaks,
+      // so innerText reads them back exactly and a typed space is a space
+      // (#357). Chrome already gives a plaintext-only text this style; the
+      // fallback editing mode would otherwise collapse runs of spaces, drop
+      // spaces at the start and end, and read a line break as a space.
+      style={{
+        userSelect: "text",
+        WebkitUserSelect: "text",
+        whiteSpace: "pre-wrap",
+      }}
       role="textbox"
       aria-label={
         needsTranslation === undefined ? label : `${label} (${needsTranslation})`
