@@ -1863,14 +1863,18 @@ describe("editing a text styled in capitals (#349)", () => {
   const eyebrow = "Independent work, thoughtfully made";
   const eyebrowSelector = '#section_hero [data-inline-edit="eyebrow"]';
 
-  afterEach(() => {
-    while (mountedRoots.length > 0) {
-      const root = mountedRoots.pop()!;
-      flushSync(() => root.unmount());
+  afterEach(async () => {
+    try {
+      while (mountedRoots.length > 0) {
+        const root = mountedRoots.pop()!;
+        flushSync(() => root.unmount());
+      }
+      await waitForSavesInFlight();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      document.body.replaceChildren();
     }
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
   });
 
   /** A save request: a revisions POST that is not a preview or other operation. */
