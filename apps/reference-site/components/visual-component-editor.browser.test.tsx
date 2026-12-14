@@ -1809,6 +1809,18 @@ describe("editing a text styled in capitals (#349)", () => {
     );
   }
 
+  /** The save requests sent so far, after waiting up to a second for one. */
+  async function waitForSaves(fetchMock: {
+    mock: { calls: Array<[RequestInfo | URL, RequestInit?]> };
+  }): Promise<Array<[RequestInfo | URL, RequestInit?]>> {
+    let saves = fetchMock.mock.calls.filter(isSave);
+    for (let index = 0; index < 50 && saves.length === 0; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      saves = fetchMock.mock.calls.filter(isSave);
+    }
+    return saves;
+  }
+
   /**
    * Finds a text on the editor canvas. The editor can draw a new canvas
    * document, so the canvas is found again on each try.
@@ -1932,11 +1944,7 @@ describe("editing a text styled in capitals (#349)", () => {
     expect(await outboxValue(workspaceId, "section_hero.title")).toBe(
       "A new title",
     );
-    let saves = fetchMock.mock.calls.filter(isSave);
-    for (let index = 0; index < 50 && saves.length === 0; index += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-      saves = fetchMock.mock.calls.filter(isSave);
-    }
+    const saves = await waitForSaves(fetchMock);
     expect(saves).toHaveLength(1);
     const sent = JSON.parse(saves[0]![1]!.body as string) as {
       edits: Array<{ path: string; value: unknown }>;
@@ -1961,6 +1969,14 @@ describe("editing a text styled in capitals (#349)", () => {
     target.blur();
 
     expect(await outboxValue(workspaceId)).toBe("A small studio");
+    // The read put every style back: the text still shows in capitals, and
+    // the part keeps its own style.
+    const part = target.querySelector("span")!;
+    expect(target.style.textTransform).toBe("");
+    expect(part.getAttribute("style")).toBe(
+      "text-transform: uppercase !important;",
+    );
+    expect(target.innerText).toBe("A SMALL STUDIO");
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -1995,12 +2011,7 @@ describe("editing a text styled in capitals (#349)", () => {
     await typeOverAndLeave(target, "A small studio");
 
     expect(await outboxValue(workspaceId)).toBe("A small studio");
-    let saveStarted = false;
-    for (let index = 0; index < 50 && !saveStarted; index += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-      saveStarted = fetchMock.mock.calls.some(isSave);
-    }
-    expect(saveStarted).toBe(true);
+    expect(await waitForSaves(fetchMock)).toHaveLength(1);
 
     const undo = Array.from(
       host.querySelectorAll<HTMLButtonElement>("button"),

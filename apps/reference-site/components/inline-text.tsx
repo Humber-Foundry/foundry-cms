@@ -90,20 +90,23 @@ export function InlineText({
     // on every element inside the text too: the fallback editing mode keeps
     // pasted markup, and that markup can carry its own transform.
     const styled = [element, ...element.querySelectorAll<HTMLElement>("*")];
-    const previous = styled.map(({ style }) => ({
-      style,
-      value: style.getPropertyValue("text-transform"),
-      priority: style.getPropertyPriority("text-transform"),
+    const previous = styled.map((part) => ({
+      part,
+      hadStyle: part.hasAttribute("style"),
+      value: part.style.getPropertyValue("text-transform"),
+      priority: part.style.getPropertyPriority("text-transform"),
     }));
     let text: string;
     try {
-      for (const { style } of previous) {
-        style.setProperty("text-transform", "none", "important");
+      for (const { part } of previous) {
+        part.style.setProperty("text-transform", "none", "important");
       }
       text = element.innerText;
     } finally {
-      for (const { style, value, priority } of previous) {
-        style.setProperty("text-transform", value, priority);
+      for (const { part, hadStyle, value, priority } of previous) {
+        part.style.setProperty("text-transform", value, priority);
+        // An element that had no style attribute gets none back.
+        if (!hadStyle) part.removeAttribute("style");
       }
     }
     // innerText represents trailing block boundaries as a newline.
