@@ -36,13 +36,13 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
-import { InlineText, MarkedText } from "./inline-text";
+import { InlineText, MissingTranslationText } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
 import type {
   InlineImageRenderer,
   InlineTextRenderer,
-  MarkedTextRenderer,
+  MissingTranslationTextRenderer,
 } from "../foundry/page-component-renderers";
 import { RichTextEditor } from "./rich-text-editor";
 import { SiteSection } from "./site-renderer";
@@ -405,8 +405,8 @@ function EditableRegisteredSection({
 
   // A text the section does not edit in place still shows that it has no
   // translation, the same way an in-place text does (#341).
-  const markedText: MarkedTextRenderer = (path, value) => (
-    <MarkedText
+  const missingTranslationText: MissingTranslationTextRenderer = (path, value) => (
+    <MissingTranslationText
       key={path}
       value={value}
       needsTranslation={textProps(path).needsTranslation}
@@ -435,7 +435,7 @@ function EditableRegisteredSection({
         section={section}
         definition={definition}
         inlineText={inlineText}
-        markedText={markedText}
+        missingTranslationText={missingTranslationText}
         inlineImage={inlineImage}
         editingSurface
       />

@@ -12,14 +12,14 @@ import {
 /**
  * One note. `lang` is set only when the note shows default-language text on a
  * page in another language (ADR-0061), so the page data of every other page
- * stays the same. `shown` is set only on the editor canvas: the note's text
- * with its "needs French" mark when it has no translation (#341).
+ * stays the same. `canvasText` is set only on the editor canvas: the note's
+ * text with its "needs French" mark when it has no translation (#341).
  */
 type AttentionNote = Readonly<{
   body: string;
   tone: string;
   lang?: string;
-  shown?: ReactNode;
+  canvasText?: ReactNode;
 }>;
 type Offset = Readonly<{ x: number; y: number }>;
 type ActiveDrag = Readonly<{
@@ -134,7 +134,7 @@ export function AttentionNotes({
               tabIndex={0}
               lang={note.lang}
             >
-              {note.shown ?? note.body}
+              {note.canvasText ?? note.body}
             </li>
           );
         })}

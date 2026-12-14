@@ -210,7 +210,7 @@ export function InlineText({
  * "needs French" mark beside it, the same as an in-place text (#341).
  * Otherwise it is the plain text. The owner edits it in the side panel.
  */
-export function MarkedText({
+export function MissingTranslationText({
   value,
   needsTranslation,
 }: {

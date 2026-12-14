@@ -377,8 +377,10 @@ export function ContactForm({
           >
             {status.state === "sending" ? (
               productText("sending")
+            ) : canvasText?.actionLabel !== undefined ? (
+              canvasText.actionLabel
             ) : textLanguages?.actionLabel === undefined ? (
-              canvasText?.actionLabel ?? actionLabel
+              actionLabel
             ) : (
               <span lang={textLanguages.actionLabel}>{actionLabel}</span>
             )}

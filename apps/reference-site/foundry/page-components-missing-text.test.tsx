@@ -63,8 +63,8 @@ function withOwnTexts(
 const inlineText = (path: string, value: string): ReactNode => (
   <span data-inline-text={path}>{value}</span>
 );
-const markedText = (path: string, value: string): ReactNode => (
-  <span data-marked-text={path}>{value}</span>
+const missingTranslationText = (path: string, value: string): ReactNode => (
+  <span data-missing-translation-text={path}>{value}</span>
 );
 
 const registeredTypes = Object.keys(
@@ -106,7 +106,7 @@ describe("the canvas text of every registered section (#341)", () => {
           section={{ ...section, props } as PageSection}
           definition={referenceSiteDefinition}
           inlineText={inlineText}
-          markedText={markedText}
+          missingTranslationText={missingTranslationText}
           editingSurface
         />,
       );
@@ -117,7 +117,7 @@ describe("the canvas text of every registered section (#341)", () => {
         }
         expect(
           html.includes(`<span data-inline-text="${path}">${value}</span>`) ||
-            html.includes(`<span data-marked-text="${path}">${value}</span>`),
+            html.includes(`<span data-missing-translation-text="${path}">${value}</span>`),
           `${type}: ${path} drawn through a renderer that can mark it`,
         ).toBe(true);
       }
@@ -133,6 +133,6 @@ describe("the canvas text of every registered section (#341)", () => {
       <SiteSection section={section} definition={referenceSiteDefinition} />,
     );
     expect(html).toContain('<p class="handwritten-label">A shared practice</p>');
-    expect(html).not.toContain("data-marked-text");
+    expect(html).not.toContain("data-missing-translation-text");
   });
 });

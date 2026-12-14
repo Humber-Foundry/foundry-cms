@@ -42,10 +42,11 @@ Foundry foundation.
   every visible text prop through the editor's renderers, so it gets the
   mark:
   - A text that edits in place goes through `context.inlineText`.
-  - Any other text goes through `context.markedText(path, value)`. `path` is
-    the place of the text in `props`, with a list item by its position, such
-    as `` `cards.${index}.title` ``. When `markedText` is absent, as on the
-    public site, draw the plain string.
+  - Any other text goes through
+    `context.missingTranslationText(path, value)`. `path` is the place of
+    the text in `props`, with a list item by its position, such as
+    `` `cards.${index}.title` ``. When `missingTranslationText` is absent,
+    as on the public site, draw the plain string.
 
   `foundry/page-components-missing-text.test.tsx` renders every registered
   section and fails when a visible text skips both renderers. An image

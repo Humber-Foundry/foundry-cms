@@ -345,34 +345,39 @@ function inlineTextFor(
 }
 
 /**
- * The renderer's bridge to the canvas mark for a text that is not edited in
- * place. In the editor, a text with no translation in the language shown is
- * dimmed with its "needs French" mark (#341). Everywhere else the text is the
- * plain string it always was, so the public page does not change.
+ * Draws one text that is not edited in place. In the editor, a text with no
+ * translation in the language shown is dimmed with its "needs French" mark
+ * (#341). Everywhere else the text is the plain string it always was, so the
+ * public page does not change. `path` names a list item by its position, as
+ * the editor's in-place text does.
  */
-function markedTextFor(context: PageComponentRenderContext) {
-  const { markedText } = context;
+function missingTranslationTextFor(context: PageComponentRenderContext) {
+  const { missingTranslationText } = context;
   return (path: string, value: string): ReactNode =>
-    markedText === undefined ? value : markedText(path, value);
+    missingTranslationText === undefined ? value : missingTranslationText(path, value);
 }
 
 /**
  * The `canvasText` prop of a public form: each owner text as the editor
  * canvas draws it, with its mark when it has no translation (#341). It is
- * absent outside the editor, so the form's page data stays the same.
+ * `{}` outside the editor, so the form's page data stays the same.
  */
 function formCanvasText<Key extends string>(
   context: PageComponentRenderContext,
-  texts: Readonly<Record<Key, string>>,
+  props: Readonly<Record<Key, string>>,
+  keys: ReadonlyArray<Key>,
 ): { canvasText?: Partial<Record<Key, ReactNode>> } {
-  const { markedText } = context;
-  if (markedText === undefined) return {};
+  const { missingTranslationText } = context;
   const drawn: Partial<Record<Key, ReactNode>> = {};
-  for (const key of Object.keys(texts) as Key[]) {
-    drawn[key] = markedText(key, texts[key]);
+  if (missingTranslationText !== undefined) {
+    for (const key of keys) drawn[key] = missingTranslationText(key, props[key]);
   }
-  return { canvasText: drawn };
+  return propUnlessEmpty("canvasText", drawn);
 }
+
+/** The owner texts each public form shows, in one list per form. */
+const contactFormTexts = ["title", "body", "actionLabel"] as const;
+const newsletterSignupTexts = ["title", "body", "actionLabel", "consentNote"] as const;
 
 /**
  * The renderer's bridge to in-place image editing. When the editor supplies an
@@ -465,13 +470,9 @@ const installedRegistrations = Object.freeze([
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
-          {...formTextLanguages(context, ["title", "body", "actionLabel"])}
+          {...formTextLanguages(context, contactFormTexts)}
           {...formStringLanguages(context, "contactForm")}
-          {...formCanvasText(context, {
-            title: props.title,
-            body: props.body,
-            actionLabel: props.actionLabel,
-          })}
+          {...formCanvasText(context, props, contactFormTexts)}
         />
       </section>
     );
@@ -479,7 +480,7 @@ const installedRegistrations = Object.freeze([
   installPageComponent(imageCopyStoryComponent, (context) => {
     const { section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading } = context;
     const props = registeredProps(imageCopyStoryComponent, section);
-    const m = markedTextFor(context);
+    const drawText = missingTranslationTextFor(context);
     return (
       <section
         className="story-section"
@@ -498,9 +499,9 @@ const installedRegistrations = Object.freeze([
           })}
         </figure>
         <div className="story-copy">
-          <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
-          <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
-          <p>{m("body", props.body)}</p>
+          <p className="handwritten-label">{drawText("eyebrow", props.eyebrow)}</p>
+          <h2 id={`${section.id}_title`}>{drawText("title", props.title)}</h2>
+          <p>{drawText("body", props.body)}</p>
         </div>
       </section>
     );
@@ -508,7 +509,7 @@ const installedRegistrations = Object.freeze([
   installPageComponent(photoBandComponent, (context) => {
     const { section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading } = context;
     const props = registeredProps(photoBandComponent, section);
-    const m = markedTextFor(context);
+    const drawText = missingTranslationTextFor(context);
     return (
       <figure className="photo-band" id={section.id}>
         {imageFor(inlineImage, "imageSrc", {
@@ -519,28 +520,28 @@ const installedRegistrations = Object.freeze([
           sizes: "100vw",
           loading: photoLoading,
         })}
-        <figcaption>{m("caption", props.caption)}</figcaption>
+        <figcaption>{drawText("caption", props.caption)}</figcaption>
       </figure>
     );
   }),
   installPageComponent(connectorCardsComponent, (context) => {
     const { section } = context;
     const props = registeredProps(connectorCardsComponent, section);
-    const m = markedTextFor(context);
+    const drawText = missingTranslationTextFor(context);
     const cards = props.cards;
     return (
       <section className="connector-section" id={section.id} aria-labelledby={`${section.id}_title`}>
         <div className="connector-heading">
-          <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
-          <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
-          <p>{m("introduction", props.introduction)}</p>
+          <p className="handwritten-label">{drawText("eyebrow", props.eyebrow)}</p>
+          <h2 id={`${section.id}_title`}>{drawText("title", props.title)}</h2>
+          <p>{drawText("introduction", props.introduction)}</p>
         </div>
         <ul className="connector-grid">
           {cards.map((card, index) => (
             <li key={`${card.title}-${index}`}>
               <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-              <h3>{m(`cards.${index}.title`, card.title)}</h3>
-              <p>{m(`cards.${index}.body`, card.body)}</p>
+              <h3>{drawText(`cards.${index}.title`, card.title)}</h3>
+              <p>{drawText(`cards.${index}.body`, card.body)}</p>
             </li>
           ))}
         </ul>
@@ -550,16 +551,16 @@ const installedRegistrations = Object.freeze([
   installPageComponent(invitationNewsletterComponent, (context) => {
     const { section } = context;
     const props = registeredProps(invitationNewsletterComponent, section);
-    const m = markedTextFor(context);
+    const drawText = missingTranslationTextFor(context);
     return (
       <section className="invitation-section" id={section.id} aria-labelledby={`${section.id}_title`}>
-        <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
-        <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
-        <p>{m("body", props.body)}</p>
+        <p className="handwritten-label">{drawText("eyebrow", props.eyebrow)}</p>
+        <h2 id={`${section.id}_title`}>{drawText("title", props.title)}</h2>
+        <p>{drawText("body", props.body)}</p>
         <a className="invitation-action" href={props.actionHref}>
-          {m("actionLabel", props.actionLabel)}
+          {drawText("actionLabel", props.actionLabel)}
         </a>
-        <small>{m("note", props.note)}</small>
+        <small>{drawText("note", props.note)}</small>
       </section>
     );
   }),
@@ -580,14 +581,9 @@ const installedRegistrations = Object.freeze([
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
-          {...formTextLanguages(context, ["title", "body", "actionLabel", "consentNote"])}
+          {...formTextLanguages(context, newsletterSignupTexts)}
           {...formStringLanguages(context, "newsletterSignup")}
-          {...formCanvasText(context, {
-            title: props.title,
-            body: props.body,
-            actionLabel: props.actionLabel,
-            consentNote: props.consentNote,
-          })}
+          {...formCanvasText(context, props, newsletterSignupTexts)}
         />
       </section>
     );
@@ -596,7 +592,7 @@ const installedRegistrations = Object.freeze([
     const { section, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading } = context;
     const props = registeredProps(attentionStoryComponent, section);
     const t = inlineTextFor(context, attentionStoryComponent);
-    const m = markedTextFor(context);
+    const drawText = missingTranslationTextFor(context);
     return (
       <section className="lh-section" id={section.id} aria-labelledby={`${section.id}_title`}>
         <div className="lh-contained">
@@ -637,9 +633,13 @@ const installedRegistrations = Object.freeze([
               const lang =
                 id === undefined ? undefined : propLanguage(context, `notes.${id}.body`);
               const withLang = lang === undefined ? note : { ...note, lang };
-              return context.markedText === undefined
+              // The language mark names the note by its id. The canvas
+              // names it by its position, as in-place text does. The canvas
+              // text is set only in the editor, so the page data of the
+              // public page stays the same.
+              return context.missingTranslationText === undefined
                 ? withLang
-                : { ...withLang, shown: m(`notes.${index}.body`, note.body) };
+                : { ...withLang, canvasText: drawText(`notes.${index}.body`, note.body) };
             })}
           />
           <blockquote>{t("quote", props.quote)}</blockquote>

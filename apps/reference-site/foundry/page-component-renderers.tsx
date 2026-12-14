@@ -44,7 +44,7 @@ export type InlineTextRenderer = (
  * editor canvas supplies this. On the public site and in previews it is
  * absent and the renderer draws the plain string (#341).
  */
-export type MarkedTextRenderer = (path: string, value: string) => ReactNode;
+export type MissingTranslationTextRenderer = (path: string, value: string) => ReactNode;
 
 /**
  * Renders one image field editable in place: the photo the field holds, with a
@@ -66,7 +66,7 @@ export type PageComponentRenderContext = Readonly<{
   mediaAccessToken?: string;
   callToActionBody?: ReactNode;
   inlineText?: InlineTextRenderer;
-  markedText?: MarkedTextRenderer;
+  missingTranslationText?: MissingTranslationTextRenderer;
   inlineImage?: InlineImageRenderer;
   /**
    * True on editing surfaces (the canvas, browse mode and the Design

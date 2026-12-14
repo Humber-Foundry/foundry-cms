@@ -43,14 +43,20 @@ function sectionIdFor(type: string): string {
   return `section_m341_${type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`)}`;
 }
 
-/** The French text the test gives one registered text. */
-const translatedPath = `${sectionIdFor("imageCopyStory")}.props.title`;
-const translatedTitle = "Faire de la place à une meilleure question";
+/**
+ * The French texts the test gives: one text drawn by a section's own
+ * markup, and one drawn by a form component.
+ */
+const translated: Readonly<Record<string, string>> = {
+  [`${sectionIdFor("imageCopyStory")}.props.title`]:
+    "Faire de la place à une meilleure question",
+  [`${sectionIdFor("contactForm")}.props.title`]: "Envoyer un message",
+};
 
 /**
  * The installed site in English and French, with one section of each
- * registered type after the hero. One text has French: the title of the
- * image and copy story.
+ * registered type after the hero. Two texts have French: the title of the
+ * image and copy story, and the title of the contact form.
  */
 function siteWithEveryRegisteredSection(): SiteDefinition {
   const home = homePage(installedSiteDefinition);
@@ -72,7 +78,11 @@ function siteWithEveryRegisteredSection(): SiteDefinition {
         : candidate,
     ),
   };
-  return setTranslation(base, "fr", translatedPath, translatedTitle, registry);
+  let site = base;
+  for (const [path, value] of Object.entries(translated)) {
+    site = setTranslation(site, "fr", path, value, registry);
+  }
+  return site;
 }
 
 /**
@@ -242,7 +252,7 @@ describe("untranslated text of a registered section on the canvas (#341)", () =>
         section.props,
         `${sectionId}.props.`,
       )) {
-        if (path === translatedPath) continue;
+        if (path in translated) continue;
         checked += 1;
         const element = textOnCanvas(canvas, sectionId, value);
         const marked =
@@ -259,18 +269,22 @@ describe("untranslated text of a registered section on the canvas (#341)", () =>
     expect(unmarked, "untranslated texts with no mark").toEqual([]);
   });
 
-  it("shows a translated text with no mark", async () => {
+  it("shows a translated text with no mark, in a section and in a form", async () => {
     const workspaceId = "workspace_missing_text_translated";
     await clearContentEditorOutbox(workspaceId);
     const canvas = await openCanvas(
       mount(workspaceId, siteWithEveryRegisteredSection(), "fr"),
     );
-    const title = textOnCanvas(canvas, sectionIdFor("imageCopyStory"), translatedTitle);
-    expect(title, "the French title").toBeDefined();
-    expect(title!.classList.contains("inline-text-missing")).toBe(false);
-    expect(opacityOf(title!)).toBe(1);
-    expect(title!.nextElementSibling?.classList.contains("needs-translation-mark") ?? false)
-      .toBe(false);
+    for (const [path, value] of Object.entries(translated)) {
+      const title = textOnCanvas(canvas, path.split(".")[0]!, value);
+      expect(title, path).toBeDefined();
+      expect(title!.classList.contains("inline-text-missing"), path).toBe(false);
+      expect(opacityOf(title!), path).toBe(1);
+      expect(
+        title!.nextElementSibling?.classList.contains("needs-translation-mark") ?? false,
+        path,
+      ).toBe(false);
+    }
   });
 
   it("marks and dims nothing in the default language, and adds no editable text", async () => {
