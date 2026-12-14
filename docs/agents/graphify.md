@@ -71,9 +71,14 @@ shared-storage host from blocking AFK refreshes forever. The owner atomically
 renews and verifies its lease immediately before snapshot publication, pointer
 updates, and garbage collection; an expired owner that has been replaced is
 fenced from every shared mutation. A lock whose owner cannot be read, or has
-no valid start time, is never reclaimed. The refresh fails closed. A person
-first checks that no refresh runs. Then the person removes
-`refs/graphify/refresh-lock`.
+no valid start time, is never reclaimed. The refresh fails closed with the
+message "The Graphify refresh lock refs/graphify/refresh-lock has an unreadable
+owner." When that message appears:
+
+1. Check that no Graphify refresh is running on any machine that shares this
+   repository.
+2. Remove the lock by hand: `git update-ref -d refs/graphify/refresh-lock`.
+3. Run `npm run graphify:refresh` again.
 
 Graphify's AST workers may be denied by an agent sandbox even when its process
 exits successfully. The wrapper rejects an empty graph and rejects extraction
