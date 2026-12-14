@@ -1,0 +1,562 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import {
+  applyPageComposition,
+  applySiteDefinitionEdits,
+  clearTranslation,
+  findPageByCompositionSlotId,
+  findTranslation,
+  homePage,
+  isSiteDefinitionWithPageComponents,
+  pruneTranslations,
+  setTranslation,
+  type PageComposition,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+  type TranslationClear,
+} from "@humber-foundry/site-definition";
+
+import "../app/globals.css";
+import "../app/dash/dashboard.css";
+import "../app/public.css";
+import "@puckeditor/core/no-external.css";
+
+import { ContentEditor } from "./content-editor";
+import {
+  clearContentEditorOutbox,
+  readContentEditorOutbox,
+  writeContentEditorOutbox,
+} from "../src/content-editor-outbox";
+import { draftRecoveryEdits } from "../src/content-editor-recovery";
+import { listEditorPages } from "../src/editor-page-selection";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
+
+/**
+ * Issue #343 in a real browser: recovery keeps the text of a registered
+ * section, such as the newsletter section's title.
+ *
+ * Each test mounts the whole editor. The save route is a small fake in this
+ * file. It applies a save body with the same site-definition functions the
+ * real save command uses.
+ *
+ * Two cases lost the owner's text before the fix:
+ * 1. "Reload latest" after a conflict with another tab, then "Use my value".
+ * 2. A crash before the save, with no other tab.
+ * Each runs with English only, and with French text on the section.
+ */
+
+const registry = installedPageComponentRegistry;
+const titlePath = "section_newsletter.props.title";
+const frenchTitle = "Recevez la lettre";
+
+/** The title of the newsletter section on the home page. */
+function newsletterTitle(definition: SiteDefinition): unknown {
+  const section = homePage(definition).sections.find(
+    ({ id }) => id === "section_newsletter",
+  );
+  return section?.type === "registered" ? section.props.title : undefined;
+}
+
+const titleA = newsletterTitle(installedSiteDefinition) as string;
+const titleB = "The owner's unsaved title";
+const titleC = "A title saved in another tab";
+
+function withTitle(definition: SiteDefinition, title: string): SiteDefinition {
+  return {
+    ...definition,
+    pages: definition.pages.map((candidate) => ({
+      ...candidate,
+      sections: candidate.sections.map((section) =>
+        section.id === "section_newsletter" && section.type === "registered"
+          ? { ...section, props: { ...section.props, title } }
+          : section,
+      ),
+    })),
+  };
+}
+
+/**
+ * The installed site. With `french`, the site is in English and French, and
+ * the newsletter title has a French translation.
+ */
+function startSite(french: boolean): SiteDefinition {
+  if (!french) return installedSiteDefinition;
+  return setTranslation(
+    {
+      ...installedSiteDefinition,
+      site: {
+        ...installedSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    },
+    "fr",
+    titlePath,
+    frenchTitle,
+    registry,
+  );
+}
+
+type SaveBody = Readonly<{
+  workspaceId: string;
+  baseRevision: number;
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  compositions?: ReadonlyArray<PageComposition>;
+  clearedTranslations?: ReadonlyArray<TranslationClear>;
+}>;
+
+/**
+ * A fake save route. It keeps one stored draft and applies each save body to
+ * it in the order the real save command does: compositions, then pruning,
+ * then cleared translations, then field edits.
+ */
+function fakeRevisionsRoute(
+  initial: SiteDefinition,
+  revision: number,
+  options: { conflict?: boolean; hang?: boolean } = {},
+) {
+  let stored = initial;
+  let current = revision;
+  const saves: SaveBody[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/foundry-cms/publications")) {
+        return Response.json({ publication: null });
+      }
+      if (
+        url.endsWith("/api/foundry-cms/revisions") &&
+        init?.method === "POST" &&
+        typeof init.body === "string"
+      ) {
+        const body = JSON.parse(init.body) as SaveBody & { operation?: string };
+        if (body.operation !== undefined) {
+          return new Promise<Response>(() => undefined);
+        }
+        saves.push(body);
+        // Another tab saved first.
+        if (options.conflict === true) {
+          return Response.json({ error: "revision_conflict" }, { status: 409 });
+        }
+        // The tab closes before the save ends.
+        if (options.hang === true) {
+          return new Promise<Response>(() => undefined);
+        }
+        let next = stored;
+        for (const composition of body.compositions ?? []) {
+          const target = findPageByCompositionSlotId(next, composition.slotId)!;
+          const composed = applyPageComposition(next, target, composition, registry);
+          if (!composed.ok) {
+            return Response.json({ fields: composed.errors }, { status: 422 });
+          }
+          next = composed.definition;
+        }
+        if ((body.compositions ?? []).length > 0) {
+          next = pruneTranslations(next, registry);
+        }
+        for (const { language, path } of body.clearedTranslations ?? []) {
+          next = clearTranslation(next, language, path);
+        }
+        const edited = applySiteDefinitionEdits(
+          next,
+          body.edits,
+          (value): value is SiteDefinition =>
+            isSiteDefinitionWithPageComponents(value, registry),
+          registry,
+        );
+        if (!edited.ok) {
+          return Response.json({ fields: edited.errors }, { status: 422 });
+        }
+        stored = edited.definition;
+        current += 1;
+        return Response.json({
+          ...revisionOf(body.workspaceId, stored, current),
+          previewUrl: "/preview/registered-recovery",
+        });
+      }
+      return new Promise<Response>(() => undefined);
+    }),
+  );
+  return { saves, stored: () => stored };
+}
+
+function revisionOf(
+  workspaceId: string,
+  definition: SiteDefinition,
+  revision: number,
+) {
+  return {
+    workspaceId,
+    revision,
+    definition,
+    inputs: {
+      contentHash: `registered-recovery-hash-${revision}`,
+      schemaVersion: "1.8.0",
+      rendererVersion: "renderer-registered-recovery",
+      productionBase: "published-registered-recovery",
+    },
+    createdAt: "2026-12-14T00:00:00.000Z",
+    createdBy: "membership-registered-recovery",
+  };
+}
+
+type Mounted = Readonly<{
+  host: HTMLElement;
+  root: ReturnType<typeof createRoot>;
+  /** A newer revision reaches this page, as another tab's save does. */
+  setHead: (revision: number, definition: SiteDefinition) => void;
+}>;
+
+const mounted: Mounted[] = [];
+
+function mount(
+  workspaceId: string,
+  definition: SiteDefinition,
+  revision: number,
+  staleRecovery?: Readonly<{ id: string; sourceWorkspaceId: string }>,
+): Mounted {
+  const host = document.createElement("div");
+  host.className = "dashboard";
+  document.body.append(host);
+  const root = createRoot(host);
+  const initialRevision = revisionOf(workspaceId, definition, revision);
+  const render = (head = initialRevision) =>
+    root.render(
+      createElement(ContentEditor, {
+        csrfToken: "csrf-registered-recovery",
+        initialRevision: initialRevision as never,
+        initialPreviewUrl: "/preview/registered-recovery",
+        activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
+        revisionHead: head as never,
+        heading: "Pages",
+        fieldGroups: ["Page", "Navigation", "Footer", "SEO"],
+        showComposition: true,
+        selectedPageId: homePage(definition).id,
+        pages: listEditorPages(definition),
+        ...(staleRecovery === undefined ? {} : { staleRecovery }),
+      }),
+    );
+  flushSync(() => render());
+  const entry: Mounted = {
+    host,
+    root,
+    setHead: (next, nextDefinition) =>
+      flushSync(() => render(revisionOf(workspaceId, nextDefinition, next))),
+  };
+  mounted.push(entry);
+  return entry;
+}
+
+function unmount(entry: Mounted) {
+  const index = mounted.indexOf(entry);
+  if (index >= 0) mounted.splice(index, 1);
+  flushSync(() => entry.root.unmount());
+  entry.host.remove();
+}
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  for (let index = 0; index < 250; index += 1) {
+    if (check()) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function enterEditMode(host: HTMLElement): Promise<void> {
+  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")]
+    .find((button) => button.textContent === "Edit");
+  expect(edit).toBeDefined();
+  await userEvent.click(edit!);
+  await waitFor(
+    () => canvasTitle(host) !== null,
+    "the newsletter title on the canvas",
+  );
+}
+
+/** The newsletter title as the canvas draws it. */
+function canvasTitle(host: HTMLElement): HTMLElement | null {
+  return (
+    host
+      .querySelector("iframe")
+      ?.contentDocument?.getElementById("section_newsletter_title") ?? null
+  );
+}
+
+/**
+ * The newsletter title in the section's own fields. They draw after the
+ * section is selected.
+ */
+function titleField(host: HTMLElement): HTMLInputElement | null {
+  return host.querySelector<HTMLInputElement>(
+    `[data-field-path="${titlePath}"] input`,
+  );
+}
+
+function buttonNamed(host: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.replace(/\s+/gu, " ").trim() === text,
+  );
+}
+
+/** Selects the newsletter section and types a new title in its fields. */
+async function typeTitle(host: HTMLElement, next: string) {
+  await userEvent.click(canvasTitle(host)!);
+  await waitFor(() => titleField(host) !== null, "the newsletter's title field");
+  await userEvent.fill(titleField(host)!, next);
+  await waitFor(
+    () => canvasTitle(host)?.textContent === next,
+    "the typed title on the canvas",
+  );
+}
+
+/** The conflict row for the newsletter title, if the editor shows one. */
+function titleConflict(host: HTMLElement): HTMLLIElement | undefined {
+  return [
+    ...host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li"),
+  ].find((row) => row.querySelector("code")?.textContent === titlePath);
+}
+
+/**
+ * The address the editor next navigates to. The browser's `navigate` event
+ * names it, and the navigation is cancelled, so the test page stays.
+ */
+function nextNavigation(): Promise<string> {
+  const navigation = (window as unknown as { navigation: EventTarget }).navigation;
+  return new Promise((resolve) => {
+    const listener = (event: Event) => {
+      const navigate = event as Event & { destination: { url: string } };
+      navigation.removeEventListener("navigate", listener);
+      event.preventDefault();
+      resolve(navigate.destination.url);
+    };
+    navigation.addEventListener("navigate", listener);
+  });
+}
+
+let addressBefore = "";
+
+beforeEach(async () => {
+  addressBefore = window.location.href;
+  await page.viewport(1440, 900);
+});
+
+afterEach(() => {
+  while (mounted.length > 0) unmount(mounted[0]!);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", addressBefore);
+});
+
+describe.each([
+  { languages: "English only", french: false },
+  { languages: "French text on the section", french: true },
+])("recovering the text of a registered section, $languages (#343)", ({ french }) => {
+  const suffix = french ? "fr" : "en";
+
+  it("offers the owner's title after 'Reload latest', and 'Use my value' restores it", async () => {
+    const workspaceId = `workspace_registered_reload_${suffix}`;
+    await clearContentEditorOutbox(workspaceId);
+    const siteA = startSite(french);
+    const siteC = withTitle(siteA, titleC);
+
+    // The owner types B. Another tab saved C first, so the save is refused.
+    fakeRevisionsRoute(siteA, 2, { conflict: true });
+    const first = mount(workspaceId, siteA, 2);
+    await enterEditMode(first.host);
+    await typeTitle(first.host, titleB);
+    await waitFor(
+      () => buttonNamed(first.host, "Reload latest")?.disabled === false,
+      "the 'Reload latest' control",
+    );
+    // The other tab's revision reaches this page. The merge keeps B.
+    first.setHead(3, siteC);
+    await waitFor(
+      () => canvasTitle(first.host)?.textContent === titleB,
+      "the owner's title kept after the merge",
+    );
+    await waitFor(
+      () => buttonNamed(first.host, "Reload latest")?.disabled === false,
+      "the 'Reload latest' control after the merge",
+    );
+    const reloaded = nextNavigation();
+    await userEvent.click(buttonNamed(first.host, "Reload latest")!);
+    const address = new URL(await reloaded);
+    const recoveryId = address.searchParams.get("recovery");
+    const sourceWorkspaceId = address.searchParams.get("recoverFrom");
+    expect(recoveryId).not.toBeNull();
+    expect(sourceWorkspaceId).toBe(workspaceId);
+    unmount(first);
+    vi.unstubAllGlobals();
+    await clearContentEditorOutbox(workspaceId);
+
+    // The reload opens the latest draft, C, and offers B back.
+    const route = fakeRevisionsRoute(siteC, 3);
+    const second = mount(workspaceId, siteC, 3, {
+      id: recoveryId!,
+      sourceWorkspaceId: sourceWorkspaceId!,
+    });
+    // Recovery has run once it lists a conflict.
+    await waitFor(
+      () => second.host.querySelector(".editor-recovery-conflicts li") !== null,
+      "a recovery conflict",
+    );
+    const row = titleConflict(second.host);
+    expect(row, "the conflict on the newsletter title").toBeDefined();
+    expect(row!.textContent).toContain(`Latest: ${titleC}`);
+    expect(row!.textContent).toContain(`Your unsaved value: ${titleB}`);
+
+    await userEvent.click(buttonNamed(row!, "Use my value")!);
+    await waitFor(
+      () => titleConflict(second.host) === undefined,
+      "the conflict to be settled",
+    );
+    await enterEditMode(second.host);
+    await waitFor(
+      () => canvasTitle(second.host)?.textContent === titleB,
+      "the owner's title on the canvas",
+    );
+    await waitFor(
+      () => newsletterTitle(route.stored()) === titleB,
+      "the owner's title to be saved",
+    );
+    if (french) {
+      expect(
+        findTranslation(route.stored(), "fr", titlePath, registry)?.value,
+      ).toBe(frenchTitle);
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("restores the owner's title after a crash before the save, with no other tab", async () => {
+    const workspaceId = `workspace_registered_crash_${suffix}`;
+    await clearContentEditorOutbox(workspaceId);
+    const siteA = startSite(french);
+
+    // The save never answers: the tab closes with B unsaved.
+    fakeRevisionsRoute(siteA, 2, { hang: true });
+    const first = mount(workspaceId, siteA, 2);
+    await enterEditMode(first.host);
+    await typeTitle(first.host, titleB);
+    let record = await readContentEditorOutbox(workspaceId);
+    for (
+      let index = 0;
+      index < 50 &&
+      !(record?.edits.some(({ value }) => value.includes(titleB)) ?? false);
+      index += 1
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      record = await readContentEditorOutbox(workspaceId);
+    }
+    expect(record?.edits.some(({ value }) => value.includes(titleB))).toBe(true);
+    unmount(first);
+    vi.unstubAllGlobals();
+
+    // Reopen the same stored draft, A.
+    const route = fakeRevisionsRoute(siteA, 2);
+    const second = mount(workspaceId, siteA, 2);
+    await waitFor(
+      () =>
+        second.host.textContent?.includes("Unsaved browser edits were") === true ||
+        second.host.textContent?.includes(
+          "Your last unsaved edits were already in this draft.",
+        ) === true,
+      "the recovery message",
+    );
+    expect(second.host.textContent).toContain(
+      "Unsaved browser edits were recovered.",
+    );
+    await enterEditMode(second.host);
+    await waitFor(
+      () => canvasTitle(second.host)?.textContent === titleB,
+      "the owner's title on the canvas",
+    );
+    await waitFor(
+      () => newsletterTitle(route.stored()) === titleB,
+      "the owner's title to be saved",
+    );
+    if (french) {
+      expect(
+        findTranslation(route.stored(), "fr", titlePath, registry)?.value,
+      ).toBe(frenchTitle);
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("recovering a section move with registered text (#343)", () => {
+  it("restores both the new order and the owner's title after a crash", async () => {
+    const workspaceId = "workspace_registered_crash_move";
+    await clearContentEditorOutbox(workspaceId);
+    const siteA = startSite(false);
+    const order = homePage(siteA).sections.map(({ id }) => id);
+    const at = order.indexOf("section_newsletter");
+    const moved = [...order];
+    [moved[at - 1], moved[at]] = [moved[at]!, moved[at - 1]!];
+    const home = homePage(siteA);
+    const working: SiteDefinition = withTitle(
+      {
+        ...siteA,
+        pages: siteA.pages.map((candidate) =>
+          candidate.id === home.id
+            ? {
+                ...candidate,
+                sections: moved.map(
+                  (id) => candidate.sections.find((section) => section.id === id)!,
+                ),
+              }
+            : candidate,
+        ),
+      },
+      titleB,
+    );
+    // The record the editor keeps when the owner moved the section up and
+    // typed B, and the tab closed before the save. It is written here, not
+    // typed, because an autosave that starts between the two edits keeps the
+    // second one out of the record (#347).
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: draftRecoveryEdits(siteA, working),
+    });
+
+    // Reopen the same stored draft, A.
+    const route = fakeRevisionsRoute(siteA, 2);
+    const reopened = mount(workspaceId, siteA, 2);
+    await waitFor(
+      () => reopened.host.textContent?.includes("Unsaved browser edits were") === true,
+      "the recovery message",
+    );
+    expect(reopened.host.textContent).toContain(
+      "Unsaved browser edits were recovered.",
+    );
+    await enterEditMode(reopened.host);
+    await waitFor(
+      () =>
+        canvasOrder(reopened.host).join() === moved.join() &&
+        canvasTitle(reopened.host)?.textContent === titleB,
+      "the new order and the owner's title on the canvas",
+    );
+    await waitFor(
+      () =>
+        homePage(route.stored()).sections.map(({ id }) => id).join() ===
+          moved.join() && newsletterTitle(route.stored()) === titleB,
+      "the new order and the owner's title to be saved",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** The ids of the home page's sections, in the order the canvas draws them. */
+function canvasOrder(host: HTMLElement): string[] {
+  return [
+    ...(host
+      .querySelector("iframe")
+      ?.contentDocument?.querySelectorAll<HTMLElement>(".site-canvas section[id]") ??
+      []),
+  ].map(({ id }) => id);
+}

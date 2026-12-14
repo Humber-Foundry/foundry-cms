@@ -22,6 +22,7 @@ import {
   translationRecoveryEdits,
   comparableRecoveryValue,
   clearStaleEdits,
+  draftRecoveryEdits,
   excludeCompositionOwnedEdits,
   mergeRecoverySources,
   mergeStaleRecoveryEdits,
@@ -33,6 +34,8 @@ import {
   synchronizeStaleEdits,
   upgradeLegacyRichTextRecoveryEdit,
 } from "./content-editor-recovery";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 function createStorage() {
   const values = new Map<string, string>();
@@ -1123,4 +1126,127 @@ describe("the conflicts from two recovery sources (#299)", () => {
       later,
     ]);
   });
+});
+
+describe("the text of a registered section (#343)", () => {
+  const titlePath = "section_newsletter.props.title";
+  const registry = installedPageComponentRegistry;
+
+  function withNewsletterTitle(
+    definition: SiteDefinition,
+    title: string,
+  ): SiteDefinition {
+    return {
+      ...definition,
+      pages: definition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_newsletter" && section.type === "registered"
+            ? { ...section, props: { ...section.props, title } }
+            : section,
+        ),
+      })),
+    };
+  }
+
+  const start = installedSiteDefinition;
+  const startTitle = (() => {
+    const section = homePage(start).sections.find(
+      ({ id }) => id === "section_newsletter",
+    );
+    if (section?.type !== "registered") throw new Error("expected_newsletter");
+    return section.props.title as string;
+  })();
+  const typed = withNewsletterTitle(start, "Typed title");
+  const elsewhere = withNewsletterTitle(start, "Title saved elsewhere");
+
+  it("keeps a registered text edit as a field record beside the structure record", () => {
+    const edits = draftRecoveryEdits(start, typed);
+
+    expect(edits).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    expect(
+      edits.some(({ path }) => path === pageCompositionSlotIdOfHome()),
+    ).toBe(true);
+  });
+
+  it("keeps the start draft as the base when another draft was saved meanwhile", () => {
+    // After the merge keeps the owner's value, the stored draft is the one
+    // saved elsewhere, and the base stays the draft from before it.
+    expect(draftRecoveryEdits(elsewhere, typed, start)).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+  });
+
+  it("reads a structure record as the page it was made on when the page holds a registered section", () => {
+    const record = {
+      path: toPageComposition(homePage(typed)).slotId,
+      value: JSON.stringify(toPageComposition(homePage(typed))),
+      baseValue: JSON.stringify(toPageComposition(homePage(start))),
+    };
+    const identity = JSON.stringify(
+      toPageCompositionIdentity(homePage(start), registry),
+    );
+    // The text is not part of a page's structure, so the record names the
+    // structure the page already has.
+    expect(comparableRecoveryValue(record)).toBe(identity);
+    expect(
+      planStructuralFirstRecovery(start, [record]).destinationValues.get(
+        record.path,
+      ),
+    ).toBe(identity);
+  });
+
+  it("offers the current value of a registered text to recovery", () => {
+    const plan = planStructuralFirstRecovery(elsewhere, []);
+    expect(plan.destinationValues.get(titlePath)).toBe("Title saved elsewhere");
+  });
+
+  it("puts the owner's registered text back into a draft", () => {
+    const recovered = applyRecoveryEdit(elsewhere, {
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    expect(recovered).toEqual(typed);
+  });
+
+  it("keeps the French text of the section when the English text changes", () => {
+    const french = (definition: SiteDefinition) =>
+      setTranslation(definition, "fr", titlePath, "Titre en français", registry);
+    const twoLanguages = (definition: SiteDefinition): SiteDefinition =>
+      french({
+        ...definition,
+        site: {
+          ...definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+        },
+      });
+    const edits = draftRecoveryEdits(twoLanguages(start), twoLanguages(typed));
+
+    expect(edits).toContainEqual({
+      path: titlePath,
+      format: "plainText",
+      value: "Typed title",
+      baseValue: startTitle,
+    });
+    // The French text is not changed by the English edit.
+    expect(
+      edits
+        .filter(({ language }) => language !== undefined)
+        .every(({ value, baseValue }) => value === baseValue),
+    ).toBe(true);
+  });
+
+  function pageCompositionSlotIdOfHome(): string {
+    return toPageComposition(homePage(start)).slotId;
+  }
 });

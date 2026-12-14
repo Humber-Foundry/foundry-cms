@@ -58,11 +58,11 @@ import {
   planStructuralFirstRecovery,
   preserveStaleEdits,
   recoveryEditKey,
+  recoveryFieldValues,
   recoveryToForward,
   recoverStaleEdits,
   resolveStructuralRecovery,
   synchronizeStaleEdits,
-  translationRecoveryValues,
   upgradeLegacyRichTextRecoveryEdit,
   type StaleRecoveryConflict,
   type StaleRecoveryEdit,
@@ -878,11 +878,9 @@ export function ContentEditor({
       return;
     }
     const destinationValues = new Map([
-      ...workingFields.map(
-        (field) => [field.path, field.value] as const,
-      ),
-      // Each translation is offered under its language and path.
-      ...translationRecoveryValues(state.workingDefinition),
+      // Each field, registered-section text included, and each translation
+      // under its language and path.
+      ...recoveryFieldValues(state.workingDefinition),
       // Every page offers its own structure under its own slot id, so a
       // stored record is compared with the page it was made on.
       ...state.workingDefinition.pages.map(
@@ -1004,7 +1002,7 @@ export function ContentEditor({
     persistence.coordinated,
     persistence.ready,
     staleRecovery,
-    workingFields,
+    state.workingDefinition,
   ]);
 
   useEffect(() => {
@@ -1358,7 +1356,15 @@ export function ContentEditor({
     if (!editsAreAccepted()) {
       return false;
     }
-    if (updateEditableSiteField(state.workingDefinition, edit) === null) {
+    // The same check the reducer makes. With the registry, "Use my value"
+    // can put back the text of a registered section (#343).
+    if (
+      updateEditableSiteField(
+        state.workingDefinition,
+        edit,
+        installedPageComponentRegistry,
+      ) === null
+    ) {
       return false;
     }
     discardEvidenceForChangedDraft();

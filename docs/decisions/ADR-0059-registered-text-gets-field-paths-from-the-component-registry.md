@@ -4,7 +4,9 @@
 - **Amended:** 2026-12-13 by
   [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
   (the translatable field list and the language view take the registry;
-  section 3)
+  section 3); 2026-12-14 by
+  [#343](https://github.com/Humber-Foundry/foundry-cms/issues/343) (draft
+  recovery takes the registry; section 3)
 - **Date:** 2026-12-13
 - **Issue:** [#294](https://github.com/Humber-Foundry/foundry-cms/issues/294)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291),
@@ -156,6 +158,18 @@ factories already follow. The reference installation passes
   translation whose path is not a registered text field of its page, and a
   translated section that the component would refuse. The base check skips
   these paths, because it has no registry.
+
+  Update for #343: draft recovery passes the registry. The side panel still
+  does not list registered text. Recovery needs it because a page's
+  structure record keeps the text of a section the page already holds. So a
+  change to registered text is kept as its own field record, with the
+  existing `{ path, value, baseValue }` shape. `draftRecoveryEdits` lists
+  fields with the registry, and both recovery sources compare with
+  `recoveryFieldValues`, which uses it too. "Use my value" checks a
+  recovered field with the registry, as the editor's reducer does. A
+  structure record names a registered section by its component, as
+  `toPageCompositionIdentity` does with the registry, so a record for a page
+  with a registered section matches that page.
 
 ### 4. A registered rich-text prop is a published rich-text file
 

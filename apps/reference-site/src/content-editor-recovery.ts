@@ -138,6 +138,24 @@ export function translationRecoveryValues(
 }
 
 /**
+ * The current value of every field a recovery edit can name: each
+ * default-language field, registered-section text included, and each
+ * translation under its language and path. Both recovery sources, the
+ * browser outbox and the "Reload latest" record, compare with this one list,
+ * so a registered text record is never read as "missing" (#343).
+ */
+export function recoveryFieldValues(
+  definition: SiteDefinition,
+): Array<readonly [string, string]> {
+  return [
+    ...listEditableSiteFields(definition, installedPageComponentRegistry).map(
+      (field) => [field.path, field.value] as const,
+    ),
+    ...translationRecoveryValues(definition),
+  ];
+}
+
+/**
  * The translations `working` writes or takes out compared with `persisted`,
  * as recovery edits. The ordinary field edits carry only default-language
  * text, so without these a crash would lose the owner's French text.
@@ -230,6 +248,11 @@ export function changedFieldEdits(
  * structural record per changed page, the field edits those records do not
  * already carry, and each translation under its language and path.
  *
+ * The field edits include the text of a registered section. A structural
+ * record restores the sections a page holds and their order, and keeps the
+ * text of a section the page already holds. So without its own field edit, a
+ * change to registered text would be lost on recovery (#343).
+ *
  * The editor keeps these in the browser, so a crash or "Reload latest" does
  * not lose the owner's work.
  *
@@ -244,13 +267,14 @@ export function draftRecoveryEdits(
   working: SiteDefinition,
   base: SiteDefinition = persisted,
 ): StaleRecoveryEdit[] {
-  const persistedFields = listEditableSiteFields(persisted);
+  const fields = (definition: SiteDefinition) =>
+    listEditableSiteFields(definition, installedPageComponentRegistry);
   const baseFields = new Map(
-    listEditableSiteFields(base).map((field) => [field.path, field.value]),
+    fields(base).map((field) => [field.path, field.value]),
   );
   const fieldEdits = changedFieldEdits(
-    persistedFields,
-    listEditableSiteFields(working),
+    fields(persisted),
+    fields(working),
   ).map(
     (edit): StaleRecoveryEdit => ({
       ...edit,
@@ -421,7 +445,19 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
       ) {
         throw new Error("invalid_component");
       }
-      return { id: component.id, type: component.type };
+      // The same type `toPageCompositionIdentity` gives with the registry: a
+      // registered section is named by its component. Without this, a record
+      // for a page that holds a registered section never matched the page
+      // (#343).
+      return {
+        id: component.id,
+        type:
+          component.type === "registered" &&
+          "component" in component &&
+          typeof component.component === "string"
+            ? component.component
+            : component.type,
+      };
     });
     return JSON.stringify({
       slotId: composition.slotId,
@@ -620,10 +656,7 @@ export function planStructuralFirstRecovery(
     // Every page offers its own structure, so a record made on one page is
     // compared with that page and never with another.
     destinationValues: new Map([
-      ...listEditableSiteFields(projectedDefinition).map(
-        (field) => [field.path, field.value] as const,
-      ),
-      ...translationRecoveryValues(projectedDefinition),
+      ...recoveryFieldValues(projectedDefinition),
       ...definition.pages.map(
         (page) =>
           [
