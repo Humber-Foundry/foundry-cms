@@ -685,6 +685,61 @@ describe("editing a two-language site (#299)", () => {
     // needs more than the default 15 seconds.
   }, 60_000);
 
+  it("stops 'Next missing text' when the owner clicks another text and types, so the caret, the text and the selection stay theirs", async () => {
+    const workspaceId = "workspace_languages_owner_acts";
+    await clearContentEditorOutbox(workspaceId);
+    fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasText(host, "section_proof.quote") !== null,
+      "the canvas texts",
+    );
+    // "Next missing text" walks to the last text before the newsletter
+    // section, so the next one is the newsletter's title. That title is only
+    // in the newsletter's own fields, which draw after the section is
+    // selected.
+    const next = buttonNamed(host, "Next missing text →")!;
+    for (let step = 0; focusedFieldPath() !== "metric_control.label"; step += 1) {
+      expect(step, "steps to metric_control.label").toBeLessThan(40);
+      next.focus();
+      next.click();
+      await waitFor(
+        () => focusedFieldPath() !== null,
+        "the caret in the next missing text",
+      );
+    }
+
+    // On a slow device the newsletter's fields draw late. The owner does
+    // not wait: they click the proof quote on the canvas and type. A click
+    // presses the pointer, then moves the focus, and the keys follow.
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
+    next.focus();
+    next.click();
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    const quote = canvasText(host, "section_proof.quote")!;
+    quote.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, composed: true }),
+    );
+    quote.focus();
+    await userEvent.keyboard("Oui");
+
+    // Long enough for the newsletter's fields to draw and for the old
+    // retry to end.
+    await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    expect(focusedFieldPath()).toBe("section_proof.quote");
+    expect(canvasText(host, "section_proof.quote")?.textContent).toContain("Oui");
+    // The quote's section stays selected: the newsletter's fields are not
+    // shown, and the page's field list, which shows when no section is
+    // selected, is not shown either.
+    expect(
+      document.querySelector('[data-field-path="section_newsletter.props.title"]'),
+    ).toBeNull();
+    expect(document.querySelector(".editor-side-page")).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("comes back to the same page and language after 'Reload latest' and 'Start a fresh draft'", async () => {
     const site: SiteDefinition = {
       ...withSecondPage(),

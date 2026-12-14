@@ -1096,6 +1096,12 @@ export type CanvasFocusRequest = Readonly<{
   fieldPath: string;
   /** The section that holds it, or `undefined` for a page or site field. */
   sectionId: string | undefined;
+  /**
+   * Whether the page's field list shows the text. That list shows when no
+   * section is selected. A registered section's text is not in it; it is in
+   * the section's own fields, which show when the section is selected.
+   */
+  inPageList: boolean;
   /** A new number for each request, so asking twice for one text works. */
   nonce: number;
 }>;
@@ -1136,51 +1142,61 @@ function fieldElement(fieldPath: string): HTMLElement | null {
 /**
  * "Next missing text" (spec #291 section 4.2): put the caret in the text.
  *
- * A text can be in three places: on the canvas, in the selected section's
- * fields, or in the page's field list, which shows when no section is
- * selected and has a card for each section. They are tried in that order. A
- * text found nowhere, which should not happen, brings its section into view.
+ * A text can be on the canvas, in the selected section's fields, or in the
+ * page's field list, which shows when no section is selected. The first try
+ * looks where the owner is now. If the text is not there, the handler selects
+ * the place that holds it: the text's section, or no section for the page's
+ * field list. That is the only change of selection. The panel draws on later
+ * frames, and a slow device takes more of them, so the text is tried again
+ * on each frame for up to one second.
+ *
+ * The owner may act in that time. Any pointer press or key press, or a focus
+ * that the handler did not set, stops it at once, so it never takes the
+ * caret away from the owner and never changes the selection under them.
  */
 function FocusRequestHandler({ request }: { request: CanvasFocusRequest | undefined }) {
   const dispatch = useVisualPuck((state) => state.dispatch);
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   useEffect(() => {
     if (request === undefined) return;
+    let stopped = false;
+    let focusing = false;
+    let frame: number | undefined;
+    const documents = editorDocuments();
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      for (const candidate of documents) {
+        candidate.removeEventListener("pointerdown", stop, true);
+        candidate.removeEventListener("keydown", stop, true);
+        candidate.removeEventListener("focusin", onFocusIn, true);
+      }
+    };
+    // The handler's own focus call moves the focus too; only another focus
+    // is the owner's.
+    const onFocusIn = () => {
+      if (!focusing) stop();
+    };
+    for (const candidate of documents) {
+      candidate.addEventListener("pointerdown", stop, true);
+      candidate.addEventListener("keydown", stop, true);
+      candidate.addEventListener("focusin", onFocusIn, true);
+    }
     // The focus counts only when the text really took the caret: a field
-    // that is hidden, or drawn again in the same moment, does not take it.
+    // that is drawn but cannot take it yet does not count.
     const focus = (): boolean => {
       const element = fieldElement(request.fieldPath);
       if (element === null) return false;
       element.scrollIntoView({ block: "center" });
-      element.focus({ preventScroll: true });
+      focusing = true;
+      try {
+        element.focus({ preventScroll: true });
+      } finally {
+        focusing = false;
+      }
       return element.ownerDocument.activeElement === element;
     };
-    const select = (sectionId: string | undefined) => {
-      const selector =
-        sectionId === undefined ? undefined : getSelectorForId(sectionId);
-      dispatch({
-        type: "setUi",
-        ui: {
-          itemSelector:
-            selector === undefined
-              ? null
-              : { index: selector.index, zone: selector.zone },
-        },
-      });
-    };
-    let frame: number | undefined;
-    // The selection and the side panel draw on later frames, and a slow
-    // device takes more of them. Each place is tried on every frame until it
-    // takes the caret or the time for that place ends.
-    const tryUntil = (deadline: number, next: () => void) => {
-      if (focus()) return;
-      if (performance.now() >= deadline) {
-        next();
-        return;
-      }
-      frame = window.requestAnimationFrame(() => tryUntil(deadline, next));
-    };
-    const placeTime = 1000;
     const showSection = () => {
       // The section's own element carries its id (`sectionAnchor`).
       const sectionId = request.sectionId;
@@ -1193,15 +1209,41 @@ function FocusRequestHandler({ request }: { request: CanvasFocusRequest | undefi
         }
       }
     };
-    if (focus()) return;
-    select(request.sectionId);
-    tryUntil(performance.now() + placeTime, () => {
-      select(undefined);
-      tryUntil(performance.now() + placeTime, showSection);
+    if (focus()) {
+      stop();
+      return;
+    }
+    const selector =
+      request.inPageList || request.sectionId === undefined
+        ? undefined
+        : getSelectorForId(request.sectionId);
+    dispatch({
+      type: "setUi",
+      ui: {
+        itemSelector:
+          selector === undefined
+            ? null
+            : { index: selector.index, zone: selector.zone },
+      },
     });
-    return () => {
-      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    const deadline = performance.now() + 1000;
+    const retry = () => {
+      if (stopped) return;
+      if (focus()) {
+        stop();
+        return;
+      }
+      if (performance.now() >= deadline) {
+        stop();
+        // A text found nowhere, which should not happen, brings its section
+        // into view.
+        showSection();
+        return;
+      }
+      frame = window.requestAnimationFrame(retry);
     };
+    frame = window.requestAnimationFrame(retry);
+    return stop;
     // Only a new request moves the owner. The getters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request?.nonce]);

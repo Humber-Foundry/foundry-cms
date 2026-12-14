@@ -2153,6 +2153,7 @@ export function ContentEditor({
     setFocusRequest((previous) => ({
       fieldPath: path,
       sectionId: sectionIdOfFieldPath(viewPage, path),
+      inPageList: shownFields.some((field) => field.path === path),
       nonce: (previous?.nonce ?? 0) + 1,
     }));
   }
