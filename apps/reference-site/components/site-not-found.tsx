@@ -1,4 +1,4 @@
-import { installedSite } from "@/foundry/site-definition.server";
+import { installedSiteDefinition } from "@/foundry/site-definition";
 import { publicStringsFor } from "@/src/public-strings";
 
 /**
@@ -8,10 +8,16 @@ import { publicStringsFor } from "@/src/public-strings";
  *
  * A not-found page cannot read the address segments, so it is in the
  * default language of the site.
+ *
+ * It reads the installed definition, which the published site is built
+ * from, and not the async `getPublishedSite()`. An async component here
+ * would add a row to the page data of every page that holds this not-found
+ * boundary, so a one-language site's HTML would change.
  */
-export default async function SiteNotFound() {
-  const definition = await installedSite.application.queries.getPublishedSite();
-  return <SiteNotFoundPage language={definition.site.languages.default} />;
+export default function SiteNotFound() {
+  return (
+    <SiteNotFoundPage language={installedSiteDefinition.site.languages.default} />
+  );
 }
 
 /** The not-found page in one language. */
