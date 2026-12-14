@@ -18,9 +18,11 @@ import { useStatusNote } from "./use-status-note";
  * says whether an address is already subscribed.
  *
  * The form asks the server whether signup works only when a visitor starts to
- * use it: the first focus or input in the form, or the form scrolling into
- * view. It asks at most one time per page view, and a page load alone asks
- * nothing. The field takes input while the answer is on its way, and the
+ * use it: the first focus or input in the form, or the visitor scrolls (wheel,
+ * touch, pointer or key) and the form is then in view. A form that is already
+ * in view when the page loads does not count as use. The form asks at most one
+ * time per page view, and a page load alone asks nothing. Once the page has
+ * hydrated, the field takes input while the answer is on its way, and the
  * button waits for the answer. When a setting is missing, or no answer comes,
  * the form says plainly that signup is not available and takes no address,
  * because an address it cannot confirm is an address it must not hold. See

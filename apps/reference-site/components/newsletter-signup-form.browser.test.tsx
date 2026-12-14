@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 // The public stylesheet, so the size and spacing assertions below measure the
 // real rules rather than the browser's unstyled defaults.
@@ -94,7 +94,9 @@ describe("the public newsletter signup form", () => {
   }
 
   function signUpButton() {
-    return document.querySelector<HTMLButtonElement>("button");
+    return document.querySelector<HTMLButtonElement>(
+      ".newsletter-signup-button",
+    );
   }
 
   /** A stand-in for the automated-traffic widget, so no real one loads. */
@@ -469,6 +471,51 @@ describe("the public newsletter signup form", () => {
     await waitForUnavailable();
     await settle();
     expect(document.activeElement).toBe(outside);
+  });
+
+  it("leaves focus on the page when the visitor left the form during the send", async () => {
+    // The visitor sends, clicks a button outside the form, then clicks text
+    // that cannot take focus. Focus is then on the page itself. The 503 that
+    // comes after that must not pull focus back to the note.
+    let answerSend: (response: Response) => void = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input as RequestInfo, init);
+      if (request.method === "GET") {
+        return new Response(
+          JSON.stringify({ available: true, turnstileSiteKey: "0xSITEKEY" }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        answerSend = resolve;
+      });
+    });
+    window.turnstile = {
+      render: (_element, options) => {
+        (options.callback as (token: string) => void)("browser-token");
+        return "widget-1";
+      },
+      reset: vi.fn(),
+    };
+    const outside = document.createElement("button");
+    outside.textContent = "Somewhere else";
+    const plainText = document.createElement("p");
+    plainText.textContent = "Text that cannot take focus.";
+    document.body.prepend(outside, plainText);
+    render();
+    const input = await readyForm();
+    typeAddress("ada@example.com");
+    input.focus();
+    document.querySelector("form")!.requestSubmit();
+    await waitFor(() => (signUpButton()!.disabled ? true : undefined));
+    await userEvent.click(outside);
+    expect(document.activeElement).toBe(outside);
+    await userEvent.click(plainText);
+    expect(document.activeElement).toBe(document.body);
+    answerSend(new Response(JSON.stringify({ error: "x" }), { status: 503 }));
+    await waitForUnavailable();
+    await settle();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("leaves focus alone when the form was not in use", async () => {

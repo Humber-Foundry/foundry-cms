@@ -9,7 +9,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
  *
  * - focus moves into the form;
  * - the visitor types into the form;
- * - the visitor scrolls, and the form is then in view.
+ * - the visitor scrolls (wheel, touch, pointer or key), and the form is then
+ *   in view.
  *
  * A page load alone is not a use. A form that is already in view when the
  * page loads waits for a focus, an input or a scroll. A scroll counts only

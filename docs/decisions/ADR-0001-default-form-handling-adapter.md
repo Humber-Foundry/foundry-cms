@@ -20,18 +20,20 @@
 > secrets it depends on. The build cannot read them. The contact form
 > (`apps/reference-site/components/contact-form.tsx`) asks for its status only
 > when a visitor starts to use it: the first focus or input in the form, or
-> the form scrolling into view after the visitor scrolls. A page load alone
-> asks nothing, also when the form is already in view. A scroll that the
-> browser makes with no visitor input (to a `#fragment` in the address, or
-> back to the old position on a reload) does not count. The form asks at most
-> one time per page view. So a page view with no form use causes no form
-> status request to the Worker. Until the answer comes, the fields take input
-> after the page hydrates, and the send button waits. When the answer says the
-> form does not work, or the request fails, the form says that it is not
-> ready. The form keeps one status note from its first render and changes only
-> its text, so a screen reader announces the change. If focus was in the
-> removed fields, focus moves to that note. The shared code is in
-> `use-first-use.ts` and `use-status-note.ts`, in
+> the visitor scrolls (wheel, touch, pointer or key) and the form is then in
+> view. A page load alone asks nothing. A form that is already in view when
+> the page loads does not count as use. A scroll that the browser makes with
+> no visitor input (to a `#fragment` in the address, or back to the old
+> position on a reload) does not count. The form asks at most one time per
+> page view. So a page view with no form use causes no form status request to
+> the Worker. Until the answer comes, the fields take input after the page
+> hydrates, and the send button waits. When the answer says the form does not
+> work, or the request fails, the form says that it is not ready. The form
+> keeps one status note from its first render and changes only its text, so a
+> screen reader announces the change. If focus was in the removed fields,
+> focus moves to that note. If the visitor presses or focuses something
+> outside the form before the answer comes, focus stays where the visitor put
+> it. The shared code is in `use-first-use.ts` and `use-status-note.ts`, in
 > `apps/reference-site/components/`.
 
 ## Context

@@ -16,10 +16,12 @@ import { useStatusNote } from "./use-status-note";
  * Messages in the dashboard.
  *
  * The form asks the server whether it works only when a visitor starts to use
- * it: the first focus or input in the form, or the form scrolling into view.
- * It asks at most one time per page view, and a page load alone asks nothing.
- * The fields take input while the answer is on its way. The send button waits
- * for the answer. When the answer says the form does not work, or no answer
+ * it: the first focus or input in the form, or the visitor scrolls (wheel,
+ * touch, pointer or key) and the form is then in view. A form that is already
+ * in view when the page loads does not count as use. The form asks at most one
+ * time per page view, and a page load alone asks nothing. Once the page has
+ * hydrated, the fields take input while the answer is on its way. The send
+ * button waits for the answer. When the answer says the form does not work, or no answer
  * comes, the form says that it is not ready. The newsletter signup form does
  * the same. See ADR-0001.
  *
