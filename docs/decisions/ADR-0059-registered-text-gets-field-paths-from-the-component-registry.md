@@ -175,8 +175,13 @@ factories already follow. The reference installation passes
   A record written before this change holds registered text only inside the
   structure record. Before recovery compares the edits,
   `withFieldRecordsFromStructure` gives a field record for each text that a
-  structure record changes in a section that both the record and its base
-  hold. A field record the record already holds stays as it is. Schema-upgrade
+  structure record changes in a registered section that both the record and
+  its base hold. A list item the record adds gets a field record with no
+  earlier text. A field record the record already holds stays as it is. The
+  stale-workspace recovery runs it on the old browser record before it merges
+  that record with the saved edits, so a saved field record cannot hide newer
+  text. The structure-record upgrade keeps a registered section as it is.
+  Before, it refused every page that held one. Schema-upgrade
   recovery (`durableSchemaRecoveryEdits`) also carries each translation, with
   `translationRecoveryEdits`, in the record shape #299 uses.
 

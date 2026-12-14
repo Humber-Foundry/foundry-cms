@@ -33,6 +33,16 @@ import {
 export const mediaManifestRecoveryPath = "home.media";
 
 function upgradeLegacyPageComponent(component: unknown): PageSection {
+  // A registered section has no design variant to add, so it is kept as it
+  // is. Before #343 this refused every page that held one.
+  if (
+    typeof component === "object" &&
+    component !== null &&
+    "type" in component &&
+    component.type === "registered"
+  ) {
+    return component as PageSection;
+  }
   if (
     typeof component !== "object" ||
     component === null ||

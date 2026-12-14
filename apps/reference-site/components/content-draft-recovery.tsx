@@ -25,6 +25,7 @@ import {
   recoverStaleEdits,
   recoveryEditKey,
   upgradeLegacyRichTextRecoveryEdit,
+  withFieldRecordsFromStructure,
   type StaleRecoveryPointer,
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
@@ -32,6 +33,7 @@ import {
   mediaManifestRecoveryPath,
   mergeDurableAndOutboxRecoveryEdits,
   upgradeLegacyRecoveryEdits,
+  upgradeSiteDefinitionForCurrentSchema,
 } from "../src/content-schema-recovery";
 
 type CreatedWorkspace = Readonly<{
@@ -43,6 +45,12 @@ type PreservedContentRevision = Readonly<{
   workspaceId: ContentRevision["workspaceId"];
   revision: ContentRevision["revision"];
   schemaVersion: ContentRevision["inputs"]["schemaVersion"];
+  /**
+   * The stored draft. With it, a structure record written before #343 gives
+   * a field record for each text it changes, before it is merged with the
+   * saved edits. Without it, the record is merged as it is.
+   */
+  definition?: ContentRevision["definition"];
 }>;
 
 function fullRecoveryValue(
@@ -153,15 +161,31 @@ export async function preparePreservedRevisionRecovery({
       edit.format === "richText" ? [edit.path] : [],
     ),
   );
+  const recordDraft = (() => {
+    if (preservedRevision.definition === undefined) return undefined;
+    try {
+      return upgradeSiteDefinitionForCurrentSchema(
+        preservedRevision.definition,
+      );
+    } catch {
+      return undefined;
+    }
+  })();
   const normalizeOverlay = (
     edits: ReadonlyArray<StaleRecoveryEdit>,
-  ): StaleRecoveryEdit[] =>
-    upgradeLegacyRecoveryEdits(edits).map((edit) =>
+  ): StaleRecoveryEdit[] => {
+    const upgraded = upgradeLegacyRecoveryEdits(edits).map((edit) =>
       upgradeLegacyRichTextRecoveryEdit(
         edit,
         durableRichTextPaths,
       ),
     );
+    // Before the merge, so a saved field record cannot hide newer text that
+    // an old record holds only inside its structure record (#343).
+    return recordDraft === undefined
+      ? upgraded
+      : withFieldRecordsFromStructure(recordDraft, upgraded);
+  };
   const rebaseOverlay = (
     edits: ReadonlyArray<StaleRecoveryEdit>,
   ): StaleRecoveryEdit[] =>

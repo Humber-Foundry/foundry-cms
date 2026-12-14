@@ -1267,6 +1267,67 @@ describe("the text of a registered section (#343)", () => {
       );
     });
 
+    it("gives no field record for the text of a built-in section", () => {
+      // An editor before #343 kept its own field record for that text.
+      const heroTyped: SiteDefinition = {
+        ...start,
+        pages: start.pages.map((page) => ({
+          ...page,
+          sections: page.sections.map((section) =>
+            section.type === "hero" ? { ...section, title: "Typed hero" } : section,
+          ),
+        })),
+      };
+      expect(withFieldRecordsFromStructure(start, [oldRecord(heroTyped)])).toEqual([
+        oldRecord(heroTyped),
+      ]);
+    });
+
+    it("gives a list item the record adds a record with no earlier text", () => {
+      const story = (notes: ReadonlyArray<{ id: string; body: string; tone: string }>) =>
+        ({
+          id: "section_story",
+          type: "registered",
+          component: "attentionStory",
+          props: {
+            title: "How it works",
+            introduction: "Intro",
+            statementBefore: "Before ",
+            statementHighlight: "attention",
+            body: "Body",
+            attentionLabel: "Label",
+            attentionHint: "Hint",
+            notes,
+            quote: "Quote",
+            imageSrc: "/foundry-workshop.svg",
+            imageAlt: "A presenter writing on a whiteboard.",
+          },
+        }) as unknown as SiteDefinition["pages"][number]["sections"][number];
+      const withStory = (section: ReturnType<typeof story>): SiteDefinition => ({
+        ...start,
+        pages: start.pages.map((page) =>
+          page.id === homePage(start).id
+            ? { ...page, sections: [...page.sections, section] }
+            : page,
+        ),
+      });
+      const note = { id: "note_one", body: "First", tone: "green" };
+      const added = { id: "note_two", body: "Second", tone: "green" };
+      const before = withStory(story([note]));
+      const after = withStory(story([note, added]));
+      const record = {
+        path: "slot_home_sections",
+        value: JSON.stringify(toPageComposition(homePage(after))),
+        baseValue: JSON.stringify(toPageComposition(homePage(before))),
+      };
+      expect(withFieldRecordsFromStructure(before, [record])).toContainEqual({
+        path: "section_story.props.notes.note_two.body",
+        format: "plainText",
+        value: "Second",
+        baseValue: "",
+      });
+    });
+
     it("keeps a field record the record already holds", () => {
       const own = { ...titleRecord, value: "Field record title" };
       expect(

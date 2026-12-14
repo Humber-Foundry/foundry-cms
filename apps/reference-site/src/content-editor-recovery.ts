@@ -755,7 +755,7 @@ function storedCompositionSections(
 
 /**
  * The recovery edits, with a field record for each text a structure record
- * changes in a section the page already holds.
+ * changes in a registered section the page already holds.
  *
  * A structure record restores the sections of a page and their order, and
  * keeps the text of a section the page already holds. An editor before #343
@@ -782,58 +782,61 @@ export function withFieldRecordsFromStructure(
     const base = storedCompositionSections(record.baseValue);
     if (target === null || base === null) continue;
     const baseById = new Map(base.map((section) => [section.id, section]));
-    // Only a section both sides hold, as the same component. A section the
-    // record adds travels whole inside the structure record.
-    const held = target.filter((section) => {
-      const before = baseById.get(section.id);
-      return (
-        before !== undefined &&
-        installedPageComponentRegistry.keyFor(before) ===
-          installedPageComponentRegistry.keyFor(section)
-      );
-    });
-    if (held.length === 0) continue;
-    const prefixes = held.map(({ id }) => pageFieldPath(page, `${id}.`));
-    const fieldsOf = (sections: ReadonlyArray<PageSection>) => {
+    // The fields of one section, as the page would hold it. A stored section
+    // the field list cannot read gives no fields.
+    const fieldsOf = (section: PageSection) => {
       try {
+        const prefix = pageFieldPath(page, `${section.id}.`);
         return recoveryFields({
           ...definition,
           pages: definition.pages.map((candidate) =>
             candidate.id === page.id
-              ? { ...candidate, sections: [...sections] }
+              ? { ...candidate, sections: [section] }
               : candidate,
           ),
-        }).filter(({ path }) =>
-          prefixes.some((prefix) => path.startsWith(prefix)),
-        );
+        }).filter(({ path }) => path.startsWith(prefix));
       } catch {
-        // A stored section the field list cannot read gives no field
-        // records. The structure record still reports it.
         return [];
       }
     };
-    const before = new Map(
-      fieldsOf(held.map(({ id }) => baseById.get(id)!)).map(
-        (field) => [field.path, field] as const,
-      ),
-    );
-    for (const field of fieldsOf(held)) {
-      const earlier = before.get(field.path);
+    for (const section of target) {
+      const before = baseById.get(section.id);
+      // Only a registered section both sides hold, as the same component.
+      // An editor before #343 kept a field record for the text of a
+      // built-in section. A section the record adds travels whole inside
+      // the structure record.
       if (
-        earlier === undefined ||
-        earlier.format !== field.format ||
-        JSON.stringify(earlier.value) === JSON.stringify(field.value) ||
-        keys.has(field.path)
+        section.type !== "registered" ||
+        before === undefined ||
+        installedPageComponentRegistry.keyFor(before) !==
+          installedPageComponentRegistry.keyFor(section)
       ) {
         continue;
       }
-      keys.add(field.path);
-      added.push({
-        path: field.path,
-        format: field.format,
-        value: field.value,
-        baseValue: earlier.value,
-      } as StaleRecoveryEdit);
+      const earlier = new Map(
+        fieldsOf(before).map((field) => [field.path, field] as const),
+      );
+      for (const field of fieldsOf(section)) {
+        const previous = earlier.get(field.path);
+        if (
+          (previous !== undefined &&
+            (previous.format !== field.format ||
+              JSON.stringify(previous.value) ===
+                JSON.stringify(field.value))) ||
+          keys.has(field.path)
+        ) {
+          continue;
+        }
+        keys.add(field.path);
+        // A list item the record adds has no earlier text, as in
+        // `draftRecoveryEdits`.
+        added.push({
+          path: field.path,
+          format: field.format,
+          value: field.value,
+          baseValue: previous?.value ?? "",
+        } as StaleRecoveryEdit);
+      }
     }
   }
   return [...edits, ...added];
