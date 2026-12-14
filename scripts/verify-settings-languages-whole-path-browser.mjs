@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { connectMcp } from "./lib/mcp-client.mjs";
@@ -90,177 +90,218 @@ try {
         }
       });
 
-      // 1. Settings lists English only, and the Owner adds French.
-      await page.goto(`${origin}/dash/settings/languages`);
-      await page.getByRole("heading", { name: "Your languages" }).waitFor();
-      const before = await siteLanguageNames(page);
-      if (!before.some((row) => row.includes("English"))) {
-        throw new Error(`settings_languages_english_missing:${before}`);
+      // When a step fails, the check saves what each open page shows, and
+      // the status and address of its last page load, so the failure can
+      // be read without running the check again.
+      const lastLoads = new Map();
+      function watchLoads(target) {
+        target.on("response", (response) => {
+          if (
+            response.request().isNavigationRequest() &&
+            response.frame() === target.mainFrame()
+          ) {
+            lastLoads.set(target, `${response.status()} ${response.url()}`);
+          }
+        });
       }
-      if (before.some((row) => row.includes("French"))) {
-        throw new Error(`settings_languages_french_already_on:${before}`);
-      }
-      await page.getByLabel("Add a language").selectOption("fr");
-      const added = page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" &&
-          response.url() === `${origin}/api/foundry-cms/revisions`,
-      );
-      await page.getByRole("button", { name: "Add language" }).click();
-      const addAnswer = await added;
-      if (addAnswer.status() !== 201) {
-        throw new Error(
-          `settings_languages_add_refused:${addAnswer.status()}`,
-        );
-      }
-      // The control reloads the page after a saved change.
-      await page.waitForLoadState("load");
-      await page
-        .getByRole("button", { name: "Remove French" })
-        .waitFor({ state: "visible" });
-      const after = await siteLanguageNames(page);
-      if (!after.some((row) => row.includes("French"))) {
-        throw new Error(`settings_languages_french_not_listed:${after}`);
-      }
-      await page.screenshot({
-        path: resolve(screenshotDir, "settings-languages-1440.png"),
-        fullPage: true,
-      });
+      watchLoads(page);
 
-      // 2. The address change shows its confirm, and Cancel saves nothing.
-      const changesBeforeConfirm = languageChanges;
-      await page
-        .getByRole("button", { name: "Turn on language addresses" })
-        .click();
-      const dialog = page.getByRole("dialog");
-      await dialog.waitFor({ state: "visible" });
-      const confirmText = await dialog.innerText();
-      for (const expected of [
-        "/ will show a list of the languages. The home page moves to /en/.",
-        "Blog addresses, such as /blog, do not change.",
-        "Visitors see it only after you publish the draft.",
-      ]) {
-        if (!confirmText.includes(expected)) {
+      try {
+        // 1. Settings lists English only, and the Owner adds French.
+        await page.goto(`${origin}/dash/settings/languages`);
+        await page.getByRole("heading", { name: "Your languages" }).waitFor();
+        const before = await siteLanguageNames(page);
+        if (!before.some((row) => row.includes("English"))) {
+          throw new Error(`settings_languages_english_missing:${before}`);
+        }
+        if (before.some((row) => row.includes("French"))) {
+          throw new Error(`settings_languages_french_already_on:${before}`);
+        }
+        await page.getByLabel("Add a language").selectOption("fr");
+        const added = page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            response.url() === `${origin}/api/foundry-cms/revisions`,
+        );
+        await page.getByRole("button", { name: "Add language" }).click();
+        const addAnswer = await added;
+        if (addAnswer.status() !== 201) {
           throw new Error(
-            `settings_languages_confirm_missing:${expected}\n${confirmText}`,
+            `settings_languages_add_refused:${addAnswer.status()}`,
           );
         }
-      }
-      await page.screenshot({
-        path: resolve(screenshotDir, "address-mode-confirm-1440.png"),
-      });
-      await dialog.getByRole("button", { name: "Cancel" }).click();
-      await dialog.waitFor({ state: "hidden" });
-      if (languageChanges !== changesBeforeConfirm) {
-        throw new Error("settings_languages_cancel_sent_a_change");
-      }
+        // The control reloads the page after a saved change.
+        await page.waitForLoadState("load");
+        await page
+          .getByRole("button", { name: "Remove French" })
+          .waitFor({ state: "visible" });
+        const after = await siteLanguageNames(page);
+        if (!after.some((row) => row.includes("French"))) {
+          throw new Error(`settings_languages_french_not_listed:${after}`);
+        }
+        await page.screenshot({
+          path: resolve(screenshotDir, "settings-languages-1440.png"),
+          fullPage: true,
+        });
 
-      // 3. The editor offers French. The Owner types a French page title.
-      await page.goto(`${origin}/dash`);
-      await page.getByRole("link", { name: "Edit site" }).click();
-      await page.waitForURL(
-        /\/dash\/pages\?workspace=workspace_[a-f0-9]{24}&page=/u,
-      );
-      const switcher = page.getByRole("group", { name: "Language" });
-      await switcher.getByRole("button", { name: "French" }).waitFor();
-      let titleInput = await startEditing(page);
-      const englishTitle = await titleInput.inputValue();
-      if (englishTitle === "") {
-        throw new Error("settings_languages_english_title_empty");
-      }
-      await switcher.getByRole("button", { name: "French" }).click();
-      await page.waitForURL(/[?&]lang=fr(&|$)/u);
-      titleInput = page.locator(pageTitleInput);
-      await titleInput.waitFor({ state: "visible" });
-      const saved = page.waitForResponse((response) =>
-        isRevisionSave(response.request(), origin),
-      );
-      await titleInput.fill(frenchTitle);
-      await titleInput.press("Tab");
-      const saveAnswer = await saved;
-      if (saveAnswer.status() !== 201) {
+        // 2. The address change shows its confirm, and Cancel saves nothing.
+        const changesBeforeConfirm = languageChanges;
+        await page
+          .getByRole("button", { name: "Turn on language addresses" })
+          .click();
+        const dialog = page.getByRole("dialog");
+        await dialog.waitFor({ state: "visible" });
+        const confirmText = await dialog.innerText();
+        for (const expected of [
+          "/ will show a list of the languages. The home page moves to /en/.",
+          "Blog addresses, such as /blog, do not change.",
+          "Visitors see it only after you publish the draft.",
+        ]) {
+          if (!confirmText.includes(expected)) {
+            throw new Error(
+              `settings_languages_confirm_missing:${expected}\n${confirmText}`,
+            );
+          }
+        }
+        await page.screenshot({
+          path: resolve(screenshotDir, "address-mode-confirm-1440.png"),
+        });
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        if (languageChanges !== changesBeforeConfirm) {
+          throw new Error("settings_languages_cancel_sent_a_change");
+        }
+
+        // 3. The editor offers French. The Owner types a French page title.
+        await page.goto(`${origin}/dash`);
+        await page.getByRole("link", { name: "Edit site" }).click();
+        await page.waitForURL(
+          /\/dash\/pages\?workspace=workspace_[a-f0-9]{24}&page=/u,
+        );
+        const switcher = page.getByRole("group", { name: "Language" });
+        await switcher.getByRole("button", { name: "French" }).waitFor();
+        let titleInput = await startEditing(page);
+        const englishTitle = await titleInput.inputValue();
+        if (englishTitle === "") {
+          throw new Error("settings_languages_english_title_empty");
+        }
+        await switcher.getByRole("button", { name: "French" }).click();
+        await page.waitForURL(/[?&]lang=fr(&|$)/u);
+        titleInput = page.locator(pageTitleInput);
+        await titleInput.waitFor({ state: "visible" });
+        const saved = page.waitForResponse((response) =>
+          isRevisionSave(response.request(), origin),
+        );
+        await titleInput.fill(frenchTitle);
+        await titleInput.press("Tab");
+        const saveAnswer = await saved;
+        if (saveAnswer.status() !== 201) {
+          throw new Error(
+            `settings_languages_french_save_refused:${saveAnswer.status()}`,
+          );
+        }
+        const { revision } = await saveAnswer.json();
+        await page
+          .locator(`.state-label.state-saved[data-revision="${revision}"]`)
+          .waitFor();
+
+        // 4. After a reload the editor is still in French, with the French
+        //    title. English kept its own title.
+        await page.reload();
+        if (new URL(page.url()).searchParams.get("lang") !== "fr") {
+          throw new Error(`settings_languages_reload_lost_language:${page.url()}`);
+        }
+        await switcher
+          .getByRole("button", { name: "French", pressed: true })
+          .waitFor();
+        titleInput = await startEditing(page);
+        const frenchAfterReload = await titleInput.inputValue();
+        if (frenchAfterReload !== frenchTitle) {
+          throw new Error(
+            `settings_languages_french_title_lost:${frenchAfterReload}`,
+          );
+        }
+        await page.screenshot({
+          path: resolve(screenshotDir, "editor-french-1440.png"),
+        });
+        await switcher.getByRole("button", { name: "English" }).click();
+        await switcher
+          .getByRole("button", { name: "English", pressed: true })
+          .waitFor();
+        const englishAfter = await page.locator(pageTitleInput).inputValue();
+        if (englishAfter !== englishTitle) {
+          throw new Error(
+            `settings_languages_english_title_changed:${englishTitle} -> ${englishAfter}`,
+          );
+        }
+
+        // 5. The draft is not published, so visitors still get English only.
+        const visitor = await harness.newVisitorPage();
+        watchLoads(visitor);
+        const home = await visitor.goto(`${origin}/`);
+        if (home?.status() !== 200) {
+          throw new Error(`settings_languages_public_home:${home?.status()}`);
+        }
+        const publicText = await visitor.locator("body").innerText();
+        if (publicText.includes(frenchTitle)) {
+          throw new Error("settings_languages_unpublished_french_is_public");
+        }
+
+        // 6. KNOWN LIMIT (#382): an MCP draft does not see a language the
+        //    Owner turned on, until a new build. When #382 is fixed, this step
+        //    must change to expect French.
+        const send = await connectMcp(harness, visitor.context().request, {
+          scope: "site.read content.draft",
+        });
+        const opened = await send(2, "tools/call", {
+          name: "foundry.workspace.open",
+          arguments: {
+            expectedRevision: 0,
+            idempotencyKey: `settings-languages-${Date.now()}`,
+          },
+        });
+        const workspaceId = opened?.result?.structuredContent?.result?.workspaceId;
+        if (opened?.result?.isError !== false || typeof workspaceId !== "string") {
+          throw new Error(`mcp_workspace_open_failed:${JSON.stringify(opened)}`);
+        }
+        const listed = await send(3, "tools/call", {
+          name: "foundry.translation.list",
+          arguments: { workspaceId, language: "fr" },
+        });
+        const knownLimitMcpDraftHasEnglishOnly =
+          listed?.result?.isError === true &&
+          listed.result.structuredContent?.error?.reason ===
+            "translation_language_invalid";
+        if (!knownLimitMcpDraftHasEnglishOnly) {
+          throw new Error(
+            `known_limit_382_mcp_draft_has_english_only_changed:${JSON.stringify(listed)}`,
+          );
+        }
+        await visitor.context().close();
+        await page.context().close();
+
+      } catch (error) {
+        const evidence = [];
+        for (const [index, target] of [...lastLoads.keys()].entries()) {
+          if (target.isClosed()) continue;
+          const name = resolve(screenshotDir, `failure-page-${index + 1}`);
+          await target
+            .screenshot({ path: `${name}.png`, fullPage: true })
+            .catch(() => undefined);
+          const text = await target
+            .locator("body")
+            .innerText({ timeout: 5_000 })
+            .catch((textError) => `(no text: ${textError.message})`);
+          await writeFile(`${name}.txt`, text);
+          evidence.push(
+            `page ${index + 1}: last load ${lastLoads.get(target)}, now at ${target.url()}, saved ${name}.png and ${name}.txt`,
+          );
+        }
         throw new Error(
-          `settings_languages_french_save_refused:${saveAnswer.status()}`,
+          `${error?.message ?? String(error)}\nfailure evidence:\n${evidence.join("\n")}`,
+          { cause: error },
         );
       }
-      const { revision } = await saveAnswer.json();
-      await page
-        .locator(`.state-label.state-saved[data-revision="${revision}"]`)
-        .waitFor();
-
-      // 4. After a reload the editor is still in French, with the French
-      //    title. English kept its own title.
-      await page.reload();
-      if (new URL(page.url()).searchParams.get("lang") !== "fr") {
-        throw new Error(`settings_languages_reload_lost_language:${page.url()}`);
-      }
-      await switcher
-        .getByRole("button", { name: "French", pressed: true })
-        .waitFor();
-      titleInput = await startEditing(page);
-      const frenchAfterReload = await titleInput.inputValue();
-      if (frenchAfterReload !== frenchTitle) {
-        throw new Error(
-          `settings_languages_french_title_lost:${frenchAfterReload}`,
-        );
-      }
-      await page.screenshot({
-        path: resolve(screenshotDir, "editor-french-1440.png"),
-      });
-      await switcher.getByRole("button", { name: "English" }).click();
-      await switcher
-        .getByRole("button", { name: "English", pressed: true })
-        .waitFor();
-      const englishAfter = await page.locator(pageTitleInput).inputValue();
-      if (englishAfter !== englishTitle) {
-        throw new Error(
-          `settings_languages_english_title_changed:${englishTitle} -> ${englishAfter}`,
-        );
-      }
-
-      // 5. The draft is not published, so visitors still get English only.
-      const visitor = await harness.newVisitorPage();
-      const home = await visitor.goto(`${origin}/`);
-      if (home?.status() !== 200) {
-        throw new Error(`settings_languages_public_home:${home?.status()}`);
-      }
-      const publicText = await visitor.locator("body").innerText();
-      if (publicText.includes(frenchTitle)) {
-        throw new Error("settings_languages_unpublished_french_is_public");
-      }
-
-      // 6. KNOWN LIMIT (#382): an MCP draft does not see a language the
-      //    Owner turned on, until a new build. When #382 is fixed, this step
-      //    must change to expect French.
-      const send = await connectMcp(harness, visitor.context().request, {
-        scope: "site.read content.draft",
-      });
-      const opened = await send(2, "tools/call", {
-        name: "foundry.workspace.open",
-        arguments: {
-          expectedRevision: 0,
-          idempotencyKey: `settings-languages-${Date.now()}`,
-        },
-      });
-      const workspaceId = opened?.result?.structuredContent?.result?.workspaceId;
-      if (opened?.result?.isError !== false || typeof workspaceId !== "string") {
-        throw new Error(`mcp_workspace_open_failed:${JSON.stringify(opened)}`);
-      }
-      const listed = await send(3, "tools/call", {
-        name: "foundry.translation.list",
-        arguments: { workspaceId, language: "fr" },
-      });
-      const knownLimitMcpDraftHasEnglishOnly =
-        listed?.result?.isError === true &&
-        listed.result.structuredContent?.error?.reason ===
-          "translation_language_invalid";
-      if (!knownLimitMcpDraftHasEnglishOnly) {
-        throw new Error(
-          `known_limit_382_mcp_draft_has_english_only_changed:${JSON.stringify(listed)}`,
-        );
-      }
-      await visitor.context().close();
-      await page.context().close();
 
       if (harness.refusedOutbound.length > 0) {
         throw new Error(
