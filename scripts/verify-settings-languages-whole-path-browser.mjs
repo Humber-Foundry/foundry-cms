@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -257,7 +258,7 @@ try {
           name: "foundry.workspace.open",
           arguments: {
             expectedRevision: 0,
-            idempotencyKey: `settings-languages-${Date.now()}`,
+            idempotencyKey: randomUUID(),
           },
         });
         const workspaceId = opened?.result?.structuredContent?.result?.workspaceId;
