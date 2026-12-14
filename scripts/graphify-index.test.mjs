@@ -142,6 +142,28 @@ function createTraceFile() {
   );
 }
 
+// Counts the Git processes in a GIT_TRACE2_EVENT trace file, by their
+// arguments. Commit IDs show as <commit>, so the same read of the same
+// commit has one key.
+function countGitCommands(traceFile) {
+  const counts = new Map();
+  for (const line of readFileSync(traceFile, "utf8").split("\n")) {
+    if (line.trim() === "") continue;
+    const event = JSON.parse(line);
+    if (event.event !== "start") continue;
+    const command = event.argv
+      .slice(1)
+      .join(" ")
+      .replace(/\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/gu, "<commit>");
+    counts.set(command, (counts.get(command) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function totalCount(counts) {
+  return [...counts.values()].reduce((sum, count) => sum + count, 0);
+}
+
 // Controls this refresher's updates of the refresh lock ref. Git runs the
 // reference-transaction hook for every ref update. The hook counts the
 // lock ref updates that reach Git's "prepared" state. actions[n] says what
@@ -840,6 +862,63 @@ describe("commit-pinned Graphify index", () => {
       expect(result.output).not.toContain("NODE Stable");
     },
   );
+
+  it("reads each Git state once per check in one refresh and one query (#356)", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    const graphify = createFakeGraphify();
+    const graph = writeFakeGraph(root);
+    const refreshTrace = createTraceFile();
+    const refreshed = runIndex(root, ["refresh"], {
+      cache,
+      graphify,
+      graph,
+      env: { GIT_TRACE2_EVENT: refreshTrace },
+    });
+    expect(refreshed.status, refreshed.output).toBe(0);
+    git(root, "checkout", "-b", "feature");
+    writeFileSync(join(root, "src", "changed.ts"), "export const changed = 2;\n");
+    commitAll(root, "change indexed source");
+    const queryTrace = createTraceFile();
+    const queried = runIndex(root, ["query", "stable changed"], {
+      cache,
+      graphify,
+      graph,
+      env: { GIT_TRACE2_EVENT: queryTrace },
+    });
+    expect(queried.status, queried.output).toBe(0);
+    expect(queried.output).toContain("Branch-modified files excluded: 1");
+
+    // A commit never changes, so the refresh reads each commit's file list
+    // and tree once.
+    const refresh = countGitCommands(refreshTrace);
+    const commitReads = [...refresh].filter(([command]) =>
+      /^(?:ls-tree|rev-parse <commit>\^\{tree\})/u.test(command),
+    );
+    expect(commitReads.length).toBeGreaterThan(0);
+    for (const [command, count] of commitReads) {
+      expect(count, command).toBe(1);
+    }
+
+    // The query reads the branch state once before Graphify runs and once
+    // after, to fail closed when the state changed. No read runs more often.
+    const query = countGitCommands(queryTrace);
+    for (const [command, count] of query) {
+      expect(count, command).toBeLessThanOrEqual(2);
+    }
+    for (const command of [
+      "rev-parse HEAD",
+      "merge-base HEAD refs/remotes/origin/main",
+      "ls-files --others --exclude-standard -z",
+    ]) {
+      expect(query.get(command), command).toBe(2);
+    }
+
+    // The counts before #356 were 40 for the refresh and 31 for the query.
+    // A change may lower these counts, but never raise them.
+    expect(totalCount(refresh)).toBeLessThanOrEqual(31);
+    expect(totalCount(query)).toBeLessThanOrEqual(18);
+  });
 
   it("excludes staged and unstaged files before querying", () => {
     const { root } = createRepository();

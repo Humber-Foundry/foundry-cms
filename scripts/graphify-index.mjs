@@ -120,13 +120,14 @@ function canonicalRepositoryIdentity(remote, repositoryRoot) {
 }
 
 function repositoryContext() {
-  const repositoryRoot = gitText(process.cwd(), "rev-parse", "--show-toplevel");
-  const commonGitDirectory = gitText(
-    repositoryRoot,
+  // One Git process gives both paths, one per line.
+  const [repositoryRoot, commonGitDirectory] = gitText(
+    process.cwd(),
     "rev-parse",
+    "--show-toplevel",
     "--path-format=absolute",
     "--git-common-dir",
-  );
+  ).split("\n");
   const cacheRoot = process.env.GRAPHIFY_INDEX_CACHE_DIR
     ? resolve(process.env.GRAPHIFY_INDEX_CACHE_DIR)
     : join(commonGitDirectory, "graphify-index");
@@ -137,13 +138,24 @@ function repositoryContext() {
       gitText(repositoryRoot, "remote", "get-url", "origin"),
       repositoryRoot,
     ),
-    head: gitText(repositoryRoot, "rev-parse", "HEAD"),
-    originMain: gitText(
-      repositoryRoot,
-      "rev-parse",
-      "refs/remotes/origin/main",
-    ),
   };
+}
+
+// Reads HEAD and origin/main now, in one Git process.
+function readHeads(repositoryRoot) {
+  const [head, originMain] = gitText(
+    repositoryRoot,
+    "rev-parse",
+    "HEAD",
+    "refs/remotes/origin/main",
+  ).split("\n");
+  return { head, originMain };
+}
+
+// The context with the HEAD and origin/main that refresh and status use.
+function repositoryContextWithHeads() {
+  const context = repositoryContext();
+  return { ...context, ...readHeads(context.repositoryRoot) };
 }
 
 function snapshotDirectory(cacheRoot, commitSha) {
@@ -154,8 +166,22 @@ function graphPath(snapshotRoot) {
   return join(snapshotRoot, "graphify-out", "graph.json");
 }
 
-function manifestHash(repositoryRoot, commitSha) {
-  return sha256(
+// A full commit ID always names the same commit, tree, and files. So a run
+// reads each of them from Git once (#356). A name such as HEAD can move, so
+// it is never cached.
+const commitReads = new Map();
+const commitIdPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+function readCommitOnce(repositoryRoot, commitSha, kind, read) {
+  if (!commitIdPattern.test(commitSha)) return read();
+  const key = `${repositoryRoot}\0${commitSha}\0${kind}`;
+  if (!commitReads.has(key)) commitReads.set(key, read());
+  return commitReads.get(key);
+}
+
+// The commit's full file list from "git ls-tree -r -z --full-tree", as bytes.
+function commitTreeListing(repositoryRoot, commitSha) {
+  return readCommitOnce(repositoryRoot, commitSha, "ls-tree", () =>
     runGit(
       repositoryRoot,
       ["ls-tree", "-r", "-z", "--full-tree", commitSha],
@@ -164,18 +190,26 @@ function manifestHash(repositoryRoot, commitSha) {
   );
 }
 
+function commitTreeId(repositoryRoot, commitSha) {
+  return readCommitOnce(repositoryRoot, commitSha, "tree", () =>
+    gitText(repositoryRoot, "rev-parse", `${commitSha}^{tree}`),
+  );
+}
+
+function manifestHash(repositoryRoot, commitSha) {
+  return sha256(commitTreeListing(repositoryRoot, commitSha));
+}
+
+// Each record of the listing is "<mode> <type> <object>\t<path>".
 function trackedPaths(repositoryRoot, commitSha) {
   return new Set(
     splitNullDelimited(
-      runGit(repositoryRoot, [
-        "ls-tree",
-        "-r",
-        "--name-only",
-        "-z",
-        "--full-tree",
-        commitSha,
-      ]),
-    ),
+      commitTreeListing(repositoryRoot, commitSha).toString("utf8"),
+    ).map((record) => {
+      const tab = record.indexOf("\t");
+      if (tab === -1) fail("Could not parse the pinned commit tree.");
+      return record.slice(tab + 1);
+    }),
   );
 }
 
@@ -216,8 +250,7 @@ function validateSnapshot(
     metadata.scope !== "code" ||
     metadata.sourcePathFormat !== "repository-relative" ||
     metadata.commitSha !== commitSha ||
-    metadata.treeSha !==
-      gitText(context.repositoryRoot, "rev-parse", `${commitSha}^{tree}`) ||
+    metadata.treeSha !== commitTreeId(context.repositoryRoot, commitSha) ||
     metadata.repository !== context.repository ||
     metadata.sourceManifestSha256 !==
       manifestHash(context.repositoryRoot, commitSha) ||
@@ -540,12 +573,7 @@ function graphifyVersion(context) {
 }
 
 function assertRefreshWorktree(context) {
-  const head = gitText(context.repositoryRoot, "rev-parse", "HEAD");
-  const originMain = gitText(
-    context.repositoryRoot,
-    "rev-parse",
-    "refs/remotes/origin/main",
-  );
+  const { head, originMain } = readHeads(context.repositoryRoot);
   if (head !== context.head || originMain !== context.head) {
     fail(
       "Graph snapshots can only be refreshed at the exact origin/main commit.",
@@ -565,11 +593,7 @@ function assertRefreshWorktree(context) {
 
 function materializeCommitTree(context, destination) {
   mkdirSync(destination, { recursive: true });
-  const listing = runGit(
-    context.repositoryRoot,
-    ["ls-tree", "-r", "-z", "--full-tree", context.head],
-    { binary: true },
-  );
+  const listing = commitTreeListing(context.repositoryRoot, context.head);
   const entries = splitNullDelimited(listing.toString("utf8")).map(
     (record) => {
       const match = record.match(
@@ -779,7 +803,7 @@ function garbageCollectSnapshots(context) {
 }
 
 function refresh() {
-  const context = repositoryContext();
+  const context = repositoryContextWithHeads();
   assertRefreshWorktree(context);
 
   const existing = snapshotDirectory(context.cacheRoot, context.head);
@@ -829,11 +853,7 @@ function refresh() {
       repository: context.repository,
       ref: "refs/remotes/origin/main",
       commitSha: context.head,
-      treeSha: gitText(
-        context.repositoryRoot,
-        "rev-parse",
-        `${context.head}^{tree}`,
-      ),
+      treeSha: commitTreeId(context.repositoryRoot, context.head),
       graphifyVersion: graphifyVersion(context),
       generatedAt: new Date().toISOString(),
       sourcePathFormat: "repository-relative",
@@ -895,33 +915,53 @@ function splitNullDelimited(value) {
   return value.split("\0").filter(Boolean);
 }
 
-function changedPaths(context, baseSha) {
-  const commands = [
-    [
-      "diff",
-      "--no-renames",
-      "--name-only",
+// Reads the paths the branch changed since baseSha: committed, staged,
+// unstaged, deleted, and untracked paths, and ignore-rule files that Git's
+// normal untracked listing hides. "added" holds the paths among them that
+// are new: added in a commit, in the index, or untracked. Each Git listing
+// runs once and gives both sets (#356).
+function readBranchChanges(context, baseSha) {
+  const changed = new Set();
+  const added = new Set();
+  // Committed since the base, unstaged, and staged changes.
+  for (const [before, after] of [
+    [[], [`${baseSha}...HEAD`]],
+    [[], []],
+    [["--cached"], []],
+  ]) {
+    const fields = splitNullDelimited(
+      runGit(context.repositoryRoot, [
+        "diff",
+        ...before,
+        "--no-renames",
+        "--name-status",
+        "-z",
+        "--diff-filter=ACDMRTUXB",
+        ...after,
+      ]),
+    );
+    if (fields.length % 2 !== 0) {
+      fail("Could not parse the branch changes that Git listed.");
+    }
+    for (let index = 0; index < fields.length; index += 2) {
+      const [status, path] = [fields[index], fields[index + 1]];
+      changed.add(path);
+      if (status === "A") added.add(path);
+    }
+  }
+  for (const path of splitNullDelimited(
+    runGit(context.repositoryRoot, [
+      "ls-files",
+      "--others",
+      "--exclude-standard",
       "-z",
-      "--diff-filter=ACDMRTUXB",
-      `${baseSha}...HEAD`,
-    ],
-    [
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=ACDMRTUXB",
-    ],
-    [
-      "diff",
-      "--cached",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=ACDMRTUXB",
-    ],
-    ["ls-files", "--others", "--exclude-standard", "-z"],
-    [
+    ]),
+  )) {
+    changed.add(path);
+    added.add(path);
+  }
+  for (const path of splitNullDelimited(
+    runGit(context.repositoryRoot, [
       "ls-files",
       "--others",
       "--ignored",
@@ -930,13 +970,11 @@ function changedPaths(context, baseSha) {
       "--",
       ":(glob)**/.gitignore",
       ":(glob)**/.graphifyignore",
-    ],
-  ];
-  return new Set(
-    commands.flatMap((arguments_) =>
-      splitNullDelimited(runGit(context.repositoryRoot, arguments_)),
-    ),
-  );
+    ]),
+  )) {
+    changed.add(path);
+  }
+  return { changed, added };
 }
 
 function assertBranchIgnoreRulesMatchSnapshot(changed) {
@@ -953,38 +991,8 @@ function assertBranchIgnoreRulesMatchSnapshot(changed) {
   );
 }
 
-function relationshipInvalidators(context, baseSha, changed, graph) {
-  const addedCommands = [
-    [
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=A",
-      `${baseSha}...HEAD`,
-    ],
-    [
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=A",
-    ],
-    [
-      "diff",
-      "--cached",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      "--diff-filter=A",
-    ],
-    ["ls-files", "--others", "--exclude-standard", "-z"],
-  ];
-  const invalidators = new Set(
-    addedCommands.flatMap((arguments_) =>
-      splitNullDelimited(runGit(context.repositoryRoot, arguments_)),
-    ),
-  );
+function relationshipInvalidators({ changed, added }, graph) {
+  const invalidators = new Set(added);
   const indexedSources = new Set(
     [...graph.nodes, ...(graph.links ?? graph.edges)]
       .map((item) =>
@@ -1087,11 +1095,7 @@ function captureQueryState(context) {
     "HEAD",
     "refs/remotes/origin/main",
   );
-  return {
-    head,
-    baseSha,
-    changed: changedPaths(context, baseSha),
-  };
+  return { head, baseSha, ...readBranchChanges(context, baseSha) };
 }
 
 function samePaths(left, right) {
@@ -1133,12 +1137,7 @@ function query(arguments_) {
   const snapshot = branchSnapshot(context, initialState.baseSha);
   const changed = initialState.changed;
   assertBranchIgnoreRulesMatchSnapshot(changed);
-  const invalidators = relationshipInvalidators(
-    context,
-    snapshot.baseSha,
-    changed,
-    snapshot.graph,
-  );
+  const invalidators = relationshipInvalidators(initialState, snapshot.graph);
   initialState.invalidators = invalidators;
   const filtered = filterGraph(
     snapshot.graph,
@@ -1165,9 +1164,7 @@ function query(arguments_) {
     });
     const finalState = captureQueryState(context);
     finalState.invalidators = relationshipInvalidators(
-      context,
-      finalState.baseSha,
-      finalState.changed,
+      finalState,
       snapshot.graph,
     );
     assertQueryStateUnchanged(initialState, finalState);
@@ -1203,7 +1200,7 @@ function query(arguments_) {
 }
 
 function status() {
-  const context = repositoryContext();
+  const context = repositoryContextWithHeads();
   const baseSha = gitText(
     context.repositoryRoot,
     "merge-base",
@@ -1220,7 +1217,7 @@ function status() {
     return;
   }
   const snapshot = verifySnapshot(context, baseSha);
-  const changed = changedPaths(context, baseSha);
+  const { changed } = readBranchChanges(context, baseSha);
   assertBranchIgnoreRulesMatchSnapshot(changed);
   const availableGraphifyVersion = graphifyVersion(context);
   console.log(`Graphify executable: ${availableGraphifyVersion}`);
