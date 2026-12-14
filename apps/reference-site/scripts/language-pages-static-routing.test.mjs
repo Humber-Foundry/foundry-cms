@@ -14,7 +14,7 @@ import { twoLanguageSite } from "../src/test-support/two-language-site.ts";
  * The language pages of a `prefixed` site are static files, and a visitor's
  * request for one runs no Worker (ADR-0051, ADR-0061).
  *
- * The chain has two links:
+ * Two checks prove this:
  *
  * 1. The build check (`verify-prerendered-public-pages.mjs`) and the static
  *    copy step fail the build unless every file in `publicHtmlFiles` exists.

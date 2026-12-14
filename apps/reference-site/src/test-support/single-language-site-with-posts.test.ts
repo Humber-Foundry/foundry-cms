@@ -9,6 +9,8 @@ import fixture from "./single-language-site-with-posts.json";
  * one-language HTML comparison in ADR-0061 builds on `main` and on a branch.
  * It must stay a valid one-language site with a page below the home page and
  * public posts with each kind of card image, so the comparison covers them.
+ * Its page text is a fixed copy of the reference content. It does not follow
+ * later changes to the reference definition, and it does not need to.
  */
 describe("the one-language comparison fixture", () => {
   it("is a valid site with one language, a second page and public posts", () => {

@@ -162,8 +162,8 @@ static copy step and `npm run build` fail if one is missing. Node runs the
 script without the TypeScript loader, so it holds its own copy of the slug
 rule. A test checks that it lists the same pages the app prerenders.
 
-`scripts/language-pages-static-routing.test.mjs` proves the other half: a
-file in that list is served at its address with no Worker run. It lays out
+`scripts/language-pages-static-routing.test.mjs` proves that each file in
+that list is served at its address with no Worker run. It lays out
 the files that `publicHtmlFiles` lists for a two-language fixture, runs
 Wrangler with the `assets` settings of `wrangler.jsonc` and a stub Worker
 that marks each response it makes, and fails if a language page comes back
