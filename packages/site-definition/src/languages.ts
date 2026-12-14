@@ -926,8 +926,8 @@ export function translationChanges(
 /**
  * The translations a save must carry, as the save command takes them. Each
  * translation `working` writes becomes a field edit that names its language,
- * with rich text serialized. Each translation it takes out is listed in
- * `cleared`. The server sets each `basis` again when it writes.
+ * with rich text serialized. Each translation it takes out from a stored
+ * field is listed in `cleared`. The server sets each `basis` again when it writes.
  *
  * This is the only function that turns translation changes into save edits.
  * The page editor calls it. The MCP write tools (#298) must call it too.
