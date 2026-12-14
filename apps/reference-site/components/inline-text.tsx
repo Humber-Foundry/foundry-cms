@@ -89,12 +89,12 @@ export function InlineText({
     // was typed and stored, never as it is displayed (#349). It is turned off
     // on every element inside the text too: the fallback editing mode keeps
     // pasted markup, and that markup can carry its own transform.
+    // Each element gets its exact style attribute back after the read, or no
+    // style attribute when it had none.
     const styled = [element, ...element.querySelectorAll<HTMLElement>("*")];
     const previous = styled.map((part) => ({
       part,
-      hadStyle: part.hasAttribute("style"),
-      value: part.style.getPropertyValue("text-transform"),
-      priority: part.style.getPropertyPriority("text-transform"),
+      style: part.getAttribute("style"),
     }));
     let text: string;
     try {
@@ -103,10 +103,11 @@ export function InlineText({
       }
       text = element.innerText;
     } finally {
-      for (const { part, hadStyle, value, priority } of previous) {
-        part.style.setProperty("text-transform", value, priority);
-        // An element that had no style attribute gets none back.
-        if (!hadStyle) part.removeAttribute("style");
+      for (const { part, style } of previous) {
+        // The attribute is set before it is removed. Without that, Chrome
+        // writes the changed inline style back as an empty style attribute.
+        part.setAttribute("style", style ?? "");
+        if (style === null) part.removeAttribute("style");
       }
     }
     // innerText represents trailing block boundaries as a newline.

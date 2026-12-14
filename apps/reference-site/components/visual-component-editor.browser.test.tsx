@@ -1965,17 +1965,18 @@ describe("editing a text styled in capitals (#349)", () => {
 
     target.focus();
     target.innerHTML =
-      'A small <span style="text-transform: uppercase !important">studio</span>';
+      'A <b>small</b> <span style="text-transform: uppercase !important">studio</span>';
     target.blur();
 
     expect(await outboxValue(workspaceId)).toBe("A small studio");
-    // The read put every style back: the text still shows in capitals, and
-    // the part keeps its own style.
+    // The read put every style back: the text still shows in capitals, the
+    // styled part keeps its own style, and a part with no style gets none.
     const part = target.querySelector("span")!;
     expect(target.style.textTransform).toBe("");
     expect(part.getAttribute("style")).toBe(
-      "text-transform: uppercase !important;",
+      "text-transform: uppercase !important",
     );
+    expect(target.querySelector("b")!.hasAttribute("style")).toBe(false);
     expect(target.innerText).toBe("A SMALL STUDIO");
     await clearContentEditorOutbox(workspaceId);
   });
