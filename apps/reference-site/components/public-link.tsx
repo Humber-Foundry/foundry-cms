@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createElement, type ReactNode } from "react";
 
 import type { PublicLink } from "@/src/public-language";
 
@@ -7,23 +7,38 @@ import type { PublicLink } from "@/src/public-language";
  *
  * When the target page is in another language, the link carries `hreflang`
  * and shows the name of that language after its label, in that language:
- * "Équipe (English)" (decision 8, ADR-0061). Otherwise it is a plain link.
+ * "Équipe (English)" (decision 8, ADR-0061).
+ *
+ * Otherwise it is the same `<a>` element the page drew before languages
+ * existed, with the same props and children. This is a plain function, not a
+ * component, and it sets no prop with no value, so the page data that
+ * Next.js writes into a one-language page does not change (ADR-0061).
  */
-export function PublicLinkAnchor({
-  link,
-  className,
-  children,
-}: Readonly<{ link: PublicLink; className?: string; children: ReactNode }>) {
-  return (
-    <a className={className} href={link.href} hrefLang={link.hreflang}>
-      {children}
-      {link.hreflang === undefined ? null : (
-        <>
-          {" ("}
-          <span lang={link.hreflang}>{link.languageName}</span>
-          {")"}
-        </>
-      )}
-    </a>
+export function publicLinkElement(
+  link: PublicLink,
+  children: ReadonlyArray<ReactNode>,
+  options: Readonly<{ className?: string; key?: string }> = {},
+): ReactNode {
+  const props = {
+    ...(options.key === undefined ? {} : { key: options.key }),
+    ...(options.className === undefined ? {} : { className: options.className }),
+    href: link.href,
+    ...(link.hreflang === undefined ? {} : { hrefLang: link.hreflang }),
+  };
+  if (link.hreflang === undefined) {
+    return createElement("a", props, ...children);
+  }
+  return createElement(
+    "a",
+    props,
+    ...children,
+    " (",
+    createElement("span", { lang: link.hreflang }, link.languageName),
+    ")",
   );
+}
+
+/** The `lang` prop of an element, or no prop when `lang` is `undefined`. */
+export function langAttribute(lang: string | undefined): { lang?: string } {
+  return lang === undefined ? {} : { lang };
 }

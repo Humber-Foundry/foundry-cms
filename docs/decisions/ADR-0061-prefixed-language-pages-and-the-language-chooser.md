@@ -52,9 +52,13 @@ The project orchestrator decided these for the product owner on 2026-12-13
   does not find that page.
 - `app/[slug]/[page]` lists every address for prerendering and sets
   `dynamicParams = false`, so each page is a static file and no other address
-  runs the page code.
+  runs the page code. It lists the language segment too: Next.js gives a
+  nested `generateStaticParams` the params of the parent layout, not those of
+  `app/[slug]/page.tsx`, and the `[slug]` layout lists none.
 - A `single` site keeps its addresses and its HTML. Each new route and prop
-  is used only on a `prefixed` site.
+  is used only on a `prefixed` site. On a `single` site the renderer sets no
+  new prop, not even one with no value, because Next.js writes every prop of
+  a server-drawn element into the page data inside the HTML.
 
 ### 2. The chooser at `/` shows the site name and description of each language
 
@@ -167,8 +171,9 @@ no page. Issue #305 adds the language label.
 
 - A `prefixed` site serves every page in every language that shows it, as
   static files with no Worker run.
-- A `single` site renders the same visible HTML. The stylesheet has new
-  rules, so its file name (a hash of its content) changes.
+- A `single` site renders the same HTML, page data included. The stylesheet
+  has new rules, so its file name (a hash of its content) changes, and so
+  does the build id.
 - Not done here: the head of each language page (`hreflang` alternates,
   canonical, Open Graph locale) and the sitemap per language are #297. Until
   then, the sitemap of a `prefixed` site lists the `single` addresses.

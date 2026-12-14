@@ -54,13 +54,14 @@ describe("the page at /<lang>/<slug>", () => {
     mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
   });
 
-  it("lists each page shown in a language at its web address in that language", async () => {
-    expect(await generateStaticParams({ params: { slug: "en" } })).toEqual([
-      { page: "about" },
-      { page: "team" },
-    ]);
-    expect(await generateStaticParams({ params: { slug: "fr" } })).toEqual([
-      { page: "a-propos" },
+  it("lists each language and each page shown in it, at its web address in that language", async () => {
+    // Next.js passes the params of the `[slug]` layout here, not those of
+    // `app/[slug]/page.tsx`. That layout lists none, so this route must list
+    // the language segment itself.
+    expect(await generateStaticParams()).toEqual([
+      { slug: "en", page: "about" },
+      { slug: "en", page: "team" },
+      { slug: "fr", page: "a-propos" },
     ]);
   });
 
@@ -92,7 +93,7 @@ describe("the page at /<lang>/<slug>", () => {
 
   it("serves nothing on a single-language site", async () => {
     mocks.getPublishedSite.mockResolvedValue(referenceSiteDefinition);
-    expect(await generateStaticParams({ params: { slug: "about" } })).toEqual([]);
+    expect(await generateStaticParams()).toEqual([]);
     await expect(route("en", "about")).rejects.toThrow("not_found");
   });
 });

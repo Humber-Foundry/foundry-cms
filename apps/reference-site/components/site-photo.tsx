@@ -76,7 +76,7 @@ export function SitePhoto({
       decoding="async"
       width={width}
       height={height}
-      lang={lang}
+      {...(lang === undefined ? {} : { lang })}
     />
   );
   if (delivery !== "published" || mediaAssetIdFromPublishedPath(src) === null) {

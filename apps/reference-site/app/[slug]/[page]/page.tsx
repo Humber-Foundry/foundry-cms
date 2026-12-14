@@ -11,7 +11,11 @@ import {
   publicLanguageLinks,
   publicLanguagePage,
 } from "@/src/public-language";
-import { addressLanguage, siteLanguages } from "@/src/site-languages";
+import {
+  addressLanguage,
+  languageHomeSegments,
+  siteLanguages,
+} from "@/src/site-languages";
 
 import "../../public.css";
 
@@ -64,22 +68,27 @@ export async function generateMetadata(
 }
 
 /**
- * Each page below the home page that is shown in the language of `slug`,
- * at its web address in that language. Next.js calls this once for each
- * language home page that `app/[slug]/page.tsx` lists.
+ * Each language segment with each page below the home page that is shown
+ * in that language, at its web address in that language.
+ *
+ * Next.js gives this function the params of the `[slug]` layout, not the
+ * params that `app/[slug]/page.tsx` lists. That layout lists none, so this
+ * function lists the language segment too.
  */
-export async function generateStaticParams({
-  params,
-}: {
-  params: { slug: string };
-}): Promise<Array<{ page: string }>> {
+export async function generateStaticParams(): Promise<
+  Array<{ slug: string; page: string }>
+> {
   const stored = await installedSite.application.queries.getPublishedSite();
-  const language = addressLanguage(siteLanguages(stored), params.slug);
-  if (language === null) return [];
-  const view = publicLanguagePage(stored, language, homePageSlug)?.definition;
-  return (view?.pages ?? [])
-    .filter((page) => page.slug !== homePageSlug)
-    .map((page) => ({ page: page.slug }));
+  const languages = siteLanguages(stored);
+  if (languages.addressMode !== "prefixed") return [];
+  return languageHomeSegments(languages).flatMap((segment) => {
+    const language = addressLanguage(languages, segment);
+    if (language === null) return [];
+    const view = publicLanguagePage(stored, language, homePageSlug)?.definition;
+    return (view?.pages ?? [])
+      .filter((page) => page.slug !== homePageSlug)
+      .map((page) => ({ slug: segment, page: page.slug }));
+  });
 }
 
 export default async function LanguagePageRoute(props: LanguagePageRouteProps) {

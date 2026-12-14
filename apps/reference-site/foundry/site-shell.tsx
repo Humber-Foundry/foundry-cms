@@ -6,7 +6,7 @@ import {
 } from "@humber-foundry/site-definition";
 import type { ReactNode } from "react";
 
-import { PublicLinkAnchor } from "../components/public-link";
+import { publicLinkElement } from "../components/public-link";
 import { formatProductString, productStringsFor } from "../src/product-strings";
 import {
   defaultTextLanguage,
@@ -55,51 +55,58 @@ export function SiteHeader({
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const strings = productStringsFor(language).siteShell;
   const siteId = definition.site.id;
+  // These three elements carry no key: each one goes into the header as its
+  // own child, not as a list.
+  const header = [
+    <a className="lh-skip-link" href="#main-content">{strings.skipToContent}</a>,
+    <a
+      className="lh-wordmark"
+      href={homeHref}
+      aria-label={formatProductString(strings.homeLinkLabel, {
+        siteName: definition.site.name,
+      })}
+    >
+      {siteText(publicLanguage, `${siteId}.name`, definition.site.name)}
+    </a>,
+    <nav aria-label={strings.primaryNavigation}>
+      {definition.site.navigation.map((item) =>
+        publicLinkElement(
+          resolvePublicLink(
+            definition,
+            item.href,
+            { currentPage, pageHref: resolvePageHref, blogHref },
+            publicLanguage,
+          ),
+          [siteText(publicLanguage, `${item.id}.label`, item.label)],
+          { key: item.id },
+        ),
+      )}
+      {publicLinkElement(publicLanguage?.blog ?? { href: blogHref }, [strings.blogLink])}
+    </nav>,
+  ];
+  if (publicLanguage === undefined) {
+    // A page with no language in its address draws the header it drew
+    // before languages existed, element for element (ADR-0061).
+    return <header className="lh-site-header">{header[0]}{header[1]}{header[2]}</header>;
+  }
   return (
     <header className="lh-site-header">
-      <a className="lh-skip-link" href="#main-content">{strings.skipToContent}</a>
-      <a
-        className="lh-wordmark"
-        href={homeHref}
-        aria-label={formatProductString(strings.homeLinkLabel, {
-          siteName: definition.site.name,
-        })}
-      >
-        {siteText(publicLanguage, `${siteId}.name`, definition.site.name)}
-      </a>
-      <nav aria-label={strings.primaryNavigation}>
-        {definition.site.navigation.map((item) => (
-          <PublicLinkAnchor
-            key={item.id}
-            link={resolvePublicLink(
-              definition,
-              item.href,
-              { currentPage, pageHref: resolvePageHref, blogHref },
-              publicLanguage,
-            )}
+      {header[0]}
+      {header[1]}
+      {header[2]}
+      <nav className="lh-language-switch" aria-label={strings.languageSwitch}>
+        {publicLanguage.switchLinks.map((link) => (
+          <a
+            key={link.language}
+            href={link.href}
+            hrefLang={link.language}
+            lang={link.language}
+            {...(link.current ? { "aria-current": "page" as const } : {})}
           >
-            {siteText(publicLanguage, `${item.id}.label`, item.label)}
-          </PublicLinkAnchor>
+            {link.name}
+          </a>
         ))}
-        <PublicLinkAnchor link={publicLanguage?.blog ?? { href: blogHref }}>
-          {strings.blogLink}
-        </PublicLinkAnchor>
       </nav>
-      {publicLanguage === undefined ? null : (
-        <nav className="lh-language-switch" aria-label={strings.languageSwitch}>
-          {publicLanguage.switchLinks.map((link) => (
-            <a
-              key={link.language}
-              href={link.href}
-              hrefLang={link.language}
-              lang={link.language}
-              aria-current={link.current ? "page" : undefined}
-            >
-              {link.name}
-            </a>
-          ))}
-        </nav>
-      )}
     </header>
   );
 }

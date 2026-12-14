@@ -11,7 +11,7 @@ import {
 import type { ReactNode } from "react";
 
 import { MediaOccurrence } from "@/components/media-occurrence";
-import { PublicLinkAnchor } from "@/components/public-link";
+import { langAttribute, publicLinkElement } from "@/components/public-link";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import {
   defaultTextLanguage,
@@ -219,22 +219,13 @@ export function propText(
 }
 
 /** A button or text link whose target may be in another language. */
-function ActionLink({
-  context,
-  href,
-  className,
-  children,
-}: Readonly<{
-  context: PageComponentRenderContext;
-  href: SiteHref;
-  className: string;
-  children: ReactNode;
-}>) {
-  return (
-    <PublicLinkAnchor className={className} link={resolveActionLink(context, href)}>
-      {children}
-    </PublicLinkAnchor>
-  );
+function actionLink(
+  context: PageComponentRenderContext,
+  href: SiteHref,
+  className: string,
+  ...children: ReadonlyArray<ReactNode>
+): ReactNode {
+  return publicLinkElement(resolveActionLink(context, href), children, { className });
 }
 
 /**
@@ -268,8 +259,8 @@ export const renderHeroPageComponent: PageComponentRenderer = (context) => {
       <p className="hero-summary">{t("summary", section.summary, { multiline: true, label: "Summary" })}</p>
       {occurrence === null ? null : <MediaOccurrence className="site-media site-media-hero" occurrence={occurrence} delivery={mediaDelivery} accessToken={mediaAccessToken} loading={photoLoading} />}
       <div className="action-row">
-        <ActionLink context={context} className="button button-primary" href={section.primaryAction.href}>{markText(context, `${section.primaryAction.id}.label`, section.primaryAction.label)}</ActionLink>
-        <ActionLink context={context} className="text-link" href={section.secondaryAction.href}>{markText(context, `${section.secondaryAction.id}.label`, section.secondaryAction.label)}<span aria-hidden="true"> ↘</span></ActionLink>
+        {actionLink(context, section.primaryAction.href, "button button-primary", markText(context, `${section.primaryAction.id}.label`, section.primaryAction.label))}
+        {actionLink(context, section.secondaryAction.href, "text-link", markText(context, `${section.secondaryAction.id}.label`, section.secondaryAction.label), <span aria-hidden="true"> ↘</span>)}
       </div>
     </section>
   );
@@ -308,8 +299,8 @@ export const renderCallToActionPageComponent: PageComponentRenderer = (context) 
   return (
     <section className="contact" data-component-variant={section.variant} id={sectionAnchor(section)} aria-labelledby={`${section.id}_title`}>
       <p className="eyebrow">{t("eyebrow", section.eyebrow, { label: "Eyebrow" })}</p><h2 id={`${section.id}_title`}>{t("title", section.title, { label: "Title" })}</h2>
-      <div className="rich-text" lang={textLanguage(context, `${section.id}.body`)}>{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} eagerPhotos={photoLoading === "eager" ? "all" : "none"} />}</div>
-      <ActionLink context={context} className="button button-light" href={section.action.href}>{markText(context, `${section.action.id}.label`, section.action.label)}</ActionLink>
+      <div className="rich-text" {...langAttribute(textLanguage(context, `${section.id}.body`))}>{callToActionBody ?? <RichTextRenderer document={section.body} headingOffset={1} eagerPhotos={photoLoading === "eager" ? "all" : "none"} />}</div>
+      {actionLink(context, section.action.href, "button button-light", markText(context, `${section.action.id}.label`, section.action.label))}
     </section>
   );
 };
