@@ -994,6 +994,44 @@ describe("editing a two-language site (#299)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("on a phone, hides 'Next missing text' and still shows the count of missing texts", async () => {
+    // The phone size other editor tests use. "Next missing text" is for a
+    // wide screen only; the phone version is a separate ticket (#353).
+    await page.viewport(390, 844);
+    const workspaceId = "workspace_languages_phone_hidden";
+    await clearContentEditorOutbox(workspaceId);
+    fakeRevisionsRoute(twoLanguageSite());
+    const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    // On a phone the Menu sheet holds the editor controls and the count.
+    const edit = [
+      ...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+    ].find((button) => button.textContent === "Edit");
+    edit!.click();
+    await waitFor(
+      () => canvasOf(host)?.querySelector(".site-canvas") != null,
+      "the editor canvas",
+    );
+    await userEvent.click(page.getByRole("button", { name: "Menu" }));
+    const count = host.querySelector<HTMLElement>(".language-strip-count")!;
+    await waitFor(
+      () => count.getClientRects().length > 0 && isInView(count),
+      "the count in the open Menu",
+    );
+    expect(count.textContent).toMatch(/texts need French on this page$/u);
+
+    // The button is in the page, but it is not drawn and has no role.
+    expect(buttonNamed(host, "Next missing text →")).toBeDefined();
+    expect(
+      page.getByRole("button", { name: /Next missing text/u }).query(),
+      "the button in the accessibility tree",
+    ).toBeNull();
+    expect(
+      buttonNamed(host, "Next missing text →")!.getClientRects().length,
+      "the drawn button",
+    ).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("comes back to the same page and language after 'Reload latest' and 'Start a fresh draft'", async () => {
     const site: SiteDefinition = {
       ...withSecondPage(),

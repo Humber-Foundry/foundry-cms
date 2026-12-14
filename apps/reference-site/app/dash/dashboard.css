@@ -3809,6 +3809,14 @@
     line-height: 1;
   }
 
+  /* "Next missing text" is for a wide screen only. On a phone the text it
+   * marks can be in the closed sheet or in a closed field group, so the
+   * phone version is a separate ticket (#353). display: none also takes the
+   * button out of the accessibility tree. The count of missing texts stays. */
+  .language-strip-next {
+    display: none;
+  }
+
   /* The dimmed backdrop behind the side-panel sheet. */
   .editor-side-scrim {
     position: fixed;

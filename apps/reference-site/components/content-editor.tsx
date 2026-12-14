@@ -2242,7 +2242,7 @@ export function ContentEditor({
       {missingTexts.length === 0 ? null : (
         <button
           type="button"
-          className="copy-button"
+          className="copy-button language-strip-next"
           onClick={goToNextMissingText}
         >
           Next missing text <span aria-hidden="true">→</span>
