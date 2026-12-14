@@ -266,8 +266,9 @@ function writeStaleRefLock(root) {
   writeFileSync(lockPath, "simulated stale Git ref lock\n");
 }
 
-function createRepository() {
-  const root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-"));
+function createRepository(
+  root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-")),
+) {
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "stable.ts"), "export const stable = true;\n");
   writeFileSync(join(root, "src", "changed.ts"), "export const changed = 1;\n");
@@ -915,10 +916,39 @@ describe("commit-pinned Graphify index", () => {
     }
 
     // Before #356, the refresh started 40 Git processes and the query 31.
-    // After #356, the refresh starts 31 and the query 18. A change may lower
+    // After #356, the refresh starts 32 and the query 19. A change may lower
     // these counts, but never raise them.
-    expect(totalCount(refresh)).toBeLessThanOrEqual(31);
-    expect(totalCount(query)).toBeLessThanOrEqual(18);
+    expect(totalCount(refresh)).toBeLessThanOrEqual(32);
+    expect(totalCount(query)).toBeLessThanOrEqual(19);
+  });
+
+  it("works in a repository whose root path holds a line break (#356)", () => {
+    // Git prints the root and common directory paths without escaping, so
+    // each path is read in its own Git process.
+    const { root, main } = createRepository(
+      join(mkdtempSync(join(tmpdir(), "foundry-graphify-parent-")), "repo\nroot"),
+    );
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    const graphify = createFakeGraphify();
+    const graph = writeFakeGraph(root);
+    const refreshed = runIndex(root, ["refresh"], { cache, graphify, graph });
+    expect(refreshed.status, refreshed.output).toBe(0);
+
+    git(root, "checkout", "-b", "feature");
+    writeFileSync(join(root, "src", "changed.ts"), "export const changed = 2;\n");
+    commitAll(root, "change indexed source");
+    const queried = runIndex(root, ["query", "stable changed"], {
+      cache,
+      graphify,
+      graph,
+    });
+    expect(queried.status, queried.output).toBe(0);
+    expect(queried.output).toContain(`Graph base: ${main}`);
+    expect(queried.output).toContain("Branch-modified files excluded: 1");
+
+    const status = runIndex(root, ["status"], { cache, graphify, graph });
+    expect(status.status, status.output).toBe(0);
+    expect(status.output).toContain("Graph snapshot: verified (code)");
   });
 
   it("excludes staged and unstaged files before querying", () => {

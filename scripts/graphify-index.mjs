@@ -120,14 +120,15 @@ function canonicalRepositoryIdentity(remote, repositoryRoot) {
 }
 
 function repositoryContext() {
-  // One Git process gives both paths, one per line.
-  const [repositoryRoot, commonGitDirectory] = gitText(
-    process.cwd(),
+  // Git prints these paths without escaping, and a path can hold a line
+  // break. So each path is read in its own Git process (#356).
+  const repositoryRoot = gitText(process.cwd(), "rev-parse", "--show-toplevel");
+  const commonGitDirectory = gitText(
+    repositoryRoot,
     "rev-parse",
-    "--show-toplevel",
     "--path-format=absolute",
     "--git-common-dir",
-  ).split("\n");
+  );
   const cacheRoot = process.env.GRAPHIFY_INDEX_CACHE_DIR
     ? resolve(process.env.GRAPHIFY_INDEX_CACHE_DIR)
     : join(commonGitDirectory, "graphify-index");
