@@ -3,13 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  homePage,
   referenceSiteDefinition,
   type PageComponentField,
   type PageSection,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import { SiteSection } from "@/components/site-renderer";
+import { publicLanguageContext, publicLanguagePage } from "@/src/public-language";
 import { installedPageComponentRegistry } from "./page-components";
+import { installedSiteDefinition } from "./site-definition";
 
 /**
  * One text of a registered section, as the canvas names it: the path inside
@@ -67,6 +71,27 @@ const missingTranslationText = (path: string, value: string): ReactNode => (
   <span data-missing-translation-text={path}>{value}</span>
 );
 
+/**
+ * A section of this type with each of its texts set to its own value, and
+ * the list of those texts. The id is `idPrefix` and the type in snake case.
+ */
+function sectionWithOwnTexts(
+  type: string,
+  idPrefix = "section_",
+): Readonly<{
+  section: PageSection;
+  texts: ReadonlyArray<SectionText>;
+}> {
+  const registration = installedPageComponentRegistry.components[type]!;
+  const section = installedPageComponentRegistry.createDefault(
+    type,
+    `${idPrefix}${type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`)}`,
+  ) as PageSection & Readonly<{ props: Record<string, unknown> }>;
+  const texts: SectionText[] = [];
+  const props = withOwnTexts(registration.fields, section.props, "", texts);
+  return { section: { ...section, props } as PageSection, texts };
+}
+
 const registeredTypes = Object.keys(
   installedPageComponentRegistry.components,
 ).filter(
@@ -93,17 +118,11 @@ describe("the canvas text of every registered section (#341)", () => {
   it.each(registeredTypes)(
     "%s draws each of its texts through a renderer that can mark it",
     (type) => {
-      const registration = installedPageComponentRegistry.components[type]!;
-      const section = installedPageComponentRegistry.createDefault(
-        type,
-        `section_${type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`)}`,
-      ) as PageSection & Readonly<{ props: Record<string, unknown> }>;
-      const texts: SectionText[] = [];
-      const props = withOwnTexts(registration.fields, section.props, "", texts);
+      const { section, texts } = sectionWithOwnTexts(type);
       expect(texts.length, "the texts of the section").toBeGreaterThan(0);
       const html = renderToStaticMarkup(
         <SiteSection
-          section={{ ...section, props } as PageSection}
+          section={section}
           definition={referenceSiteDefinition}
           inlineText={inlineText}
           missingTranslationText={missingTranslationText}
@@ -135,4 +154,78 @@ describe("the canvas text of every registered section (#341)", () => {
     expect(html).toContain('<p class="handwritten-label">A shared practice</p>');
     expect(html).not.toContain("data-missing-translation-text");
   });
+});
+
+/** The id prefix of the French fixture's sections. */
+const frenchIdPrefix = "section_m341_";
+
+/**
+ * The installed site in English and French, with one section of each
+ * registered type, each text set to its own value, after the hero. No
+ * registered text has French. The ids differ from the sections the
+ * installed home page already holds.
+ */
+function twoLanguageSiteWithEveryRegisteredSection(): SiteDefinition {
+  const home = homePage(installedSiteDefinition);
+  const added = registeredTypes.map(
+    (type) => sectionWithOwnTexts(type, frenchIdPrefix).section,
+  );
+  return {
+    ...installedSiteDefinition,
+    site: {
+      ...installedSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+    pages: installedSiteDefinition.pages.map((candidate) =>
+      candidate.id === home.id
+        ? {
+            ...candidate,
+            sections: [candidate.sections[0]!, ...added, ...candidate.sections.slice(1)],
+          }
+        : candidate,
+    ),
+  };
+}
+
+/**
+ * The public markup of every registered section, compared with the markup
+ * that main drew before #341. The snapshots were made on main's renderers,
+ * so a new element around any public text fails here. The editor renderers
+ * are absent, as on the public site.
+ */
+describe("the public markup of every registered section (#341)", () => {
+  it.each(registeredTypes)("%s draws the same markup as before", (type) => {
+    const { section } = sectionWithOwnTexts(type);
+    expect(
+      renderToStaticMarkup(
+        <SiteSection section={section} definition={referenceSiteDefinition} />,
+      ),
+    ).toMatchSnapshot();
+  });
+
+  it.each(registeredTypes)(
+    "%s draws the same markup as before on a French page with no French text",
+    (type) => {
+      const site = twoLanguageSiteWithEveryRegisteredSection();
+      const found = publicLanguagePage(site, "fr", "", installedPageComponentRegistry)!;
+      const { section } = sectionWithOwnTexts(type, frenchIdPrefix);
+      const drawn = found.page.sections.find(({ id }) => id === section.id)!;
+      expect(
+        renderToStaticMarkup(
+          <SiteSection
+            section={drawn}
+            definition={found.definition}
+            currentPage={found.page}
+            language="fr"
+            publicLanguage={publicLanguageContext(
+              site,
+              "fr",
+              found.page.id,
+              installedPageComponentRegistry,
+            )}
+          />,
+        ),
+      ).toMatchSnapshot();
+    },
+  );
 });
