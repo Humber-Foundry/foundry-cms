@@ -14,8 +14,8 @@ import {
   inlineFieldPath,
   languageName,
   recoveredLanguagesNote,
-  missingTextsInFieldOrder,
-  nextMissingText,
+  missingTranslationsInFieldOrder,
+  nextMissingTranslation,
   sectionIdOfFieldPath,
   translationSaveChanges,
 } from "./editor-language";
@@ -151,7 +151,7 @@ describe("sectionIdOfFieldPath", () => {
   });
 });
 
-describe("missingTextsInFieldOrder", () => {
+describe("missingTranslationsInFieldOrder", () => {
   it("lists this page's missing texts and the site's own, in field-list order", () => {
     const definition = withSecondPage();
     const missing = new Set([
@@ -160,7 +160,7 @@ describe("missingTextsInFieldOrder", () => {
       `${definition.site.id}.footer`,
       `${definition.pages[1]!.id}.title`,
     ]);
-    expect(missingTextsInFieldOrder(definition, homePage(definition).id, missing)).toEqual([
+    expect(missingTranslationsInFieldOrder(definition, homePage(definition).id, missing)).toEqual([
       `${definition.site.id}.footer`,
       "section_hero.title",
       "section_proof.quote",
@@ -168,29 +168,29 @@ describe("missingTextsInFieldOrder", () => {
   });
 });
 
-describe("nextMissingText", () => {
+describe("nextMissingTranslation", () => {
   const definition = withSecondPage();
   const pageId = homePage(definition).id;
   const missing = new Set(["section_hero.title", "section_proof.quote"]);
 
   it("starts at the first missing text", () => {
-    expect(nextMissingText(definition, pageId, missing, undefined)).toBe("section_hero.title");
+    expect(nextMissingTranslation(definition, pageId, missing, undefined)).toBe("section_hero.title");
   });
 
   it("goes to the missing text after the one the owner is on, then back to the first", () => {
-    expect(nextMissingText(definition, pageId, missing, "section_hero.title")).toBe(
+    expect(nextMissingTranslation(definition, pageId, missing, "section_hero.title")).toBe(
       "section_proof.quote",
     );
-    expect(nextMissingText(definition, pageId, missing, "section_proof.quote")).toBe(
+    expect(nextMissingTranslation(definition, pageId, missing, "section_proof.quote")).toBe(
       "section_hero.title",
     );
   });
 
   it("goes on from a text that was just translated", () => {
     // The hero eyebrow sits before the hero title in the field list.
-    expect(nextMissingText(definition, pageId, missing, "section_hero.eyebrow")).toBe(
+    expect(nextMissingTranslation(definition, pageId, missing, "section_hero.eyebrow")).toBe(
       "section_hero.title",
     );
-    expect(nextMissingText(definition, pageId, new Set(), undefined)).toBeUndefined();
+    expect(nextMissingTranslation(definition, pageId, new Set(), undefined)).toBeUndefined();
   });
 });

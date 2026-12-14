@@ -159,21 +159,29 @@ export function sectionIdOfFieldPath(
 }
 
 /**
+ * The field paths of one page in field-list order: the page's own fields, the
+ * texts the canvas edits, and the fields of the whole site.
+ */
+function pageFieldOrder(definition: SiteDefinition, pageId: string): string[] {
+  return fieldsForEditorPage(
+    listEditableSiteFields(definition, installedPageComponentRegistry),
+    pageId,
+  ).map(({ path }) => path);
+}
+
+/**
  * The texts that need a translation on one page, in the order the field list
  * shows them: the page's own texts and the texts of the whole site, which
  * show on every page. "Next missing text" walks this list.
  */
-export function missingTextsInFieldOrder(
+export function missingTranslationsInFieldOrder(
   definition: SiteDefinition,
   pageId: string,
   missingPaths: ReadonlySet<string>,
 ): string[] {
-  return fieldsForEditorPage(
-    listEditableSiteFields(definition, installedPageComponentRegistry),
-    pageId,
-  )
-    .map(({ path }) => path)
-    .filter((path) => missingPaths.has(path));
+  return pageFieldOrder(definition, pageId).filter((path) =>
+    missingPaths.has(path),
+  );
 }
 
 /**
@@ -181,16 +189,13 @@ export function missingTextsInFieldOrder(
  * in field-list order, else the first one on the page. `after` may be a text
  * that is no longer missing, because the owner has just translated it.
  */
-export function nextMissingText(
+export function nextMissingTranslation(
   definition: SiteDefinition,
   pageId: string,
   missingPaths: ReadonlySet<string>,
   after: string | undefined,
 ): string | undefined {
-  const order = fieldsForEditorPage(
-    listEditableSiteFields(definition, installedPageComponentRegistry),
-    pageId,
-  ).map(({ path }) => path);
+  const order = pageFieldOrder(definition, pageId);
   const missing = order.filter((path) => missingPaths.has(path));
   const from = after === undefined ? -1 : order.indexOf(after);
   return (

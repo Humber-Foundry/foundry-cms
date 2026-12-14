@@ -39,7 +39,7 @@ import type {
   PageComponentRegistry,
 } from "./page-component-registry";
 import { parseSiteHref } from "./site-href";
-import { setTranslation } from "./languages";
+import { isTranslationLanguage, setTranslation } from "./languages";
 
 /**
  * One field edit. `language` names the site language the text is in. Absent,
@@ -66,7 +66,7 @@ export type SiteDefinitionEdit =
 export function isTranslationEdit(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
-): boolean {
+): edit is SiteDefinitionEdit & Readonly<{ language: string }> {
   return (
     edit.language !== undefined &&
     edit.language !== definition.site.languages.default
@@ -1446,7 +1446,7 @@ export function updateEditableSiteField(
     try {
       return setTranslation(
         definition,
-        edit.language!,
+        edit.language,
         edit.path,
         translationValue(edit),
         pageComponents,
@@ -1499,9 +1499,9 @@ export function applySiteDefinitionEdits(
     );
     if (
       isTranslationEdit(definition, edit) &&
-      !languages.available.includes(edit.language!)
+      !isTranslationLanguage(languages, edit.language)
     ) {
-      errors[edit.path] = `This site has no language ${edit.language}.`;
+      errors[edit.path] = `This site has no other language ${edit.language}.`;
     } else if (
       isTranslationEdit(definition, edit) &&
       !translatablePaths.has(edit.path)
@@ -1576,7 +1576,7 @@ export function applySiteDefinitionEdits(
     if (!isTranslationEdit(definition, edit)) continue;
     translated = setTranslation(
       translated,
-      edit.language!,
+      edit.language,
       edit.path,
       translationValue(edit),
       pageComponents,

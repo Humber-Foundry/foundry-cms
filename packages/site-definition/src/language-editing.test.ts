@@ -440,7 +440,7 @@ describe("a field edit that names a language", () => {
     );
     expect(result).toEqual({
       ok: false,
-      errors: { "section_hero.title": "This site has no language de." },
+      errors: { "section_hero.title": "This site has no other language de." },
     });
   });
 });

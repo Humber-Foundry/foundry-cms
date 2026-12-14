@@ -17,7 +17,7 @@ import {
   type TranslatableSiteField,
 } from "./editable-fields";
 import type { PageComponentRegistry } from "./page-component-registry";
-import { homePageSlug, reservedPageSlugs } from "./pages";
+import { homePageSlug, pageFieldPath, reservedPageSlugs } from "./pages";
 import { validateRichTextDocument, type RichTextDocument } from "./rich-text";
 import { siteHrefPageId } from "./site-href";
 
@@ -144,6 +144,17 @@ export class TranslationRefusedError extends Error {
  * confirms it. Give `pageComponents` to translate the text of a registered
  * section (ADR-0059).
  */
+/**
+ * Whether a site can hold a translation in `language`: the site has that
+ * language, and it is not the default language.
+ */
+export function isTranslationLanguage(
+  languages: SiteLanguages,
+  language: string,
+): boolean {
+  return language !== languages.default && languages.available.includes(language);
+}
+
 export function setTranslation(
   definition: SiteDefinition,
   language: string,
@@ -151,8 +162,7 @@ export function setTranslation(
   value: TranslationText,
   pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
-  const { languages } = definition.site;
-  if (language === languages.default || !languages.available.includes(language)) {
+  if (!isTranslationLanguage(definition.site.languages, language)) {
     throw new TranslationRefusedError("translation_language_invalid");
   }
   const field = listTranslatableSiteFields(definition, pageComponents).find(
@@ -492,7 +502,7 @@ export function assertSiteLanguagesValid(
     checkOwner(
       page.translations,
       (owner) => owner.kind === "page" && owner.pageId === page.id,
-      (path) => isRegisteredSectionPath(definition, page, path),
+      (path) => isRegisteredSectionPath(page, path),
     );
   }
   for (const post of definition.blog.posts) {
@@ -563,16 +573,13 @@ function requireTranslationType(
  * (ADR-0017).
  */
 function isRegisteredSectionPath(
-  definition: SiteDefinition,
   page: SitePage,
   path: string,
 ): boolean {
-  const home = definition.pages.find(({ slug }) => slug === homePageSlug);
-  const prefix = page === home ? "" : `${page.id}.`;
   return page.sections.some(
     (section) =>
       section.type === "registered" &&
-      path.startsWith(`${prefix}${section.id}.props.`),
+      path.startsWith(pageFieldPath(page, `${section.id}.props.`)),
   );
 }
 
@@ -602,7 +609,7 @@ export function assertRegisteredTranslationsValid(
   for (const page of definition.pages) {
     for (const [language, entries] of Object.entries(page.translations ?? {})) {
       for (const [path, translation] of Object.entries(entries)) {
-        if (!isRegisteredSectionPath(definition, page, path)) continue;
+        if (!isRegisteredSectionPath(page, path)) continue;
         const field = fields.get(path);
         if (
           field === undefined ||
@@ -703,7 +710,7 @@ export function pruneTranslations(
       field,
     ]),
   );
-  const orphans: Array<Readonly<{ language: string; path: string }>> = [];
+  const orphans: TranslationClear[] = [];
   const collect = (
     translations: Translations | undefined,
     owns: (owner: TranslatableFieldOwner) => boolean,
@@ -723,7 +730,7 @@ export function pruneTranslations(
     collect(
       page.translations,
       (owner) => owner.kind === "page" && owner.pageId === page.id,
-      (path) => isRegisteredSectionPath(definition, page, path),
+      (path) => isRegisteredSectionPath(page, path),
     );
   }
   for (const post of definition.blog.posts) {
@@ -862,10 +869,10 @@ export type TranslationClear = Readonly<{ language: string; path: string }>;
 
 function everyTranslation(
   definition: SiteDefinition,
-): Map<string, Readonly<{ language: string; path: string; translation: Translation }>> {
+): Map<string, TranslationClear & Readonly<{ translation: Translation }>> {
   const found = new Map<
     string,
-    Readonly<{ language: string; path: string; translation: Translation }>
+    TranslationClear & Readonly<{ translation: Translation }>
   >();
   const owners: ReadonlyArray<Readonly<{ translations?: Translations }>> = [
     definition.site,

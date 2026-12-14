@@ -27,6 +27,7 @@ import {
   type SeoMetadata,
   type SiteDefinition,
   type SiteDefinitionEdit,
+  type TranslationClear,
   homePage,
 } from "@humber-foundry/site-definition";
 
@@ -65,7 +66,7 @@ type SaveBody = {
   baseRevision: number;
   edits: SiteDefinitionEdit[];
   compositions?: PageComposition[];
-  clearedTranslations?: Array<Readonly<{ language: string; path: string }>>;
+  clearedTranslations?: TranslationClear[];
 };
 
 type BlogMutationBody =
@@ -634,17 +635,15 @@ function parseSaveBody(
               "path" in entry &&
               typeof entry.path === "string",
           )
-        ? (candidate.clearedTranslations as Array<{
-            language: string;
-            path: string;
-          }>).map(({ language, path }) => ({ language, path }))
+        ? (candidate.clearedTranslations as TranslationClear[]).map(
+            ({ language, path }) => ({ language, path }),
+          )
         : null;
+  const hasClearedTranslations = (clearedTranslations?.length ?? 0) > 0;
   if (
     candidate.edits.length === 0 &&
     (compositions === undefined || compositions.length === 0) &&
-    (clearedTranslations === undefined ||
-      clearedTranslations === null ||
-      clearedTranslations.length === 0)
+    !hasClearedTranslations
   ) {
     return { ok: false };
   }
@@ -734,11 +733,9 @@ function parseSaveBody(
         baseRevision: candidate.baseRevision as number,
         edits,
         ...(compositions === undefined ? {} : { compositions }),
-        ...(clearedTranslations === undefined ||
-        clearedTranslations === null ||
-        clearedTranslations.length === 0
-          ? {}
-          : { clearedTranslations }),
+        ...(hasClearedTranslations && clearedTranslations !== null
+          ? { clearedTranslations }
+          : {}),
       },
     };
   } catch {

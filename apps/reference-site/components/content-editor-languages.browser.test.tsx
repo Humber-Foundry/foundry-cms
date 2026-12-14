@@ -34,7 +34,7 @@ import {
   clearContentEditorOutbox,
   readContentEditorOutbox,
 } from "../src/content-editor-outbox";
-import { missingTextsInFieldOrder } from "../src/editor-language";
+import { missingTranslationsInFieldOrder } from "../src/editor-language";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -443,7 +443,7 @@ describe("editing a two-language site (#299)", () => {
 
     // The editor's own order of the missing texts: the field list's order.
     const site = twoLanguageSite();
-    const missingInOrder = missingTextsInFieldOrder(
+    const missingInOrder = missingTranslationsInFieldOrder(
       site,
       homePage(site).id,
       editorLanguageView(site, "fr", registry).missingPaths,

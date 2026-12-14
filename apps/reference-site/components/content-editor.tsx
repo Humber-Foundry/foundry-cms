@@ -83,8 +83,8 @@ import {
 import {
   languageName,
   recoveredLanguagesNote,
-  missingTextsInFieldOrder,
-  nextMissingText,
+  missingTranslationsInFieldOrder,
+  nextMissingTranslation,
   sectionIdOfFieldPath,
   translationSaveChanges,
 } from "../src/editor-language";
@@ -397,7 +397,7 @@ export function ContentEditor({
     () =>
       inDefaultLanguage
         ? []
-        : missingTextsInFieldOrder(
+        : missingTranslationsInFieldOrder(
             languageView.definition,
             selectedPage.id,
             languageView.missingPaths,
@@ -758,7 +758,7 @@ export function ContentEditor({
           setMessage(
             record.baseRevision === state.persistedRevision
               ? `Unsaved browser edits were recovered.${languages} Review and save them when ready.`
-              : `Unsaved browser edits were safely rebased onto the latest revision.${languages} Review and save them when ready.`,
+              : `Unsaved browser edits were added to the latest revision.${languages} Review and save them when ready.`,
           );
         }
       })
@@ -2188,7 +2188,7 @@ export function ContentEditor({
 
   /** "Next missing text": select its section and put the caret in it. */
   function goToNextMissingText() {
-    const path = nextMissingText(
+    const path = nextMissingTranslation(
       languageView.definition,
       selectedPage.id,
       languageView.missingPaths,
@@ -2208,7 +2208,11 @@ export function ContentEditor({
   // EN | FR in the top bar. Only a site with more than one language has it.
   const languageSwitchNode =
     siteLanguages.available.length < 2 ? null : (
-      <div className="language-switch" role="group" aria-label="Language">
+      <div
+        className="mode-toggle language-switch"
+        role="group"
+        aria-label="Language"
+      >
         {siteLanguages.available.map((tag) => (
           <button
             key={tag}
@@ -2224,7 +2228,7 @@ export function ContentEditor({
       </div>
     );
 
-  const languageNameShown = languageName(language);
+  const editedLanguageName = languageName(language);
   const focusedTextIsMissing =
     focusedText !== undefined && languageView.missingPaths.has(focusedText);
   // In another language: how many texts on this page still show the default
@@ -2233,14 +2237,14 @@ export function ContentEditor({
     <div
       className="language-strip"
       role="group"
-      aria-label={`${languageNameShown} text`}
+      aria-label={`${editedLanguageName} text`}
     >
       <p className="language-strip-count" role="status" aria-live="polite">
         {missingTexts.length === 0
-          ? `Every text on this page is in ${languageNameShown}.`
+          ? `Every text on this page is in ${editedLanguageName}.`
           : `${missingTexts.length} ${
               missingTexts.length === 1 ? "text needs" : "texts need"
-            } ${languageNameShown} on this page`}
+            } ${editedLanguageName} on this page`}
       </p>
       {missingTexts.length === 0 ? null : (
         <button
@@ -2256,10 +2260,10 @@ export function ContentEditor({
           type="button"
           className="copy-button"
           disabled={editorLocked}
-          title={`Keep the ${languageName(siteLanguages.default)} text as the ${languageNameShown} text`}
+          title={`Keep the ${languageName(siteLanguages.default)} text as the ${editedLanguageName} text`}
           onClick={() => sameInLanguage(focusedText!)}
         >
-          Same in {languageNameShown}
+          Same in {editedLanguageName}
         </button>
       ) : null}
     </div>
@@ -2315,7 +2319,7 @@ export function ContentEditor({
       updateRichTextValidation={updateRichTextValidation}
       missingPaths={languageView.missingPaths}
       missingLabel={missingLabel}
-      sameLabel={`Same in ${languageNameShown}`}
+      sameLabel={`Same in ${editedLanguageName}`}
       onSame={sameInLanguage}
     />
   );

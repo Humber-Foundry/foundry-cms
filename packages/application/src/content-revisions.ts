@@ -20,6 +20,7 @@ import {
   unpublishBlogPostDefinition,
   BlogPostSchemaError,
   clearTranslation,
+  isTranslationLanguage,
   pruneTranslations,
   type TranslationClear,
   foundationPageComponentRegistry,
@@ -1222,10 +1223,7 @@ export function createContentRevisionApplication({
     }
     const { languages } = composedDefinition.site;
     for (const { language, path } of clearedTranslations) {
-      if (
-        language === languages.default ||
-        !languages.available.includes(language)
-      ) {
+      if (!isTranslationLanguage(languages, language)) {
         throw new ContentRevisionValidationError({
           [path]: `This site has no other language ${language}.`,
         });

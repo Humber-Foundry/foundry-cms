@@ -38,6 +38,8 @@
   /* The ink for a state that is written but not on the site yet. The same
    * amber `.state-dirty` below already uses for unsaved editor changes. */
   --dash-draft-ink: #72540c;
+  /* Its background, as `.state-dirty` uses it. */
+  --dash-draft-tint: #fff0c8;
   --dash-line: #d3dad5;
   --dash-surface: #ffffff;
   --dash-canvas: #f3f5f2;
@@ -2488,35 +2490,10 @@
   color: var(--dash-accent);
 }
 
-/* EN | FR (#299). The same quiet segmented control as Browse | Edit, with
- * the language tag as its label. */
-.language-switch {
-  display: flex;
-  overflow: hidden;
-  border: 1px solid var(--dash-line);
-  border-radius: 0.5rem;
-}
-
-.language-switch button {
-  min-height: 2.25rem;
-  min-width: 2.75rem;
-  border: 0;
-  padding: 0.35rem 0.6rem;
-  background: var(--dash-surface);
-  color: var(--dash-ink-soft);
-  font-size: var(--dash-text-small);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-}
-
+/* EN | FR (#299) is a `.mode-toggle` like Browse | Edit. Only the line
+ * between its two language tags is added. */
 .language-switch button + button {
   border-left: 1px solid var(--dash-line);
-}
-
-.language-switch button[aria-pressed="true"] {
-  background: var(--dash-accent-tint);
-  color: var(--dash-accent);
 }
 
 /* One slim line under the top bar while the owner edits in another
@@ -2538,12 +2515,6 @@
   color: var(--dash-ink-soft);
 }
 
-.language-strip .copy-button {
-  min-height: 2rem;
-  padding: 0.2rem 0.7rem;
-  font-size: var(--dash-text-small);
-}
-
 /* A text with no translation shows the default-language text dimmed, with a
  * small mark. These rules are not scoped to the dashboard, because the
  * canvas draws the page inside its own frame. */
@@ -2553,15 +2524,15 @@
 
 .needs-translation-mark {
   display: inline-block;
-  margin-inline-start: 0.4em;
-  padding: 0.05em 0.45em;
+  margin-inline-start: var(--dash-space-1, 0.25rem);
+  padding: 0 var(--dash-space-2, 0.5rem);
   border-radius: 999px;
   /* The draft amber: the text is written in one language, not yet in this
    * one. The canvas frame has no dashboard tokens, so each has its value. */
-  background: var(--dash-draft-tint, #fbf1d9);
+  background: var(--dash-draft-tint, #fff0c8);
   color: var(--dash-draft-ink, #72540c);
   font-family: inherit;
-  font-size: 0.75rem;
+  font-size: var(--dash-text-small, 0.875rem);
   font-weight: 600;
   font-style: normal;
   letter-spacing: 0;
@@ -2588,7 +2559,7 @@
   padding: 0;
   background: none;
   color: var(--dash-accent);
-  font-size: 0.75rem;
+  font-size: var(--dash-text-small);
   font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
