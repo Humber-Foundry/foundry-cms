@@ -876,25 +876,6 @@ describe("content editor edits made while a save is running", () => {
     expect(conflicted.status).toBe("conflict");
   });
 
-  it("keeps an undo made during a save against the draft a stale answer says was stored", () => {
-    const saving = savingAfterEdit("Sent headline");
-    const sent = saving.workingDefinition;
-    const undone = contentEditorReducer(saving, { type: "undo" });
-
-    const failed = contentEditorReducer(undone, {
-      type: "failed",
-      conflict: "stale",
-      acknowledgedRevision: 5,
-      acknowledgedDefinition: sent,
-      errors: {},
-    });
-
-    expect(failed.persistedRevision).toBe(5);
-    expect(failed.persistedDefinition).toBe(sent);
-    expect(failed.workingDefinition).toBe(referenceSiteDefinition);
-    expect(failed.status).toBe("stale");
-  });
-
   it("keeps a recovered newer draft when a save restored after a reload ends", () => {
     // After a reload the editor knows the stored attempt only by its key, not
     // the draft it was built from. The working draft holds newer recovered

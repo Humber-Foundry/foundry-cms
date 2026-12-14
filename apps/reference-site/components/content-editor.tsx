@@ -962,7 +962,7 @@ export function ContentEditor({
     const draftAtStart = state.workingDefinition;
     // An attempt that already exists is sent again, not rebuilt from the
     // working draft. It may be older than this page: a reload restores it
-    // from browser storage.
+    // from browser recovery storage.
     const resending = persistence.attempt !== null;
     const attempt = await persistence.beginAttempt(
       JSON.stringify({
@@ -1045,12 +1045,6 @@ export function ContentEditor({
           type: "failed",
           conflict: "stale",
           acknowledgedRevision,
-          // The server stored this attempt as that revision, so its draft is
-          // what the server holds. Edits made while the save ran stay as
-          // changes against it.
-          ...(acknowledgedRevision === undefined || sent === null
-            ? {}
-            : { acknowledgedDefinition: sent }),
           errors: {},
         });
         onContentStale();

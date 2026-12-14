@@ -361,13 +361,6 @@ export type ContentEditorAction =
       errors: Readonly<Record<string, string>>;
       conflict?: "conflict" | "stale";
       acknowledgedRevision?: number;
-      /**
-       * The draft the server stored as `acknowledgedRevision`. A stale answer
-       * can say the server stored the attempt, so its draft becomes the
-       * confirmed one, and edits made while the save ran stay as changes
-       * against it (#326).
-       */
-      acknowledgedDefinition?: SiteDefinition;
     }>;
 
 export function createContentEditorState({
@@ -614,8 +607,6 @@ export function contentEditorReducer(
         ...state,
         persistedRevision:
           action.acknowledgedRevision ?? state.persistedRevision,
-        persistedDefinition:
-          action.acknowledgedDefinition ?? state.persistedDefinition,
         status: action.conflict ?? "dirty",
         errors: action.errors,
       };

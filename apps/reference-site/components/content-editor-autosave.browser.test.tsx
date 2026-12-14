@@ -23,7 +23,6 @@ import {
 
 import { ContentEditor } from "./content-editor";
 
-
 /**
  * Autosave starts a short time after each edit. These tests hold that save
  * open on a stand-in revisions route and keep editing while it runs, the way
@@ -39,21 +38,19 @@ import { ContentEditor } from "./content-editor";
  * - When the save ends, the edit is compared with the confirmed revision and
  *   becomes a pending edit as usual:
  *   - success: the confirmed revision is the one the server returned;
- *   - a stale answer that names the revision it stored: the confirmed draft
- *     is the draft the save sent;
- *   - any other answer: the confirmed revision does not change.
- *   Browser storage is then written for every outcome, conflict and stale
- *   too.
+ *   - any other answer: the confirmed draft does not change. After a stale
+ *     answer, the sent edit and the new edit go to a fresh workspace
+ *     together, as the sent edit did before #326.
+ *   Browser recovery storage is then written for every outcome, conflict and
+ *   stale too.
  * - A save whose answer was lost is kept and sent again under its key, also
  *   when an undo left nothing else to save, because the server may hold it.
- * So while the tab stays open, no edit made during a save is lost ("no edit
- * made during a save is lost while the tab stays open").
  *
  * THE ACCEPTED GAP. If the tab closes or crashes while a save runs, the edits
  * made during that save can be lost. Before #326 those edits were refused, so
  * this is not worse than before. Known cases:
  * - The tab closes after the server stored the save, but before the "saved"
- *   step wrote browser storage again. Inside the gap.
+ *   step wrote browser recovery storage again. Inside the gap.
  * - An undo made during a save, then a lost answer, then a reload that finds
  *   the server stored the save. The stored record has the save but no edits,
  *   so the reload shows the saved draft and the undo is gone. The reload
@@ -253,10 +250,7 @@ async function quietPeriod(): Promise<void> {
   await new Promise((resolve) => window.setTimeout(resolve, 600));
 }
 
-function mountEditor(
-  workspaceId: string,
-  { design }: { design: boolean },
-) {
+function mountEditor(workspaceId: string, { design }: { design: boolean }) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -305,8 +299,7 @@ function accentValues(host: HTMLElement): string[] {
 }
 
 function accentEdit(body: SaveBody): unknown {
-  return body.edits.find((edit) => edit.path === "design.colour.accent")
-    ?.value;
+  return body.edits.find((edit) => edit.path === "design.colour.accent")?.value;
 }
 
 const savedText = "All changes are saved.";
@@ -364,7 +357,7 @@ function storedName(record: ContentEditorOutboxRecord | null): unknown {
 }
 
 /** What the owner does while the first save runs. */
-type OwnerAction = "edit" | "undo to start";
+type OwnerAction = "nothing" | "edit" | "undo to start";
 
 /**
  * Does one owner action while the first save runs. Returns the site name the
@@ -375,6 +368,7 @@ async function doOwnerAction(
   name: () => HTMLInputElement,
   action: OwnerAction,
 ): Promise<string> {
+  if (action === "nothing") return nameA;
   if (action === "edit") {
     await userEvent.fill(name(), nameB);
     return nameB;
@@ -394,14 +388,16 @@ describe("editing while an autosave runs", () => {
     return reopen(workspaceId, design);
   }
 
-  /** Opens the editor again without clearing browser storage, as a reload does. */
+  /** Opens the editor again without clearing browser recovery storage, as a reload does. */
   async function reopen(workspaceId: string, design = true) {
     const editor = mountEditor(workspaceId, { design });
     mounted.push(editor.root);
     await waitFor(
       () =>
         editor.host.querySelector(
-          design ? ".design-option input:not([disabled])" : ".mode-toggle button",
+          design
+            ? ".design-option input:not([disabled])"
+            : ".mode-toggle button",
         ) !== null,
       "editor_not_ready",
     );
@@ -627,7 +623,7 @@ describe("editing while an autosave runs", () => {
     armed = true;
     accentInput(host, first!).click();
     await waitFor(() => !armed, "autosave_did_not_start");
-    // The request leaves after the attempt is written to browser storage.
+    // The request leaves after the attempt is written to browser recovery storage.
     await waitFor(() => route.saves.length === 1, "first_save_not_sent");
     expect(accentEdit(route.saves[0]!.body)).toBe(first);
     expect(previewAccent(host)).toBe(second);
@@ -647,7 +643,7 @@ describe("editing while an autosave runs", () => {
     await waitFor(() => route.saves.length === 1, "first_save_not_sent");
     await userEvent.click(accentInput(host, second!));
     route.saves[0]!.finish("network");
-    // The retry sends the first save's attempt again. Browser storage now
+    // The retry sends the first save's attempt again. Browser recovery storage now
     // holds that attempt next to the newer choice.
     await waitFor(() => route.saves.length === 2, "retry_not_sent");
     expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
@@ -683,18 +679,18 @@ describe("editing while an autosave runs", () => {
     expect(route.stored().definition.design.colour.accent).toBe(second);
   }, 60_000);
 
-
   describe("no edit made during a save is lost while the tab stays open", () => {
     const outcomes = [
       ["success", "ok"],
-      ["network failure", "lost"],
+      ["lost answer", "lost"],
       ["conflict", "conflict"],
       ["stale", "stale"],
       ["acknowledged stale", "acknowledged stale"],
       ["idempotency_key_conflict", "key conflict"],
       ["422", "invalid"],
     ] as const;
-    const actions = ["edit", "undo to start"] as const;
+    // "nothing" shows each outcome is the same as before #326.
+    const actions = ["nothing", "edit", "undo to start"] as const;
     const cases = outcomes.flatMap(([row, outcome]) =>
       actions.map((action) => ({ row, outcome, action })),
     );
@@ -725,7 +721,10 @@ describe("editing while an autosave runs", () => {
     }
 
     it.each(cases)("$row, $action", async ({ row, outcome, action }) => {
-      const workspaceId = `workspace_kept_${row}_${action}`.replace(/\W+/g, "_");
+      const workspaceId = `workspace_kept_${row}_${action}`.replace(
+        /\W+/g,
+        "_",
+      );
       const route = standInRevisionsRoute(workspaceId);
       const host = await open(workspaceId, false);
       const name = await siteNameField(host);
@@ -737,6 +736,13 @@ describe("editing while an autosave runs", () => {
       route.saves[0]!.finish(outcome);
 
       if (outcome === "ok") {
+        if (action === "nothing") {
+          await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+          await quietPeriod();
+          expect(route.saves).toHaveLength(1);
+          expect(route.stored().definition.site.name).toBe(nameA);
+          return;
+        }
         // The edit is sent next, on the revision the save returned.
         await waitFor(() => route.saves.length === 2, "edit_not_sent_next");
         expect(route.saves[1]!.body.baseRevision).toBe(5);
@@ -745,11 +751,26 @@ describe("editing while an autosave runs", () => {
         return;
       }
       if (outcome === "lost") {
+        if (action === "nothing") {
+          // As before #326, the owner presses Save to send it again.
+          await waitFor(
+            () => host.textContent?.includes(networkMessage) === true,
+            "network_message_not_shown",
+          );
+          await userEvent.click(toolbarButton(host, "Save"));
+        }
         // The kept save goes again under its key, then the edit on 5.
         await waitFor(() => route.saves.length === 2, "save_not_sent_again");
         expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
         expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
         route.saves[1]!.finish("ok");
+        if (action === "nothing") {
+          await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+          await quietPeriod();
+          expect(route.saves).toHaveLength(2);
+          expect(route.stored().definition.site.name).toBe(nameA);
+          return;
+        }
         await waitFor(() => route.saves.length === 3, "edit_not_sent_next");
         expect(route.saves[2]!.body.baseRevision).toBe(5);
         await answerEverySave(route, host, 2);
@@ -773,31 +794,37 @@ describe("editing while an autosave runs", () => {
           (record) =>
             finalName === startName
               ? record === null
-              : record?.baseRevision === 4 &&
-                storedName(record) === finalName,
+              : record?.baseRevision === 4 && storedName(record) === finalName,
           "edit_not_stored",
         );
         expect(route.stored().definition.site.name).toBe(startName);
         return;
       }
       if (outcome === "acknowledged stale") {
-        // The server stored the save as revision 5. The edit, an undo too, is
-        // kept as a change against the draft that save sent.
+        // The server stored the save as revision 5, but this deployment
+        // cannot render it, so the owner starts a fresh workspace from
+        // production. Browser recovery storage keeps every change against the draft
+        // the save started from, as before #326, so the fresh workspace gets
+        // the sent edit and any edit made during the save.
         await waitFor(
           () => host.textContent?.includes(acknowledgedStaleMessage) === true,
           "acknowledged_stale_message_not_shown",
         );
         expect(route.stored().definition.site.name).toBe(nameA);
+        expect(name().value).toBe(finalName);
         const record = await waitForRecord(
           workspaceId,
           (candidate) =>
-            candidate?.baseRevision === 5 &&
-            storedName(candidate) === finalName,
-          "edit_not_kept_against_the_stored_save",
+            finalName === startName
+              ? candidate === null
+              : storedName(candidate) === finalName,
+          "edit_not_kept_for_the_fresh_workspace",
         );
-        expect(
-          record!.edits.find((edit) => edit.path === siteNamePath)?.baseValue,
-        ).toBe(nameA);
+        if (record !== null) {
+          expect(
+            record.edits.find((edit) => edit.path === siteNamePath)?.baseValue,
+          ).toBe(startName);
+        }
         return;
       }
       // idempotency_key_conflict and 422: the save was not applied.
@@ -809,6 +836,17 @@ describe("editing while an autosave runs", () => {
         "known_failure_message_not_shown",
       );
       expect(name().value).toBe(finalName);
+      if (action === "nothing") {
+        // As before #326: the edit stays, and storage keeps it.
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        await waitForRecord(
+          workspaceId,
+          (record) => storedName(record) === nameA,
+          "sent_edit_not_stored",
+        );
+        return;
+      }
       if (finalName === startName) {
         // Nothing is left to save, and the server never took the save.
         await quietPeriod();
