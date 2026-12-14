@@ -76,11 +76,12 @@ Graphify's AST workers may be denied by an agent sandbox even when its process
 exits successfully. The wrapper rejects an empty graph and rejects extraction
 diagnostics that prove skipped files, failed workers, missing extractors or
 dependencies, or incomplete relationship resolution. A source that legitimately
-produces no graph nodes must be excluded explicitly in `.graphifyignore`;
-Foundry's Site Definition JSON, published files and test fixtures alike, is
-excluded there because it is data, not code. List each file by its exact path.
-A test in `scripts/graphify-index.test.mjs` fails when a tracked Site
-Definition JSON file is not listed. If the refresh reports an AST permission error, incomplete result, or
+produces no graph nodes must be excluded explicitly in `.graphifyignore`.
+Foundry's Site Definition JSON is data, not code. This includes published files
+and test fixtures. Prefer an exact path for each file. Use a pattern only if it
+cannot hide a file that gives nodes. A test in `scripts/graphify-index.test.mjs`
+fails when `.graphifyignore` does not exclude a tracked Site Definition JSON
+file. If the refresh reports an AST permission error, incomplete result, or
 empty graph, rerun the same command with approved local execution; never publish
 or rely on the incomplete result.
 
