@@ -35,6 +35,7 @@ const recentSnapshotRetention = 20;
 const snapshotGcGraceMs = 24 * 60 * 60 * 1_000;
 const refreshLockRef = "refs/graphify/refresh-lock";
 const maximumRefreshLockRetries = 20;
+const maximumUnchangedLockFailures = 3;
 
 function fail(message) {
   throw new Error(message);
@@ -271,14 +272,29 @@ function currentRefreshLock(repositoryRoot) {
   } catch {
     return null;
   }
+  // owner is null when Git cannot read the owner blob or the blob is not
+  // valid JSON.
   try {
     const owner = JSON.parse(
       runGit(repositoryRoot, ["cat-file", "blob", oid]),
     );
     return { oid, owner };
   } catch {
-    return { oid, owner: {} };
+    return { oid, owner: null };
   }
+}
+
+// Returns the time the lock owner started, in milliseconds, or null when the
+// owner cannot be read or has no valid start time. The only valid form is
+// the one this script writes: the output of Date.prototype.toISOString.
+// Date.parse also accepts loose forms such as "1" or "2026-12-14", so they
+// are refused here.
+function refreshLockStartTime(owner) {
+  const value = owner?.startedAt;
+  if (typeof value !== "string") return null;
+  const startedAt = Date.parse(value);
+  if (!Number.isFinite(startedAt)) return null;
+  return new Date(startedAt).toISOString() === value ? startedAt : null;
 }
 
 function writeLockOwner(repositoryRoot, owner) {
@@ -336,7 +352,32 @@ function acquireRefreshLock(repositoryRoot) {
   };
   let ownerOid = writeLockOwner(repositoryRoot, owner);
   let failedAttempts = 0;
-  let lastError = "";
+  let unchangedFailures = 0;
+  // After a failed compare-and-swap, this refresher reads the lock ref again.
+  // If another refresher changed the ref, this refresher tries again, up to
+  // maximumRefreshLockRetries tries in total.
+  // If the ref did not change, Git could not update it. A stale ref .lock
+  // file causes this, and then no try can succeed. Each try also waits for
+  // Git's ref lock timeout (100 ms by default). So this refresher fails
+  // closed after maximumUnchangedLockFailures consecutive unchanged
+  // failures (#340). A changed ref starts that count again.
+  // Remaining risk: another refresher can hold Git's ref .lock for longer
+  // than maximumUnchangedLockFailures ref lock timeouts before it writes.
+  // This refresher then fails closed with "Could not atomically reclaim"
+  // or "Could not atomically acquire". That is safe, because no refresh
+  // runs twice.
+  // Counts a failed compare-and-swap. Returns true when this refresher must
+  // fail closed.
+  const failureLimitReached = (expectedOid) => {
+    failedAttempts += 1;
+    const lockRefUnchanged =
+      (currentRefreshLock(repositoryRoot)?.oid ?? null) === expectedOid;
+    unchangedFailures = lockRefUnchanged ? unchangedFailures + 1 : 0;
+    return (
+      unchangedFailures >= maximumUnchangedLockFailures ||
+      failedAttempts >= maximumRefreshLockRetries
+    );
+  };
   while (true) {
     const existing = currentRefreshLock(repositoryRoot);
     if (existing === null) {
@@ -348,21 +389,28 @@ function acquireRefreshLock(repositoryRoot) {
       if (acquisition.updated) {
         break;
       }
-      failedAttempts += 1;
-      lastError = acquisition.error;
-      if (failedAttempts >= maximumRefreshLockRetries) {
+      if (failureLimitReached(null)) {
         fail(
           "Could not atomically acquire the Graphify refresh lock: " +
-            lastError,
+            acquisition.error,
         );
       }
       continue;
     }
-    const age = Date.now() - Date.parse(existing.owner.startedAt);
-    const leaseActive =
-      Number.isFinite(age) &&
-      age >= -60_000 &&
-      age < remoteRefreshLeaseMs;
+    // Without a start time, this refresher cannot tell whether the lease is
+    // still active. So it never takes the lock over.
+    const startedAt = refreshLockStartTime(existing.owner);
+    if (startedAt === null) {
+      fail(
+        `The Graphify refresh lock ${refreshLockRef} has an unreadable owner. ` +
+          "The owner cannot be read, or it has no valid start time. " +
+          "Another refresh may still hold the lock. " +
+          "Remove the lock by hand only after you check that no Graphify refresh runs: " +
+          `git update-ref -d ${refreshLockRef}`,
+      );
+    }
+    const age = Date.now() - startedAt;
+    const leaseActive = age >= -60_000 && age < remoteRefreshLeaseMs;
     if (leaseActive) {
       fail("Another Graphify refresh is already running.");
     }
@@ -374,12 +422,10 @@ function acquireRefreshLock(repositoryRoot) {
     if (takeover.updated) {
       break;
     }
-    failedAttempts += 1;
-    lastError = takeover.error;
-    if (failedAttempts >= maximumRefreshLockRetries) {
+    if (failureLimitReached(existing.oid)) {
       fail(
         "Could not atomically reclaim the Graphify refresh lock: " +
-          lastError,
+          takeover.error,
       );
     }
   }

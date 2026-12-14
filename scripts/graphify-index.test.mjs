@@ -89,16 +89,24 @@ function commitAll(repository, message) {
   return git(repository, "rev-parse", "HEAD");
 }
 
-function setRefreshLock(repository, owner) {
-  const oid = execFileSync(
+function writeBlob(repository, content) {
+  return execFileSync(
     "git",
     ["hash-object", "-w", "--stdin"],
     {
       cwd: repository,
       encoding: "utf8",
-      input: JSON.stringify(owner),
+      input: content,
     },
   ).trim();
+}
+
+function writeLockOwner(repository, owner) {
+  return writeBlob(repository, JSON.stringify(owner));
+}
+
+function setRefreshLock(repository, owner) {
+  const oid = writeLockOwner(repository, owner);
   git(repository, "update-ref", refreshLockRef, oid);
   return oid;
 }
@@ -109,6 +117,131 @@ function getRefreshLock(repository) {
   } catch {
     return null;
   }
+}
+
+// Counts the Git processes that tried to update the refresh lock ref. The
+// trace file comes from GIT_TRACE2_EVENT, which every Git process that the
+// refresh starts writes to.
+function countRefreshLockUpdates(traceFile) {
+  return readFileSync(traceFile, "utf8")
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line))
+    .filter(
+      (event) =>
+        event.event === "start" &&
+        event.argv?.[1] === "update-ref" &&
+        event.argv.includes(refreshLockRef),
+    ).length;
+}
+
+function createTraceFile() {
+  return join(
+    mkdtempSync(join(tmpdir(), "foundry-graphify-trace-")),
+    "trace.json",
+  );
+}
+
+// Controls this refresher's updates of the refresh lock ref. Git runs the
+// reference-transaction hook for every ref update. The hook counts the
+// lock ref updates that reach Git's "prepared" state. actions[n] says what
+// happens to prepared update n + 1 of this refresher:
+// - null: Git makes the update as usual.
+// - { fail: true }: the hook stops the update. The lock ref does not change.
+// - { fail: true, write: oid }: the hook stops the update. When Git reports
+//   it as aborted, the hook writes oid to the lock ref, as another refresher
+//   would.
+// Tries after the last action, such as the release, are not changed.
+// The hook's own update sets FOUNDRY_LOCK_HOOK_NESTED, so the hook does not
+// count it as a try. "grep -q" can stop reading the hook's input early; Git
+// ignores the SIGPIPE that this causes. The hook needs Git 2.28 or later.
+// The returned env adds core.hooksPath after any GIT_CONFIG_* entries that
+// the test process already has, so a global core.hooksPath cannot hide the
+// hook and no inherited entry is lost.
+function installLockUpdateHook(actions) {
+  const hooks = mkdtempSync(join(tmpdir(), "foundry-graphify-hooks-"));
+  const state = mkdtempSync(join(tmpdir(), "foundry-graphify-hook-state-"));
+  if (actions.some((action) => action?.write && !action.fail)) {
+    throw new Error("A lock update hook action can write only after it fails.");
+  }
+  const preparedUpdates = join(state, "prepared-updates");
+  const stops = actions
+    .map((action, index) => (action?.fail ? `    ${index + 1}) exit 1 ;;` : ""))
+    .filter(Boolean)
+    .join("\n");
+  const writes = actions
+    .map((action, index) =>
+      action?.write
+        ? `    ${index + 1}) FOUNDRY_LOCK_HOOK_NESTED=1 git update-ref ${refreshLockRef} ${action.write} ;;`
+        : "",
+    )
+    .filter(Boolean)
+    .join("\n");
+  const hook = join(hooks, "reference-transaction");
+  writeFileSync(
+    hook,
+    `#!/bin/sh
+if [ -n "$FOUNDRY_LOCK_HOOK_NESTED" ]; then
+  exit 0
+fi
+if ! grep -q " ${refreshLockRef}$"; then
+  exit 0
+fi
+if [ "$1" = prepared ]; then
+  try=$(( $(cat "${preparedUpdates}" 2>/dev/null || echo 0) + 1 ))
+  echo "$try" > "${preparedUpdates}"
+  case "$try" in
+${stops}
+  esac
+fi
+if [ "$1" = aborted ]; then
+  case "$(cat "${preparedUpdates}" 2>/dev/null)" in
+${writes}
+  esac
+fi
+exit 0
+`,
+  );
+  chmodSync(hook, 0o755);
+  const inheritedCount = Number(process.env.GIT_CONFIG_COUNT ?? "0");
+  return {
+    env: {
+      GIT_CONFIG_COUNT: String(inheritedCount + 1),
+      [`GIT_CONFIG_KEY_${inheritedCount}`]: "core.hooksPath",
+      [`GIT_CONFIG_VALUE_${inheritedCount}`]: hooks,
+    },
+    preparedUpdates: () =>
+      existsSync(preparedUpdates)
+        ? Number(readFileSync(preparedUpdates, "utf8"))
+        : 0,
+  };
+}
+
+function expiredOwner() {
+  return {
+    pid: 999_999,
+    hostname: hostname(),
+    startedAt: new Date(0).toISOString(),
+  };
+}
+
+function liveOwner() {
+  return {
+    pid: process.pid,
+    hostname: hostname(),
+    startedAt: new Date().toISOString(),
+  };
+}
+
+// Holds a stale Git lock file on the refresh lock ref, the way a Git
+// process that crashed during an update leaves one.
+function writeStaleRefLock(root) {
+  const lockPath = resolve(
+    root,
+    git(root, "rev-parse", "--git-path", `${refreshLockRef}.lock`),
+  );
+  mkdirSync(resolve(lockPath, ".."), { recursive: true });
+  writeFileSync(lockPath, "simulated stale Git ref lock\n");
 }
 
 function createRepository() {
@@ -1311,6 +1444,63 @@ describe("commit-pinned Graphify index", () => {
     expect(getRefreshLock(root)).toBe(liveOid);
   });
 
+  // A lock owner that cannot be read, or has no valid start time, may
+  // belong to a live refresh. The refresher must not take the lock over.
+  function expectRefreshFailsOnInvalidLockOwner(root, lockOid) {
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+
+    const result = runIndex(root, ["refresh"], { cache });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      `The Graphify refresh lock ${refreshLockRef} has an unreadable owner.`,
+    );
+    expect(result.output).toContain(`git update-ref -d ${refreshLockRef}`);
+    expect(getRefreshLock(root)).toBe(lockOid);
+  }
+
+  it("fails closed when the refresh lock owner is not valid JSON", () => {
+    const { root } = createRepository();
+    const lockOid = writeBlob(root, "not JSON");
+    git(root, "update-ref", refreshLockRef, lockOid);
+
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
+  });
+
+  it.each([
+    ["no startedAt", { pid: 999_999, hostname: hostname() }],
+    [
+      "a startedAt that is not a date",
+      { pid: 999_999, hostname: hostname(), startedAt: "not a date" },
+    ],
+    [
+      "a number as startedAt",
+      { pid: 999_999, hostname: hostname(), startedAt: 0 },
+    ],
+    ["null as the owner", null],
+    // Date.parse accepts these, but the script never writes them. Only the
+    // exact form of Date.prototype.toISOString is a valid start time.
+    ...["1", "0", "2026-12-14", "Thu Jan 01 1970"].map((startedAt) => [
+      `the loose startedAt "${startedAt}"`,
+      { pid: 999_999, hostname: hostname(), startedAt },
+    ]),
+  ])("fails closed when the refresh lock owner has %s", (_case, owner) => {
+    const { root } = createRepository();
+    const lockOid = setRefreshLock(root, owner);
+
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
+  });
+
+  // The lock ref points at a commit, not a blob, so "git cat-file blob"
+  // fails. This stands in for any failed read of the owner.
+  it("fails closed when Git cannot read the refresh lock owner", () => {
+    const { root } = createRepository();
+    const lockOid = git(root, "rev-parse", "HEAD");
+    git(root, "update-ref", refreshLockRef, lockOid);
+
+    expectRefreshFailsOnInvalidLockOwner(root, lockOid);
+  });
+
   it("releases the refresh lock when temporary source setup fails", () => {
     const { root } = createRepository();
     const invalidTemporaryDirectory = join(
@@ -1415,23 +1605,116 @@ syncBuiltinESMExports();
     expect(getRefreshLock(root)).toBeNull();
   });
 
+  // No other refresher holds or changed the lock, so trying again cannot
+  // help. Each try also waits for Git's ref lock timeout. The refresher
+  // stops after maximumUnchangedLockFailures tries, not after
+  // maximumRefreshLockRetries tries (#340).
   it("fails closed when Git cannot update the refresh lock ref", () => {
     const { root } = createRepository();
     const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const lockPath = resolve(
-      root,
-      git(root, "rev-parse", "--git-path", `${refreshLockRef}.lock`),
-    );
-    mkdirSync(resolve(lockPath, ".."), { recursive: true });
-    writeFileSync(lockPath, "simulated stale Git ref lock\n");
+    const trace = createTraceFile();
+    writeStaleRefLock(root);
 
-    const result = runIndex(root, ["refresh"], { cache });
+    const result = runIndex(root, ["refresh"], {
+      cache,
+      env: { GIT_TRACE2_EVENT: trace },
+    });
 
     expect(result.status).not.toBe(0);
     expect(result.output).toContain(
       "Could not atomically acquire the Graphify refresh lock",
     );
     expect(result.output).toContain("cannot lock ref");
+    expect(countRefreshLockUpdates(trace)).toBe(3);
+    expect(getRefreshLock(root)).toBeNull();
+  });
+
+  it("fails closed when Git cannot update an expired refresh lock ref", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    const trace = createTraceFile();
+    const expiredOid = setRefreshLock(root, expiredOwner());
+    writeStaleRefLock(root);
+
+    const result = runIndex(root, ["refresh"], {
+      cache,
+      env: { GIT_TRACE2_EVENT: trace },
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      "Could not atomically reclaim the Graphify refresh lock",
+    );
+    expect(result.output).toContain("cannot lock ref");
+    expect(countRefreshLockUpdates(trace)).toBe(3);
+    expect(getRefreshLock(root)).toBe(expiredOid);
+  });
+
+  // Another refresher creates the lock between this refresher's read and
+  // its compare-and-swap. This refresher must read the lock again and report
+  // the other refresh. It must not fail on its lost update.
+  it("looks again after another refresher wins the race for a new lock", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    const otherOwnerOid = writeLockOwner(root, liveOwner());
+    const hook = installLockUpdateHook([{ fail: true, write: otherOwnerOid }]);
+
+    const result = runIndex(root, ["refresh"], { cache, env: hook.env });
+
+    expect(hook.preparedUpdates()).toBe(1);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      "Another Graphify refresh is already running",
+    );
+    expect(getRefreshLock(root)).toBe(otherOwnerOid);
+  });
+
+  // Another refresher reclaims an expired lock between this refresher's read
+  // and its compare-and-swap. This refresher must read the lock again and
+  // report the other refresh. It must not fail on its lost update.
+  it("looks again after another refresher wins the race for an expired lock", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    setRefreshLock(root, expiredOwner());
+    const otherOwnerOid = writeLockOwner(root, liveOwner());
+    const hook = installLockUpdateHook([{ fail: true, write: otherOwnerOid }]);
+
+    const result = runIndex(root, ["refresh"], { cache, env: hook.env });
+
+    expect(hook.preparedUpdates()).toBe(1);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      "Another Graphify refresh is already running",
+    );
+    expect(getRefreshLock(root)).toBe(otherOwnerOid);
+  });
+
+  // Two tries fail with the lock unchanged. The third fails because another
+  // refresher replaced the expired lock with a second expired lock. That
+  // change starts the count of unchanged failures again, so two more
+  // unchanged failures do not stop this refresher. Its sixth try reclaims
+  // the lock, and the refresh runs.
+  it("counts only consecutive unchanged lock failures", () => {
+    const { root } = createRepository();
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+    setRefreshLock(root, expiredOwner());
+    const secondExpiredOid = writeLockOwner(root, {
+      ...expiredOwner(),
+      pid: 999_998,
+    });
+    const hook = installLockUpdateHook([
+      { fail: true },
+      { fail: true },
+      { fail: true, write: secondExpiredOid },
+      { fail: true },
+      { fail: true },
+    ]);
+
+    const result = runIndex(root, ["refresh"], { cache, env: hook.env });
+
+    expect(result.status, result.output).toBe(0);
+    expect(hook.preparedUpdates()).toBeGreaterThanOrEqual(6);
+    expect(getRefreshLock(root)).toBeNull();
   });
 
   it("fences a refresher that loses its lock during extraction", () => {
