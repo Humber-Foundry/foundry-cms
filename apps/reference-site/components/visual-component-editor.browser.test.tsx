@@ -1787,8 +1787,9 @@ describe("editing a page below the home page", () => {
 describe("editing a text styled in capitals (#349)", () => {
   const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
   const eyebrow = "Independent work, thoughtfully made";
+  const eyebrowSelector = '#section_hero [data-inline-edit="eyebrow"]';
 
-  afterEach(async () => {
+  afterEach(() => {
     while (mountedRoots.length > 0) {
       const root = mountedRoots.pop()!;
       flushSync(() => root.unmount());
@@ -1809,9 +1810,11 @@ describe("editing a text styled in capitals (#349)", () => {
   }
 
   /**
-   * Mounts the editor with the hero eyebrow styled in capitals, as the public
-   * stylesheet styles it. Every request hangs except the publication lookup, so
-   * a save that starts is seen and never finishes.
+   * Mounts the editor with two texts styled in capitals: the hero eyebrow, as
+   * the public stylesheet styles every eyebrow, and the services introduction,
+   * which only this test styles so that a multiline text is covered too.
+   * Every request hangs except the publication lookup, so a save that starts
+   * is seen and never finishes.
    */
   async function mountCapitalsEditor(workspaceId: string) {
     await clearContentEditorOutbox(workspaceId);
@@ -1852,9 +1855,7 @@ describe("editing a text styled in capitals (#349)", () => {
     canvasDocument.head.append(style);
     let target: HTMLElement | null = null;
     for (let index = 0; index < 100 && target === null; index += 1) {
-      target = canvasDocument.querySelector<HTMLElement>(
-        '#section_hero [data-inline-edit="eyebrow"]',
-      );
+      target = canvasDocument.querySelector<HTMLElement>(eyebrowSelector);
       if (target === null) {
         await new Promise((resolve) => window.setTimeout(resolve, 20));
       }
@@ -1867,25 +1868,32 @@ describe("editing a text styled in capitals (#349)", () => {
     return { host, canvasDocument, target: target!, fetchMock };
   }
 
-  /** Replaces the whole text by typing, the way the owner does. */
+  /** Selects the whole text and types over it, the way the owner does. */
   async function typeOver(target: HTMLElement, next: string): Promise<void> {
     target.focus();
     target.ownerDocument.getSelection()!.selectAllChildren(target);
     await userEvent.keyboard(next);
+  }
+
+  /** Types over the whole text, then leaves it, which commits the value. */
+  async function typeOverAndLeave(
+    target: HTMLElement,
+    next: string,
+  ): Promise<void> {
+    await typeOver(target, next);
     target.blur();
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
   }
 
   /**
    * The value the editor recorded for one section field, such as
-   * "section_hero.eyebrow", or undefined when it recorded none within a short
-   * wait.
+   * "section_hero.eyebrow", or undefined when it recorded none within a
+   * second.
    */
   async function outboxValue(
     workspaceId: string,
     field = "section_hero.eyebrow",
   ): Promise<unknown> {
-    for (let index = 0; index < 20; index += 1) {
+    for (let index = 0; index < 100; index += 1) {
       const record = await readContentEditorOutbox(workspaceId);
       const edit = record?.edits.find(({ path }) => path === field);
       if (edit !== undefined) return edit.value;
@@ -1901,7 +1909,9 @@ describe("editing a text styled in capitals (#349)", () => {
     target.focus();
     expect(target.ownerDocument.activeElement).toBe(target);
     target.blur();
-    // Longer than the autosave delay after an edit.
+    // Nothing can be waited for when nothing should happen. The wait is
+    // longer than the 250 ms autosave delay in useContentEditorAutosave
+    // (src/content-editor-persistence.ts).
     await new Promise((resolve) => window.setTimeout(resolve, 400));
 
     expect(target.textContent).toBe(eyebrow);
@@ -1916,7 +1926,7 @@ describe("editing a text styled in capitals (#349)", () => {
     const workspaceId = "workspace_browser_capitals_upper";
     const { target } = await mountCapitalsEditor(workspaceId);
 
-    await typeOver(target, eyebrow.toUpperCase());
+    await typeOverAndLeave(target, eyebrow.toUpperCase());
 
     expect(await outboxValue(workspaceId)).toBe(eyebrow.toUpperCase());
     await clearContentEditorOutbox(workspaceId);
@@ -1926,7 +1936,7 @@ describe("editing a text styled in capitals (#349)", () => {
     const workspaceId = "workspace_browser_capitals_lower";
     const { target } = await mountCapitalsEditor(workspaceId);
 
-    await typeOver(target, eyebrow.toLowerCase());
+    await typeOverAndLeave(target, eyebrow.toLowerCase());
 
     expect(await outboxValue(workspaceId)).toBe(eyebrow.toLowerCase());
     await clearContentEditorOutbox(workspaceId);
@@ -1936,7 +1946,7 @@ describe("editing a text styled in capitals (#349)", () => {
     const workspaceId = "workspace_browser_capitals_undo";
     const { host, target, fetchMock } = await mountCapitalsEditor(workspaceId);
 
-    await typeOver(target, "A small studio");
+    await typeOverAndLeave(target, "A small studio");
 
     expect(await outboxValue(workspaceId)).toBe("A small studio");
     let saveStarted = false;
@@ -1951,13 +1961,12 @@ describe("editing a text styled in capitals (#349)", () => {
     ).find((button) => button.textContent === "Undo");
     expect(undo).toBeDefined();
     await userEvent.click(undo!);
-    const canvasDocument = await editorCanvasDocument(host);
     let shown: string | null | undefined = null;
     for (let index = 0; index < 100 && shown !== eyebrow; index += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 20));
-      shown = canvasDocument.querySelector<HTMLElement>(
-        '#section_hero [data-inline-edit="eyebrow"]',
-      )?.textContent;
+      // The editor can draw a new canvas document, so it is found again.
+      shown = (await editorCanvasDocument(host))
+        .querySelector<HTMLElement>(eyebrowSelector)?.textContent;
     }
     expect(shown).toBe(eyebrow);
     await clearContentEditorOutbox(workspaceId);
@@ -1974,21 +1983,13 @@ describe("editing a text styled in capitals (#349)", () => {
       canvasDocument.defaultView!.getComputedStyle(introduction!).textTransform,
     ).toBe("uppercase");
 
-    introduction!.focus();
-    canvasDocument.getSelection()!.selectAllChildren(introduction!);
-    await userEvent.keyboard("First line{Enter}second line");
-    introduction!.blur();
-    expect(await outboxValue(
-      workspaceId,
-      "section_services.introduction",
-    )).toBe(
-      "First line\nsecond line",
-    );
+    await typeOverAndLeave(introduction!, "First line{Enter}second line");
+    expect(
+      await outboxValue(workspaceId, "section_services.introduction"),
+    ).toBe("First line\nsecond line");
 
     // Enter ends a single-line text; it never becomes part of the value.
-    target.focus();
-    canvasDocument.getSelection()!.selectAllChildren(target);
-    await userEvent.keyboard("One line{Enter}");
+    await typeOver(target, "One line{Enter}");
     expect(canvasDocument.activeElement).not.toBe(target);
     expect(await outboxValue(workspaceId)).toBe("One line");
     await clearContentEditorOutbox(workspaceId);
