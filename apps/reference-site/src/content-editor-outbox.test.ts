@@ -537,6 +537,34 @@ describe("content editor outbox controller", () => {
       );
     });
 
+    it("stops the read on a stored record whose attempt edits and newer edits together pass the limit, and keeps it", async () => {
+      const { driver, records } = memoryDriver();
+      const many = (count: number, prefix: string) =>
+        Array.from({ length: count }, (_, index) => ({
+          path: `${prefix}_${index}.title`,
+          baseValue: "",
+          value: `Value ${index}`,
+        }));
+      const oversized = {
+        workspaceId: "workspace_newer::tab_closed",
+        baseRevision: 4,
+        edits: many(300, "attempt"),
+        attempt,
+        newerEdits: many(201, "newer"),
+      };
+      records.set(oversized.workspaceId, oversized);
+      const reopened = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_two",
+      );
+      await expect(reopened.read(async () => false)).rejects.toThrow(
+        "content_editor_outbox_too_large",
+      );
+      expect(records.get(oversized.workspaceId)).toEqual(oversized);
+      expect(records.has("workspace_newer::tab_two")).toBe(false);
+    });
+
     it("replaces the record with the newer edits on the returned revision in one write", async () => {
       const { driver, records } = memoryDriver();
       const operations: string[] = [];
