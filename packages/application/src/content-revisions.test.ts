@@ -349,6 +349,70 @@ describe("content revision application", () => {
     });
   });
 
+  it("does not bring back a stored French main image description when the composer's save adds a new main image (#374)", async () => {
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000375");
+    const post = {
+      slug: "open-day",
+      title: "Open day",
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    };
+    // Stored content: the picture is gone, its French description is not.
+    const stored: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...post,
+            translations: {
+              fr: {
+                [`${postId}.mainImage.alt`]: {
+                  value: "La vieille porte",
+                  basis: "The old door",
+                },
+                [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: stored,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "orphan-main-image-workspace-0001");
+
+    const saved = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: stored.site.id,
+      baseRevision: 0,
+      postId,
+      post: {
+        ...post,
+        mainImage: { url: "/api/media/asset_new_picture", alt: "A new picture" },
+      },
+      idempotencyKey: "add-main-image-post-0001",
+    });
+
+    expect(saved.definition.blog.posts[0]!.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+    });
+  });
+
   it("creates and edits a first-class post through immutable site revisions", async () => {
     const store = createInMemoryContentRevisionStore();
     const application = createContentRevisionApplication({

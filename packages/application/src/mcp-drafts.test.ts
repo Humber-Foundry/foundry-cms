@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createPageComponentRegistry,
   createRegisteredPageComponent,
+  createBlogPostId,
   createRichTextDocumentFromPlainText,
   createSiteId,
   findPageById,
@@ -4329,6 +4330,71 @@ describe("MCP blog writes in one language", () => {
       });
     }
     expect(await current()).toEqual(before);
+  });
+
+  it("does not bring back a stored French main image description when an update without a language adds a new main image", async () => {
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000376");
+    const stored: SiteDefinition = {
+      ...twoLanguages,
+      blog: {
+        ...twoLanguages.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...post,
+            mainImage: null,
+            translations: {
+              fr: {
+                [`${postId}.mainImage.alt`]: { value: "La vieille porte", basis: "The old door" },
+                [`${postId}.title`]: { value: "Journée portes ouvertes", basis: post.title },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: stored,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-orphan-main-image" },
+        context,
+      ),
+    );
+
+    await fixtureValue.application.updateBlogPost(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 0,
+        idempotencyKey: "update-orphan-main-image",
+        postId,
+        post,
+      },
+      context,
+    );
+
+    const after = (
+      await fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent()
+    ).definition.blog.posts.find(({ id }) => id === postId)!;
+    expect(after.mainImage).toEqual(post.mainImage);
+    expect(after.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: post.title },
+    });
+    const listed = resultOf<{ items: ReadonlyArray<{ path: string; status: string }> }>(
+      await fixtureValue.application.listTranslations(
+        principalValue,
+        { workspaceId, language: "fr" },
+        context,
+      ),
+    ).items.find(({ path }) => path === `${postId}.mainImage.alt`);
+    expect(listed?.status).toBe("missing");
   });
 
   it("refuses a French write that changes a shared field, and writes nothing", async () => {

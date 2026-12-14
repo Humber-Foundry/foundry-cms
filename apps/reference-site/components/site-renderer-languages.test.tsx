@@ -5,6 +5,7 @@ import {
   contactFormComponent,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  editBlogPostDefinition,
   referenceSiteDefinition,
   setTranslation,
   type BlogPost,
@@ -375,6 +376,41 @@ describe("the post cards on a home page in a language other than the default", (
     expect(card).toContain('alt="Un établi"');
     expect(card).not.toContain("A bench");
     expect(card).not.toMatch(/<img[^>]*lang=/);
+  });
+
+  it("shows the default main image description, marked, after a new picture replaces a removed one (#374)", () => {
+    const site = siteWithPosts();
+    const mainImagePost = site.blog.posts.find(({ slug }) => slug === "main-image")!;
+    const withFrench = setTranslation(
+      site,
+      "fr",
+      `${mainImagePost.id}.mainImage.alt`,
+      "Un établi",
+    );
+    // The picture is taken out with the French description left in place, as
+    // stored content can hold it. Then the composer's save adds a new picture.
+    const pictureGone: SiteDefinition = {
+      ...withFrench,
+      blog: {
+        ...withFrench.blog,
+        posts: withFrench.blog.posts.map((candidate) =>
+          candidate.id === mainImagePost.id ? { ...candidate, mainImage: null } : candidate,
+        ),
+      },
+    };
+    const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _visibility, ...content } =
+      pictureGone.blog.posts.find(({ id }) => id === mainImagePost.id)!;
+    const newPicture = editBlogPostDefinition(
+      pictureGone,
+      pictureGone.site.id,
+      mainImagePost.id,
+      { ...content, mainImage: { url: "/foundry-gathering.svg", alt: "A meeting room" } },
+    );
+    const card = postCard(renderPage(newPicture, "fr", ""), "main-image");
+    expect(card).not.toContain("Un établi");
+    expect(card).toMatch(
+      /<img[^>]*alt="A meeting room"[^>]*lang="en"|<img[^>]*lang="en"[^>]*alt="A meeting room"/,
+    );
   });
 
   it("sends a post link to the default-language blog, marked, as the Blog link does", () => {

@@ -277,6 +277,41 @@ describe("a French main image description whose picture is gone", () => {
     expect(storedPost(saved).title).toBe("Open day, moved");
   });
 
+  it("does not come back when a new main image is added (Codex round 1)", () => {
+    const stored = storedWithoutPicture();
+    const saved = editBlogPostDefinition(stored, stored.site.id, postId, {
+      ...storedPost(stored),
+      mainImage: { url: "/api/media/asset_new_picture", alt: "A new picture" },
+    });
+    expect(storedPost(saved).translations?.fr?.[path]).toBeUndefined();
+    expect(editorLanguageView(saved, "fr").missingPaths.has(path)).toBe(true);
+    expect(languageView(saved, "fr").defaultTextPaths.has(path)).toBe(true);
+  });
+
+  it("stays when only the main image address changes, as the default-language description does", () => {
+    const withTranslation = setTranslation(site(), "fr", path, "La porte ouverte");
+    const saved = editBlogPostDefinition(withTranslation, withTranslation.site.id, postId, {
+      ...storedPost(withTranslation),
+      mainImage: { url: "/api/media/asset_other_door", alt: "The open door" },
+    });
+    expect(storedPost(saved).mainImage).toEqual({
+      url: "/api/media/asset_other_door",
+      alt: "The open door",
+    });
+    expect(storedPost(saved).translations?.fr?.[path]).toEqual({
+      value: "La porte ouverte",
+      basis: "The open door",
+    });
+    // The default-language description changed too: the French is out of date.
+    const descriptionChanged = editBlogPostDefinition(saved, saved.site.id, postId, {
+      ...storedPost(saved),
+      mainImage: { url: "/api/media/asset_other_door", alt: "Another door" },
+    });
+    expect(
+      translationWork(descriptionChanged, "fr").find((item) => item.path === path),
+    ).toMatchObject({ status: "outOfDate", basis: "The open door", value: "La porte ouverte" });
+  });
+
   it("goes with its picture when the default-language post takes the main image out", () => {
     const withTranslation = setTranslation(site(), "fr", path, "La porte ouverte");
     const titleTranslated = setTranslation(
