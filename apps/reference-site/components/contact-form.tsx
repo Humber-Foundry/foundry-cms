@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import type { TextLanguages } from "./language-text";
+
 import {
   fallbackProductLanguage,
   productStringsFor,
@@ -85,12 +87,8 @@ export type ContactFormProps = Readonly<{
   previewOnly?: boolean;
   /** The language of the page, for the form's fixed text. Defaults to `en`. */
   language?: string;
-  /**
-   * The language of each owner text that is not in the page language: the
-   * default language, for a missing translation (ADR-0061). Absent on
-   * every other page, so its page data stays the same.
-   */
-  textLanguages?: Readonly<{ title?: string; body?: string; actionLabel?: string }>;
+  /** See `TextLanguages`. Absent on a page in the default language. */
+  textLanguages?: TextLanguages<"title" | "body" | "actionLabel">;
 }>;
 
 export function ContactForm({

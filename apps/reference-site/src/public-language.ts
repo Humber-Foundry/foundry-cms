@@ -83,15 +83,15 @@ export type PublicLanguageContext = Readonly<{
    * language, where no text is marked (spec #291 section 5.2):
    * - `language` — the default language;
    * - `paths` — the field paths that show default-language text;
-   * - `wholeSections` — the registered sections whose every text shows
-   *   default-language text, by `pageFieldPath(page, sectionId)`. A section
+   * - `defaultLanguageSections` — the registered sections whose every text
+   *   shows default-language text, by `pageFieldPath(page, sectionId)`. A section
    *   whose component does not mark its own text is wrapped in the default
    *   language only when it is here (ADR-0061).
    */
   defaultText: Readonly<{
     language: string;
     paths: ReadonlySet<string>;
-    wholeSections: ReadonlySet<string>;
+    defaultLanguageSections: ReadonlySet<string>;
   }> | null;
   /**
    * The address of a page that is not shown in this language: its page in
@@ -187,7 +187,7 @@ export function publicLanguageContext(
         : {
             language: languages.default,
             paths: view.defaultTextPaths,
-            wholeSections: untranslatedRegisteredSections(
+            defaultLanguageSections: untranslatedRegisteredSections(
               view.definition,
               view.defaultTextPaths,
               pageComponents,

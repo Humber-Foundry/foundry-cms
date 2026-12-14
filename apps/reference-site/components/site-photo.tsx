@@ -5,7 +5,7 @@ import {
 } from "@humber-foundry/site-definition";
 import type { CSSProperties } from "react";
 
-import { langAttribute } from "./public-link";
+import { langAttribute } from "./language-text";
 
 /**
  * `sizes` values that more than one renderer uses. Each matches a layout in

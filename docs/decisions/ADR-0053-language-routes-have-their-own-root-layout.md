@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Amended:** 2026-12-13 by
   [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
-  (the language pages replace the spike scaffolding of section 2)
+  (the language pages replace the temporary language home page of section 2)
 - **Date:** 2026-12-12
 - **Issue:** [#292](https://github.com/Humber-Foundry/foundry-cms/issues/292)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -72,7 +72,7 @@ gets the language from the same root layout.
 
 Until #296, a language home page showed the stored default-language text of
 the home page under the address language, and `/` still showed the home page.
-This was spike scaffolding. ADR-0061 (#296) replaced it: the page shows the
+This was a temporary page. ADR-0061 (#296) replaced it: the page shows the
 language view, default-language text is marked with its own `lang`
 (decision 6), and `/` is the language chooser (decision 3).
 

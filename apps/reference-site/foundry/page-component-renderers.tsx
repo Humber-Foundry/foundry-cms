@@ -11,11 +11,8 @@ import {
 import type { ReactNode } from "react";
 
 import { MediaOccurrence } from "@/components/media-occurrence";
-import {
-  langAttribute,
-  languageMarkedText,
-  publicLinkElement,
-} from "@/components/public-link";
+import { langAttribute, languageMarkedText } from "@/components/language-text";
+import { publicLinkElement } from "@/components/public-link";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import {
   defaultTextLanguage,

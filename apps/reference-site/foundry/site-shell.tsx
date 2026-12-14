@@ -6,7 +6,8 @@ import {
 } from "@humber-foundry/site-definition";
 import type { ReactNode } from "react";
 
-import { languageMarkedText, publicLinkElement } from "../components/public-link";
+import { languageMarkedText } from "../components/language-text";
+import { publicLinkElement } from "../components/public-link";
 import { formatProductString, productStringsFor } from "../src/product-strings";
 import {
   defaultTextLanguage,
@@ -54,10 +55,12 @@ export function SiteHeader({
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const strings = productStringsFor(language).siteShell;
   const siteId = definition.site.id;
-  // These three elements carry no key: each one goes into the header as its
-  // own child, not as a list.
-  const header = [
-    <a className="lh-skip-link" href="#main-content">{strings.skipToContent}</a>,
+  // Each of these elements goes into the header as its own child, not in a
+  // list, so it needs no key.
+  const skipLink = (
+    <a className="lh-skip-link" href="#main-content">{strings.skipToContent}</a>
+  );
+  const wordmark = (
     <a
       className="lh-wordmark"
       href={homeHref}
@@ -66,7 +69,9 @@ export function SiteHeader({
       })}
     >
       {siteText(publicLanguage, `${siteId}.name`, definition.site.name)}
-    </a>,
+    </a>
+  );
+  const primaryNavigation = (
     <nav aria-label={strings.primaryNavigation}>
       {definition.site.navigation.map((item) =>
         publicLinkElement(
@@ -81,18 +86,24 @@ export function SiteHeader({
         ),
       )}
       {publicLinkElement(publicLanguage?.blog ?? { href: blogHref }, [strings.blogLink])}
-    </nav>,
-  ];
+    </nav>
+  );
   if (publicLanguage === undefined) {
     // A page with no language in its address draws the header it drew
     // before languages existed, element for element (ADR-0061).
-    return <header className="lh-site-header">{header[0]}{header[1]}{header[2]}</header>;
+    return (
+      <header className="lh-site-header">
+        {skipLink}
+        {wordmark}
+        {primaryNavigation}
+      </header>
+    );
   }
   return (
     <header className="lh-site-header">
-      {header[0]}
-      {header[1]}
-      {header[2]}
+      {skipLink}
+      {wordmark}
+      {primaryNavigation}
       <nav className="lh-language-switch" aria-label={strings.languageSwitch}>
         {publicLanguage.switchLinks.map((link) => (
           <a

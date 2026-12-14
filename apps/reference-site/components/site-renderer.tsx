@@ -75,7 +75,7 @@ function sectionDefaultTextLanguage(
     return undefined;
   }
   const page = context.currentPage ?? homePage(definition);
-  return defaultText.wholeSections.has(pageFieldPath(page, section.id))
+  return defaultText.defaultLanguageSections.has(pageFieldPath(page, section.id))
     ? defaultText.language
     : undefined;
 }

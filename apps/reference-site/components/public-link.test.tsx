@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { langAttribute, publicLinkElement } from "./public-link";
+import { publicLinkElement } from "./public-link";
 
 type AnchorProps = Readonly<Record<string, unknown>>;
 
@@ -36,13 +36,5 @@ describe("publicLinkElement", () => {
     );
 
     expect(html).toBe('<a href="/en/team" hrefLang="en">Équipe (<span lang="en">English</span>)</a>');
-  });
-});
-
-describe("langAttribute", () => {
-  it("sets no lang prop when there is no language", () => {
-    expect(langAttribute(undefined)).toEqual({});
-    expect(Object.keys(langAttribute(undefined))).toEqual([]);
-    expect(langAttribute("en")).toEqual({ lang: "en" });
   });
 });
