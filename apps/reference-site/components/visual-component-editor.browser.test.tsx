@@ -165,14 +165,40 @@ async function openPublishingHistory(host: HTMLElement): Promise<void> {
   ).toBe(true);
 }
 
+/**
+ * Waits until no unmounted editor is still part of the way through a save.
+ *
+ * Unmount stops the autosave timer, but not a save that has already started.
+ * That save writes browser recovery storage under the workspace Web Lock and
+ * then sends its POST. If the test's fetch stand-in is removed first, the
+ * POST goes to the next test's fetch stand-in (#338). The tab leases use
+ * other lock names (":scope:") and are not saves.
+ */
+async function waitForStartedSaves() {
+  const isSaveLock = (lock: LockInfo) =>
+    lock.name?.startsWith("foundry-cms:content-editor:") === true &&
+    !lock.name.includes(":scope:");
+  for (;;) {
+    const { held = [], pending = [] } = await navigator.locks.query();
+    if (![...held, ...pending].some(isSaveLock)) {
+      break;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 10));
+  }
+  // Only promise steps run between the lock release and the POST. One timer
+  // turn lets them all run.
+  await new Promise((resolve) => window.setTimeout(resolve, 0));
+}
+
 describe("visual component editor browser acceptance", () => {
   const mounted: Array<ReturnType<typeof createRoot>> = [];
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  afterEach(async () => {
     for (const root of mounted.splice(0)) {
       flushSync(() => root.unmount());
     }
+    await waitForStartedSaves();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.replaceChildren();
   });
@@ -909,16 +935,16 @@ describe("visual component editor browser acceptance", () => {
     expect(saveButton?.disabled).toBe(true);
     expect(blockedPreviewButton?.disabled).toBe(true);
     expect(publishButton!.disabled).toBe(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    expect(
-      fetchMock.mock.calls.some(
+    const saveRequests = () =>
+      fetchMock.mock.calls.filter(
         ([input, init]) =>
           String(input).includes("/api/foundry-cms/revisions") &&
           init?.method === "POST" &&
           typeof init.body === "string" &&
           !("operation" in (JSON.parse(init.body) as object)),
-      ),
-    ).toBe(false);
+      );
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    expect(saveRequests()).toHaveLength(0);
 
     const editable = canvasDocument.querySelector<HTMLElement>(
       "#section_contact-rendered-body-editor",
@@ -934,15 +960,38 @@ describe("visual component editor browser acceptance", () => {
     }
     expect(saveButton?.disabled).toBe(false);
     expect(editable.getAttribute("aria-invalid")).toBe("false");
+    // The valid edit starts an autosave. Its POST must reach this test's
+    // fetch stand-in. If the test ended first, the POST could reach the
+    // next test's fetch stand-in instead (#338). The wait covers the
+    // autosave delay (250 ms) and the browser recovery storage write.
+    await expect
+      .poll(() => saveRequests().length, { timeout: 5_000 })
+      .toBe(1);
     await clearContentEditorOutbox(workspaceId);
   });
 
   it("shows verified publication evidence with a restore-as-draft action", async () => {
     const publicationId = `publish_${"2".repeat(32)}`;
     const restoreKeys: string[] = [];
+    // Every POST this test receives, with its URL and body. Only restore
+    // requests are counted. Any other POST came from somewhere else, and the
+    // check at the end of the test names it (#338).
+    const otherPosts: Array<{ url: string; body: unknown }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (init?.method === "POST") {
+        const body: unknown =
+          typeof init.body === "string" ? JSON.parse(init.body) : init.body;
+        if (
+          !url.endsWith("/api/foundry-cms/publications") ||
+          typeof body !== "object" ||
+          body === null ||
+          !("operation" in body) ||
+          body.operation !== "restore"
+        ) {
+          otherPosts.push({ url, body });
+          return new Promise<Response>(() => undefined);
+        }
         restoreKeys.push(
           new Headers(init.headers).get("idempotency-key") ?? "",
         );
@@ -1115,6 +1164,7 @@ describe("visual component editor browser acceptance", () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
     expect(restoreKeys[5]).toBe(restoreKeys[4]);
+    expect(otherPosts).toEqual([]);
   });
 
   it("sends the next save with a fresh key after a refused idempotency key", async () => {
