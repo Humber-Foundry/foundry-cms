@@ -238,6 +238,35 @@ describe("a French main image description whose picture is gone", () => {
     expect(isSiteDefinition(broken)).toBe(false);
   });
 
+  it("does not let the post's other translations through", () => {
+    const stored = storedWithoutPicture();
+    const mutable = (definition: SiteDefinition) =>
+      structuredClone(definition) as unknown as {
+        blog: {
+          posts: Array<{ translations: Record<string, Record<string, unknown>> }>;
+        };
+      };
+    // A path the post does not have.
+    const foreignPath = mutable(stored);
+    foreignPath.blog.posts[0]!.translations.fr![`${postId}.nothing`] = {
+      value: "x",
+      basis: "x",
+    };
+    expect(isSiteDefinition(foreignPath)).toBe(false);
+    // A language the site does not have, holding only the description.
+    const otherLanguage = mutable(stored);
+    otherLanguage.blog.posts[0]!.translations.de = {
+      [path]: { value: "Die offene Tür", basis: "The open door" },
+    };
+    expect(isSiteDefinition(otherLanguage)).toBe(false);
+    // The default language, holding only the description.
+    const defaultLanguage = mutable(stored);
+    defaultLanguage.blog.posts[0]!.translations.en = {
+      [path]: { value: "The door", basis: "The open door" },
+    };
+    expect(isSiteDefinition(defaultLanguage)).toBe(false);
+  });
+
   it("is taken out by the next save of the post", () => {
     const stored = storedWithoutPicture();
     const saved = editBlogPostDefinition(stored, stored.site.id, postId, {

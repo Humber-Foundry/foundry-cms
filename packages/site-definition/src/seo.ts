@@ -48,6 +48,13 @@ export const seoShareImageUrlMaxLength = 2_000;
 export const campaignShareImageUrlPattern = "^https://[^\\s/?#]+[^\\s]*$";
 
 /**
+ * The hint on every image description field: a share image description and a
+ * post's main image description (#374).
+ */
+export const imageDescriptionHint =
+  "Describe the picture for people who cannot see it.";
+
+/**
  * What the dashboard tells an owner about each SEO field.
  *
  * One copy, read by the field-group editor and by the blog and campaign
@@ -57,13 +64,6 @@ export const campaignShareImageUrlPattern = "^https://[^\\s/?#]+[^\\s]*$";
  * The title and description hints name what the blank field falls back to, so
  * they differ per surface. Everything else is the same wherever it appears.
  */
-/**
- * The hint on every image description field: a share image description and a
- * post's main image description (#374).
- */
-export const imageDescriptionHint =
-  "Describe the picture for people who cannot see it.";
-
 export const seoFieldHints = {
   keywords: `Separate keywords with commas. Up to ${seoKeywordLimit}.`,
   tooManyKeywords: `Use at most ${seoKeywordLimit} keywords, separated by commas.`,

@@ -541,16 +541,17 @@ export function assertSiteLanguagesValid(
     );
   }
   for (const post of definition.blog.posts) {
-    // A main image description whose picture is gone still loads, as text.
-    // The field exists only while the post has a main image (#374), and the
-    // next save of the post takes the translation out (`pruneTranslations`).
-    // Refusing it here would refuse the read.
     const ownsPostField = (owner: TranslatableFieldOwner) =>
       owner.kind === "post" && owner.postId === post.id;
     if (post.mainImage !== null || post.translations === undefined) {
       checkOwner(post.translations, ownsPostField);
       continue;
     }
+    // A main image description whose picture is gone still loads, as text.
+    // The field exists only while the post has a main image (#374), and the
+    // next save of the post takes the translation out (`pruneTranslations`).
+    // Refusing it here would refuse the read. Every other translation of the
+    // post is checked as usual.
     const description = postMainImageAltPath(post.id);
     const otherTranslations: Translations = Object.fromEntries(
       Object.entries(post.translations).map(([language, entries]) => {
