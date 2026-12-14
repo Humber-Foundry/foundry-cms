@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 import {
   applyPageComposition,
@@ -389,7 +389,9 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // One test slows the browser; the next test runs at full speed.
+  await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
   while (mounted.length > 0) unmount(mounted[0]!);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -631,8 +633,15 @@ describe("editing a two-language site (#299)", () => {
 
     const next = buttonNamed(host, "Next missing text →")!;
     expect(next).toBeDefined();
+    // A slow device draws the side panel late. "Next missing text" must
+    // still put the caret in each text, so the walk runs with the browser
+    // slowed ten times. The button gets a plain DOM click: a Playwright
+    // click takes a quarter of a second to return, which gives a slow panel
+    // time to draw and hides the fault this walk must find.
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
     for (const fieldPath of missingInOrder) {
-      await userEvent.click(next);
+      next.focus();
+      next.click();
       await waitFor(
         () => focusedFieldPath() === fieldPath,
         `the caret in ${fieldPath}`,

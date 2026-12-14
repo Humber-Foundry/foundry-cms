@@ -1114,17 +1114,20 @@ function editorDocuments(): Document[] {
   ];
 }
 
-/** The element that shows one field, on the canvas or in the side panel. */
+/**
+ * The element that shows one field, on the canvas or in the side panel. A
+ * copy that is not drawn, such as one in a hidden panel, is passed over.
+ */
 function fieldElement(fieldPath: string): HTMLElement | null {
   const selector = `[data-field-path="${CSS.escape(fieldPath)}"]`;
   for (const candidate of editorDocuments()) {
-    const found = candidate.querySelector<HTMLElement>(selector);
-    if (found !== null) {
-      return found.matches("input, textarea, select, [role='textbox']")
+    for (const found of candidate.querySelectorAll<HTMLElement>(selector)) {
+      const element = found.matches("input, textarea, select, [role='textbox']")
         ? found
         : (found.querySelector<HTMLElement>(
             "input, textarea, select, [contenteditable], [role='textbox']",
           ) ?? found);
+      if (element.getClientRects().length > 0) return element;
     }
   }
   return null;
@@ -1143,12 +1146,14 @@ function FocusRequestHandler({ request }: { request: CanvasFocusRequest | undefi
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   useEffect(() => {
     if (request === undefined) return;
+    // The focus counts only when the text really took the caret: a field
+    // that is hidden, or drawn again in the same moment, does not take it.
     const focus = (): boolean => {
       const element = fieldElement(request.fieldPath);
       if (element === null) return false;
       element.scrollIntoView({ block: "center" });
       element.focus({ preventScroll: true });
-      return true;
+      return element.ownerDocument.activeElement === element;
     };
     const select = (sectionId: string | undefined) => {
       const selector =
@@ -1163,31 +1168,40 @@ function FocusRequestHandler({ request }: { request: CanvasFocusRequest | undefi
         },
       });
     };
-    let timer: number | undefined;
-    // The selection and the side panel draw on the next frames.
-    const after = (step: () => void) => {
-      timer = window.setTimeout(step, 60);
+    let frame: number | undefined;
+    // The selection and the side panel draw on later frames, and a slow
+    // device takes more of them. Each place is tried on every frame until it
+    // takes the caret or the time for that place ends.
+    const tryUntil = (deadline: number, next: () => void) => {
+      if (focus()) return;
+      if (performance.now() >= deadline) {
+        next();
+        return;
+      }
+      frame = window.requestAnimationFrame(() => tryUntil(deadline, next));
+    };
+    const placeTime = 1000;
+    const showSection = () => {
+      // The section's own element carries its id (`sectionAnchor`).
+      const sectionId = request.sectionId;
+      if (sectionId === undefined) return;
+      for (const candidate of editorDocuments()) {
+        const section = candidate.getElementById(sectionId);
+        if (section !== null) {
+          section.scrollIntoView({ block: "center" });
+          return;
+        }
+      }
     };
     if (focus()) return;
     select(request.sectionId);
-    after(() => {
-      if (focus()) return;
+    tryUntil(performance.now() + placeTime, () => {
       select(undefined);
-      after(() => {
-        if (focus()) return;
-        // The section's own element carries its id (`sectionAnchor`).
-        const sectionId = request.sectionId;
-        if (sectionId === undefined) return;
-        for (const candidate of editorDocuments()) {
-          const section = candidate.getElementById(sectionId);
-          if (section !== null) {
-            section.scrollIntoView({ block: "center" });
-            return;
-          }
-        }
-      });
+      tryUntil(performance.now() + placeTime, showSection);
     });
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
     // Only a new request moves the owner. The getters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request?.nonce]);
