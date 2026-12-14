@@ -200,7 +200,7 @@ const fieldKeyPattern = /^[a-z][A-Za-z0-9_]*$/u;
 
 /** What an installation does to change a stored field key (ADR-0059). */
 const fieldKeyRenameSteps =
-  "Rename the key in the registration, rename the stored prop in each page that uses it, then save and approve.";
+  "Rename the key in the registration. Rename the stored prop in each page that uses the component. Then save the draft, approve it and publish it.";
 
 /**
  * Throws when a field key, at any depth, does not have the field key shape,
@@ -213,8 +213,13 @@ function requireFieldPathSegmentKeys(
   type: string,
   fields: Readonly<Record<string, PageComponentField>>,
   parent = "",
+  itemIdKey?: "id",
 ): void {
-  const keysByLowerCase = new Map<string, string>();
+  // A list item that does not declare `id` gets one in its stored props
+  // (ADR-0056 section 2), so `id` is a key at that level too.
+  const keysByLowerCase = new Map<string, string>(
+    itemIdKey === undefined ? [] : [[itemIdKey, itemIdKey]],
+  );
   for (const [key, field] of Object.entries(fields)) {
     const name = `${parent}${key}`;
     if (!fieldKeyPattern.test(key)) {
@@ -225,12 +230,19 @@ function requireFieldPathSegmentKeys(
     const twin = keysByLowerCase.get(key.toLowerCase());
     if (twin !== undefined) {
       throw new TypeError(
-        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}" and "${name}". These keys differ only in letter case, so their published rich-text files would be one file on a file system that ignores case. ${fieldKeyRenameSteps}`,
+        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}" and "${name}". These keys differ only in letter case. This applies to every key, because a key can be part of a published rich-text file name, and a file system that ignores letter case gives the two names one file. ${fieldKeyRenameSteps}`,
       );
     }
     keysByLowerCase.set(key.toLowerCase(), key);
-    if (field.control === "object" || field.control === "array") {
+    if (field.control === "object") {
       requireFieldPathSegmentKeys(type, field.fields, `${name}.`);
+    } else if (field.control === "array") {
+      requireFieldPathSegmentKeys(
+        type,
+        field.fields,
+        `${name}.`,
+        hasImplicitItemId(field) ? "id" : undefined,
+      );
     }
   }
 }

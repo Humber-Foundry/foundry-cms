@@ -458,11 +458,12 @@ describe("the text fields a section type offers", () => {
   });
 });
 
+const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
+
 const renameSteps =
-  "Rename the key in the registration, rename the stored prop in each page that uses it, then save and approve.";
+  "Rename the key in the registration. Rename the stored prop in each page that uses the component. Then save the draft, approve it and publish it.";
 
 describe("a field key that does not have the field key shape", () => {
-  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
   const keyRefusal = (component: string, key: string) =>
     `page_component_field_key_invalid: component "${component}", key "${key}". A field key starts with a lowercase letter and holds only letters, digits and "_". ${renameSteps}`;
 
@@ -524,9 +525,8 @@ describe("a field key that does not have the field key shape", () => {
 });
 
 describe("two field keys that differ only in letter case", () => {
-  const text = { control: "text", label: "Text", defaultValue: "Text" } as const;
   const twinRefusal = (component: string, first: string, second: string) =>
-    `page_component_field_key_case_twin: component "${component}", keys "${first}" and "${second}". These keys differ only in letter case, so their published rich-text files would be one file on a file system that ignores case. ${renameSteps}`;
+    `page_component_field_key_case_twin: component "${component}", keys "${first}" and "${second}". These keys differ only in letter case. This applies to every key, because a key can be part of a published rich-text file name, and a file system that ignores letter case gives the two names one file. ${renameSteps}`;
 
   it("is refused at the top level", () => {
     expect(() =>
@@ -570,7 +570,7 @@ describe("two field keys that differ only in letter case", () => {
   });
 
   it("is refused when a registry is built from a registration made by hand", () => {
-    const handMade = {
+    const badShapeTwins = {
       ...cardGridComponent,
       type: "handMadeTwins",
       fields: { ...cardGridComponent.fields, Title2: text, title2: text },
@@ -586,8 +586,43 @@ describe("two field keys that differ only in letter case", () => {
     ).toThrow(new TypeError(twinRefusal("handMadeTwins", "titleTwo", "titletwo")));
     // A key that is not the field key shape is refused first.
     expect(() =>
-      createPageComponentRegistry(foundationPageComponentRegistry, [handMade]),
+      createPageComponentRegistry(foundationPageComponentRegistry, [badShapeTwins]),
     ).toThrow(/page_component_field_key_invalid: component "handMadeTwins", key "Title2"/u);
+  });
+
+  it("refuses a list field that is a case twin of the item id the list gets", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "idTwin",
+        label: "Id twin",
+        fields: {
+          cards: {
+            control: "array",
+            label: "Cards",
+            defaultValue: [{ iD: "Text" }],
+            fields: { iD: text },
+          },
+        },
+      }),
+    ).toThrow(new TypeError(twinRefusal("idTwin", "cards.id", "cards.iD")));
+  });
+
+  it("allows the same key in a list item and at the top level", () => {
+    expect(() =>
+      createRegisteredPageComponent({
+        type: "sameKeyInList",
+        label: "Same key",
+        fields: {
+          title: text,
+          cards: {
+            control: "array",
+            label: "Cards",
+            defaultValue: [{ title: "Text" }],
+            fields: { title: text },
+          },
+        },
+      }),
+    ).not.toThrow();
   });
 
   it("allows the same key in two different objects", () => {

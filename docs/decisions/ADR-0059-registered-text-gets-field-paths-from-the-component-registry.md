@@ -72,8 +72,11 @@ holds a "/" could give two fields one file. To prevent this:
   case, such as `fooBar` and `foobar`
   (`page_component_field_key_case_twin`). On a file system that ignores letter
   case, as macOS and Windows do by default, their rich-text files are one
-  file. The same key at two levels, such as `title` and `details.title`, is
-  allowed, because the paths differ.
+  file. The rule applies to every key, not only to `richText` keys, so it
+  stays one simple rule. In a list that does not declare `id`, each item gets
+  an `id` key, so a field such as `iD` is refused there too. The same key at
+  two levels, such as `title` and `details.title`, is allowed, because the
+  paths differ.
 - Both errors name the component and the key, and give the rename steps
   below.
 - The registry's validation refuses a registered section that uses one item
@@ -96,7 +99,7 @@ has a refused key renames it in three steps:
 2. Rename the stored prop in each page that uses the component. The Site
    Definition stores the props under the key, so the old stored prop is not
    valid for the renamed registration.
-3. Save the draft, and approve and publish it.
+3. Save the draft, approve it and publish it.
 
 A published rich-text file of a renamed `richText` prop then has the new
 name, so its approval is made again.
@@ -183,6 +186,11 @@ with the registry, and the restore is refused.
   key").
 - The MCP output schema of `foundry.section.list` gains the required `path`
   on each field. The MCP input schemas do not change.
+- The `foundry.content.patch` input also limits a field path to 300
+  characters. The Site Definition does not limit the length of an id or a
+  field key, so a very long path can be listed and then refused. This was
+  already true for fields of built-in sections before this change. A
+  separate ticket must decide it.
 
 ## Alternatives considered
 
