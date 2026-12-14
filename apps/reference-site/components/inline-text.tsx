@@ -4,17 +4,21 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
 /**
- * The text an editable text holds to show `value`. The text shows with
- * white-space: pre-wrap, where a last line break does not show: Chromium
- * keeps one there as the end of the last line. So a value that ends in a line
- * break gets one more, and the empty last line shows (#357).
+ * The text to write into an editable text so that it shows `value` (#357).
+ * The text shows with white-space: pre-wrap. There, a last line break does
+ * not show. Chromium keeps one line break there as the end of the last line.
+ * So a value that ends in a line break gets one more, and its empty last line
+ * shows.
  */
-function textShowing(value: string): string {
+function textForValue(value: string): string {
   return value.endsWith("\n") ? `${value}\n` : value;
 }
 
-/** The value an editable text shows: its text without the last line's end. */
-function valueShown(text: string): string {
+/**
+ * The value that an editable text shows. This is the text without the line
+ * break at the end of the last line, which does not show.
+ */
+function valueFromText(text: string): string {
   return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
@@ -93,9 +97,9 @@ export function InlineText({
     if (
       element !== null &&
       element.ownerDocument.activeElement !== element &&
-      element.textContent !== textShowing(value)
+      element.textContent !== textForValue(value)
     ) {
-      element.textContent = textShowing(value);
+      element.textContent = textForValue(value);
       lastCommitted.current = value;
     }
   }, [value]);
@@ -144,10 +148,10 @@ export function InlineText({
       }
     }
     // The text shows with white-space: pre-wrap, so innerText keeps every
-    // space and line break, and the value is exactly what the owner sees
-    // (#357). A single-line text stores no line breaks: a pasted one becomes
-    // a space.
-    const shown = valueShown(text);
+    // space and line break. The value is what the owner sees (#357). A
+    // single-line text stores no line breaks. A pasted line break becomes a
+    // space.
+    const shown = valueFromText(text);
     return multiline ? shown : shown.replaceAll("\n", " ");
   };
 
@@ -164,7 +168,7 @@ export function InlineText({
     // The schema refused the value (for example, emptied text); the page
     // keeps showing what it will actually publish.
     if (ref.current !== null) {
-      ref.current.textContent = textShowing(lastCommitted.current);
+      ref.current.textContent = textForValue(lastCommitted.current);
     }
   };
 
@@ -180,11 +184,12 @@ export function InlineText({
       // editor. Set here rather than in a stylesheet so the rule travels with
       // the component and cannot be lost by a specificity change elsewhere.
       //
-      // white-space: pre-wrap shows the text's own spaces and line breaks,
-      // so innerText reads them back exactly and a typed space is a space
-      // (#357). Chrome already gives a plaintext-only text this style; the
-      // fallback editing mode would otherwise collapse runs of spaces, drop
-      // spaces at the start and end, and read a line break as a space.
+      // white-space: pre-wrap shows the text's own spaces and line breaks.
+      // So innerText reads them back as they are, and a typed space is a
+      // space (#357). Chromium already gives a plaintext-only text this
+      // style. Without it, the fallback editing mode collapses runs of
+      // spaces, drops spaces at the start and end, and reads a line break as
+      // a space.
       style={{
         userSelect: "text",
         WebkitUserSelect: "text",
@@ -225,7 +230,7 @@ export function InlineText({
         }
         if (event.key === "Escape") {
           if (ref.current !== null) {
-            ref.current.textContent = textShowing(lastCommitted.current);
+            ref.current.textContent = textForValue(lastCommitted.current);
           }
           event.currentTarget.blur();
         }
