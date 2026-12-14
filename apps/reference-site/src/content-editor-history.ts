@@ -607,7 +607,15 @@ export function contentEditorReducer(
         ...state,
         persistedRevision:
           action.acknowledgedRevision ?? state.persistedRevision,
-        status: action.conflict ?? "dirty",
+        // Pending work is the difference between the working draft and the
+        // confirmed revision. An undo back to that revision during the save
+        // leaves none. The editor still shows unsaved work while a save
+        // attempt has no answer, because the server may hold it (#326).
+        status:
+          action.conflict ??
+          (definitionsAreEqual(state.workingDefinition, state.persistedDefinition)
+            ? "saved"
+            : "dirty"),
         errors: action.errors,
       };
   }

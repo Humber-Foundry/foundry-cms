@@ -25,9 +25,11 @@ The third wait, the Design link, is a full page load. Under `next dev` the first
 - Disabling the controls in the same step as the save start. Playwright does not re-check "enabled" when it sends a click, so the race stays.
 
 ## Watch out
-- An edit must not end a stored save attempt, during a save or after a failed one. The server may already hold it, so the next save sends it again under the same key. Only a server answer ends it. A new key on the old revision is refused as out of date.
+- The save code follows a written model: the header comment of `content-editor-autosave.browser.test.tsx`. It has a table of every save outcome against every owner action, and each cell has a test. Check a save change against that table.
+- Pending edits are computed: the working draft against the confirmed revision. Do not collect them from events. Two lost-edit bugs came from storing "the edits at save start" (`preserveWithoutAttempt`) instead of the current difference.
+- A save attempt with no server answer is sent again under its key before any other save, even when nothing else is pending (an undo back to the start). The editor shows unsaved work while one exists, and a reload restores it even from a record with no edits.
+- Browser recovery storage is written by one effect for every outcome, conflict and stale too, and while a save runs. It skips only while recovered edits clash with the draft, and in the moment after `acknowledge()` clears the record.
 - After a reload, the editor does not know the draft a restored attempt was built from. The `saved` step then gets `sent: null` and keeps the working draft unless it equals the stored one.
-- The status stays `saving` while a save runs, even after an edit, so a second save cannot start beside it.
-- An edit made during a save is not written to browser recovery storage until the save ends. The storage effect skips while the status is "saving". After a failed save, the effect writes the edits together with the stored attempt (`saveAttempt`), so a reload sends the attempt again and then the newer edits. Before this, an unsafe rich-text link could block every save, and a reload lost the edits made after the failure.
+- The status stays `saving` while a save runs, even after an edit or a new revision head, so a second save cannot start beside it.
 
-In the code: `content-editor.tsx` (`editsAreAccepted`, `discardEvidenceForChangedDraft`, `save`, `attemptDraft`), `content-editor-history.ts` (`contentEditorStatusLocked`, `statusAfterChange`, the `saved` case), `verifyQuickSecondChoices` in `scripts/verify-private-dashboard-browser.mjs`.
+In the code: `content-editor.tsx` (the derived `status`, `save`, `attemptDraft`, the hydration effect), `content-editor-persistence.ts` (`storeRecoveryRecord` and the storage effect), `content-editor-history.ts` (`statusAfterChange`, the `saved` and `failed` cases), `verifyQuickSecondChoices` in `scripts/verify-private-dashboard-browser.mjs`.

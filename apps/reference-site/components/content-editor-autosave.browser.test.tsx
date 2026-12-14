@@ -15,7 +15,12 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "@/foundry/page-components";
-import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import {
+  clearContentEditorOutbox,
+  createContentEditorOutboxController,
+  listContentEditorOutboxRecords,
+  type ContentEditorOutboxRecord,
+} from "../src/content-editor-outbox";
 
 import { ContentEditor } from "./content-editor";
 
@@ -24,13 +29,102 @@ import { ContentEditor } from "./content-editor";
  * open on a stand-in revisions route and keep editing while it runs, the way
  * an owner who works quickly does. Before #326 the editor refused every edit
  * while a save ran, and a quick second choice was lost without a message.
+ *
+ * THE SAVE MODEL (#326). A change to the editor's save code must keep it.
+ *
+ * 1. Attempt. One save request: the base revision, the body and the
+ *    idempotency key. It does not change after it is sent. It ends in exactly
+ *    one outcome: success (with the new revision), known failure (not
+ *    applied: 422 or idempotency_key_conflict), conflict, stale, or unknown
+ *    (the answer was lost, so the server may hold it).
+ * 2. Confirmed revision. The last revision the server confirmed
+ *    (`persistedRevision` and `persistedDefinition`).
+ * 3. Pending edits. Always computed: the working draft's difference from the
+ *    confirmed revision (`edits` in content-editor.tsx). Never collected from
+ *    events.
+ * 4. An attempt with an unknown outcome is sent again, with the same key and
+ *    the same body, before any other save. This holds whatever the working
+ *    draft is, also when it equals the confirmed revision. While such an
+ *    attempt exists the editor shows unsaved work, and a reload restores it
+ *    even when the stored record has no edits.
+ * 5. Browser recovery storage always holds the pending edits, plus the attempt
+ *    with an unknown outcome if there is one. Every outcome writes it,
+ *    conflict and stale too. A running attempt counts as unknown until its
+ *    answer comes.
+ *
+ * THE TABLE. Rows: how the attempt ends. Columns: what the owner does while
+ * the attempt runs. Each cell: what is shown / what is stored / what is sent
+ * next. "A" is the attempt. "Diff" is the pending edits. The tests in
+ * "the save model, cell by cell" are named "<row>, <column>".
+ *
+ * Columns: none; edit (a second value); undo to start (back to the confirmed
+ * revision); redo (undo, then redo: back to A's draft); blocked link (a
+ * rich-text link the editor will not store, so no save can start).
+ *
+ * success (the server stores A as revision 5)
+ *   none           Saved / nothing / nothing
+ *   edit           Saved after the next save / diff on 5 / the edit, on base 5
+ *   undo to start  Saved after the next save / diff on 5 / the start values,
+ *                  on base 5
+ *   redo           Saved / nothing / nothing
+ *   blocked link   Saved, link error / nothing / nothing until the link is
+ *                  fixed
+ * network failure (unknown: the server stores A, the answer is lost)
+ *   none           Unsaved, "Press Save" / A + diff on 4 / A under its key
+ *                  when Save is pressed
+ *   edit           Unsaved / A + diff on 4 / A under its key at once, then
+ *                  the edit on base 5
+ *   undo to start  Unsaved / A, no edits / A under its key at once, then the
+ *                  start values on base 5
+ *   redo           as none
+ *   blocked link   Unsaved, Save off / A + diff on 4 / A under its key once
+ *                  the link is fixed
+ * conflict (409 revision_conflict: A is not applied)
+ *   every column   Out of date / diff on 4, no attempt / nothing until the
+ *                  owner reloads the latest. Undo to start leaves no diff, so
+ *                  nothing is stored.
+ * stale (409 revision_stale: A is not applied)
+ *   every column   as conflict, with the stale message
+ * idempotency_key_conflict (A is not applied under that key)
+ *   none, redo     Unsaved, "Press Save" / diff on 4 / a new attempt with a
+ *                  new key when Save is pressed
+ *   edit           Unsaved / diff on 4 / a new attempt with the edit at once
+ *   undo to start  Saved / nothing / nothing
+ *   blocked link   Unsaved, Save off / diff on 4 / a new attempt once the link
+ *                  is fixed
+ * external revision (revision 5 arrives while A runs)
+ *   The attempt ends: the server holds a newer revision, so A is either in it
+ *   or refused. The draft is merged onto 5, and the late answer to A is
+ *   refused as out of date. In the app only this editor's own save answers
+ *   move the head (workspace-editor-surface.tsx), so this row tests the prop
+ *   path.
+ *   none, edit,    Out of date / diff on 5, no attempt / nothing until the
+ *   redo, blocked  owner reloads the latest. The editor stays "saving" until
+ *   link           the answer, so no other save starts first.
+ *   undo to start  Out of date / nothing (no diff) / nothing
+ * reload (the page reloads before A's answer)
+ *   every column   Storage held A + diff, written while A ran. After the
+ *                  reload: A under its key, then any diff on base 5, then
+ *                  Saved. The blocked link is not part of the draft, so it is
+ *                  not stored.
+ * recovery resolve (a reload brings back A with an edit that clashes)
+ *   none           The clash notice / A + recovered edits / after "Keep
+ *                  latest": A under its key, then the diff on base 5
+ *   other columns  Not possible: the editor refuses edits while a clash is
+ *                  open ("recovery resolve, any edit")
  */
 
 /**
  * How the stand-in route ends one save. `lost` stores the save and then fails
  * on the network, the way a response lost on its way back looks to the editor.
  */
-type SaveOutcome = "ok" | "network" | "conflict" | "lost";
+type SaveOutcome =
+  | "ok"
+  | "network"
+  | "conflict"
+  | "stale"
+  | "key conflict"
+  | "lost";
 
 type SaveBody = Readonly<{
   baseRevision: number;
@@ -125,6 +219,15 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
     if (outcome === "network") {
       throw new TypeError("Failed to fetch");
     }
+    if (outcome === "stale") {
+      return Response.json({ error: "revision_stale" }, { status: 409 });
+    }
+    if (outcome === "key conflict") {
+      return Response.json(
+        { error: "idempotency_key_conflict" },
+        { status: 409 },
+      );
+    }
     const receipt = receipts.get(key);
     if (receipt !== undefined) {
       return receipt.clone();
@@ -162,6 +265,11 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
   return {
     saves,
     stored: () => stored,
+    /** Another session stores a revision with the same content. */
+    advance() {
+      stored = { revision: stored.revision + 1, definition: stored.definition };
+      return revisionRecord(workspaceId, stored.revision, stored.definition);
+    },
   };
 }
 
@@ -199,9 +307,12 @@ function mountEditor(
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  flushSync(() => {
+  const render = (revisionHead?: ReturnType<typeof revisionRecord>) =>
     root.render(
       createElement(ContentEditor, {
+        ...(revisionHead === undefined
+          ? {}
+          : { revisionHead: revisionHead as never }),
         csrfToken: "csrf-autosave",
         initialRevision: revisionRecord(
           workspaceId,
@@ -221,8 +332,15 @@ function mountEditor(
           : {}),
       }),
     );
-  });
-  return { host, root };
+  flushSync(() => render());
+  return {
+    host,
+    root,
+    /** Gives the editor a newer revision head, as its page does. */
+    setRevisionHead(revisionHead: ReturnType<typeof revisionRecord>) {
+      flushSync(() => render(revisionHead));
+    },
+  };
 }
 
 const accentInput = (host: HTMLElement, value: string) =>
@@ -253,9 +371,133 @@ const networkMessage =
   "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
 const conflictMessage =
   "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.";
+const staleMessage =
+  "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
+const keyConflictMessage = "The save did not finish. Press Save to try again.";
+
+const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
+const startName = referenceSiteDefinition.site.name;
+const nameA = "Name sent first";
+const nameB = "Name typed during the save";
+
+/** Switches the page editor to Edit and returns a getter for the site name field. */
+async function siteNameField(page: HTMLElement) {
+  const editButton = Array.from(
+    page.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+  ).find((button) => button.textContent === "Edit")!;
+  await userEvent.click(editButton);
+  const field = () =>
+    page.querySelector<HTMLInputElement>(
+      `[data-field-path="${siteNamePath}"] input`,
+    )!;
+  await waitFor(() => field() !== null, "site_name_field_missing");
+  return field;
+}
+
+function toolbarButton(host: HTMLElement, name: string): HTMLButtonElement {
+  return Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+    (button) => button.textContent?.trim() === name,
+  )!;
+}
+
+/** The status chip's own label, without its help text. */
+function statusLabel(host: HTMLElement): string {
+  return host.querySelector(".state-label")?.firstChild?.textContent ?? "";
+}
+
+const contactBodySelector = "#section_contact-rendered-body-editor";
+
+/**
+ * Adds a link the editor will not store to the contact section's body. The
+ * body is then invalid, and no save can start until it is fixed.
+ */
+async function makeContactLinkUnsafe(host: HTMLElement): Promise<void> {
+  vi.stubGlobal("prompt", vi.fn().mockReturnValue("javascript:alert(1)"));
+  const canvas = await editorCanvas(host);
+  const contact = canvas.getElementById("section_contact")!;
+  await userEvent.click(contact.querySelector<HTMLElement>("h1, h2") ?? contact);
+  const linkButton = Array.from(
+    contact
+      .querySelector(contactBodySelector)
+      ?.closest(".rich-text-editor")
+      ?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+  ).find((button) => button.textContent === "Link");
+  await userEvent.click(linkButton!);
+  await waitFor(
+    () =>
+      canvas.querySelector(contactBodySelector)?.getAttribute("aria-invalid") ===
+      "true",
+    "unsafe_link_not_reported",
+  );
+}
+
+/** Types into the contact body, which removes the unsafe link's error. */
+async function fixContactLink(host: HTMLElement): Promise<void> {
+  const canvas = await editorCanvas(host);
+  const body = canvas.querySelector<HTMLElement>(contactBodySelector)!;
+  body.focus();
+  await userEvent.keyboard("{End}x");
+  await waitFor(
+    () => body.getAttribute("aria-invalid") === "false",
+    "body_still_invalid",
+  );
+}
+
+/** The newest browser recovery record for a workspace, or null. */
+async function storedRecord(
+  workspaceId: string,
+): Promise<ContentEditorOutboxRecord | null> {
+  const records = await listContentEditorOutboxRecords(workspaceId);
+  return records.at(-1) ?? null;
+}
+
+function storedName(record: ContentEditorOutboxRecord | null): unknown {
+  return record?.edits.find((edit) => edit.path === siteNamePath)?.value;
+}
+
+/** What the owner does while the first save runs. */
+type OwnerAction = "none" | "edit" | "undo to start" | "redo" | "blocked link";
+const ownerActions: ReadonlyArray<OwnerAction> = [
+  "none",
+  "edit",
+  "undo to start",
+  "redo",
+  "blocked link",
+];
+
+/**
+ * Does one owner action while the first save runs. Returns the site name the
+ * working draft holds after it.
+ */
+async function act(
+  host: HTMLElement,
+  name: () => HTMLInputElement,
+  action: OwnerAction,
+): Promise<string> {
+  switch (action) {
+    case "none":
+      return nameA;
+    case "edit":
+      await userEvent.fill(name(), nameB);
+      return nameB;
+    case "undo to start":
+      await userEvent.click(toolbarButton(host, "Undo"));
+      expect(name().value).toBe(startName);
+      return startName;
+    case "redo":
+      await userEvent.click(toolbarButton(host, "Undo"));
+      await userEvent.click(toolbarButton(host, "Redo"));
+      expect(name().value).toBe(nameA);
+      return nameA;
+    case "blocked link":
+      await makeContactLinkUnsafe(host);
+      return nameA;
+  }
+}
 
 describe("editing while an autosave runs", () => {
   const mounted: Array<ReturnType<typeof createRoot>> = [];
+  const editors = new Map<HTMLElement, ReturnType<typeof mountEditor>>();
   const workspaces: string[] = [];
 
   async function open(workspaceId: string, design = true) {
@@ -268,6 +510,7 @@ describe("editing while an autosave runs", () => {
   async function reopen(workspaceId: string, design = true) {
     const editor = mountEditor(workspaceId, { design });
     mounted.push(editor.root);
+    editors.set(editor.host, editor);
     await waitFor(
       () =>
         editor.host.querySelector(
@@ -282,7 +525,9 @@ describe("editing while an autosave runs", () => {
     for (const root of mounted.splice(0)) {
       flushSync(() => root.unmount());
     }
+    editors.clear();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.body.replaceChildren();
     for (const workspaceId of workspaces.splice(0)) {
       await clearContentEditorOutbox(workspaceId);
@@ -732,4 +977,322 @@ describe("editing while an autosave runs", () => {
       ),
     ).toHaveLength(1);
   }, 60_000);
+
+  describe("the save model, cell by cell", () => {
+    const cellWorkspace = (row: string, action: OwnerAction) =>
+      `workspace_cell_${row}_${action}`.replace(/\W+/g, "_");
+
+    /** Opens the page editor and starts the first save, which the route holds. */
+    async function startAttempt(workspaceId: string) {
+      const route = standInRevisionsRoute(workspaceId);
+      const host = await open(workspaceId, false);
+      const name = await siteNameField(host);
+      await userEvent.fill(name(), nameA);
+      await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+      return { route, host, name };
+    }
+
+    /** Answers every save from `from` on, until the editor says Saved. */
+    async function answerEverySave(
+      route: ReturnType<typeof standInRevisionsRoute>,
+      host: HTMLElement,
+      from: number,
+    ) {
+      await waitFor(() => {
+        for (const save of route.saves.slice(from)) save.finish("ok");
+        return statusLabel(host) === "Saved";
+      }, "draft_not_saved");
+    }
+
+    async function waitForRecord(
+      workspaceId: string,
+      condition: (record: ContentEditorOutboxRecord | null) => boolean,
+      failure: string,
+    ): Promise<ContentEditorOutboxRecord | null> {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const record = await storedRecord(workspaceId);
+        if (condition(record)) return record;
+        await new Promise((resolve) => window.setTimeout(resolve, 10));
+      }
+      throw new Error(failure);
+    }
+
+    /** True when the record holds the draft's site name, or no diff for it. */
+    const recordHoldsDraft =
+      (finalName: string) => (record: ContentEditorOutboxRecord | null) =>
+        finalName === startName
+          ? storedName(record) === undefined
+          : storedName(record) === finalName;
+
+    function unmountCurrent() {
+      const [before] = mounted.splice(0);
+      flushSync(() => before!.unmount());
+      document.body.replaceChildren();
+    }
+
+    it.each(ownerActions)("success, %s", async (action) => {
+      const workspaceId = cellWorkspace("success", action);
+      const { route, host, name } = await startAttempt(workspaceId);
+      const finalName = await act(host, name, action);
+
+      route.saves[0]!.finish("ok");
+      if (finalName === nameA) {
+        await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+      } else {
+        await waitFor(() => route.saves.length === 2, "diff_not_sent");
+        expect(route.saves[1]!.body.baseRevision).toBe(5);
+        expect(route.saves[1]!.body.edits).toContainEqual(
+          expect.objectContaining({ path: siteNamePath, value: finalName }),
+        );
+        await answerEverySave(route, host, 1);
+      }
+      expect(route.stored().definition.site.name).toBe(finalName);
+      await waitForRecord(workspaceId, (record) => record === null, "record_not_cleared");
+    });
+
+    it.each(ownerActions)("network failure, %s", async (action) => {
+      const workspaceId = cellWorkspace("network", action);
+      const { route, host, name } = await startAttempt(workspaceId);
+      const finalName = await act(host, name, action);
+
+      // The server stores the attempt, but its answer is lost.
+      route.saves[0]!.finish("lost");
+      await waitFor(
+        () => host.textContent?.includes(networkMessage) === true,
+        "network_message_not_shown",
+      );
+      expect(statusLabel(host)).toBe("Unsaved changes");
+      await waitForRecord(
+        workspaceId,
+        (record) =>
+          record?.attempt?.idempotencyKey === route.saves[0]!.key &&
+          record.baseRevision === 4 &&
+          recordHoldsDraft(finalName)(record),
+        "attempt_and_diff_not_stored",
+      );
+      if (action === "none" || action === "redo") {
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        await userEvent.click(toolbarButton(host, "Save"));
+      } else if (action === "blocked link") {
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        expect(toolbarButton(host, "Save").disabled).toBe(true);
+        await fixContactLink(host);
+      }
+
+      // The attempt goes again under its own key, with its own body, before
+      // anything else.
+      await waitFor(() => route.saves.length >= 2, "attempt_not_sent_again");
+      expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+      expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
+      await answerEverySave(route, host, 1);
+      expect(host.textContent).not.toContain(conflictMessage);
+      expect(route.stored().definition.site.name).toBe(finalName);
+      await waitForRecord(workspaceId, (record) => record === null, "record_not_cleared");
+    });
+
+    for (const [row, outcome, message] of [
+      ["conflict", "conflict", conflictMessage],
+      ["stale", "stale", staleMessage],
+    ] as const) {
+      it.each(ownerActions)(`${row}, %s`, async (action) => {
+        const workspaceId = cellWorkspace(row, action);
+        const { route, host, name } = await startAttempt(workspaceId);
+        const finalName = await act(host, name, action);
+
+        route.saves[0]!.finish(outcome);
+        await waitFor(
+          () => host.textContent?.includes(message) === true,
+          "out_of_date_message_not_shown",
+        );
+        expect(statusLabel(host)).toBe("Out of date");
+        await waitForRecord(
+          workspaceId,
+          (record) =>
+            finalName === startName
+              ? record === null
+              : record !== null &&
+                record.attempt === undefined &&
+                record.baseRevision === 4 &&
+                storedName(record) === finalName,
+          "diff_not_stored",
+        );
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+      });
+    }
+
+    it.each(ownerActions)("idempotency_key_conflict, %s", async (action) => {
+      const workspaceId = cellWorkspace("key_conflict", action);
+      const { route, host, name } = await startAttempt(workspaceId);
+      const finalName = await act(host, name, action);
+
+      route.saves[0]!.finish("key conflict");
+      if (finalName === startName) {
+        await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+        await waitForRecord(workspaceId, (record) => record === null, "record_not_cleared");
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        return;
+      }
+      await waitFor(
+        () => host.textContent?.includes(keyConflictMessage) === true,
+        "key_conflict_message_not_shown",
+      );
+      await waitForRecord(
+        workspaceId,
+        (record) =>
+          record !== null &&
+          record.attempt === undefined &&
+          record.baseRevision === 4 &&
+          storedName(record) === finalName,
+        "diff_not_stored",
+      );
+      if (action === "none" || action === "redo") {
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        await userEvent.click(toolbarButton(host, "Save"));
+      } else if (action === "blocked link") {
+        await quietPeriod();
+        expect(route.saves).toHaveLength(1);
+        expect(toolbarButton(host, "Save").disabled).toBe(true);
+        await fixContactLink(host);
+      }
+
+      // The refused key is not used again. A new attempt carries the draft.
+      await waitFor(() => route.saves.length >= 2, "new_attempt_not_sent");
+      expect(route.saves[1]!.key).not.toBe(route.saves[0]!.key);
+      expect(route.saves[1]!.body.baseRevision).toBe(4);
+      await answerEverySave(route, host, 1);
+      expect(route.stored().definition.site.name).toBe(finalName);
+    });
+
+    it.each(ownerActions)("external revision, %s", async (action) => {
+      const workspaceId = cellWorkspace("external", action);
+      const { route, host, name } = await startAttempt(workspaceId);
+      const finalName = await act(host, name, action);
+
+      editors.get(host)!.setRevisionHead(route.advance());
+      // The route now holds revision 5, so it refuses the attempt on 4.
+      route.saves[0]!.finish("ok");
+
+      await waitFor(
+        () => host.textContent?.includes(conflictMessage) === true,
+        "late_answer_not_refused",
+      );
+
+      expect(statusLabel(host)).toBe("Out of date");
+      await waitForRecord(
+        workspaceId,
+        (record) =>
+          finalName === startName
+            ? record === null
+            : record !== null &&
+              record.attempt === undefined &&
+              record.baseRevision === 5 &&
+              storedName(record) === finalName,
+        "diff_not_stored_on_5",
+      );
+      await quietPeriod();
+      expect(route.saves).toHaveLength(1);
+    });
+
+    it.each(ownerActions)(
+      "reload, %s",
+      async (action) => {
+        const workspaceId = cellWorkspace("reload", action);
+        const { route, host, name } = await startAttempt(workspaceId);
+        const finalName = await act(host, name, action);
+
+        // Storage holds the running attempt and the diff, written while the
+        // attempt runs.
+        await waitForRecord(
+          workspaceId,
+          (record) =>
+            record?.attempt?.idempotencyKey === route.saves[0]!.key &&
+            recordHoldsDraft(finalName)(record),
+          "running_attempt_not_stored",
+        );
+        unmountCurrent();
+        const reloaded = await reopen(workspaceId, false);
+
+        await waitFor(() => route.saves.length === 2, "attempt_not_sent_again");
+        expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+        expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
+        await answerEverySave(route, reloaded, 1);
+        expect(route.stored().definition.site.name).toBe(finalName);
+      },
+      60_000,
+    );
+
+    /**
+     * Fails the first save on the network, then changes the stored record so
+     * that its name edit says another session changed the name first. A reload
+     * then shows that edit as a clash, next to the stored attempt.
+     */
+    async function reloadWithClash(workspaceId: string) {
+      const { route, host } = await startAttempt(workspaceId);
+      route.saves[0]!.finish("network");
+      await waitFor(
+        () => host.textContent?.includes(networkMessage) === true,
+        "network_message_not_shown",
+      );
+      const record = (await waitForRecord(
+        workspaceId,
+        (candidate) => candidate?.attempt !== undefined,
+        "attempt_not_stored",
+      ))!;
+      unmountCurrent();
+      await createContentEditorOutboxController(
+        workspaceId,
+        undefined,
+        record.workspaceId.slice(workspaceId.length + 2),
+      ).saveAttempt(
+        record.baseRevision,
+        record.edits.map((edit) =>
+          edit.path === siteNamePath
+            ? { ...edit, baseValue: "Name changed elsewhere" }
+            : edit,
+        ),
+        record.attempt!,
+      );
+      const reloaded = await reopen(workspaceId, false);
+      await waitFor(
+        () => toolbarButton(reloaded, "Keep latest") !== undefined,
+        "clash_not_shown",
+      );
+      return { route, reloaded };
+    }
+
+    it("recovery resolve, none", async () => {
+      const { route, reloaded } = await reloadWithClash(
+        "workspace_cell_recovery_none",
+      );
+      await quietPeriod();
+      expect(route.saves).toHaveLength(1);
+
+      await userEvent.click(toolbarButton(reloaded, "Keep latest"));
+      await waitFor(() => route.saves.length === 2, "attempt_not_sent_again");
+      expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+      expect(route.saves[1]!.body).toEqual(route.saves[0]!.body);
+      await answerEverySave(route, reloaded, 1);
+      expect(reloaded.textContent).not.toContain(conflictMessage);
+      expect(route.stored().definition.site.name).toBe(startName);
+    }, 60_000);
+
+    it("recovery resolve, any edit", async () => {
+      const { route, reloaded } = await reloadWithClash(
+        "workspace_cell_recovery_edit",
+      );
+      const name = await siteNameField(reloaded);
+      expect(name().disabled).toBe(true);
+      expect(toolbarButton(reloaded, "Undo").disabled).toBe(true);
+      expect(toolbarButton(reloaded, "Redo").disabled).toBe(true);
+      await quietPeriod();
+      expect(route.saves).toHaveLength(1);
+    }, 60_000);
+  });
 });

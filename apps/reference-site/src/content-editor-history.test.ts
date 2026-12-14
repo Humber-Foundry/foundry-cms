@@ -876,6 +876,17 @@ describe("content editor edits made while a save is running", () => {
     expect(conflicted.status).toBe("conflict");
   });
 
+  it("leaves nothing pending when a save fails after an undo back to the confirmed revision", () => {
+    const undone = contentEditorReducer(savingAfterEdit("Sent headline"), {
+      type: "undo",
+    });
+
+    const failed = contentEditorReducer(undone, { type: "failed", errors: {} });
+
+    expect(failed.workingDefinition).toBe(referenceSiteDefinition);
+    expect(failed.status).toBe("saved");
+  });
+
   it("keeps a recovered newer draft when a save restored after a reload ends", () => {
     // After a reload the editor knows the stored attempt only by its key, not
     // the draft it was built from. The working draft holds newer recovered

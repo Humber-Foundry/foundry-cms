@@ -28,6 +28,7 @@ import {
   contentEditorReducer,
   contentEditorStatusLocked,
   createContentEditorState,
+  type ContentEditorState,
 } from "../src/content-editor-history";
 import {
   contentPublicationCanRetry,
@@ -272,11 +273,6 @@ export function ContentEditor({
     ReadonlySet<string>
   >(() => new Set());
   const hasInvalidRichText = invalidRichTextSources.size > 0;
-  // Anything but "saved" means the working definition holds edits the saved
-  // revision does not: "dirty" and "saving" while a save is pending,
-  // "conflict" while another session's revision has landed underneath, and
-  // "stale" when the whole workspace is behind production.
-  const hasUnsavedChanges = state.status !== "saved";
   // The address the owner asked to go to while edits were still unsaved. The
   // prompt holds it until they choose to leave or to stay.
   const [addressToLeaveFor, setAddressToLeaveFor] = useState<string | null>(null);
@@ -446,6 +442,21 @@ export function ContentEditor({
     recoveryBlocked: recoveryConflicts.length > 0,
     onStorageError: setMessage,
   });
+  /**
+   * The status the owner sees, and the one the save and publish controls use.
+   * A save attempt with no server answer is unsaved work even when the
+   * working draft equals the confirmed revision: the server may hold that
+   * attempt, so it must be sent again before anything else (#326).
+   */
+  const status: ContentEditorState["status"] =
+    state.status === "saved" && persistence.attempt !== null
+      ? "dirty"
+      : state.status;
+  // Anything but "saved" means the working definition holds edits the saved
+  // revision does not: "dirty" and "saving" while a save is pending,
+  // "conflict" while another session's revision has landed underneath, and
+  // "stale" when the whole workspace is behind production.
+  const hasUnsavedChanges = status !== "saved";
   const updateRichTextValidation = useCallback(
     (source: string, invalid: boolean) => {
       setInvalidRichTextSources((current) => {
@@ -512,22 +523,28 @@ export function ContentEditor({
     }
   }, [state.status]);
 
-  function preserveOutboxWithoutAttempt(): void {
-    void persistence
-      .preserveWithoutAttempt()
-      .catch(() => {
-        setMessage(
-          "Browser recovery storage could not be updated. Keep this tab open until these edits are resolved.",
-        );
-      });
-  }
-
   useEffect(() => {
     let cancelled = false;
     void persistence
       .read()
       .then((record) => {
-        if (cancelled || record === null || record.edits.length === 0) {
+        if (cancelled || record === null) {
+          return;
+        }
+        // A stored save attempt has no server answer. It is sent again under
+        // its own key before any other save, even when the record has no
+        // edits: an undo back to the confirmed revision leaves none, and the
+        // server may still hold the attempt (#326).
+        const attemptToResend =
+          !initialStale &&
+          record.baseRevision === state.persistedRevision &&
+          outboxAttemptMatchesWorkspace(record, initialRevision.workspaceId)
+            ? record.attempt!
+            : null;
+        if (record.edits.length === 0) {
+          if (attemptToResend !== null) {
+            persistence.restoreAttempt(attemptToResend);
+          }
           return;
         }
         const recoveredEdits = record.edits.map((edit) =>
@@ -616,22 +633,19 @@ export function ContentEditor({
         }
         if (alreadyAppliedCount === orderedEdits.length) {
           recoveryPending.current = [];
-          void persistence.clear();
+          if (attemptToResend === null) {
+            void persistence.storeEdits([]);
+          } else {
+            persistence.restoreAttempt(attemptToResend);
+          }
           setMessage(
             "Your last unsaved edits were already in this draft.",
           );
           return;
         }
         setRecoveryConflicts(conflicts);
-        if (
-          conflicts.length === 0 &&
-          record.baseRevision === state.persistedRevision &&
-          outboxAttemptMatchesWorkspace(
-            record,
-            initialRevision.workspaceId,
-          )
-        ) {
-          persistence.restoreAttempt(record.attempt!);
+        if (attemptToResend !== null) {
+          persistence.restoreAttempt(attemptToResend);
         }
         if (conflicts.length > 0) {
           setMessage(
@@ -1007,7 +1021,7 @@ export function ContentEditor({
         typeof body.fields === "object" &&
         body.fields !== null
       ) {
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           errors: body.fields as Record<string, string>,
@@ -1022,7 +1036,7 @@ export function ContentEditor({
         "error" in body &&
         body.error === "revision_conflict"
       ) {
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           conflict: "conflict",
@@ -1046,7 +1060,7 @@ export function ContentEditor({
           (body.acknowledgedRevision as number) >= 0
             ? (body.acknowledgedRevision as number)
             : undefined;
-        preserveOutboxWithoutAttempt();
+        persistence.discardAttempt();
         dispatch({
           type: "failed",
           conflict: "stale",
@@ -1193,8 +1207,8 @@ export function ContentEditor({
       !hasInvalidRichText &&
       persistence.coordinated &&
       persistence.ready &&
-      state.status === "dirty" &&
-      recoverableEdits.length > 0 &&
+      status === "dirty" &&
+      (recoverableEdits.length > 0 || persistence.attempt !== null) &&
       recoveryConflicts.length === 0,
     fingerprint: JSON.stringify(recoverableEdits),
     onSave: startSave,
@@ -1546,7 +1560,6 @@ export function ContentEditor({
           conflict,
         );
         if (result.ok) {
-          persistence.discardAttempt();
           dispatch({
             type: "compose",
             definition: result.definition,
@@ -1574,10 +1587,7 @@ export function ContentEditor({
       (candidate) =>
         candidate.path !== conflict.path || resolution === "mine",
     );
-    void (recoveryPending.current.length === 0
-      ? persistence.clear()
-      : persistence.snapshot(recoveryPending.current)
-    ).catch(() => {
+    void persistence.storeEdits(recoveryPending.current).catch(() => {
       setMessage(
         "That choice is active in this tab, but browser recovery storage could not be updated.",
       );
@@ -1616,7 +1626,7 @@ export function ContentEditor({
   // publish — and stays in reach while the page below is edited. The order
   // left to right follows the order the work happens.
   const publicationNote =
-    state.status !== "saved"
+    status !== "saved"
       ? ""
       : publication !== null
         ? publicationLabels[publication.status]
@@ -1627,7 +1637,7 @@ export function ContentEditor({
   // The chip answers one question — is my work safe? — in plain words. The
   // revision number stays available to tests and support as data, and to
   // anyone who opens the help tip, but it is never the chip's own copy.
-  const statusChipLabels: Record<typeof state.status, string> = {
+  const statusChipLabels: Record<typeof status, string> = {
     saved: "Saved",
     saving: "Saving…",
     dirty: "Unsaved changes",
@@ -1636,10 +1646,10 @@ export function ContentEditor({
   };
   const statusChip = (
     <span
-      className={`state-label state-${state.status}`}
+      className={`state-label state-${status}`}
       data-revision={state.persistedRevision}
     >
-      {statusChipLabels[state.status]}
+      {statusChipLabels[status]}
       <HelpTip label="What's a revision number?">
         Revision {state.persistedRevision}. Every save creates a new
         revision, so support can find this exact version of your work.
@@ -1681,7 +1691,7 @@ export function ContentEditor({
     publicationBusy ||
     hasInvalidRichText ||
     edits.length > 0 ||
-    state.status !== "saved" ||
+    status !== "saved" ||
     (!previewChecked && approvalId === null) ||
     (publication !== null && publicationIsActive(publication));
   /*
@@ -1699,9 +1709,9 @@ export function ContentEditor({
    * has offers only "I've copied this value" — so the text does not name them.
    */
   const saveStepText =
-    state.status === "saved"
+    status === "saved"
       ? "All changes are saved."
-      : state.status === "conflict"
+      : status === "conflict"
         ? "Someone else changed this draft. Deal with that notice first, then publish."
         : recoveryConflicts.length > 0
           ? "Recovered edits clash with this draft. Settle each one in the notice, then publish."
@@ -1716,7 +1726,7 @@ export function ContentEditor({
         <p className="publish-panel-title">Put this draft on the live site</p>
         <PublishingConnectionStatus />
         <ol className="publish-steps">
-          <li data-done={state.status === "saved"}>{saveStepText}</li>
+          <li data-done={status === "saved"}>{saveStepText}</li>
           <li data-done={previewChecked}>
             {previewChecked ? (
               "You have looked at the preview."
@@ -1774,7 +1784,7 @@ export function ContentEditor({
 
   const workflowButtons = (
     <>
-      {state.status === "conflict" || state.status === "stale" ? (
+      {status === "conflict" || status === "stale" ? (
         <button
           type="button"
           className="copy-button"
@@ -1785,12 +1795,12 @@ export function ContentEditor({
             !recoverySourcesReady
           }
           onClick={() =>
-            void recoverEdits(state.status === "stale" ? "fresh" : "current")
+            void recoverEdits(status === "stale" ? "fresh" : "current")
           }
         >
           {creatingWorkspace
             ? "Starting…"
-            : state.status === "stale"
+            : status === "stale"
               ? "Start a fresh draft"
               : "Reload latest"}
         </button>
@@ -1798,23 +1808,25 @@ export function ContentEditor({
       {/* Saving is automatic. The button appears only while there is
         * something unsaved, so a failed autosave always leaves a way to save
         * by hand. */}
-      {state.status === "dirty" || state.status === "saving" ? (
+      {status === "dirty" || status === "saving" ? (
         <button
           type="button"
           className="copy-button"
           // editorLocked already covers recoveryConflicts.length > 0.
           disabled={
-            (edits.length === 0 && compositions.length === 0) ||
+            (edits.length === 0 &&
+              compositions.length === 0 &&
+              persistence.attempt === null) ||
             hasInvalidRichText ||
-            state.status === "saving" ||
+            status === "saving" ||
             editorLocked
           }
           onClick={startSave}
         >
-          {state.status === "saving" ? "Saving…" : "Save"}
+          {status === "saving" ? "Saving…" : "Save"}
         </button>
       ) : null}
-      {state.status === "stale" ? null : (
+      {status === "stale" ? null : (
         <button
           type="button"
           className="copy-button"
@@ -1837,17 +1849,17 @@ export function ContentEditor({
               : "Preview ↗"}
         </button>
       )}
-      {state.status === "stale" ? null : publishMenu}
+      {status === "stale" ? null : publishMenu}
     </>
   );
 
   const notesNode =
-    publicationNote !== "" || message !== "" || state.status === "stale" ? (
+    publicationNote !== "" || message !== "" || status === "stale" ? (
       <div className="editor-notes">
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
-        {state.status === "stale" ? (
+        {status === "stale" ? (
           <p className="editor-message">
             This draft was made against an older version of the site. Start a
             fresh workspace to keep editing; these edits stay preserved.
@@ -2103,7 +2115,7 @@ export function ContentEditor({
           * the collapsed button still says at a glance whether work is safe. */}
         <span
           className="editor-mobile-menu-status"
-          data-status={state.status}
+          data-status={status}
           aria-hidden="true"
         />
       </button>
@@ -2187,7 +2199,7 @@ export function ContentEditor({
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
-          {state.status === "stale" ? (
+          {status === "stale" ? (
             <p className="editor-message">
               This draft was made against an older version of the site. Start a
               fresh workspace to keep editing; these edits stay preserved.
@@ -2241,7 +2253,7 @@ export function ContentEditor({
             onChange={(definition) => {
               if (
                 publicationBusy ||
-                contentEditorStatusLocked(state.status)
+                contentEditorStatusLocked(status)
               ) {
                 return;
               }

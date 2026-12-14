@@ -295,27 +295,41 @@ export function useContentEditorPersistence({
     };
   }, [tabId, workspaceId]);
 
+  /**
+   * Writes the recovery record: the edits given, plus the save attempt that
+   * has no server answer yet, if there is one. With neither, the record is
+   * cleared.
+   */
+  const storeRecoveryRecord = (
+    recordEdits: ReadonlyArray<StaleRecoveryEdit>,
+    attempt: SaveAttempt | null,
+  ): Promise<void> =>
+    attempt !== null
+      ? controller.saveAttempt(baseRevision, recordEdits, attempt)
+      : recordEdits.length === 0
+        ? controller.clear()
+        : controller.snapshot(baseRevision, recordEdits);
+
+  // Browser recovery storage always holds every edit the working draft has
+  // over the confirmed revision, and the save attempt that has no answer yet.
+  // Every save outcome writes it, conflict and stale too (#326).
+  //
+  // Two moments are skipped:
+  // - While recovered edits clash with the draft. The owner settles each
+  //   clash, and that step writes the record.
+  // - While a save runs without a stored attempt. That happens only after
+  //   the server has answered and `acknowledge()` is clearing the record. The
+  //   next write comes from the "saved" step, on the new revision.
   useEffect(() => {
     if (
       !coordinated ||
       lifecycle.phase === "loading" ||
-      editorStatus === "saving" ||
-      editorStatus === "conflict" ||
-      editorStatus === "stale" ||
-      recoveryBlocked
+      recoveryBlocked ||
+      (editorStatus === "saving" && lifecycle.attempt === null)
     ) {
       return;
     }
-    // A failed save keeps its attempt until a server answer ends it. Edits
-    // made after that failure are stored with the attempt, so a reload sends
-    // the attempt again and then the newer edits (#326).
-    const persistence =
-      lifecycle.attempt !== null
-        ? controller.saveAttempt(baseRevision, edits, lifecycle.attempt)
-        : edits.length === 0
-          ? controller.clear()
-          : controller.snapshot(baseRevision, edits);
-    void persistence.catch(() => {
+    void storeRecoveryRecord(edits, lifecycle.attempt).catch(() => {
       onStorageError(
         "Browser recovery storage could not record the latest edit. Keep this tab open until it is saved.",
       );
@@ -347,10 +361,6 @@ export function useContentEditorPersistence({
     restoreAttempt: (attempt: SaveAttempt) =>
       transition({ type: "attempt", attempt }),
     discardAttempt: () => transition({ type: "snapshot" }),
-    async preserveWithoutAttempt() {
-      transition({ type: "snapshot" });
-      await coordinate(() => controller.snapshot(baseRevision, edits));
-    },
     async beginAttempt(body: string) {
       const attempt =
         lifecycle.attempt ?? {
@@ -373,10 +383,13 @@ export function useContentEditorPersistence({
       transition({ type: "acknowledged" });
       await coordinate(() => controller.clear());
     },
-    clear: () => coordinate(() => controller.clear()),
-    snapshot: (snapshotEdits: ReadonlyArray<StaleRecoveryEdit>) =>
+    /**
+     * Writes these edits as the recovery record. A save attempt with no
+     * server answer stays in the record: only a server answer ends it.
+     */
+    storeEdits: (recordEdits: ReadonlyArray<StaleRecoveryEdit>) =>
       coordinate(() =>
-        controller.snapshot(baseRevision, snapshotEdits),
+        storeRecoveryRecord(recordEdits, lifecycle.attempt),
       ),
   };
 }
