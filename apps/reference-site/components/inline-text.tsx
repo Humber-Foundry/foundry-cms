@@ -4,6 +4,25 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
 /**
+ * The text to write into an editable text so that it shows `value` (#357).
+ * The text shows with white-space: pre-wrap. There, a last line break does
+ * not show. Chromium keeps one line break there as the end of the last line.
+ * So a value that ends in a line break gets one more, and its empty last line
+ * shows.
+ */
+function textForValue(value: string): string {
+  return value.endsWith("\n") ? `${value}\n` : value;
+}
+
+/**
+ * The value that an editable text shows. This is the text without the line
+ * break at the end of the last line, which does not show.
+ */
+function valueFromText(text: string): string {
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
+/**
  * A piece of the page's own text, editable where it stands.
  *
  * The section's real markup renders this span in place of the plain string, so
@@ -55,6 +74,10 @@ export function InlineText({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const lastCommitted = useRef(value);
+  // Set by the input event, which the browser sends for every change the
+  // owner makes: typing, deleting, pasting, undo, and IME input. A visit
+  // with no input commits nothing, whatever the read gives (#357).
+  const changed = useRef(false);
 
   // Puck treats a press on the canvas as the start of a section drag; the
   // portal makes this element interactive instead, exactly like the rich-text
@@ -74,9 +97,9 @@ export function InlineText({
     if (
       element !== null &&
       element.ownerDocument.activeElement !== element &&
-      element.textContent !== value
+      element.textContent !== textForValue(value)
     ) {
-      element.textContent = value;
+      element.textContent = textForValue(value);
       lastCommitted.current = value;
     }
   }, [value]);
@@ -124,13 +147,19 @@ export function InlineText({
         if (style === null) part.removeAttribute("style");
       }
     }
-    // innerText represents trailing block boundaries as a newline.
-    const trimmed = text.replace(/\n+$/u, "");
-    return multiline ? trimmed : trimmed.replaceAll("\n", " ");
+    // The text shows with white-space: pre-wrap, so innerText keeps every
+    // space and line break. The value is what the owner sees (#357). A
+    // single-line text stores no line breaks. A pasted line break becomes a
+    // space.
+    const shown = valueFromText(text);
+    return multiline ? shown : shown.replaceAll("\n", " ");
   };
 
   const commit = () => {
+    if (!changed.current) return;
+    changed.current = false;
     const next = readValue();
+    // An edit the owner then removed leaves the stored value as it was.
     if (next === lastCommitted.current) return;
     if (onCommit(next)) {
       lastCommitted.current = next;
@@ -139,7 +168,7 @@ export function InlineText({
     // The schema refused the value (for example, emptied text); the page
     // keeps showing what it will actually publish.
     if (ref.current !== null) {
-      ref.current.textContent = lastCommitted.current;
+      ref.current.textContent = textForValue(lastCommitted.current);
     }
   };
 
@@ -154,7 +183,18 @@ export function InlineText({
       // the exception: dragging across it selects it, the way it does in any
       // editor. Set here rather than in a stylesheet so the rule travels with
       // the component and cannot be lost by a specificity change elsewhere.
-      style={{ userSelect: "text", WebkitUserSelect: "text" }}
+      //
+      // white-space: pre-wrap shows the text's own spaces and line breaks.
+      // So innerText reads them back as they are, and a typed space is a
+      // space (#357). Chromium already gives a plaintext-only text this
+      // style. Without it, the fallback editing mode collapses runs of
+      // spaces, drops spaces at the start and end, and reads a line break as
+      // a space.
+      style={{
+        userSelect: "text",
+        WebkitUserSelect: "text",
+        whiteSpace: "pre-wrap",
+      }}
       role="textbox"
       aria-label={
         needsTranslation === undefined ? label : `${label} (${needsTranslation})`
@@ -163,7 +203,13 @@ export function InlineText({
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
-      onFocus={() => onSelectSection?.()}
+      onFocus={() => {
+        changed.current = false;
+        onSelectSection?.();
+      }}
+      onInput={() => {
+        changed.current = true;
+      }}
       onBlur={commit}
       onClick={(event) => {
         // Some of this text lives inside real links and buttons; a click here
@@ -184,7 +230,7 @@ export function InlineText({
         }
         if (event.key === "Escape") {
           if (ref.current !== null) {
-            ref.current.textContent = lastCommitted.current;
+            ref.current.textContent = textForValue(lastCommitted.current);
           }
           event.currentTarget.blur();
         }
