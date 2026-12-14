@@ -57,15 +57,20 @@ export const campaignShareImageUrlPattern = "^https://[^\\s/?#]+[^\\s]*$";
  * The title and description hints name what the blank field falls back to, so
  * they differ per surface. Everything else is the same wherever it appears.
  */
+/**
+ * The hint on every image description field: a share image description and a
+ * post's main image description (#374).
+ */
+export const imageDescriptionHint =
+  "Describe the picture for people who cannot see it.";
+
 export const seoFieldHints = {
   keywords: `Separate keywords with commas. Up to ${seoKeywordLimit}.`,
   tooManyKeywords: `Use at most ${seoKeywordLimit} keywords, separated by commas.`,
   shareImageUrl:
     "The picture shown when this link is shared. Leave blank to use the " +
     "site's main image.",
-  shareImageAlt: "Describe the picture for people who cannot see it.",
-  /** The hint on a post's main image description (#374). */
-  mainImageAlt: "Describe the picture for people who cannot see it.",
+  shareImageAlt: imageDescriptionHint,
   campaignShareImageUrl:
     "Shown at the top of the email. Use a full https address, because a mail " +
     "app cannot resolve a path on your site.",

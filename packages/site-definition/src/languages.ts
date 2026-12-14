@@ -541,29 +541,27 @@ export function assertSiteLanguagesValid(
     );
   }
   for (const post of definition.blog.posts) {
-    checkOwner(
-      post.translations,
-      (owner) => owner.kind === "post" && owner.postId === post.id,
-      // A main image description whose picture is gone still loads, as text.
-      // The field exists only while the post has a main image (#374), and
-      // the next save of the post takes the translation out
-      // (`pruneTranslations`). Refusing it here would refuse the read.
-      (path) => {
-        if (post.mainImage !== null || path !== postMainImageAltPath(post.id)) {
-          return false;
+    // A main image description whose picture is gone still loads, as text.
+    // The field exists only while the post has a main image (#374), and the
+    // next save of the post takes the translation out (`pruneTranslations`).
+    // Refusing it here would refuse the read.
+    const ownsPostField = (owner: TranslatableFieldOwner) =>
+      owner.kind === "post" && owner.postId === post.id;
+    if (post.mainImage !== null || post.translations === undefined) {
+      checkOwner(post.translations, ownsPostField);
+      continue;
+    }
+    const description = postMainImageAltPath(post.id);
+    const otherTranslations: Translations = Object.fromEntries(
+      Object.entries(post.translations).map(([language, entries]) => {
+        const { [description]: stored, ...rest } = entries;
+        if (stored !== undefined) {
+          requireTranslationType({ format: "plainText" }, stored);
         }
-        for (const translation of Object.values(post.translations ?? {})) {
-          const entry = translation[path];
-          if (
-            entry !== undefined &&
-            (typeof entry.value !== "string" || typeof entry.basis !== "string")
-          ) {
-            refuse("translation_type_invalid");
-          }
-        }
-        return true;
-      },
+        return [language, rest];
+      }),
     );
+    checkOwner(otherTranslations, ownsPostField);
   }
 
   const usesLanguageAddresses =
@@ -608,7 +606,7 @@ export function assertSiteLanguagesValid(
 }
 
 function requireTranslationType(
-  field: TranslatableSiteField,
+  field: Pick<TranslatableSiteField, "format">,
   translation: Translation,
 ): void {
   for (const text of [translation.value, translation.basis]) {

@@ -10,6 +10,7 @@ import {
   languageView,
   listTranslatableSiteFields,
   pageFieldPath,
+  postMainImageAltPath,
   parseSiteHref,
   resolvePageSeo,
   resolveSiteHref,
@@ -309,7 +310,7 @@ export function postCardTextLanguages(
           publicLanguage,
           thumbnail === post.seo.shareImage
             ? `${post.id}.seo.shareImage.alt`
-            : `${post.id}.mainImage.alt`,
+            : postMainImageAltPath(post.id),
         );
   return {
     title: defaultTextLanguage(publicLanguage, `${post.id}.title`),

@@ -21,6 +21,7 @@ import {
   type DesignTokenKey,
 } from "./design-tokens";
 import {
+  imageDescriptionHint,
   normalizeCanonicalOrigin,
   seoFieldHints,
   seoKeywordLimit,
@@ -1180,7 +1181,7 @@ function editableFieldBindings(
           value: mainImage.alt,
           multiline: false,
           optional: true,
-          hint: seoFieldHints.mainImageAlt,
+          hint: imageDescriptionHint,
           write: (draft, value) => {
             draft.blog.posts[postIndex]!.mainImage!.alt = value.trim();
           },
