@@ -141,7 +141,9 @@ export function InlineText({
     const next = readValue();
     // A stored value with a trailing line break, or a single-line value with
     // a line break, reads differently with no typing at all. So the stored
-    // value is also compared in the form a read takes (#357).
+    // value is also compared in the form a read takes (#357). The cost: an
+    // edit that only deletes a trailing line break, or only turns the line
+    // break of a single-line value into a space, is not stored.
     if (
       next === lastCommitted.current ||
       next === normalize(lastCommitted.current)

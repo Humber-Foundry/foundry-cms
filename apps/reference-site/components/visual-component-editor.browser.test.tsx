@@ -1867,6 +1867,26 @@ async function findOnCanvas(
 }
 
 /**
+ * Unmounts the editors of one test, waits until no save is still in flight,
+ * and then removes the stand-ins (#338).
+ */
+async function tearDownInlineTextEditors(
+  mountedRoots: Array<ReturnType<typeof createRoot>>,
+): Promise<void> {
+  try {
+    while (mountedRoots.length > 0) {
+      const root = mountedRoots.pop()!;
+      flushSync(() => root.unmount());
+    }
+    await waitForSavesInFlight();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+}
+
+/**
  * Mounts the whole editor in edit mode on a draft of `definition`. Every
  * request hangs except the publication lookup, so a save that starts is seen
  * and never finishes. The root goes into `mountedRoots` for the test's
@@ -1950,19 +1970,7 @@ describe("editing a text styled in capitals (#349)", () => {
   const eyebrow = "Independent work, thoughtfully made";
   const eyebrowSelector = '#section_hero [data-inline-edit="eyebrow"]';
 
-  afterEach(async () => {
-    try {
-      while (mountedRoots.length > 0) {
-        const root = mountedRoots.pop()!;
-        flushSync(() => root.unmount());
-      }
-      await waitForSavesInFlight();
-    } finally {
-      vi.unstubAllGlobals();
-      vi.restoreAllMocks();
-      document.body.replaceChildren();
-    }
-  });
+  afterEach(() => tearDownInlineTextEditors(mountedRoots));
 
   /**
    * Mounts the editor and adds a style rule to its canvas that shows two texts
@@ -2125,25 +2133,15 @@ describe("editing a text styled in capitals (#349)", () => {
  * innerText keeps its spaces and line breaks. A browser without
  * `plaintext-only` gets the fallback `contentEditable = "true"`, where the
  * text has `white-space: normal` unless the editor sets it. These tests switch
- * a text to that fallback mode, as such a browser would have it.
+ * a text to that fallback mode, as such a browser would have it. They run in
+ * Chromium only, so they prove Chromium's fallback mode. An older browser
+ * that really uses the fallback can handle spaces in its own way.
  */
 describe("editing a text with spaces the page does not show (#357)", () => {
   const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
   const doubleSpaced = "Independent  work, thoughtfully made";
 
-  afterEach(async () => {
-    try {
-      while (mountedRoots.length > 0) {
-        const root = mountedRoots.pop()!;
-        flushSync(() => root.unmount());
-      }
-      await waitForSavesInFlight();
-    } finally {
-      vi.unstubAllGlobals();
-      vi.restoreAllMocks();
-      document.body.replaceChildren();
-    }
-  });
+  afterEach(() => tearDownInlineTextEditors(mountedRoots));
 
   /** The reference site with these home page section texts stored instead. */
   function withSectionTexts(
@@ -2225,6 +2223,8 @@ describe("editing a text with spaces the page does not show (#357)", () => {
         target.focus();
         expect(target.ownerDocument.activeElement).toBe(target);
         target.blur();
+        expect(target.isConnected).toBe(true);
+        expect(target.contentEditable).toBe(mode);
         expect(target.textContent).toBe(value);
       }
     }
@@ -2271,6 +2271,8 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     placeCaret(target, doubleSpaced.length);
     await userEvent.keyboard("!");
     target.blur();
+    expect(target.isConnected).toBe(true);
+    expect(target.contentEditable).toBe("true");
 
     expect(await outboxValue(workspaceId)).toBe(`${doubleSpaced}!`);
     await clearContentEditorOutbox(workspaceId);
@@ -2288,6 +2290,8 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     placeCaret(target, stored.length);
     await userEvent.keyboard("  now ");
     target.blur();
+    expect(target.isConnected).toBe(true);
+    expect(target.contentEditable).toBe("true");
 
     expect(await outboxValue(workspaceId)).toBe(`${stored}  now `);
     await clearContentEditorOutbox(workspaceId);
@@ -2313,6 +2317,8 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     placeCaret(target, "Independent  ".length);
     await userEvent.keyboard("{Backspace}");
     target.blur();
+    expect(target.isConnected).toBe(true);
+    expect(target.contentEditable).toBe("true");
 
     expect(await outboxValue(workspaceId)).toBe(
       "Independent work, thoughtfully made",
