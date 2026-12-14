@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { languageMarkedText, type TextLanguages } from "./language-text";
 
@@ -86,6 +93,12 @@ export type NewsletterSignupFormProps = Readonly<{
   /** See `TextLanguages`. Absent on a page in the default language. */
   textLanguages?: TextLanguages<"title" | "body" | "actionLabel" | "consentNote">;
   /**
+   * Each owner text as the editor canvas draws it: dimmed with its "needs
+   * French" mark when it has no translation (#341). Set only on the editor
+   * canvas. The form still sends the plain text.
+   */
+  canvasText?: Partial<Record<"title" | "body" | "actionLabel" | "consentNote", ReactNode>>;
+  /**
    * The language of each product string that is not in the page language
    * (`productStringMarks`). Set only on a page with a language in its
    * address (ADR-0061).
@@ -103,6 +116,7 @@ export function NewsletterSignupForm({
   language = fallbackProductLanguage,
   textLanguages,
   stringLanguages,
+  canvasText,
 }: NewsletterSignupFormProps) {
   const strings = productStringsFor(language).newsletterSignup;
   /** One product string, marked with its language when that is not the page language. */
@@ -281,9 +295,9 @@ export function NewsletterSignupForm({
       onInput={firstUse.onInput}
     >
       <h2 className="newsletter-signup-title" id={titleId} lang={textLanguages?.title}>
-        {title}
+        {canvasText?.title ?? title}
       </h2>
-      <p className="newsletter-signup-body" lang={textLanguages?.body}>{body}</p>
+      <p className="newsletter-signup-body" lang={textLanguages?.body}>{canvasText?.body ?? body}</p>
 
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="newsletter-signup-form" onSubmit={submit} noValidate>
@@ -311,6 +325,8 @@ export function NewsletterSignupForm({
             >
               {status.state === "sending" ? (
                 productText("sending")
+              ) : canvasText?.actionLabel !== undefined ? (
+                canvasText.actionLabel
               ) : textLanguages?.actionLabel === undefined ? (
                 actionLabel
               ) : (
@@ -335,7 +351,7 @@ export function NewsletterSignupForm({
         // Until something happens, the note is the owner's consent sentence.
         lang={noteStringKey === null ? textLanguages?.consentNote : stringLanguages?.[noteStringKey]}
       >
-        {noteStringKey === null ? consentNote : strings[noteStringKey]}
+        {noteStringKey === null ? (canvasText?.consentNote ?? consentNote) : strings[noteStringKey]}
       </p>
     </div>
   );

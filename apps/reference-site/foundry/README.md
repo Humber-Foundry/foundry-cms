@@ -37,6 +37,20 @@ Foundry foundation.
   missing translations carry the page language. A component that shows product
   strings, such as a form label, must mark its own text, or the wrapper would
   mark the translated labels with the wrong language.
+- In the editor, a text with no translation in the language shown is dimmed
+  on the canvas, with a mark such as "needs French" beside it (#341). Draw
+  every visible text prop through the editor's renderers, so it gets the
+  mark:
+  - A text that edits in place goes through `context.inlineText`.
+  - Any other text goes through
+    `context.missingTranslationText(path, value)`. `path` is the place of
+    the text in `props`, with a list item by its position, such as
+    `` `cards.${index}.title` ``. When `missingTranslationText` is absent,
+    as on the public site, draw the plain string.
+
+  `foundry/page-components-missing-text.test.tsx` renders every registered
+  section and fails when a visible text skips both renderers. An image
+  description is the photo's `alt`, so it gets no canvas mark.
 - `public-forms.ts` is the browser-safe list of the forms this site publishes.
   Each field states its length limit and whether it is required. `inboxRole`
   states what a field means in the Messages inbox — `sender`, `replyAddress`
