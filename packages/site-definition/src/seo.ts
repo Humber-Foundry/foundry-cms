@@ -221,10 +221,14 @@ export function pageDisplayTitle(page: SitePage): string {
  * about. On any other page it falls back to the page title followed by the
  * site name, which is what a blog post already does. The description, the
  * keywords and the share image follow the same rules on every page.
+ *
+ * `path` is where the page is served. It is `pagePath(page)` unless the
+ * address names a language, as `/<lang>/<slug>` does (ADR-0062).
  */
 export function resolvePageSeo(
   definition: SiteDefinition,
   page: SitePage,
+  path: `/${string}` = pagePath(page),
 ): ResolvedSeo {
   const isHomePage = page.slug === homePageSlug;
   return {
@@ -238,7 +242,7 @@ export function resolvePageSeo(
       page.seo.description,
       definition.site.description,
     ),
-    canonicalUrl: canonicalUrlFor(definition, pagePath(page)),
+    canonicalUrl: canonicalUrlFor(definition, path),
     keywords: page.seo.keywords,
     shareImage: resolveShareImage(
       definition,

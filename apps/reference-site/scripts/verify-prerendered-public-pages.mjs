@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Node runs this file without the TypeScript loader. Match ADR-0016's root slug.
-const homePageSlug = "";
+export const homePageSlug = "";
 
 export async function readPublishedDefinition(root) {
   return JSON.parse(
@@ -37,22 +37,41 @@ export function publishedSiteLanguages(definition) {
 }
 
 /**
- * The web address of each page below the home page that is shown in
- * `language`. It is the page's translated web address, else its stored one
- * (spec #291 decision 4). This is the rule of `languageView` in
+ * Each page shown in `language`, home page included, with its id and its web
+ * address in that language. The web address of a page below the home page
+ * is its translated web address, else its stored one (spec #291 decision 4).
+ * The home page keeps the empty slug. The prerender check and the sitemap
+ * list these (ADR-0062). This is the rule of `languageView` in
  * `@humber-foundry/site-definition`. Node runs this file without the
  * TypeScript loader, so it holds its own copy, and
  * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
  */
-function languagePageSlugs(definition, languages, language) {
+export function languagePages(definition, languages, language) {
   return (definition.pages ?? [])
-    .filter((page) => page.slug !== homePageSlug)
     .filter((page) => page.languages === undefined || page.languages.includes(language))
-    .map((page) =>
-      language === languages.default
-        ? page.slug
-        : page.translations?.[language]?.[`${page.id}.slug`]?.value ?? page.slug,
-    );
+    .map((page) => ({
+      id: page.id,
+      slug:
+        language === languages.default || page.slug === homePageSlug
+          ? page.slug
+          : page.translations?.[language]?.[`${page.id}.slug`]?.value ?? page.slug,
+    }));
+}
+
+/**
+ * The address of one page in one language: `/<lang>/` for the home page,
+ * else `/<lang>/<slug>`. It matches `languagePagePath` in
+ * `src/public-language.ts`. `copy-static-public-pages.test.mjs` checks that
+ * the sitemap alternates agree with the app's `hreflang` links.
+ */
+export function languagePagePath(language, slug) {
+  return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
+}
+
+function languagePageSlugs(definition, languages, language) {
+  return languagePages(definition, languages, language)
+    .map(({ slug }) => slug)
+    .filter((slug) => slug !== homePageSlug);
 }
 
 /**

@@ -7,6 +7,7 @@ import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
+import { languageChooserMetadata } from "@/src/public-language";
 import { pageRouteMetadata } from "@/src/public-page";
 import { siteLanguages } from "@/src/site-languages";
 
@@ -22,12 +23,9 @@ export async function generateMetadata(): Promise<Metadata> {
     await installedSite.application.queries.getPublishedSite();
   if (siteLanguages(definition).addressMode === "prefixed") {
     // The chooser shows the site in every language. Its head uses the
-    // default-language name and description. Issue #297 adds the language
-    // alternates.
-    return {
-      title: definition.site.name,
-      description: definition.site.description,
-    };
+    // default-language name and description, and lists the home page of
+    // each language (ADR-0062).
+    return languageChooserMetadata(definition);
   }
   return pageRouteMetadata(definition, homePage(definition));
 }

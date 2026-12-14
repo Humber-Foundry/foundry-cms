@@ -35,9 +35,10 @@ import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import {
   heroTitleFrench,
+  siteNameFrench,
   twoLanguageSite,
 } from "@/src/test-support/two-language-site";
-import SitePageRoute, { generateStaticParams } from "./page";
+import SitePageRoute, { generateMetadata, generateStaticParams } from "./page";
 
 const twoPageSite = {
   ...referenceSiteDefinition,
@@ -107,6 +108,18 @@ describe("public page build", () => {
 
     const element = await route("fr");
     expect(element.props.page.id).toBe(homePage(referenceSiteDefinition).id);
+  });
+
+  it("gives /<lang>/ the head of the home page in that language", async () => {
+    mocks.getPublishedSite.mockResolvedValue(twoLanguageSite());
+    mocks.languages = prefixed;
+    const origin = referenceSiteDefinition.site.canonicalOrigin;
+
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug: "fr" }) });
+    expect(metadata.title).toBe(siteNameFrench);
+    expect(metadata.description).toBeNull();
+    expect(metadata.alternates?.canonical).toBe(`${origin}/fr/`);
+    expect(metadata.openGraph).toMatchObject({ locale: "fr", alternateLocale: ["en"] });
   });
 
   it("draws the product strings in the language of the address on a prefixed site", async () => {
