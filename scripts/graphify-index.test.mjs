@@ -1440,6 +1440,59 @@ describe("commit-pinned Graphify index", () => {
     expect(getRefreshLock(root)).toBe(liveOid);
   });
 
+  // A lock whose owner cannot be read may belong to a live refresh. The
+  // refresher must not take it over. A person removes it by hand.
+  function expectUnreadableLockFailsClosed(root, lockOid) {
+    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+
+    const result = runIndex(root, ["refresh"], { cache });
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain(
+      `The Graphify refresh lock ${refreshLockRef} has an owner that cannot be read`,
+    );
+    expect(result.output).toContain(
+      `git update-ref -d ${refreshLockRef}`,
+    );
+    expect(getRefreshLock(root)).toBe(lockOid);
+  }
+
+  it("fails closed when the refresh lock owner is not valid JSON", () => {
+    const { root } = createRepository();
+    const lockOid = execFileSync(
+      "git",
+      ["hash-object", "-w", "--stdin"],
+      { cwd: root, encoding: "utf8", input: "not JSON" },
+    ).trim();
+    git(root, "update-ref", refreshLockRef, lockOid);
+
+    expectUnreadableLockFailsClosed(root, lockOid);
+  });
+
+  it("fails closed when the refresh lock owner has no valid start time", () => {
+    for (const owner of [
+      { pid: 999_999, hostname: hostname() },
+      { pid: 999_999, hostname: hostname(), startedAt: "not a date" },
+      { pid: 999_999, hostname: hostname(), startedAt: 0 },
+      null,
+    ]) {
+      const { root } = createRepository();
+      const lockOid = setRefreshLock(root, owner);
+
+      expectUnreadableLockFailsClosed(root, lockOid);
+    }
+  });
+
+  // The lock ref points at a commit, not a blob, so "git cat-file blob"
+  // fails. This stands in for any failed read of the owner.
+  it("fails closed when Git cannot read the refresh lock owner", () => {
+    const { root } = createRepository();
+    const lockOid = git(root, "rev-parse", "HEAD");
+    git(root, "update-ref", refreshLockRef, lockOid);
+
+    expectUnreadableLockFailsClosed(root, lockOid);
+  });
+
   it("releases the refresh lock when temporary source setup fails", () => {
     const { root } = createRepository();
     const invalidTemporaryDirectory = join(

@@ -272,14 +272,24 @@ function currentRefreshLock(repositoryRoot) {
   } catch {
     return null;
   }
+  // owner is null when Git cannot read the owner blob or the blob is not
+  // valid JSON.
   try {
     const owner = JSON.parse(
       runGit(repositoryRoot, ["cat-file", "blob", oid]),
     );
     return { oid, owner };
   } catch {
-    return { oid, owner: {} };
+    return { oid, owner: null };
   }
+}
+
+// Returns the time the lock owner started, in milliseconds, or null when the
+// owner cannot be read or has no valid start time.
+function refreshLockStartTime(owner) {
+  if (typeof owner?.startedAt !== "string") return null;
+  const startedAt = Date.parse(owner.startedAt);
+  return Number.isFinite(startedAt) ? startedAt : null;
 }
 
 function writeLockOwner(repositoryRoot, owner) {
@@ -382,11 +392,20 @@ function acquireRefreshLock(repositoryRoot) {
       }
       continue;
     }
-    const age = Date.now() - Date.parse(existing.owner.startedAt);
-    const leaseActive =
-      Number.isFinite(age) &&
-      age >= -60_000 &&
-      age < remoteRefreshLeaseMs;
+    // Without a start time, this refresher cannot tell whether the lease is
+    // still active. The lock may belong to a live refresh, so this refresher
+    // never takes it over. A person removes it by hand.
+    const startedAt = refreshLockStartTime(existing.owner);
+    if (startedAt === null) {
+      fail(
+        `The Graphify refresh lock ${refreshLockRef} has an owner that cannot be read or has no valid start time. ` +
+          "Another refresh may be running. " +
+          "Check that no Graphify refresh is running. " +
+          `Then remove the lock with: git update-ref -d ${refreshLockRef}`,
+      );
+    }
+    const age = Date.now() - startedAt;
+    const leaseActive = age >= -60_000 && age < remoteRefreshLeaseMs;
     if (leaseActive) {
       fail("Another Graphify refresh is already running.");
     }

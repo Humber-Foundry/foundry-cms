@@ -70,7 +70,9 @@ lease prevents a crashed process, reused PID, renamed machine, or vanished
 shared-storage host from blocking AFK refreshes forever. The owner atomically
 renews and verifies its lease immediately before snapshot publication, pointer
 updates, and garbage collection; an expired owner that has been replaced is
-fenced from every shared mutation.
+fenced from every shared mutation. A lock whose owner cannot be read, or has
+no valid start time, is never reclaimed: the refresh fails closed, and a person
+removes `refs/graphify/refresh-lock` after checking that no refresh runs.
 
 Graphify's AST workers may be denied by an agent sandbox even when its process
 exits successfully. The wrapper rejects an empty graph and rejects extraction
