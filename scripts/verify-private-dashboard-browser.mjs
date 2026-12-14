@@ -321,9 +321,9 @@ async function verifyDesignDestination(page) {
  *
  * Autosave starts 250 ms after each edit. Before #326 the editor refused every
  * edit while a save ran, and it showed no message. A second choice made just
- * as the save started was lost. Each of these tries makes its second choice a little
- * later than the one before, so together they cross the moment the autosave
- * starts many times.
+ * as the save started was lost. Each of these tries makes its second choice a
+ * little later than the one before, so together they cross the moment the
+ * autosave starts many times.
  */
 async function verifyQuickSecondChoices(page) {
   const accentInputs = page.locator(
