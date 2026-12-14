@@ -1478,6 +1478,12 @@ describe("commit-pinned Graphify index", () => {
       { pid: 999_999, hostname: hostname(), startedAt: 0 },
     ],
     ["null as the owner", null],
+    // Date.parse accepts these, but the script never writes them. Only the
+    // exact form of Date.prototype.toISOString is a valid start time.
+    ...["1", "0", "2026-12-14", "Thu Jan 01 1970"].map((startedAt) => [
+      `the loose startedAt "${startedAt}"`,
+      { pid: 999_999, hostname: hostname(), startedAt },
+    ]),
   ])("fails closed when the refresh lock owner has %s", (_case, owner) => {
     const { root } = createRepository();
     const lockOid = setRefreshLock(root, owner);

@@ -285,11 +285,16 @@ function currentRefreshLock(repositoryRoot) {
 }
 
 // Returns the time the lock owner started, in milliseconds, or null when the
-// owner cannot be read or has no valid start time.
+// owner cannot be read or has no valid start time. The only valid form is
+// the one this script writes: the output of Date.prototype.toISOString.
+// Date.parse also accepts loose forms such as "1" or "2026-12-14", so they
+// are refused here.
 function refreshLockStartTime(owner) {
-  if (typeof owner?.startedAt !== "string") return null;
-  const startedAt = Date.parse(owner.startedAt);
-  return Number.isFinite(startedAt) ? startedAt : null;
+  const value = owner?.startedAt;
+  if (typeof value !== "string") return null;
+  const startedAt = Date.parse(value);
+  if (!Number.isFinite(startedAt)) return null;
+  return new Date(startedAt).toISOString() === value ? startedAt : null;
 }
 
 function writeLockOwner(repositoryRoot, owner) {
