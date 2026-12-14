@@ -203,3 +203,26 @@ export function InlineText({
     </>
   );
 }
+
+/**
+ * A text of a registered section that is not edited in place, on the editor
+ * canvas. With no translation in the language shown, it is dimmed with the
+ * "needs French" mark beside it, the same as an in-place text (#341).
+ * Otherwise it is the plain text. The owner edits it in the side panel.
+ */
+export function MarkedText({
+  value,
+  needsTranslation,
+}: {
+  value: string;
+  /** The mark, such as "needs French", or undefined when the text is translated. */
+  needsTranslation: string | undefined;
+}) {
+  if (needsTranslation === undefined) return <>{value}</>;
+  return (
+    <>
+      <span className="inline-text-missing">{value}</span>
+      <span className="needs-translation-mark">{needsTranslation}</span>
+    </>
+  );
+}

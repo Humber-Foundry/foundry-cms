@@ -36,6 +36,17 @@ export type InlineTextRenderer = (
 ) => ReactNode;
 
 /**
+ * Draws one text of a registered section that is not edited in place. When
+ * the editor shows another language and the text has no translation, the
+ * text is dimmed with the "needs French" mark beside it, as an in-place text
+ * is. The text does not become editable. `path` is the place of the text in
+ * `props`, with a list item by its position, such as `cards.1.title`. The
+ * editor canvas supplies this. On the public site and in previews it is
+ * absent and the renderer draws the plain string (#341).
+ */
+export type MarkedTextRenderer = (path: string, value: string) => ReactNode;
+
+/**
  * Renders one image field editable in place: the photo the field holds, with a
  * "Change photo" control on the image itself that opens the shared picker and
  * swaps the photo through the normal draft flow (ADR-0012). The editor supplies
@@ -55,6 +66,7 @@ export type PageComponentRenderContext = Readonly<{
   mediaAccessToken?: string;
   callToActionBody?: ReactNode;
   inlineText?: InlineTextRenderer;
+  markedText?: MarkedTextRenderer;
   inlineImage?: InlineImageRenderer;
   /**
    * True on editing surfaces (the canvas, browse mode and the Design

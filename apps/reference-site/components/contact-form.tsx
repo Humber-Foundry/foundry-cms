@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { langAttribute, languageMarkedText, type TextLanguages } from "./language-text";
 
@@ -95,6 +102,12 @@ export type ContactFormProps = Readonly<{
   /** See `TextLanguages`. Absent on a page in the default language. */
   textLanguages?: TextLanguages<"title" | "body" | "actionLabel">;
   /**
+   * Each owner text as the editor canvas draws it: dimmed with its "needs
+   * French" mark when it has no translation (#341). Set only on the editor
+   * canvas. The form still sends the plain text.
+   */
+  canvasText?: Partial<Record<"title" | "body" | "actionLabel", ReactNode>>;
+  /**
    * The language of each product string that is not in the page language
    * (`productStringMarks`). Set only on a page with a language in its
    * address (ADR-0061).
@@ -112,6 +125,7 @@ export function ContactForm({
   language = fallbackProductLanguage,
   textLanguages,
   stringLanguages,
+  canvasText,
 }: ContactFormProps) {
   const strings = productStringsFor(language).contactForm;
   /** One product string, marked with its language when that is not the page language. */
@@ -299,9 +313,9 @@ export function ContactForm({
       onInput={firstUse.onInput}
     >
       <h2 className="contact-form-title" id={titleId} lang={textLanguages?.title}>
-        {title}
+        {canvasText?.title ?? title}
       </h2>
-      <p className="contact-form-body" lang={textLanguages?.body}>{body}</p>
+      <p className="contact-form-body" lang={textLanguages?.body}>{canvasText?.body ?? body}</p>
 
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="contact-form-fields" onSubmit={submit} noValidate>
@@ -364,7 +378,7 @@ export function ContactForm({
             {status.state === "sending" ? (
               productText("sending")
             ) : textLanguages?.actionLabel === undefined ? (
-              actionLabel
+              canvasText?.actionLabel ?? actionLabel
             ) : (
               <span lang={textLanguages.actionLabel}>{actionLabel}</span>
             )}

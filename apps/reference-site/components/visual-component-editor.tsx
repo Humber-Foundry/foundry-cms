@@ -36,12 +36,13 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
-import { InlineText } from "./inline-text";
+import { InlineText, MarkedText } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
 import type {
   InlineImageRenderer,
   InlineTextRenderer,
+  MarkedTextRenderer,
 } from "../foundry/page-component-renderers";
 import { RichTextEditor } from "./rich-text-editor";
 import { SiteSection } from "./site-renderer";
@@ -402,6 +403,16 @@ function EditableRegisteredSection({
     );
   };
 
+  // A text the section does not edit in place still shows that it has no
+  // translation, the same way an in-place text does (#341).
+  const markedText: MarkedTextRenderer = (path, value) => (
+    <MarkedText
+      key={path}
+      value={value}
+      needsTranslation={textProps(path).needsTranslation}
+    />
+  );
+
   // A photo is changed on the image itself, not in the side panel. The control
   // appears only while the section is selected and the picker's site context is
   // present; otherwise the section draws its plain photo.
@@ -424,6 +435,7 @@ function EditableRegisteredSection({
         section={section}
         definition={definition}
         inlineText={inlineText}
+        markedText={markedText}
         inlineImage={inlineImage}
         editingSurface
       />

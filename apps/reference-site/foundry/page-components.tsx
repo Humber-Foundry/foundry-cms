@@ -345,6 +345,36 @@ function inlineTextFor(
 }
 
 /**
+ * The renderer's bridge to the canvas mark for a text that is not edited in
+ * place. In the editor, a text with no translation in the language shown is
+ * dimmed with its "needs French" mark (#341). Everywhere else the text is the
+ * plain string it always was, so the public page does not change.
+ */
+function markedTextFor(context: PageComponentRenderContext) {
+  const { markedText } = context;
+  return (path: string, value: string): ReactNode =>
+    markedText === undefined ? value : markedText(path, value);
+}
+
+/**
+ * The `canvasText` prop of a public form: each owner text as the editor
+ * canvas draws it, with its mark when it has no translation (#341). It is
+ * absent outside the editor, so the form's page data stays the same.
+ */
+function formCanvasText<Key extends string>(
+  context: PageComponentRenderContext,
+  texts: Readonly<Record<Key, string>>,
+): { canvasText?: Partial<Record<Key, ReactNode>> } {
+  const { markedText } = context;
+  if (markedText === undefined) return {};
+  const drawn: Partial<Record<Key, ReactNode>> = {};
+  for (const key of Object.keys(texts) as Key[]) {
+    drawn[key] = markedText(key, texts[key]);
+  }
+  return { canvasText: drawn };
+}
+
+/**
  * The renderer's bridge to in-place image editing. When the editor supplies an
  * inline-image renderer (the section is selected in the canvas), the photo
  * renders with a "Change photo" control on the image itself; everywhere else it
@@ -437,12 +467,19 @@ const installedRegistrations = Object.freeze([
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, ["title", "body", "actionLabel"])}
           {...formStringLanguages(context, "contactForm")}
+          {...formCanvasText(context, {
+            title: props.title,
+            body: props.body,
+            actionLabel: props.actionLabel,
+          })}
         />
       </section>
     );
   }, { marksDefaultText: true }),
-  installPageComponent(imageCopyStoryComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
+  installPageComponent(imageCopyStoryComponent, (context) => {
+    const { section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading } = context;
     const props = registeredProps(imageCopyStoryComponent, section);
+    const m = markedTextFor(context);
     return (
       <section
         className="story-section"
@@ -461,15 +498,17 @@ const installedRegistrations = Object.freeze([
           })}
         </figure>
         <div className="story-copy">
-          <p className="handwritten-label">{props.eyebrow}</p>
-          <h2 id={`${section.id}_title`}>{props.title}</h2>
-          <p>{props.body}</p>
+          <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
+          <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
+          <p>{m("body", props.body)}</p>
         </div>
       </section>
     );
   }),
-  installPageComponent(photoBandComponent, ({ section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading }) => {
+  installPageComponent(photoBandComponent, (context) => {
+    const { section, mediaDelivery = "published", mediaAccessToken, inlineImage, photoLoading } = context;
     const props = registeredProps(photoBandComponent, section);
+    const m = markedTextFor(context);
     return (
       <figure className="photo-band" id={section.id}>
         {imageFor(inlineImage, "imageSrc", {
@@ -480,43 +519,47 @@ const installedRegistrations = Object.freeze([
           sizes: "100vw",
           loading: photoLoading,
         })}
-        <figcaption>{props.caption}</figcaption>
+        <figcaption>{m("caption", props.caption)}</figcaption>
       </figure>
     );
   }),
-  installPageComponent(connectorCardsComponent, ({ section }) => {
+  installPageComponent(connectorCardsComponent, (context) => {
+    const { section } = context;
     const props = registeredProps(connectorCardsComponent, section);
+    const m = markedTextFor(context);
     const cards = props.cards;
     return (
       <section className="connector-section" id={section.id} aria-labelledby={`${section.id}_title`}>
         <div className="connector-heading">
-          <p className="handwritten-label">{props.eyebrow}</p>
-          <h2 id={`${section.id}_title`}>{props.title}</h2>
-          <p>{props.introduction}</p>
+          <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
+          <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
+          <p>{m("introduction", props.introduction)}</p>
         </div>
         <ul className="connector-grid">
           {cards.map((card, index) => (
             <li key={`${card.title}-${index}`}>
               <span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-              <h3>{card.title}</h3>
-              <p>{card.body}</p>
+              <h3>{m(`cards.${index}.title`, card.title)}</h3>
+              <p>{m(`cards.${index}.body`, card.body)}</p>
             </li>
           ))}
         </ul>
       </section>
     );
   }),
-  installPageComponent(invitationNewsletterComponent, ({ section }) => {
+  installPageComponent(invitationNewsletterComponent, (context) => {
+    const { section } = context;
     const props = registeredProps(invitationNewsletterComponent, section);
+    const m = markedTextFor(context);
     return (
       <section className="invitation-section" id={section.id} aria-labelledby={`${section.id}_title`}>
-        <p className="handwritten-label">{props.eyebrow}</p>
-        <h2 id={`${section.id}_title`}>{props.title}</h2>
-        <p>{props.body}</p>
+        <p className="handwritten-label">{m("eyebrow", props.eyebrow)}</p>
+        <h2 id={`${section.id}_title`}>{m("title", props.title)}</h2>
+        <p>{m("body", props.body)}</p>
         <a className="invitation-action" href={props.actionHref}>
-          {props.actionLabel}
+          {m("actionLabel", props.actionLabel)}
         </a>
-        <small>{props.note}</small>
+        <small>{m("note", props.note)}</small>
       </section>
     );
   }),
@@ -539,6 +582,12 @@ const installedRegistrations = Object.freeze([
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, ["title", "body", "actionLabel", "consentNote"])}
           {...formStringLanguages(context, "newsletterSignup")}
+          {...formCanvasText(context, {
+            title: props.title,
+            body: props.body,
+            actionLabel: props.actionLabel,
+            consentNote: props.consentNote,
+          })}
         />
       </section>
     );
@@ -547,6 +596,7 @@ const installedRegistrations = Object.freeze([
     const { section, inlineImage, mediaDelivery = "published", mediaAccessToken, photoLoading } = context;
     const props = registeredProps(attentionStoryComponent, section);
     const t = inlineTextFor(context, attentionStoryComponent);
+    const m = markedTextFor(context);
     return (
       <section className="lh-section" id={section.id} aria-labelledby={`${section.id}_title`}>
         <div className="lh-contained">
@@ -580,13 +630,16 @@ const installedRegistrations = Object.freeze([
           <AttentionNotes
             label={t("attentionLabel", props.attentionLabel)}
             hint={t("attentionHint", props.attentionHint)}
-            notes={props.notes.map((note) => {
+            notes={props.notes.map((note, index) => {
               // Every stored list item has an id (ADR-0056 section 2). The
               // prop type does not name it, because the registry adds it.
               const { id } = note as typeof note & Readonly<{ id?: string }>;
               const lang =
                 id === undefined ? undefined : propLanguage(context, `notes.${id}.body`);
-              return lang === undefined ? note : { ...note, lang };
+              const withLang = lang === undefined ? note : { ...note, lang };
+              return context.markedText === undefined
+                ? withLang
+                : { ...withLang, shown: m(`notes.${index}.body`, note.body) };
             })}
           />
           <blockquote>{t("quote", props.quote)}</blockquote>
