@@ -445,18 +445,13 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
       ) {
         throw new Error("invalid_component");
       }
-      // The same type `toPageCompositionIdentity` gives with the registry: a
+      // The type `toPageCompositionIdentity` gives with the registry, so a
       // registered section is named by its component. Without this, a record
       // for a page that holds a registered section never matched the page
       // (#343).
       return {
         id: component.id,
-        type:
-          component.type === "registered" &&
-          "component" in component &&
-          typeof component.component === "string"
-            ? component.component
-            : component.type,
+        type: installedPageComponentRegistry.keyFor(component as PageSection),
       };
     });
     return JSON.stringify({

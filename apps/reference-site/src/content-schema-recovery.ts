@@ -12,6 +12,7 @@ import {
   type PageSection,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+import { installedPageComponentRegistry } from "../foundry/page-components";
 import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
 
 import {
@@ -87,10 +88,15 @@ export function durableSchemaRecoveryEdits(
 ): StaleRecoveryEdit[] {
   const base = upgradeSiteDefinitionForCurrentSchema(baseDefinition);
   const current = upgradeSiteDefinitionForCurrentSchema(currentDefinition);
+  // With the registry, the text of a registered section is a field record of
+  // its own. The page's structure record keeps the text of a section the page
+  // already holds, so without it that text would be lost (#343).
+  const fields = (definition: SiteDefinition) =>
+    listEditableSiteFields(definition, installedPageComponentRegistry);
   const baseFields = new Map(
-    listEditableSiteFields(base).map((field) => [field.path, field]),
+    fields(base).map((field) => [field.path, field]),
   );
-  const fieldEdits = listEditableSiteFields(current).flatMap(
+  const fieldEdits = fields(current).flatMap(
     ({ path, value, format }) => {
       const baseField = baseFields.get(path);
       if (baseField === undefined || baseField.value === value) {

@@ -62,9 +62,9 @@ function newsletterTitle(definition: SiteDefinition): unknown {
   return section?.type === "registered" ? section.props.title : undefined;
 }
 
-const titleA = newsletterTitle(installedSiteDefinition) as string;
-const titleB = "The owner's unsaved title";
-const titleC = "A title saved in another tab";
+const startTitle = newsletterTitle(installedSiteDefinition) as string;
+const ownerTitle = "The owner's unsaved title";
+const otherTabTitle = "A title saved in another tab";
 
 function withTitle(definition: SiteDefinition, title: string): SiteDefinition {
   return {
@@ -314,6 +314,26 @@ async function typeTitle(host: HTMLElement, next: string) {
   );
 }
 
+/** The ids of the home page's sections, in the order the canvas draws them. */
+function canvasOrder(host: HTMLElement): string[] {
+  return [
+    ...(host
+      .querySelector("iframe")
+      ?.contentDocument?.querySelectorAll<HTMLElement>(".site-canvas section[id]") ??
+      []),
+  ].map(({ id }) => id);
+}
+
+/** Waits until browser recovery storage holds a record with `text`. */
+async function waitForRecordWith(workspaceId: string, text: string) {
+  for (let index = 0; index < 250; index += 1) {
+    const record = await readContentEditorOutbox(workspaceId);
+    if (record?.edits.some(({ value }) => value.includes(text)) ?? false) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for "${text}" in browser recovery storage`);
+}
+
 /** The conflict row for the newsletter title, if the editor shows one. */
 function titleConflict(host: HTMLElement): HTMLLIElement | undefined {
   return [
@@ -361,22 +381,24 @@ describe.each([
   it("offers the owner's title after 'Reload latest', and 'Use my value' restores it", async () => {
     const workspaceId = `workspace_registered_reload_${suffix}`;
     await clearContentEditorOutbox(workspaceId);
-    const siteA = startSite(french);
-    const siteC = withTitle(siteA, titleC);
+    const startDraft = startSite(french);
+    const otherTabDraft = withTitle(startDraft, otherTabTitle);
 
-    // The owner types B. Another tab saved C first, so the save is refused.
-    fakeRevisionsRoute(siteA, 2, { conflict: true });
-    const first = mount(workspaceId, siteA, 2);
+    // The owner types a title. Another tab saved its own title first, so the
+    // save is refused.
+    fakeRevisionsRoute(startDraft, 2, { conflict: true });
+    const first = mount(workspaceId, startDraft, 2);
     await enterEditMode(first.host);
-    await typeTitle(first.host, titleB);
+    await typeTitle(first.host, ownerTitle);
     await waitFor(
       () => buttonNamed(first.host, "Reload latest")?.disabled === false,
       "the 'Reload latest' control",
     );
-    // The other tab's revision reaches this page. The merge keeps B.
-    first.setHead(3, siteC);
+    // The other tab's revision reaches this page. The merge keeps the
+    // owner's title.
+    first.setHead(3, otherTabDraft);
     await waitFor(
-      () => canvasTitle(first.host)?.textContent === titleB,
+      () => canvasTitle(first.host)?.textContent === ownerTitle,
       "the owner's title kept after the merge",
     );
     await waitFor(
@@ -394,9 +416,9 @@ describe.each([
     vi.unstubAllGlobals();
     await clearContentEditorOutbox(workspaceId);
 
-    // The reload opens the latest draft, C, and offers B back.
-    const route = fakeRevisionsRoute(siteC, 3);
-    const second = mount(workspaceId, siteC, 3, {
+    // The reload opens the other tab's draft and offers the owner's title back.
+    const route = fakeRevisionsRoute(otherTabDraft, 3);
+    const second = mount(workspaceId, otherTabDraft, 3, {
       id: recoveryId!,
       sourceWorkspaceId: sourceWorkspaceId!,
     });
@@ -407,8 +429,8 @@ describe.each([
     );
     const row = titleConflict(second.host);
     expect(row, "the conflict on the newsletter title").toBeDefined();
-    expect(row!.textContent).toContain(`Latest: ${titleC}`);
-    expect(row!.textContent).toContain(`Your unsaved value: ${titleB}`);
+    expect(row!.textContent).toContain(`Latest: ${otherTabTitle}`);
+    expect(row!.textContent).toContain(`Your unsaved value: ${ownerTitle}`);
 
     await userEvent.click(buttonNamed(row!, "Use my value")!);
     await waitFor(
@@ -417,11 +439,11 @@ describe.each([
     );
     await enterEditMode(second.host);
     await waitFor(
-      () => canvasTitle(second.host)?.textContent === titleB,
+      () => canvasTitle(second.host)?.textContent === ownerTitle,
       "the owner's title on the canvas",
     );
     await waitFor(
-      () => newsletterTitle(route.stored()) === titleB,
+      () => newsletterTitle(route.stored()) === ownerTitle,
       "the owner's title to be saved",
     );
     if (french) {
@@ -435,30 +457,20 @@ describe.each([
   it("restores the owner's title after a crash before the save, with no other tab", async () => {
     const workspaceId = `workspace_registered_crash_${suffix}`;
     await clearContentEditorOutbox(workspaceId);
-    const siteA = startSite(french);
+    const startDraft = startSite(french);
 
-    // The save never answers: the tab closes with B unsaved.
-    fakeRevisionsRoute(siteA, 2, { hang: true });
-    const first = mount(workspaceId, siteA, 2);
+    // The save never answers: the tab closes with the owner's title unsaved.
+    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const first = mount(workspaceId, startDraft, 2);
     await enterEditMode(first.host);
-    await typeTitle(first.host, titleB);
-    let record = await readContentEditorOutbox(workspaceId);
-    for (
-      let index = 0;
-      index < 50 &&
-      !(record?.edits.some(({ value }) => value.includes(titleB)) ?? false);
-      index += 1
-    ) {
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-      record = await readContentEditorOutbox(workspaceId);
-    }
-    expect(record?.edits.some(({ value }) => value.includes(titleB))).toBe(true);
+    await typeTitle(first.host, ownerTitle);
+    await waitForRecordWith(workspaceId, ownerTitle);
     unmount(first);
     vi.unstubAllGlobals();
 
-    // Reopen the same stored draft, A.
-    const route = fakeRevisionsRoute(siteA, 2);
-    const second = mount(workspaceId, siteA, 2);
+    // Reopen the same stored draft.
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const second = mount(workspaceId, startDraft, 2);
     await waitFor(
       () =>
         second.host.textContent?.includes("Unsaved browser edits were") === true ||
@@ -472,11 +484,11 @@ describe.each([
     );
     await enterEditMode(second.host);
     await waitFor(
-      () => canvasTitle(second.host)?.textContent === titleB,
+      () => canvasTitle(second.host)?.textContent === ownerTitle,
       "the owner's title on the canvas",
     );
     await waitFor(
-      () => newsletterTitle(route.stored()) === titleB,
+      () => newsletterTitle(route.stored()) === ownerTitle,
       "the owner's title to be saved",
     );
     if (french) {
@@ -492,16 +504,16 @@ describe("recovering a section move with registered text (#343)", () => {
   it("restores both the new order and the owner's title after a crash", async () => {
     const workspaceId = "workspace_registered_crash_move";
     await clearContentEditorOutbox(workspaceId);
-    const siteA = startSite(false);
-    const order = homePage(siteA).sections.map(({ id }) => id);
+    const startDraft = startSite(false);
+    const order = homePage(startDraft).sections.map(({ id }) => id);
     const at = order.indexOf("section_newsletter");
     const moved = [...order];
     [moved[at - 1], moved[at]] = [moved[at]!, moved[at - 1]!];
-    const home = homePage(siteA);
+    const home = homePage(startDraft);
     const working: SiteDefinition = withTitle(
       {
-        ...siteA,
-        pages: siteA.pages.map((candidate) =>
+        ...startDraft,
+        pages: startDraft.pages.map((candidate) =>
           candidate.id === home.id
             ? {
                 ...candidate,
@@ -512,21 +524,21 @@ describe("recovering a section move with registered text (#343)", () => {
             : candidate,
         ),
       },
-      titleB,
+      ownerTitle,
     );
-    // The record the editor keeps when the owner moved the section up and
-    // typed B, and the tab closed before the save. It is written here, not
-    // typed, because an autosave that starts between the two edits keeps the
-    // second one out of the record (#347).
+    // The record the editor keeps when the owner moved the section up, typed
+    // a title, and the tab closed before the save. The test writes it, and
+    // does not type it, because an autosave that starts between the two
+    // edits keeps the second one out of the record (#347).
     await writeContentEditorOutbox({
       workspaceId,
       baseRevision: 2,
-      edits: draftRecoveryEdits(siteA, working),
+      edits: draftRecoveryEdits(startDraft, working),
     });
 
-    // Reopen the same stored draft, A.
-    const route = fakeRevisionsRoute(siteA, 2);
-    const reopened = mount(workspaceId, siteA, 2);
+    // Reopen the same stored draft.
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
     await waitFor(
       () => reopened.host.textContent?.includes("Unsaved browser edits were") === true,
       "the recovery message",
@@ -538,25 +550,15 @@ describe("recovering a section move with registered text (#343)", () => {
     await waitFor(
       () =>
         canvasOrder(reopened.host).join() === moved.join() &&
-        canvasTitle(reopened.host)?.textContent === titleB,
+        canvasTitle(reopened.host)?.textContent === ownerTitle,
       "the new order and the owner's title on the canvas",
     );
     await waitFor(
       () =>
         homePage(route.stored()).sections.map(({ id }) => id).join() ===
-          moved.join() && newsletterTitle(route.stored()) === titleB,
+          moved.join() && newsletterTitle(route.stored()) === ownerTitle,
       "the new order and the owner's title to be saved",
     );
     await clearContentEditorOutbox(workspaceId);
   });
 });
-
-/** The ids of the home page's sections, in the order the canvas draws them. */
-function canvasOrder(host: HTMLElement): string[] {
-  return [
-    ...(host
-      .querySelector("iframe")
-      ?.contentDocument?.querySelectorAll<HTMLElement>(".site-canvas section[id]") ??
-      []),
-  ].map(({ id }) => id);
-}

@@ -163,8 +163,9 @@ factories already follow. The reference installation passes
   does not list registered text. Recovery needs it because a page's
   structure record keeps the text of a section the page already holds. So a
   change to registered text is kept as its own field record, with the
-  existing `{ path, value, baseValue }` shape. `draftRecoveryEdits` lists
-  fields with the registry, and both recovery sources compare with
+  existing `{ path, value, baseValue }` shape. `draftRecoveryEdits` and
+  `durableSchemaRecoveryEdits` list fields with the registry, and both
+  recovery sources compare with
   `recoveryFieldValues`, which uses it too. "Use my value" checks a
   recovered field with the registry, as the editor's reducer does. A
   structure record names a registered section by its component, as

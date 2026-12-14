@@ -16,6 +16,7 @@ import {
 } from "./content-schema-recovery";
 import { applyStructuralRecovery } from "./content-editor-recovery";
 import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 function legacyDefinition(
   name: string = referenceSiteDefinition.site.name,
@@ -320,5 +321,33 @@ describe("content schema recovery", () => {
     expect(JSON.parse(recovered!.value).components[0].variant).toBe(
       "focused",
     );
+  });
+
+  it("carries a durable edit to the text of a registered section (#343)", () => {
+    const typed = {
+      ...installedSiteDefinition,
+      pages: installedSiteDefinition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_newsletter" && section.type === "registered"
+            ? { ...section, props: { ...section.props, title: "Typed title" } }
+            : section,
+        ),
+      })),
+    };
+    const newsletter = homePage(installedSiteDefinition).sections.find(
+      ({ id }) => id === "section_newsletter",
+    );
+    if (newsletter?.type !== "registered") throw new Error("expected_newsletter");
+
+    // The page's structure record keeps the text of a section the page
+    // already holds, so the text needs its own field record.
+    expect(
+      durableSchemaRecoveryEdits(installedSiteDefinition, typed),
+    ).toContainEqual({
+      path: "section_newsletter.props.title",
+      baseValue: newsletter.props.title,
+      value: "Typed title",
+    });
   });
 });
