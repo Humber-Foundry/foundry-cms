@@ -342,10 +342,11 @@ export function useContentEditorPersistence({
    * gets the lock (#373).
    */
   const writesWithoutLock = useRef(0);
-  const writeAfterLock = (write: () => Promise<void>): Promise<void> => {
+  const writeUnlessNewerRecord = (write: () => Promise<void>): Promise<void> => {
     const writesWhenAsked = writesWithoutLock.current;
     // A write made without the lock while this one waited already holds the
-    // newer edits. This write would put older ones back, so it is not made.
+    // more recent edits. This write would put older ones back, so it is not
+    // made.
     return coordinate(() =>
       writesWithoutLock.current === writesWhenAsked
         ? write()
@@ -450,11 +451,11 @@ export function useContentEditorPersistence({
     /**
      * A recovery clear or snapshot. It waits for the workspace lock. It is
      * not made if this tab wrote its record without the lock in that time,
-     * because that write holds newer edits (#373).
+     * because that write holds more recent edits (#373).
      */
-    clear: () => writeAfterLock(() => controller.clear()),
+    clear: () => writeUnlessNewerRecord(() => controller.clear()),
     snapshot: (snapshotEdits: ReadonlyArray<StaleRecoveryEdit>) =>
-      writeAfterLock(() =>
+      writeUnlessNewerRecord(() =>
         controller.snapshot(baseRevision, snapshotEdits),
       ),
   };
