@@ -172,6 +172,14 @@ factories already follow. The reference installation passes
   `toPageCompositionIdentity` does with the registry, so a record for a page
   with a registered section matches that page.
 
+  A record written before this change holds registered text only inside the
+  structure record. Before recovery compares the edits,
+  `withFieldRecordsFromStructure` gives a field record for each text that a
+  structure record changes in a section that both the record and its base
+  hold. A field record the record already holds stays as it is. Schema-upgrade
+  recovery (`durableSchemaRecoveryEdits`) also carries each translation, with
+  `translationRecoveryEdits`, in the record shape #299 uses.
+
 ### 4. A registered rich-text prop is a published rich-text file
 
 Spec #291 section 7 says registered rich-text props become published

@@ -31,7 +31,11 @@ import {
   readContentEditorOutbox,
   writeContentEditorOutbox,
 } from "../src/content-editor-outbox";
-import { draftRecoveryEdits } from "../src/content-editor-recovery";
+import {
+  draftRecoveryEdits,
+  preserveStaleEdits,
+  translationRecoveryEdits,
+} from "../src/content-editor-recovery";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -219,6 +223,7 @@ function mount(
   definition: SiteDefinition,
   revision: number,
   staleRecovery?: Readonly<{ id: string; sourceWorkspaceId: string }>,
+  language?: string,
 ): Mounted {
   const host = document.createElement("div");
   host.className = "dashboard";
@@ -238,6 +243,7 @@ function mount(
         showComposition: true,
         selectedPageId: homePage(definition).id,
         pages: listEditorPages(definition),
+        selectedLanguage: language,
         ...(staleRecovery === undefined ? {} : { staleRecovery }),
       }),
     );
@@ -558,6 +564,220 @@ describe("recovering a section move with registered text (#343)", () => {
         homePage(route.stored()).sections.map(({ id }) => id).join() ===
           moved.join() && newsletterTitle(route.stored()) === ownerTitle,
       "the new order and the owner's title to be saved",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** The French newsletter title stored in a draft, if it has one. */
+function frenchTitleOf(definition: SiteDefinition): unknown {
+  return findTranslation(definition, "fr", titlePath, registry)?.value;
+}
+
+describe("recovering French text of a registered section (#343)", () => {
+  const ownerFrench = "Le titre du propriétaire";
+  const otherTabFrench = "Un titre d'un autre onglet";
+
+  it("offers the owner's French title after 'Reload latest', and 'Use my value' restores it", async () => {
+    const workspaceId = "workspace_registered_reload_french";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = startSite(true);
+    const otherTabDraft = setTranslation(
+      startDraft,
+      "fr",
+      titlePath,
+      otherTabFrench,
+      registry,
+    );
+
+    // The owner types a French title. Another tab saved its own first.
+    fakeRevisionsRoute(startDraft, 2, { conflict: true });
+    const first = mount(workspaceId, startDraft, 2, undefined, "fr");
+    await enterEditMode(first.host);
+    await typeTitle(first.host, ownerFrench);
+    await waitFor(
+      () => buttonNamed(first.host, "Reload latest")?.disabled === false,
+      "the 'Reload latest' control",
+    );
+    first.setHead(3, otherTabDraft);
+    await waitFor(
+      () => canvasTitle(first.host)?.textContent === ownerFrench,
+      "the owner's French title kept after the merge",
+    );
+    const reloaded = nextNavigation();
+    await userEvent.click(buttonNamed(first.host, "Reload latest")!);
+    const address = new URL(await reloaded);
+    unmount(first);
+    vi.unstubAllGlobals();
+    await clearContentEditorOutbox(workspaceId);
+
+    const route = fakeRevisionsRoute(otherTabDraft, 3);
+    const second = mount(
+      workspaceId,
+      otherTabDraft,
+      3,
+      {
+        id: address.searchParams.get("recovery")!,
+        sourceWorkspaceId: address.searchParams.get("recoverFrom")!,
+      },
+      "fr",
+    );
+    await waitFor(
+      () => second.host.querySelector(".editor-recovery-conflicts li") !== null,
+      "a recovery conflict",
+    );
+    const row = titleConflict(second.host);
+    expect(row, "the conflict on the French newsletter title").toBeDefined();
+    expect(row!.textContent).toContain("French");
+    expect(row!.textContent).toContain(`Latest: ${otherTabFrench}`);
+    expect(row!.textContent).toContain(`Your unsaved value: ${ownerFrench}`);
+    await userEvent.click(buttonNamed(row!, "Use my value")!);
+    await waitFor(
+      () => frenchTitleOf(route.stored()) === ownerFrench,
+      "the owner's French title to be saved",
+    );
+    expect(newsletterTitle(route.stored())).toBe(startTitle);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("restores the owner's French title after a crash before the save", async () => {
+    const workspaceId = "workspace_registered_crash_french";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = startSite(true);
+
+    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const first = mount(workspaceId, startDraft, 2, undefined, "fr");
+    await enterEditMode(first.host);
+    await typeTitle(first.host, ownerFrench);
+    await waitForRecordWith(workspaceId, ownerFrench);
+    unmount(first);
+    vi.unstubAllGlobals();
+
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const second = mount(workspaceId, startDraft, 2, undefined, "fr");
+    await waitFor(
+      () => second.host.textContent?.includes("Unsaved browser edits were") === true,
+      "the recovery message",
+    );
+    expect(second.host.textContent).toContain(
+      "Unsaved browser edits were recovered. Some are in French.",
+    );
+    await waitFor(
+      () => frenchTitleOf(route.stored()) === ownerFrench,
+      "the owner's French title to be saved",
+    );
+    expect(newsletterTitle(route.stored())).toBe(startTitle);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * The records an editor before #343 kept when the owner typed `title` in
+ * English and `french` in French: the page's structure record, which holds
+ * the English text, and a French field record. It kept no field record for
+ * registered text.
+ */
+function recordsBefore343(
+  startDraft: SiteDefinition,
+  title: string,
+  french: string,
+) {
+  const working = setTranslation(
+    withTitle(startDraft, title),
+    "fr",
+    titlePath,
+    french,
+    registry,
+  );
+  const home = homePage(startDraft);
+  return [
+    {
+      path: "slot_home_sections",
+      value: JSON.stringify({
+        slotId: "slot_home_sections",
+        components: homePage(working).sections,
+      }),
+      baseValue: JSON.stringify({
+        slotId: "slot_home_sections",
+        components: home.sections,
+      }),
+    },
+    ...translationRecoveryEdits(startDraft, working),
+  ];
+}
+
+describe("recovering a record written before #343", () => {
+  const ownerFrench = "Le titre du propriétaire";
+
+  it("restores both titles from a browser outbox record after a crash", async () => {
+    const workspaceId = "workspace_registered_old_outbox";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = startSite(true);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: recordsBefore343(startDraft, ownerTitle, ownerFrench),
+    });
+
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    await waitFor(
+      () => reopened.host.textContent?.includes("Unsaved browser edits were") === true ||
+        reopened.host.textContent?.includes("already in this draft") === true,
+      "the recovery message",
+    );
+    expect(reopened.host.textContent).toContain(
+      "Unsaved browser edits were recovered.",
+    );
+    // Recovery puts back every edit before the first save, so that save
+    // carries both titles.
+    await waitFor(
+      () => frenchTitleOf(route.stored()) === ownerFrench,
+      "the French title to be saved",
+    );
+    expect(newsletterTitle(route.stored())).toBe(ownerTitle);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("offers the English title from a 'Reload latest' record, and 'Use my value' restores it", async () => {
+    const workspaceId = "workspace_registered_old_reload";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = startSite(true);
+    const otherTabDraft = withTitle(startDraft, otherTabTitle);
+    const recoveryId = "recovery-before-343";
+    expect(
+      preserveStaleEdits(
+        window.localStorage,
+        recoveryId,
+        workspaceId,
+        recordsBefore343(startDraft, ownerTitle, ownerFrench),
+      ),
+    ).toBe(true);
+
+    const route = fakeRevisionsRoute(otherTabDraft, 3);
+    const reopened = mount(workspaceId, otherTabDraft, 3, {
+      id: recoveryId,
+      sourceWorkspaceId: workspaceId,
+    });
+    // Recovery has run once it lists a conflict or says what it recovered.
+    await waitFor(
+      () =>
+        reopened.host.querySelector(".editor-recovery-conflicts li") !== null ||
+        reopened.host.textContent?.includes(
+          "Unsaved edits were recovered in this fresh workspace.",
+        ) === true,
+      "the recovery to run",
+    );
+    const row = titleConflict(reopened.host);
+    expect(row, "the conflict on the newsletter title").toBeDefined();
+    expect(row!.textContent).toContain(`Latest: ${otherTabTitle}`);
+    expect(row!.textContent).toContain(`Your unsaved value: ${ownerTitle}`);
+    await userEvent.click(buttonNamed(row!, "Use my value")!);
+    await waitFor(
+      () =>
+        newsletterTitle(route.stored()) === ownerTitle &&
+        frenchTitleOf(route.stored()) === ownerFrench,
+      "both titles to be saved",
     );
     await clearContentEditorOutbox(workspaceId);
   });

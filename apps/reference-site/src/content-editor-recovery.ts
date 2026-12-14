@@ -721,6 +721,124 @@ export function excludeCompositionOwnedEdits(
   });
 }
 
+/**
+ * The sections of a stored page structure, or `null` when it is not one.
+ * Only an object with a string `id` and a string `type` counts as a section.
+ */
+function storedCompositionSections(
+  serialized: string,
+): PageSection[] | null {
+  try {
+    const composition: unknown = JSON.parse(serialized);
+    if (
+      typeof composition !== "object" ||
+      composition === null ||
+      !("components" in composition) ||
+      !Array.isArray(composition.components) ||
+      !composition.components.every(
+        (component: unknown) =>
+          typeof component === "object" &&
+          component !== null &&
+          "id" in component &&
+          typeof component.id === "string" &&
+          "type" in component &&
+          typeof component.type === "string",
+      )
+    ) {
+      return null;
+    }
+    return composition.components as PageSection[];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The recovery edits, with a field record for each text a structure record
+ * changes in a section the page already holds.
+ *
+ * A structure record restores the sections of a page and their order, and
+ * keeps the text of a section the page already holds. An editor before #343
+ * kept the text of a registered section only inside the structure record. So
+ * each such text gets its own field record here, and it is compared and
+ * applied like any other field. A field record already in `edits` stays as it
+ * is. `definition` is the draft the edits are recovered into: it names the
+ * page of each structure record, and so the field paths.
+ */
+export function withFieldRecordsFromStructure(
+  definition: SiteDefinition,
+  edits: ReadonlyArray<StaleRecoveryEdit>,
+): StaleRecoveryEdit[] {
+  const keys = new Set(edits.map((edit) => recoveryEditKey(edit)));
+  const added: StaleRecoveryEdit[] = [];
+  for (const edit of edits) {
+    if (!isPageCompositionSlotId(edit.path) || edit.language !== undefined) {
+      continue;
+    }
+    const page = findPageByCompositionSlotId(definition, edit.path);
+    if (page === undefined) continue;
+    const record = upgradeLegacyStructuralRecoveryEdit(edit);
+    const target = storedCompositionSections(record.value);
+    const base = storedCompositionSections(record.baseValue);
+    if (target === null || base === null) continue;
+    const baseById = new Map(base.map((section) => [section.id, section]));
+    // Only a section both sides hold, as the same component. A section the
+    // record adds travels whole inside the structure record.
+    const held = target.filter((section) => {
+      const before = baseById.get(section.id);
+      return (
+        before !== undefined &&
+        installedPageComponentRegistry.keyFor(before) ===
+          installedPageComponentRegistry.keyFor(section)
+      );
+    });
+    if (held.length === 0) continue;
+    const prefixes = held.map(({ id }) => pageFieldPath(page, `${id}.`));
+    const fieldsOf = (sections: ReadonlyArray<PageSection>) => {
+      try {
+        return recoveryFields({
+          ...definition,
+          pages: definition.pages.map((candidate) =>
+            candidate.id === page.id
+              ? { ...candidate, sections: [...sections] }
+              : candidate,
+          ),
+        }).filter(({ path }) =>
+          prefixes.some((prefix) => path.startsWith(prefix)),
+        );
+      } catch {
+        // A stored section the field list cannot read gives no field
+        // records. The structure record still reports it.
+        return [];
+      }
+    };
+    const before = new Map(
+      fieldsOf(held.map(({ id }) => baseById.get(id)!)).map(
+        (field) => [field.path, field] as const,
+      ),
+    );
+    for (const field of fieldsOf(held)) {
+      const earlier = before.get(field.path);
+      if (
+        earlier === undefined ||
+        earlier.format !== field.format ||
+        JSON.stringify(earlier.value) === JSON.stringify(field.value) ||
+        keys.has(field.path)
+      ) {
+        continue;
+      }
+      keys.add(field.path);
+      added.push({
+        path: field.path,
+        format: field.format,
+        value: field.value,
+        baseValue: earlier.value,
+      } as StaleRecoveryEdit);
+    }
+  }
+  return [...edits, ...added];
+}
+
 export function recoveryToForward(
   destinationIsStale: boolean,
   activeRecovery: StaleRecoveryPointer | undefined,
@@ -871,6 +989,9 @@ export function recoverStaleEdits(
   sourceWorkspaceId: string,
   destinationValues: ReadonlyMap<string, string>,
   richTextPaths: ReadonlySet<string> = new Set(),
+  // The draft the edits are recovered into. With it, a structure record
+  // written before #343 gives a field record for each text it changes.
+  destination?: SiteDefinition,
 ): Readonly<{
   available: boolean;
   recovered: StaleRecoveryEdit[];
@@ -888,11 +1009,12 @@ export function recoverStaleEdits(
     }
     const recovered: StaleRecoveryEdit[] = [];
     const conflicts: StaleRecoveryConflict[] = [];
-    for (const persistedEdit of recovery.edits) {
-      const edit = upgradeLegacyRichTextRecoveryEdit(
-        persistedEdit,
-        richTextPaths,
-      );
+    const upgraded = recovery.edits.map((edit) =>
+      upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths),
+    );
+    for (const edit of destination === undefined
+      ? upgraded
+      : withFieldRecordsFromStructure(destination, upgraded)) {
       const currentValue = destinationValues.get(recoveryEditKey(edit));
       if (currentValue === undefined) {
         conflicts.push({ ...edit, currentValue: null, reason: "missing" });

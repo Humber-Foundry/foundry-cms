@@ -17,6 +17,7 @@ import {
   excludeCompositionOwnedEdits,
   mergeRecoverySources,
   recoveryFields,
+  translationRecoveryEdits,
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 
@@ -163,7 +164,14 @@ export function durableSchemaRecoveryEdits(
       ),
     );
   }
-  return [...compositionEdits, ...mediaEdits, ...keptFieldEdits];
+  return [
+    ...compositionEdits,
+    ...mediaEdits,
+    ...keptFieldEdits,
+    // Each translation under its language and path, so a French change
+    // saved in the old workspace is carried too (#343).
+    ...translationRecoveryEdits(base, current),
+  ];
 }
 
 export function mergeDurableAndOutboxRecoveryEdits(

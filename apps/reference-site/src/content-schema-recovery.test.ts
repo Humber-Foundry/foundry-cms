@@ -6,6 +6,7 @@ import {
   homePage,
   referenceSiteDefinition,
   serializeRichTextDocument,
+  setTranslation,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -14,8 +15,12 @@ import {
   mergeDurableAndOutboxRecoveryEdits,
   upgradeSiteDefinitionForCurrentSchema,
 } from "./content-schema-recovery";
-import { applyStructuralRecovery } from "./content-editor-recovery";
+import {
+  applyStructuralRecovery,
+  noTranslation,
+} from "./content-editor-recovery";
 import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
+import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
 function legacyDefinition(
@@ -348,6 +353,56 @@ describe("content schema recovery", () => {
       path: "section_newsletter.props.title",
       baseValue: newsletter.props.title,
       value: "Typed title",
+    });
+  });
+
+  it("carries a durable French edit, to built-in and registered text (#343)", () => {
+    const twoLanguages = (definition: typeof installedSiteDefinition) => ({
+      ...definition,
+      site: {
+        ...definition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "single" as const,
+        },
+      },
+    });
+    const base = setTranslation(
+      twoLanguages(installedSiteDefinition),
+      "fr",
+      "section_newsletter.props.title",
+      "Recevez la lettre",
+      installedPageComponentRegistry,
+    );
+    const current = setTranslation(
+      setTranslation(
+        base,
+        "fr",
+        "section_newsletter.props.title",
+        "Abonnez-vous",
+        installedPageComponentRegistry,
+      ),
+      "fr",
+      "section_hero.title",
+      "Un titre en français",
+      installedPageComponentRegistry,
+    );
+
+    const edits = durableSchemaRecoveryEdits(base, current);
+    expect(edits).toContainEqual({
+      path: "section_newsletter.props.title",
+      language: "fr",
+      format: "plainText",
+      baseValue: "Recevez la lettre",
+      value: "Abonnez-vous",
+    });
+    expect(edits).toContainEqual({
+      path: "section_hero.title",
+      language: "fr",
+      format: "plainText",
+      baseValue: noTranslation,
+      value: "Un titre en français",
     });
   });
 });

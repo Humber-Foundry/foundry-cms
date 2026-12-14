@@ -33,6 +33,7 @@ import {
   resolveStructuralRecovery,
   synchronizeStaleEdits,
   upgradeLegacyRichTextRecoveryEdit,
+  withFieldRecordsFromStructure,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -1202,6 +1203,76 @@ describe("the text of a registered section (#343)", () => {
         record.path,
       ),
     ).toBe(identity);
+  });
+
+  describe("a record written by an editor before #343", () => {
+    // Such an editor kept registered text only inside the page's structure
+    // record, with no field record.
+    const oldRecord = (working: SiteDefinition) => ({
+      path: toPageComposition(homePage(working)).slotId,
+      value: JSON.stringify(toPageComposition(homePage(working))),
+      baseValue: JSON.stringify(toPageComposition(homePage(start))),
+    });
+    const titleRecord = {
+      path: titlePath,
+      format: "plainText" as const,
+      value: "Typed title",
+      baseValue: startTitle,
+    };
+    const recover = (
+      record: ReturnType<typeof oldRecord>,
+      destination: SiteDefinition,
+    ) => {
+      const storage = createStorage();
+      preserveStaleEdits(storage, "recovery-old", "workspace-old", [record]);
+      return recoverStaleEdits(
+        storage,
+        "recovery-old",
+        "workspace-old",
+        planStructuralFirstRecovery(destination, []).destinationValues,
+        new Set(),
+        destination,
+      );
+    };
+
+    it("offers its registered text back when the draft still holds the start text", () => {
+      expect(recover(oldRecord(typed), start).recovered).toContainEqual(
+        titleRecord,
+      );
+    });
+
+    it("offers its registered text as a conflict when another draft changed it", () => {
+      expect(recover(oldRecord(typed), elsewhere).conflicts).toContainEqual({
+        ...titleRecord,
+        currentValue: "Title saved elsewhere",
+        reason: "changed",
+      });
+    });
+
+    it("offers its registered text back when the record also moves the section", () => {
+      const home = homePage(typed);
+      const at = home.sections.findIndex(({ id }) => id === "section_newsletter");
+      const sections = [...home.sections];
+      [sections[at - 1], sections[at]] = [sections[at]!, sections[at - 1]!];
+      const moved: SiteDefinition = {
+        ...typed,
+        pages: typed.pages.map((page) =>
+          page.id === home.id ? { ...page, sections } : page,
+        ),
+      };
+      const { recovered } = recover(oldRecord(moved), start);
+      expect(recovered).toContainEqual(titleRecord);
+      expect(recovered.some(({ path }) => path === oldRecord(moved).path)).toBe(
+        true,
+      );
+    });
+
+    it("keeps a field record the record already holds", () => {
+      const own = { ...titleRecord, value: "Field record title" };
+      expect(
+        withFieldRecordsFromStructure(start, [oldRecord(typed), own]),
+      ).toEqual([oldRecord(typed), own]);
+    });
   });
 
   it("offers the current value of a registered text to recovery", () => {

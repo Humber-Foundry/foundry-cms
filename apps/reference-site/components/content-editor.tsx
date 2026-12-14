@@ -64,6 +64,7 @@ import {
   resolveStructuralRecovery,
   synchronizeStaleEdits,
   upgradeLegacyRichTextRecoveryEdit,
+  withFieldRecordsFromStructure,
   type StaleRecoveryConflict,
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
@@ -637,8 +638,13 @@ export function ContentEditor({
         if (cancelled || record === null || record.edits.length === 0) {
           return;
         }
-        const recoveredEdits = record.edits.map((edit) =>
-          upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths),
+        // A structure record written before #343 also gives a field record
+        // for each text it changes.
+        const recoveredEdits = withFieldRecordsFromStructure(
+          state.workingDefinition,
+          record.edits.map((edit) =>
+            upgradeLegacyRichTextRecoveryEdit(edit, richTextPaths),
+          ),
         );
         recoveryPending.current = mergeRecoverySources(
           recoveryPending.current,
@@ -899,6 +905,7 @@ export function ContentEditor({
       staleRecovery.sourceWorkspaceId,
       destinationValues,
       richTextPaths,
+      state.workingDefinition,
     );
     if (!recovery.available) {
       setRecoverySourcesReady(true);
@@ -926,6 +933,7 @@ export function ContentEditor({
         staleRecovery.sourceWorkspaceId,
         projectedRecovery.destinationValues,
         richTextPaths,
+        state.workingDefinition,
       );
       if (!recovery.available) {
         setRecoverySourcesReady(true);
