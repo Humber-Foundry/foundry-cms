@@ -11,6 +11,7 @@ import {
   translationWork,
   updateEditableSiteField,
   type TranslationClear,
+  type TranslationSaveChanges,
   createBlogPostId,
   findPageById,
   foundationPageComponentRegistry,
@@ -802,7 +803,8 @@ function postStartedInLanguage(
   definition: SiteDefinition,
   post: BlogPost,
   language: string,
-): BlogPost {
+  pageComponents: PageComponentRegistry,
+): Readonly<{ post: BlogPost; translations: TranslationSaveChanges }> {
   // In any other language, the post's default-language fields would show
   // text that is not in that language.
   if (
@@ -816,11 +818,12 @@ function postStartedInLanguage(
     );
   }
   const shown: BlogPost = { ...post, languages: [language] };
-  let withPost: SiteDefinition = {
+  const withPost: SiteDefinition = {
     ...definition,
     blog: { ...definition.blog, posts: [...definition.blog.posts, shown] },
   };
-  for (const field of listTranslatableSiteFields(withPost)) {
+  let working = withPost;
+  for (const field of listTranslatableSiteFields(withPost, pageComponents)) {
     if (
       field.owner.kind !== "post" ||
       field.owner.postId !== post.id ||
@@ -828,9 +831,14 @@ function postStartedInLanguage(
     ) {
       continue;
     }
-    withPost = setTranslation(withPost, language, field.path, field.value);
+    working = setTranslation(working, language, field.path, field.value);
   }
-  return withPost.blog.posts.find(({ id }) => id === post.id)!;
+  // The same split every other language write uses, so the create stores
+  // these translations exactly as a save would.
+  return {
+    post: shown,
+    translations: translationSaveChanges(withPost, working, pageComponents),
+  };
 }
 
 const englishLanguageNames = new Intl.DisplayNames(["en"], { type: "language" });
@@ -2058,18 +2066,26 @@ export function createMcpDraftApplication({
           const { definition } = await application.queries.getCurrent();
           const written = namesOtherLanguage(definition, input.language)
             ? (requireTranslationLanguage(definition, input.language),
-              postStartedInLanguage(definition, post, input.language))
-            : post;
+              postStartedInLanguage(
+                definition,
+                post,
+                input.language,
+                pageComponents,
+              ))
+            : { post, translations: undefined };
           const {
             revision: _revision,
             collectionState: _collectionState,
             targetVisibility: _targetVisibility,
             ...created
-          } = written;
+          } = written.post;
           const saved = await application.commands.createBlogPost({
             ...command,
             siteId: principal.siteId,
             post: created,
+            ...(written.translations === undefined
+              ? {}
+              : { translations: written.translations }),
           });
           return {
             revision: saved,

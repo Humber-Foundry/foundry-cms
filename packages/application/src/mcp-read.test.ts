@@ -11,6 +11,7 @@ import {
   referenceSiteDefinition,
   resolvePageSeo,
   setTranslation,
+  editorPageFieldPaths,
   translationWork,
   updateEditableSiteField,
   type SiteDefinition,
@@ -885,10 +886,14 @@ describe("MCP reads in one language", () => {
   })();
   const homeId = homePage(twoLanguages).id;
   const postId = twoLanguages.blog.posts[0]!.id;
+  // A page counts what the page editor counts for it: its own texts, the
+  // texts of the whole site and of every post shown in French (#298; #300
+  // decides whether post texts stay). A post counts its own texts.
   const counts = (kind: "page" | "post", contentId: string) => {
-    const work = translationWork(twoLanguages, "fr").filter(({ owner }) =>
+    const pagePaths = new Set(editorPageFieldPaths(twoLanguages, contentId));
+    const work = translationWork(twoLanguages, "fr").filter(({ owner, path }) =>
       kind === "page"
-        ? owner.kind === "page" && owner.pageId === contentId
+        ? pagePaths.has(path)
         : owner.kind === "post" && owner.postId === contentId,
     );
     return {
@@ -912,6 +917,25 @@ describe("MCP reads in one language", () => {
       }),
     );
     expect(site.result).not.toHaveProperty("translationCounts");
+  });
+
+  it("reports the default language as the locale when the installation locale names another language", async () => {
+    const french: SiteDefinition = {
+      ...twoPageDefinition,
+      site: {
+        ...twoPageDefinition.site,
+        languages: { default: "fr", available: ["fr"], addressMode: "single" },
+      },
+    };
+    const { application } = fixture({ definition: french });
+
+    const site = await application.getSite(principal);
+
+    // The installation locale is en-CA, which is not French, so an older
+    // client that reads `locale` is told the site's own default.
+    expect(site.result).toEqual(
+      expect.objectContaining({ locale: "fr", defaultLanguage: "fr" }),
+    );
   });
 
   it("reads the site in French with the counts of every page and post", async () => {

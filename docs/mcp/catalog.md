@@ -343,12 +343,22 @@ An agent translates from this list: it sends each text with
 `foundry.site.get`, `foundry.content.list` and `foundry.content.get` take an
 optional `language`. Without it they answer as before, and `foundry.site.get`
 and `foundry://site` also report `languages`, `defaultLanguage` and
-`addressMode`. `locale` stays for older clients. With a language, the answer
+`addressMode`. `locale` stays for older clients, which read it as the
+default language. It is the installation's locale (for example `en-CA`)
+when that locale's language is the default language, so a one-language
+site reports what it reported before. Otherwise it is the default language
+tag (for example `fr`). With a language, the answer
 is that language view: translated text, and no page, post or section hidden
 in it. `foundry.site.get` adds `translationCounts`, one entry per page and
 post, and each list item and document adds `translations`, with the count of
-`missing` and `outOfDate` texts. A cursor is bound to its language. A
-language the site does not have is refused with `language_not_on_site`.
+`missing` and `outOfDate` texts. A post counts its own texts. A page counts
+what the page editor counts for it: its own texts, the texts of the whole
+site, and the texts of every post shown in that language. So one missing
+post title counts on every page and on its post. #300 decides whether post
+texts stay in a page's count. A slug with no translation uses the
+default-language slug, so it is never counted as missing. A cursor is bound
+to its language. A language the site does not have is refused with
+`language_not_on_site`.
 
 ### Add, rename, copy and remove a page
 
@@ -552,10 +562,12 @@ default-language post.
 
 - `foundry.blog.update` in another language writes only that language's
   text, as translations, through the same split the page editor uses. The
-  default-language post does not change. It may set the share image
-  description (`seo.shareImage.alt`). A write that changes a shared field —
-  the header image, the share image address, the post's `languages`, or the
-  header image description — is refused whole
+  default-language post does not change. The slug, title, summary, body, SEO
+  texts and share image description (`seo.shareImage.alt`) are translatable.
+  A French slug that another post already has in French is refused with
+  `blog_post_refused`, as a clash in the default language is. A write that
+  changes a shared field — the header image or share image address, the
+  post's `languages`, or the header image description — is refused whole
   with `post_shared_field_in_language`, and nothing is written. The header
   image description is not yet a translatable field (#374).
 - `foundry.blog.create` in another language makes a post shown in that

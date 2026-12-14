@@ -334,7 +334,7 @@ copies of the text, plus about 45 bytes for each entry's path key and
     choice, like the section's place on the page, so `foundry.page.restructure`
     `show_in` and `hide_in` go through the composition boundary.
 
-  Three choices the spec did not make were decided for #298:
+  Five choices the spec did not make were decided for #298:
 
   1. `foundry.translation.list` reads the current revision of a draft, with
      `content.draft`, the same scope as `foundry.workspace.get`. An agent
@@ -357,13 +357,27 @@ copies of the text, plus about 45 bytes for each entry's path key and
      a post cannot start in French.
   3. `foundry.blog.update` in a language that is not the default refuses the
      whole write, with `post_shared_field_in_language`, when it changes
-     anything every language shares: the header image, the share image
-     address, the post's `languages`, or any other field that is not
-     translatable text. Nothing is written. It may set the share image
-     description (`seo.shareImage.alt`). The header image description is not
-     yet a field, so a change to it in another language is refused the same
-     way; it waits for #374. Rejected: ignoring the shared field without
-     telling the agent.
+     anything every language shares: the image addresses, the post's
+     `languages`, or any other field that is not translatable text, such as
+     the visibility and the dates. Nothing is written. The translatable post
+     fields are the ones spec #291 section 2.2 names: the slug, title,
+     summary, body, SEO texts and the share image description
+     (`seo.shareImage.alt`). A translated slug must be unique among posts in
+     its language (section 2.3), and a slug with no translation is not a
+     missing translation. The header image description is not yet a field,
+     so a change to it in another language is refused the same way; it
+     waits for #374. Rejected: ignoring the shared field without telling the
+     agent.
+  4. The MCP count for a page is the page editor's count, from one function,
+     `editorPageFieldPaths`: the page's own texts, the texts of the whole
+     site, and the texts of every post shown in the language. Rejected for
+     now: leaving post texts out of a page's count, because that changes the
+     editor in an MCP ticket. #300 owns the page counts and decides it.
+  5. `foundry://site` keeps `locale` for older clients as the default
+     language. The installation's locale stays when its language is the
+     default language; otherwise `locale` is the default language tag.
+     Rejected: always the installation's locale, because a site whose default
+     is French would then report an English locale.
 
 ## Alternatives considered
 

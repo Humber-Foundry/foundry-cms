@@ -158,12 +158,19 @@ type BlogPostMutationCommand = Readonly<{
   idempotencyKey: string;
 }>;
 
+/**
+ * Start one post. `translations` is optional: the edits and cleared
+ * translations `translationSaveChanges` built for a post started in another
+ * language (issue #298). They are written after the post, in the same
+ * revision.
+ */
 export type CreateBlogPostCommand = BlogPostMutationCommand &
   Readonly<{
     post: Omit<
       BlogPost,
       "revision" | "collectionState" | "targetVisibility"
     >;
+    translations?: TranslationSaveChanges;
   }>;
 
 /**
@@ -1192,8 +1199,36 @@ export function createContentRevisionApplication({
   }
 
   /**
+   * The definition with a new post's first translations written. They are
+   * part of the post's first revision, so its revision stays as the create
+   * set it.
+   */
+  function startedBlogPostDefinition(
+    created: SiteDefinition,
+    postId: BlogPostId,
+    translations: TranslationSaveChanges,
+  ): SiteDefinition {
+    const before = created.blog.posts.find(({ id }) => id === postId)!;
+    const translated = composedAndEditedDefinition(
+      created,
+      [],
+      translations.edits,
+      translations.cleared,
+    );
+    return {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((post) =>
+          post.id === postId ? { ...post, revision: before.revision } : post,
+        ),
+      },
+    };
+  }
+
+  /**
    * The definition with one post's translations written, and the post's
-   * revision raised as any edit of the post raises it.
+   * revision raised once, as any edit of the post raises it.
    */
   function translatedBlogPostDefinition(
     definition: SiteDefinition,
@@ -1213,12 +1248,17 @@ export function createContentRevisionApplication({
       translations.edits,
       translations.cleared,
     );
+    // A field edit raises the post's revision already. A write that only
+    // clears translations does not, so it is raised here, once.
+    const before = definition.blog.posts.find(({ id }) => id === postId)!;
     return {
       ...translated,
       blog: {
         ...translated.blog,
         posts: translated.blog.posts.map((post) =>
-          post.id === postId ? { ...post, revision: post.revision + 1 } : post,
+          post.id === postId && post.revision === before.revision
+            ? { ...post, revision: post.revision + 1 }
+            : post,
         ),
       },
     };
@@ -1726,13 +1766,21 @@ export function createContentRevisionApplication({
             const persisted = await persistDefinitionMutationWithReplay({
               command,
               requestIdentity: { operation: "create_blog_post", ...command },
-              mutate: (definition) =>
-                createBlogPostDefinition(
+              mutate: (definition) => {
+                const created = createBlogPostDefinition(
                   definition,
                   command.siteId,
                   command.post,
                   isDefinition,
-                ),
+                );
+                return command.translations === undefined
+                  ? created
+                  : startedBlogPostDefinition(
+                      created,
+                      command.post.id,
+                      command.translations,
+                    );
+              },
               blogTransitions: [
                 {
                   commandType: "blog.post.create",

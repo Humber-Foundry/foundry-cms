@@ -4132,8 +4132,11 @@ describe("MCP blog writes in one language", () => {
     await update(1, "fr", { post: french, language: "fr" });
 
     const after = stored(await current(), postId);
-    expect({ ...after, revision: english.revision, translations: undefined }).toEqual({
+    // One write raises the post's revision once.
+    expect(english.revision).toBe(1);
+    expect({ ...after, translations: undefined }).toEqual({
       ...english,
+      revision: 2,
       translations: undefined,
     });
     const view = languageView(await current(), "fr").definition;
@@ -4146,6 +4149,62 @@ describe("MCP blog writes in one language", () => {
       },
       body: createRichTextDocumentFromPlainText("Ouverture à dix heures."),
     });
+  });
+
+  it("writes a French slug as a translation, and a missing slug is not translation work", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-slug");
+    const english = stored(await current(), postId);
+
+    // The same slug as the English one is no French slug at all.
+    await update(1, "fr-text", { post: french, language: "fr" });
+    expect(
+      translationWork(await current(), "fr").map(({ path }) => path),
+    ).not.toContain(`${postId}.slug`);
+    expect(stored(await current(), postId).translations?.fr?.[`${postId}.slug`]).toBeUndefined();
+
+    await update(2, "fr-slug", {
+      post: { ...french, slug: "journee-portes-ouvertes" },
+      language: "fr",
+    });
+
+    const after = stored(await current(), postId);
+    expect(after.slug).toBe(english.slug);
+    expect(after.translations?.fr?.[`${postId}.slug`]).toEqual({
+      value: "journee-portes-ouvertes",
+      basis: english.slug,
+    });
+    expect(stored(languageView(await current(), "fr").definition, postId).slug).toBe(
+      "journee-portes-ouvertes",
+    );
+  });
+
+  it("refuses a French slug that another post already has in French, and writes nothing", async () => {
+    const { fixtureValue, principalValue, workspaceId, postId, current, update } =
+      await draftWithPost("blog-language-slug-clash");
+    // A second post with no French slug has its English slug in French too.
+    await fixtureValue.application.createBlogPost(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 1,
+        idempotencyKey: "create-blog-language-slug-clash-other",
+        post: { ...post, slug: "autumn-fair", title: "Autumn fair" },
+      },
+      context,
+    );
+    const before = await current();
+
+    await expect(
+      update(2, "fr-clash", {
+        post: { ...french, slug: "autumn-fair" },
+        language: "fr",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      // The site's own rule that no two posts share a slug in one language.
+      reason: "blog_post_refused",
+    });
+    expect(await current()).toEqual(before);
   });
 
   it("keeps every translation when an update names no language", async () => {
@@ -4231,9 +4290,11 @@ describe("MCP blog writes in one language", () => {
         .queries.getCurrent()
         .then(({ definition }) => definition);
     const createdPost = stored(await current(), created.postId);
+    // The French translations are part of the post's first revision.
     expect(createdPost).toMatchObject({
       title: "Journée portes ouvertes",
       languages: ["fr"],
+      revision: 1,
     });
     expect(createdPost.translations?.fr?.[`${created.postId}.title`]).toEqual({
       value: "Journée portes ouvertes",

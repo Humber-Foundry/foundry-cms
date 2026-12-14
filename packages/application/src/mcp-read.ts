@@ -2,6 +2,7 @@ import {
   designContract,
   findPageById,
   foundationPageComponentRegistry,
+  editorPageFieldPaths,
   languageView,
   resolvePageSeo,
   sectionTypeTextFields,
@@ -297,28 +298,51 @@ export function mcpReadLanguage(
 
 /**
  * The count of missing and out-of-date texts of every page and post in one
- * language, keyed by `<kind>:<id>`. It counts the same list
- * `foundry.translation.list` returns (`translationWork`).
+ * language. It counts the items `foundry.translation.list` returns
+ * (`translationWork`).
+ *
+ * A post counts its own texts. A page counts the texts the page editor
+ * counts for it (`editorPageFieldPaths`): its own texts, the texts of the
+ * whole site, and the texts of every post shown in the language. Issue #300
+ * decides whether post texts stay in a page's count.
  */
 function translationCountsByContent(
   definition: SiteDefinition,
   language: string,
   pageComponents: PageComponentRegistry,
 ): (kind: PublishedContentKind, contentId: string) => McpTranslationCounts {
-  const counts = new Map<string, { missing: number; outOfDate: number }>();
-  for (const item of translationWork(definition, language, pageComponents)) {
-    if (item.owner.kind === "site") continue;
-    const key =
-      item.owner.kind === "page"
-        ? `page:${item.owner.pageId}`
-        : `post:${item.owner.postId}`;
-    const count = counts.get(key) ?? { missing: 0, outOfDate: 0 };
-    if (item.status === "missing") count.missing += 1;
-    else count.outOfDate += 1;
-    counts.set(key, count);
-  }
-  return (kind, contentId) =>
-    counts.get(`${kind}:${contentId}`) ?? { missing: 0, outOfDate: 0 };
+  const work = translationWork(definition, language, pageComponents);
+  const countOf = (items: ReadonlyArray<(typeof work)[number]>) => ({
+    missing: items.filter(({ status }) => status === "missing").length,
+    outOfDate: items.filter(({ status }) => status === "outOfDate").length,
+  });
+  return (kind, contentId) => {
+    if (kind === "post") {
+      return countOf(
+        work.filter(
+          ({ owner }) => owner.kind === "post" && owner.postId === contentId,
+        ),
+      );
+    }
+    const paths = new Set(
+      editorPageFieldPaths(definition, contentId, pageComponents),
+    );
+    return countOf(work.filter(({ path }) => paths.has(path)));
+  };
+}
+
+/**
+ * The `locale` `foundry://site` reports. An older client reads it as the
+ * site's default language. The installation's locale (for example `en-CA`)
+ * stays when its language is the default language, so a one-language site
+ * reports what it reported before languages. Otherwise the default language
+ * tag is the locale.
+ */
+function defaultLocale(installationLocale: string, defaultLanguage: string): string {
+  const [language] = installationLocale.split(/[-_]/u);
+  return language?.toLowerCase() === defaultLanguage.toLowerCase()
+    ? installationLocale
+    : defaultLanguage;
 }
 
 /** The definition one read shows: the language view, or the whole definition. */
@@ -797,11 +821,7 @@ export function createMcpReadApplication({
             siteId: site.siteId,
             displayName: view.site.name,
             canonicalUrl: siteMetadata.canonicalUrl,
-            // An older client reads `locale` as the site's language. It stays
-            // the installation's locale, as it was before languages. Nothing
-            // checks that it agrees with `defaultLanguage`, which is the
-            // site's own default.
-            locale: siteMetadata.locale,
+            locale: defaultLocale(siteMetadata.locale, languages.default),
             timeZone: siteMetadata.timeZone,
             schemaVersion: definition.schemaVersion,
             liveRelease,

@@ -1,5 +1,5 @@
 import {
-  listEditableSiteFields,
+  editorPageFieldPaths,
   pageFieldPath,
   type PageSection,
   type SiteDefinition,
@@ -8,7 +8,6 @@ import {
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { parseRecoveryEditKey } from "./content-editor-recovery";
-import { fieldsForEditorPage } from "./editor-page-selection";
 
 /**
  * The editor's rules for working in a site language (spec #291 sections 4.1,
@@ -185,19 +184,18 @@ export function sectionIdOfFieldPath(
 
 /**
  * The field paths of one page in field-list order: the page's own fields, the
- * texts the canvas edits, and the fields of the whole site.
+ * texts the canvas edits, the fields of the whole site, and the fields of
+ * every post. MCP counts a page's translations from the same list.
  */
 function pageFieldOrder(definition: SiteDefinition, pageId: string): string[] {
-  return fieldsForEditorPage(
-    listEditableSiteFields(definition, installedPageComponentRegistry),
-    pageId,
-  ).map(({ path }) => path);
+  return editorPageFieldPaths(definition, pageId, installedPageComponentRegistry);
 }
 
 /**
  * The texts that need a translation on one page, in the order the field list
- * shows them: the page's own texts and the texts of the whole site, which
- * show on every page. "Next missing text" walks this list.
+ * shows them: the page's own texts, the texts of the whole site, and the
+ * texts of every post shown in the language. "Next missing text" walks this
+ * list.
  */
 export function missingTranslationsInFieldOrder(
   definition: SiteDefinition,

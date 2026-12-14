@@ -9,6 +9,7 @@ import type {
   Translations,
 } from "./index";
 import {
+  listEditableSiteFields,
   listTranslatableSiteFields,
   serializeSiteDefinitionRichTextForPublication,
   withTranslatableFieldValues,
@@ -851,6 +852,24 @@ export type TranslationWorkItem = Readonly<{
         value: TranslationText;
       }>
   );
+
+/**
+ * The field paths of one page in field-list order, as the page editor lists
+ * them: every field whose page is this page, and every field that names no
+ * page. The fields that name no page are the texts of the whole site and the
+ * texts of every post, so a page's count of missing translations includes
+ * them. The page editor's count and the MCP page count both use this list
+ * (issue #298). Issue #300 decides whether post texts stay in a page's count.
+ */
+export function editorPageFieldPaths(
+  definition: SiteDefinition,
+  pageId: string,
+  pageComponents?: PageComponentRegistry,
+): string[] {
+  return listEditableSiteFields(definition, pageComponents)
+    .filter((field) => field.pageId === undefined || field.pageId === pageId)
+    .map(({ path }) => path);
+}
 
 /**
  * Every text one language still needs, in field-list order (spec #291
