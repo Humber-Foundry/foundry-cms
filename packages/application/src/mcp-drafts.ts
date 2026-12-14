@@ -1103,8 +1103,10 @@ function contentPatch(
     }
     requireTranslationLanguage(working, operation.language);
     translatablePath(operation.field);
-    // A `set` always writes `basis` again, so the same text confirms a
-    // translation that was out of date (decision 14).
+    // A `set` writes `basis` again from the English at this point of the
+    // patch, so the same text confirms a translation that was out of date
+    // (decision 14). An English `set` later in the same patch marks it for
+    // checking, as two patches in that order do (#300).
     working = setTranslation(
       working,
       operation.language,

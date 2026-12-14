@@ -106,7 +106,63 @@ describe("a translation edit that carries its basis", () => {
       { path, value: "English", language: "en", basis: "English B" },
     ]);
 
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({
+      ok: false,
+      errors: { [path]: "Only a translation keeps the text it was checked against." },
+    });
+  });
+
+  it("refuses a blank basis on a text that may not be blank", () => {
+    const result = apply(twoLanguageSite(), [
+      { path, value: "Français", language: "fr", basis: "   " },
+    ]);
+
+    expect(result).toEqual({
+      ok: false,
+      errors: { [path]: "Enter at least one visible character." },
+    });
+  });
+
+  it("refuses a rich-text basis with no visible text", () => {
+    const result = apply(twoLanguageSite(), [
+      {
+        path: richPath,
+        format: "richText",
+        value: serializeRichTextDocument(createRichTextDocumentFromPlainText("Écrivez-nous.")),
+        language: "fr",
+        basis: serializeRichTextDocument(createRichTextDocumentFromPlainText("")),
+      },
+    ]);
+
+    expect(result).toEqual({
+      ok: false,
+      errors: { [richPath]: "Enter at least one visible character." },
+    });
+  });
+
+  it("never stores a basis through a single-field update of the English", () => {
+    const result = updateEditableSiteField(twoLanguageSite(), {
+      path,
+      value: "English",
+      basis: "English B",
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it("stores the basis a single-field translation update carries", () => {
+    const site = withEnglish(twoLanguageSite(), "English C");
+    const result = updateEditableSiteField(site, {
+      path,
+      value: "Français",
+      language: "fr",
+      basis: "English B",
+    });
+
+    expect(findTranslation(result!, "fr", path)).toEqual({
+      value: "Français",
+      basis: "English B",
+    });
   });
 
   it("refuses a plain basis on a rich-text field", () => {

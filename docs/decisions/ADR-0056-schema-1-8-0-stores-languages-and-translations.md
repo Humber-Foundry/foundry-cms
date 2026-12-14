@@ -384,6 +384,15 @@ copies of the text, plus about 45 bytes for each entry's path key and
      group), so "Next missing text" walks the page's count only. Before
      #300 it could stop on a post field that was not on screen. The post
      composer gets its language marks in #302.
+
+     Also for #300: a translation edit in a save may carry `basis`, the
+     default-language text the owner checked the translation against. The
+     server stores it as given. Without it, the server stores the text the
+     save leaves in the field, as before. The editor sends it only when the
+     two differ: the default-language text changed after the check, for
+     example in another tab. A default-language edit may not carry `basis`.
+     No MCP tool takes it. Browser recovery records carry it too, so an
+     unsaved "Still correct" survives a reload.
   5. `foundry://site` keeps `locale` for older clients as the default
      language. The installation's locale stays when its language is the
      default language; otherwise `locale` is the default language tag.

@@ -228,7 +228,7 @@ export function translationRecoveryEdits(
   // keep it (#300): after "Still correct", where only the basis changed, and
   // when the English changed after the check. A French text written against
   // the current English needs none, as in every record before #300.
-  const checkedAgainst = (
+  const recordedBasis = (
     language: string,
     path: string,
   ): Readonly<{ basis?: string }> => {
@@ -256,7 +256,7 @@ export function translationRecoveryEdits(
               format: "richText",
               value: translationText(value) as never,
               baseValue: earlier(language, path),
-              ...checkedAgainst(language, path),
+              ...recordedBasis(language, path),
             } as StaleRecoveryEdit)
           : {
               path,
@@ -264,7 +264,7 @@ export function translationRecoveryEdits(
               format: "plainText",
               value: value as string,
               baseValue: earlier(language, path),
-              ...checkedAgainst(language, path),
+              ...recordedBasis(language, path),
             },
       ];
     }),
@@ -1016,7 +1016,10 @@ function isStaleRecoveryEdit(value: unknown): value is StaleRecoveryEdit {
     typeof value.value === "string" &&
     "baseValue" in value &&
     typeof value.baseValue === "string" &&
-    (!("language" in value) || typeof value.language === "string")
+    (!("language" in value) || typeof value.language === "string") &&
+    // The English a French text was checked against (#300). A record
+    // written before #300 has none.
+    (!("basis" in value) || typeof value.basis === "string")
   );
 }
 

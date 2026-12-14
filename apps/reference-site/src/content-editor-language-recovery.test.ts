@@ -277,4 +277,19 @@ describe("the English a French text was checked against (#300)", () => {
 
     expect(edit).not.toHaveProperty("basis");
   });
+
+  it("restores a check against the English the owner saw, when the English changed before the reload", () => {
+    const stored = storedOutOfDate();
+    const [edit] = translationRecoveryEdits(stored, checked(stored));
+    // Another tab saved English C before this tab came back.
+    const destination = withEnglish(stored, "English C");
+
+    const restored = applyRecoveryEdit(destination, edit!);
+
+    expect(findTranslation(restored!, "fr", titlePath, registry)?.basis).toBe(
+      "English B",
+    );
+    expect(needsCheck(restored!)).toBe(true);
+    expect(recoveryBasisApplied(restored!, edit!)).toBe(true);
+  });
 });

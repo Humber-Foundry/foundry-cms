@@ -301,8 +301,10 @@ Input schema constraints:
   it writes that field's translation. The default-language text does not
   change. The translation stores a copy of the current default-language text
   as its `basis` (ADR-0052 decision 14), so a `set` with the same text
-  confirms a translation that was out of date. A `set` in the default
-  language, or with no `language`, is the ordinary edit.
+  confirms a translation that was out of date. The operations of one patch
+  run in order: a default-language `set` after the translation's `set`
+  marks the translation for checking, as two patches in that order do. A
+  `set` in the default language, or with no `language`, is the ordinary edit.
 - `clear_translation` takes `field` and `language` and takes that
   translation out, so the field shows its default-language text again.
 - A language write is split into translations by `translationSaveChanges`,

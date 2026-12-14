@@ -11,6 +11,7 @@ import {
   type SerializedRichTextDocument,
   type SiteDefinition,
   type SiteHref,
+  type Translation,
 } from "./index";
 import {
   designContract,
@@ -92,24 +93,20 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
     : edit.value;
 }
 
-/** The `basis` of an edit as a translation stores it. */
-function translationBasis(
-  edit: SiteDefinitionEdit & Readonly<{ basis: string }>,
-): string | RichTextDocument {
-  return edit.format === "richText"
-    ? parseSerializedRichTextDocument(edit.basis)
-    : edit.basis;
-}
-
 /**
  * Why the `basis` an edit carries is refused, or `null` when it is accepted
  * or absent. A basis is accepted only on a translation edit. It has the
- * format of the field and passes the same checks as the field's text.
+ * format of the field and passes the same checks as the field's own text:
+ * a text that may not be blank, a list of allowed values, the field's own
+ * check, and visible rich text.
  */
 function basisRefusal(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
-  validate: ((value: string) => string | null) | undefined,
+  binding: Readonly<{
+    field: Readonly<{ optional: boolean; values?: ReadonlyArray<string> }>;
+    validate?: (value: string) => string | null;
+  }>,
 ): string | null {
   if (edit.basis === undefined) return null;
   if (!isTranslationEdit(definition, edit)) {
@@ -120,13 +117,44 @@ function basisRefusal(
   }
   if (edit.format === "richText") {
     try {
-      parseSerializedRichTextDocument(edit.basis);
+      if (!richTextDocumentHasVisibleText(parseSerializedRichTextDocument(edit.basis))) {
+        return "Enter at least one visible character.";
+      }
     } catch {
       return "The checked text does not match the field's format.";
     }
     return null;
   }
-  return validate?.(edit.basis) ?? null;
+  if (!binding.field.optional && edit.basis.trim() === "") {
+    return "Enter at least one visible character.";
+  }
+  if (
+    binding.field.values !== undefined &&
+    !binding.field.values.includes(edit.basis)
+  ) {
+    return `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
+  }
+  return binding.validate?.(edit.basis) ?? null;
+}
+
+/** A translation edit as the translation stores it: its text and basis. */
+function translationEntryOf(
+  edit: SiteDefinitionEdit & Readonly<{ basis: string }>,
+): Translation {
+  return {
+    value: translationValue(edit),
+    basis:
+      edit.format === "richText"
+        ? parseSerializedRichTextDocument(edit.basis)
+        : edit.basis,
+  };
+}
+
+/** Whether an edit carries the basis the owner checked. */
+function carriesBasis(
+  edit: SiteDefinitionEdit,
+): edit is SiteDefinitionEdit & Readonly<{ basis: string }> {
+  return typeof edit.basis === "string";
 }
 
 type EditableSiteFieldBase = Readonly<{
@@ -1508,10 +1536,14 @@ export function updateEditableSiteField(
   ) {
     return null;
   }
+  if (basisRefusal(definition, edit, binding) !== null) {
+    return null;
+  }
   if (isTranslationEdit(definition, edit)) {
     // A translation is checked like the field's own text: a required text
     // may not be blank. The language and the field are checked by
-    // `setTranslation`, which refuses a shared field.
+    // `setTranslation`, which refuses a shared field. A recovered check
+    // keeps the English the owner checked (`basis`, #300).
     if (
       edit.format !== "richText" &&
       !binding.field.optional &&
@@ -1520,13 +1552,21 @@ export function updateEditableSiteField(
       return null;
     }
     try {
-      return setTranslation(
-        definition,
-        edit.language,
-        edit.path,
-        translationValue(edit),
-        pageComponents,
-      );
+      return carriesBasis(edit)
+        ? setTranslationEntry(
+            definition,
+            edit.language,
+            edit.path,
+            translationEntryOf(edit),
+            pageComponents,
+          )
+        : setTranslation(
+            definition,
+            edit.language,
+            edit.path,
+            translationValue(edit),
+            pageComponents,
+          );
     } catch {
       return null;
     }
@@ -1628,11 +1668,7 @@ export function applySiteDefinitionEdits(
       }
     }
     if (errors[edit.path] === undefined) {
-      const failure = basisRefusal(
-        definition,
-        edit,
-        bindings.get(edit.path)?.validate,
-      );
+      const failure = basisRefusal(definition, edit, bindings.get(edit.path)!);
       if (failure !== null) {
         errors[edit.path] = failure;
       }
@@ -1660,27 +1696,21 @@ export function applySiteDefinitionEdits(
   let translated = draft as unknown as SiteDefinition;
   for (const edit of edits) {
     if (!isTranslationEdit(definition, edit)) continue;
-    translated =
-      edit.basis === undefined
-        ? setTranslation(
-            translated,
-            edit.language,
-            edit.path,
-            translationValue(edit),
-            pageComponents,
-          )
-        : setTranslationEntry(
-            translated,
-            edit.language,
-            edit.path,
-            {
-              value: translationValue(edit),
-              basis: translationBasis(
-                edit as SiteDefinitionEdit & Readonly<{ basis: string }>,
-              ),
-            },
-            pageComponents,
-          );
+    translated = carriesBasis(edit)
+      ? setTranslationEntry(
+          translated,
+          edit.language,
+          edit.path,
+          translationEntryOf(edit),
+          pageComponents,
+        )
+      : setTranslation(
+          translated,
+          edit.language,
+          edit.path,
+          translationValue(edit),
+          pageComponents,
+        );
   }
   if (translated !== (draft as unknown as SiteDefinition)) {
     Object.assign(draft, structuredClone(translated));

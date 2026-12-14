@@ -3758,6 +3758,48 @@ describe("MCP writes in one language", () => {
     ).not.toContain("section_hero.title");
   });
 
+  it("checks a French text against the English at its place in one patch, as two patches do (#300)", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-order-0001",
+    );
+    const oldEnglish = listTranslatableSiteFields(
+      await definitionOf(fixtureValue, workspaceId),
+    ).find(({ path }) => path === "section_hero.title")!.value;
+    const patch = (revision: number, key: string, operations: object[]) =>
+      fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: revision,
+          idempotencyKey: key,
+          operations: operations as never,
+        },
+        context,
+      );
+    const item = async () =>
+      (await listed(fixtureValue, workspaceId)).items.find(
+        ({ path }) => path === "section_hero.title",
+      );
+
+    // The French comes first: it was written against the old English.
+    await patch(0, "patch-language-order-0001", [
+      { op: "set", field: "section_hero.title", value: "Une bonne idée.", language: "fr" },
+      { op: "set", field: "section_hero.title", value: "A new English title." },
+    ]);
+    expect(await item()).toMatchObject({
+      status: "outOfDate",
+      basis: oldEnglish,
+      defaultValue: "A new English title.",
+    });
+
+    // The French comes after the English: it is checked against it.
+    await patch(1, "patch-language-order-0002", [
+      { op: "set", field: "section_hero.title", value: "Another English title." },
+      { op: "set", field: "section_hero.title", value: "Une autre idée.", language: "fr" },
+    ]);
+    expect(await item()).toBeUndefined();
+  });
+
   it("shows the English text again after clear_translation", async () => {
     const { fixtureValue, workspaceId, principalValue } = await openedDraft(
       "open-language-clear-0001",
