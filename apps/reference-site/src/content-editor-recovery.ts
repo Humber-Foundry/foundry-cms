@@ -782,8 +782,8 @@ export function withFieldRecordsFromStructure(
     const base = storedCompositionSections(record.baseValue);
     if (target === null || base === null) continue;
     const baseById = new Map(base.map((section) => [section.id, section]));
-    // The fields of one section, as the page would hold it. A stored section
-    // the field list cannot read gives no fields.
+    // The fields of one section, as the page would hold it, or `null` when
+    // the field list cannot read the stored section.
     const fieldsOf = (section: PageSection) => {
       try {
         const prefix = pageFieldPath(page, `${section.id}.`);
@@ -796,7 +796,7 @@ export function withFieldRecordsFromStructure(
           ),
         }).filter(({ path }) => path.startsWith(prefix));
       } catch {
-        return [];
+        return null;
       }
     };
     for (const section of target) {
@@ -813,10 +813,15 @@ export function withFieldRecordsFromStructure(
       ) {
         continue;
       }
+      const earlierFields = fieldsOf(before);
+      const fields = fieldsOf(section);
+      // A side the field list cannot read gives this section no records. The
+      // structure record still reports it, and other sections go on.
+      if (earlierFields === null || fields === null) continue;
       const earlier = new Map(
-        fieldsOf(before).map((field) => [field.path, field] as const),
+        earlierFields.map((field) => [field.path, field] as const),
       );
-      for (const field of fieldsOf(section)) {
+      for (const field of fields) {
         const previous = earlier.get(field.path);
         if (
           (previous !== undefined &&

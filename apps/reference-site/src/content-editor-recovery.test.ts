@@ -1328,6 +1328,33 @@ describe("the text of a registered section (#343)", () => {
       });
     });
 
+    it("gives no record for a stored section with text of the wrong type, and still gives the others", () => {
+      const unreadable = {
+        id: "section_unreadable",
+        type: "registered",
+        component: "attentionStory",
+        props: { title: 42 },
+      } as unknown as SiteDefinition["pages"][number]["sections"][number];
+      const withUnreadable = (definition: SiteDefinition): SiteDefinition => ({
+        ...definition,
+        pages: definition.pages.map((page) =>
+          page.id === homePage(definition).id
+            ? { ...page, sections: [...page.sections, unreadable] }
+            : page,
+        ),
+      });
+      const record = {
+        path: "slot_home_sections",
+        value: JSON.stringify(toPageComposition(homePage(withUnreadable(typed)))),
+        baseValue: JSON.stringify(toPageComposition(homePage(withUnreadable(start)))),
+      };
+      const edits = withFieldRecordsFromStructure(start, [record]);
+      expect(edits).toContainEqual(titleRecord);
+      expect(edits.some(({ path }) => path.startsWith("section_unreadable."))).toBe(
+        false,
+      );
+    });
+
     it("keeps a field record the record already holds", () => {
       const own = { ...titleRecord, value: "Field record title" };
       expect(

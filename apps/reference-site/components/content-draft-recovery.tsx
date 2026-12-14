@@ -161,16 +161,12 @@ export async function preparePreservedRevisionRecovery({
       edit.format === "richText" ? [edit.path] : [],
     ),
   );
-  const recordDraft = (() => {
-    if (preservedRevision.definition === undefined) return undefined;
-    try {
-      return upgradeSiteDefinitionForCurrentSchema(
-        preservedRevision.definition,
-      );
-    } catch {
-      return undefined;
-    }
-  })();
+  // A stored draft that cannot be upgraded stops the recovery, as an
+  // overlapping record does. Merging without the expansion could lose text.
+  const recordDraft =
+    preservedRevision.definition === undefined
+      ? undefined
+      : upgradeSiteDefinitionForCurrentSchema(preservedRevision.definition);
   const normalizeOverlay = (
     edits: ReadonlyArray<StaleRecoveryEdit>,
   ): StaleRecoveryEdit[] => {
