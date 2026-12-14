@@ -9,8 +9,10 @@ import {
 } from "./human-access-configuration";
 import {
   escapeHtmlAttribute,
+  escapeText,
   newsletterPublicPage,
 } from "./newsletter-public-page";
+import { publicStringsFor, type PublicStrings } from "./public-strings";
 import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-token";
 
 /**
@@ -37,10 +39,21 @@ import { createSignedNewsletterDeliveryAdapter } from "./newsletter-unsubscribe-
 export type NewsletterUnsubscribePageDependencies = Readonly<{
   loadEnvironment(): Promise<HumanAccessEnvironment>;
   loadApplication(): Promise<SubscriberLedgerApplication>;
+  /** The language of the page. The caller passes the default language. */
+  language: string;
 }>;
 
-const html = (body: string, status = 200) =>
-  newsletterPublicPage({ title: "Newsletter preferences", body, status });
+type UnsubscribeStrings = PublicStrings["newsletterUnsubscribePage"];
+
+function pageFor(language: string) {
+  const strings = publicStringsFor(language).newsletterUnsubscribePage;
+  const text = (key: keyof UnsubscribeStrings) => escapeText(strings[key]);
+  const html = (body: string, status = 200) =>
+    newsletterPublicPage({ language, title: strings.title, body, status });
+  const invalidPage = () =>
+    html(`<main><h1>${text("linkInvalid")}</h1></main>`, 400);
+  return { text, html, invalidPage };
+}
 
 function tokenFromUrl(request: Request) {
   return new URL(request.url).searchParams.get("token") ?? "";
@@ -57,24 +70,22 @@ export async function newsletterUnsubscribePage(
   request: Request,
   dependencies: NewsletterUnsubscribePageDependencies,
 ): Promise<Response> {
+  const { text, html, invalidPage } = pageFor(dependencies.language);
   const token = tokenFromUrl(request);
   if (token === "") {
-    return html("<h1>Unsubscribe link required</h1>", 400);
+    return html(`<h1>${text("linkRequired")}</h1>`, 400);
   }
   try {
     const environment = await dependencies.loadEnvironment();
     await deliveryAdapter(environment).consumeUnsubscribeToken(token);
   } catch {
-    return html(
-      "<main><h1>This unsubscribe link is invalid or expired</h1></main>",
-      400,
-    );
+    return invalidPage();
   }
   return html(
-    `<main><h1>Unsubscribe from this newsletter?</h1>` +
+    `<main><h1>${text("question")}</h1>` +
       `<form method="post">` +
       `<input type="hidden" name="token" value="${escapeHtmlAttribute(token)}">` +
-      `<button type="submit">Unsubscribe</button></form></main>`,
+      `<button type="submit">${text("button")}</button></form></main>`,
   );
 }
 
@@ -87,6 +98,7 @@ export async function newsletterUnsubscribeAction(
   request: Request,
   dependencies: NewsletterUnsubscribePageDependencies,
 ): Promise<Response> {
+  const { text, html, invalidPage } = pageFor(dependencies.language);
   try {
     const form = await request.formData();
     const token = String(form.get("token") ?? "");
@@ -102,14 +114,11 @@ export async function newsletterUnsubscribeAction(
       occurredAt: new Date().toISOString(),
     });
     return html(
-      "<main><h1>You are unsubscribed</h1><p>No further action is required.</p></main>",
+      `<main><h1>${text("doneTitle")}</h1><p>${text("doneBody")}</p></main>`,
     );
   } catch (error) {
     if (error instanceof TypeError || error instanceof SubscriberNotFoundError) {
-      return html(
-        "<main><h1>This unsubscribe link is invalid or expired</h1></main>",
-        400,
-      );
+      return invalidPage();
     }
     throw error;
   }

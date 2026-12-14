@@ -72,6 +72,12 @@ export type PageComponentRenderContext = Readonly<{
    * `"lazy"`.
    */
   photoLoading?: "lazy" | "eager";
+  /**
+   * The language of the page, for the product strings a component shows
+   * (`src/public-strings.ts`). `SiteRenderer` passes it. When it is absent,
+   * a component uses `en`.
+   */
+  language?: string;
 }>;
 
 export type PageComponentRenderer = (

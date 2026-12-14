@@ -1,3 +1,4 @@
+import { installedSiteDefinition } from "../foundry/site-definition";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 import {
   newsletterConfirmAction,
@@ -110,8 +111,15 @@ function unsubscribeDependencies(
     loadEnvironment: async () => environment,
     loadApplication: async () =>
       subscriberLedgerIntegrationApplicationFromBindings(environment),
+    language: defaultLanguage,
   };
 }
+
+/**
+ * The language of the newsletter pages: the default language of the site.
+ * The address of these pages names no language.
+ */
+const defaultLanguage = installedSiteDefinition.site.languages.default;
 
 const routes: ReadonlyArray<RouteEntry> = [
   {
@@ -137,9 +145,13 @@ const routes: ReadonlyArray<RouteEntry> = [
   {
     name: "/newsletter/confirm",
     match: exactPath("/newsletter/confirm"),
-    GET: (request) => newsletterConfirmPage(request),
+    GET: (request) =>
+      newsletterConfirmPage(request, { language: defaultLanguage }),
     POST: (request, environment) =>
-      newsletterConfirmAction(request, signupDependencies(environment)),
+      newsletterConfirmAction(request, {
+        ...signupDependencies(environment),
+        language: defaultLanguage,
+      }),
   },
   {
     name: "/newsletter/unsubscribe",

@@ -77,6 +77,9 @@ function confirmationSender(
   return createBrevoNewsletterConfirmationSender({
     apiKey,
     senders,
+    // A signup records no language yet, so the message is in the default
+    // language of the site.
+    language: installedSiteDefinition.site.languages.default,
     ...(fetcher === undefined ? {} : { fetcher }),
   });
 }

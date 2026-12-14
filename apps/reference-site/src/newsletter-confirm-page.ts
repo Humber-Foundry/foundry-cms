@@ -6,8 +6,10 @@ import {
 
 import {
   escapeHtmlAttribute,
+  escapeText,
   newsletterPublicPage,
 } from "./newsletter-public-page";
+import { publicStringsFor, type PublicStrings } from "./public-strings";
 
 /**
  * The page a person reaches from the confirmation message,
@@ -29,33 +31,46 @@ import {
  * No browser code imports it.
  */
 
-/** How the caller builds the signup application. */
-export type NewsletterConfirmPageDependencies = Readonly<{
-  loadApplication(): Promise<NewsletterSignupApplication>;
-}>;
+/** The language of the page. The caller passes the default language. */
+export type NewsletterConfirmPageOptions = Readonly<{ language: string }>;
 
-const html = (body: string, status = 200) =>
-  newsletterPublicPage({
-    title: "Confirm your newsletter signup",
-    body,
-    status,
-  });
+/** How the caller builds the signup application, and the page language. */
+export type NewsletterConfirmPageDependencies = NewsletterConfirmPageOptions &
+  Readonly<{
+    loadApplication(): Promise<NewsletterSignupApplication>;
+  }>;
 
-const expiredPage =
-  "<main><h1>This confirmation link is no longer valid</h1>" +
-  "<p>Links stop working after a day. Sign up again to get a new one.</p></main>";
+type ConfirmStrings = PublicStrings["newsletterConfirmPage"];
 
-export function newsletterConfirmPage(request: Request): Response {
+function pageFor(language: string) {
+  const strings = publicStringsFor(language).newsletterConfirmPage;
+  const text = (key: keyof ConfirmStrings) => escapeText(strings[key]);
+  const html = (body: string, status = 200) =>
+    newsletterPublicPage({ language, title: strings.title, body, status });
+  const expiredPage = () =>
+    html(
+      `<main><h1>${text("expiredTitle")}</h1>` +
+        `<p>${text("expiredBody")}</p></main>`,
+      400,
+    );
+  return { text, html, expiredPage };
+}
+
+export function newsletterConfirmPage(
+  request: Request,
+  { language }: NewsletterConfirmPageOptions,
+): Response {
+  const { text, html } = pageFor(language);
   const token = new URL(request.url).searchParams.get("token") ?? "";
   if (token === "") {
-    return html("<main><h1>Confirmation link required</h1></main>", 400);
+    return html(`<main><h1>${text("linkRequired")}</h1></main>`, 400);
   }
   return html(
-    `<main><h1>Confirm your newsletter signup</h1>` +
-      `<p>Press the button to join the list. Nothing is added until you do.</p>` +
+    `<main><h1>${text("title")}</h1>` +
+      `<p>${text("confirmBody")}</p>` +
       `<form method="post">` +
       `<input type="hidden" name="token" value="${escapeHtmlAttribute(token)}">` +
-      `<button type="submit">Confirm signup</button></form></main>`,
+      `<button type="submit">${text("confirmButton")}</button></form></main>`,
   );
 }
 
@@ -63,14 +78,15 @@ export async function newsletterConfirmAction(
   request: Request,
   dependencies: NewsletterConfirmPageDependencies,
 ): Promise<Response> {
+  const { text, html, expiredPage } = pageFor(dependencies.language);
   let token = "";
   try {
     const form = await request.formData();
     token = String(form.get("token") ?? "");
   } catch {
-    return html(expiredPage, 400);
+    return expiredPage();
   }
-  if (token === "") return html(expiredPage, 400);
+  if (token === "") return expiredPage();
 
   try {
     const application = await dependencies.loadApplication();
@@ -83,16 +99,16 @@ export async function newsletterConfirmAction(
       error instanceof NewsletterConfirmationLinkInvalidError ||
       error instanceof NewsletterConfirmationExpiredError
     ) {
-      return html(expiredPage, 400);
+      return expiredPage();
     }
     return html(
-      "<main><h1>We could not confirm your signup just now</h1>" +
-        "<p>Please try the link again in a few minutes.</p></main>",
+      `<main><h1>${text("failedTitle")}</h1>` +
+        `<p>${text("failedBody")}</p></main>`,
       503,
     );
   }
   return html(
-    "<main><h1>You are on the list</h1>" +
-      "<p>Every message we send has an unsubscribe link at the foot of it.</p></main>",
+    `<main><h1>${text("confirmedTitle")}</h1>` +
+      `<p>${text("confirmedBody")}</p></main>`,
   );
 }

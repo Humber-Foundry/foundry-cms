@@ -1,0 +1,303 @@
+import { publicStringOverrides } from "../foundry/public-strings";
+
+/**
+ * The fixed text of the public site: the words a visitor reads that no owner
+ * wrote. The product ships them in `en` and `fr`. An installation can change
+ * a single string in `foundry/public-strings.ts` (spec #291, section 5.8 and
+ * decision 11).
+ *
+ * The strings are in groups, one group for each part of the public site that
+ * shows them. A string can hold a placeholder such as `{siteName}`.
+ * `formatPublicString` puts the value in its place.
+ *
+ * The owner's own words (a section title, a button label, the consent
+ * sentence) are content, not product strings. They are not in this file.
+ *
+ * This module is browser-safe, because the public forms use it.
+ */
+
+const en = {
+  /** `foundry/site-shell.tsx`: the header of every page and the blog footer. */
+  siteShell: {
+    skipToContent: "Skip to main content",
+    homeLinkLabel: "{siteName} home",
+    primaryNavigation: "Primary navigation",
+    blogLink: "Blog",
+    backToSite: "Back to the main site",
+  },
+  /** `components/site-renderer.tsx`: the post list on the home page. */
+  siteRenderer: {
+    latestPostsEyebrow: "Journal",
+    latestPostsTitle: "Latest posts",
+  },
+  /** `components/site-not-found.tsx`: the not-found page. */
+  notFound: {
+    eyebrow: "Unavailable",
+    title: "This page is not available.",
+    body: "The requested route does not exist, or its required protection has not been configured.",
+    returnLink: "Return to the public site",
+  },
+  /** `components/contact-form.tsx`. */
+  contactForm: {
+    nameLabel: "Your name",
+    emailLabel: "Email address",
+    messageLabel: "Message",
+    privacyNote: "We use your message and your address only to reply to you.",
+    sending: "Sending…",
+    sent: "Thank you. Your message has been sent, and we will read it.",
+    unavailable:
+      "This form is not ready yet, so it cannot take your message. Please try again later.",
+    finishCheck: "Please finish the check above, then try again.",
+    tooManyTries: "Too many tries just now. Please wait a minute and try again.",
+    notTakingMessages:
+      "This form cannot take messages just now. Your words are still here — please try again later.",
+    sendFailed: "We could not send your message. Please try again.",
+    serverUnreachable: "We could not reach the server. Please try again.",
+    needsJavaScript:
+      "This form needs JavaScript turned on, because every message is checked for automated traffic before it is accepted.",
+  },
+  /** `components/newsletter-signup-form.tsx`. */
+  newsletterSignup: {
+    emailLabel: "Email address",
+    sending: "Sending…",
+    confirmationSent:
+      "Check your inbox. Open the link in the message to join the list. Nothing is added until you do.",
+    unavailable:
+      "Signup is not available yet. This site cannot send the confirmation message, so it will not take your address.",
+    finishCheck: "Please finish the check above, then try again.",
+    tooManyTries: "Too many tries just now. Please wait a minute and try again.",
+    checkAddress: "Please check the address and try again.",
+    serverUnreachable: "We could not reach the server. Please try again.",
+    needsJavaScript:
+      "Signup needs JavaScript turned on, because every signup is checked for automated traffic before it is accepted.",
+  },
+  /** `src/newsletter-confirm-page.ts`: the page at `/newsletter/confirm`. */
+  newsletterConfirmPage: {
+    title: "Confirm your newsletter signup",
+    linkRequired: "Confirmation link required",
+    confirmBody:
+      "Press the button to join the list. Nothing is added until you do.",
+    confirmButton: "Confirm signup",
+    expiredTitle: "This confirmation link is no longer valid",
+    expiredBody:
+      "Links stop working after a day. Sign up again to get a new one.",
+    failedTitle: "We could not confirm your signup just now",
+    failedBody: "Please try the link again in a few minutes.",
+    confirmedTitle: "You are on the list",
+    confirmedBody:
+      "Every message we send has an unsubscribe link at the foot of it.",
+  },
+  /** `src/newsletter-unsubscribe-page.ts`: the page at `/newsletter/unsubscribe`. */
+  newsletterUnsubscribePage: {
+    title: "Newsletter preferences",
+    linkRequired: "Unsubscribe link required",
+    linkInvalid: "This unsubscribe link is invalid or expired",
+    question: "Unsubscribe from this newsletter?",
+    button: "Unsubscribe",
+    doneTitle: "You are unsubscribed",
+    doneBody: "No further action is required.",
+  },
+  /** `src/brevo-newsletter-confirmation-sender.ts`: the confirmation email. */
+  newsletterConfirmationEmail: {
+    subject: "Please confirm your newsletter signup",
+    intro: "Somebody asked to add this address to our newsletter.",
+    openLink: "If it was you, open this link to confirm:",
+    expiry: "The link works until {expires}.",
+    notYou:
+      "If it was not you, ignore this message. Nothing happens without the link.",
+  },
+};
+
+/** Every product string, in groups. Each language has every string. */
+export type PublicStrings = {
+  readonly [Group in keyof typeof en]: {
+    readonly [Key in keyof (typeof en)[Group]]: string;
+  };
+};
+
+/**
+ * French. It uses the Canadian French words `courriel` and `infolettre`, and
+ * no space before `?`. An installation in France can override single strings.
+ */
+const fr: PublicStrings = {
+  siteShell: {
+    skipToContent: "Passer au contenu principal",
+    homeLinkLabel: "{siteName} – page d’accueil",
+    primaryNavigation: "Navigation principale",
+    blogLink: "Blog",
+    backToSite: "Retour au site principal",
+  },
+  siteRenderer: {
+    latestPostsEyebrow: "Journal",
+    latestPostsTitle: "Derniers articles",
+  },
+  notFound: {
+    eyebrow: "Indisponible",
+    title: "Cette page n’est pas disponible.",
+    body: "L’adresse demandée n’existe pas, ou la protection qu’elle exige n’a pas été configurée.",
+    returnLink: "Retour au site public",
+  },
+  contactForm: {
+    nameLabel: "Votre nom",
+    emailLabel: "Adresse courriel",
+    messageLabel: "Message",
+    privacyNote:
+      "Nous utilisons votre message et votre adresse uniquement pour vous répondre.",
+    sending: "Envoi en cours…",
+    sent: "Merci. Votre message a bien été envoyé, et nous allons le lire.",
+    unavailable:
+      "Ce formulaire n’est pas encore prêt et ne peut pas recevoir votre message. Veuillez réessayer plus tard.",
+    finishCheck: "Veuillez terminer la vérification ci-dessus, puis réessayer.",
+    tooManyTries:
+      "Trop de tentatives pour le moment. Veuillez patienter une minute, puis réessayer.",
+    notTakingMessages:
+      "Ce formulaire ne peut pas recevoir de messages pour le moment. Votre texte est toujours là — veuillez réessayer plus tard.",
+    sendFailed: "Nous n’avons pas pu envoyer votre message. Veuillez réessayer.",
+    serverUnreachable:
+      "Nous n’avons pas pu joindre le serveur. Veuillez réessayer.",
+    needsJavaScript:
+      "Ce formulaire a besoin de JavaScript, car chaque message est contrôlé pour écarter le trafic automatisé avant d’être accepté.",
+  },
+  newsletterSignup: {
+    emailLabel: "Adresse courriel",
+    sending: "Envoi en cours…",
+    confirmationSent:
+      "Consultez votre boîte de réception. Ouvrez le lien du message pour vous inscrire à la liste. Rien n’est ajouté avant que vous le fassiez.",
+    unavailable:
+      "L’inscription n’est pas encore possible. Ce site ne peut pas envoyer le message de confirmation, il ne prend donc pas votre adresse.",
+    finishCheck: "Veuillez terminer la vérification ci-dessus, puis réessayer.",
+    tooManyTries:
+      "Trop de tentatives pour le moment. Veuillez patienter une minute, puis réessayer.",
+    checkAddress: "Veuillez vérifier l’adresse, puis réessayer.",
+    serverUnreachable:
+      "Nous n’avons pas pu joindre le serveur. Veuillez réessayer.",
+    needsJavaScript:
+      "L’inscription a besoin de JavaScript, car chaque inscription est contrôlée pour écarter le trafic automatisé avant d’être acceptée.",
+  },
+  newsletterConfirmPage: {
+    title: "Confirmez votre inscription à l’infolettre",
+    linkRequired: "Lien de confirmation requis",
+    confirmBody:
+      "Appuyez sur le bouton pour vous inscrire à la liste. Rien n’est ajouté avant que vous le fassiez.",
+    confirmButton: "Confirmer l’inscription",
+    expiredTitle: "Ce lien de confirmation n’est plus valide",
+    expiredBody:
+      "Les liens cessent de fonctionner après une journée. Inscrivez-vous de nouveau pour en recevoir un autre.",
+    failedTitle: "Nous n’avons pas pu confirmer votre inscription pour le moment",
+    failedBody: "Veuillez ouvrir le lien de nouveau dans quelques minutes.",
+    confirmedTitle: "Votre inscription est confirmée",
+    confirmedBody:
+      "Chaque message que nous envoyons contient un lien de désabonnement au bas du message.",
+  },
+  newsletterUnsubscribePage: {
+    title: "Préférences de l’infolettre",
+    linkRequired: "Lien de désabonnement requis",
+    linkInvalid: "Ce lien de désabonnement n’est pas valide ou a expiré",
+    question: "Voulez-vous vous désabonner de cette infolettre?",
+    button: "Me désabonner",
+    doneTitle: "Votre désabonnement est confirmé",
+    doneBody: "Vous n’avez rien d’autre à faire.",
+  },
+  newsletterConfirmationEmail: {
+    subject: "Veuillez confirmer votre inscription à l’infolettre",
+    intro: "Quelqu’un a demandé d’ajouter cette adresse à notre infolettre.",
+    openLink: "Si c’est bien vous, ouvrez ce lien pour confirmer :",
+    expiry: "Le lien fonctionne jusqu’au {expires}.",
+    notYou:
+      "Si ce n’est pas vous, ignorez ce message. Rien ne se passe sans le lien.",
+  },
+};
+
+/** The strings the product ships, by language. */
+export const productPublicStrings: Readonly<{
+  en: PublicStrings;
+  fr: PublicStrings;
+}> = deepFreeze({ en, fr });
+
+/** The language the strings fall back to when the product does not ship one. */
+export const fallbackPublicLanguage = "en";
+
+/**
+ * The strings an installation changes. It is keyed by language tag, then by
+ * group, then by string. Every part is optional, so an installation names
+ * only the strings it changes.
+ */
+export type PublicStringOverrides = Readonly<
+  Record<
+    string,
+    {
+      readonly [Group in keyof PublicStrings]?: Partial<PublicStrings[Group]>;
+    }
+  >
+>;
+
+/**
+ * The strings of one language, with the installation overrides applied.
+ *
+ * - The product strings are those of the language tag (`fr`), or else of its
+ *   base language (`fr` for `fr-CA`), or else `en`.
+ * - Then the overrides for the base language are applied, and then the
+ *   overrides for the full tag. So an override for `fr-CA` wins over one for
+ *   `fr`.
+ */
+export function resolvePublicStrings(
+  language: string,
+  overrides: PublicStringOverrides,
+): PublicStrings {
+  const base = language.split("-")[0]!;
+  const shipped = productPublicStrings as Readonly<
+    Record<string, PublicStrings>
+  >;
+  const product =
+    shipped[language] ?? shipped[base] ?? productPublicStrings.en;
+  const layers = [base === language ? undefined : overrides[base], overrides[language]];
+  const strings = Object.fromEntries(
+    Object.entries(product).map(([group, groupStrings]) => [
+      group,
+      Object.assign(
+        {},
+        groupStrings,
+        ...layers.map(
+          (layer) => layer?.[group as keyof PublicStrings] ?? {},
+        ),
+      ),
+    ]),
+  );
+  return strings as PublicStrings;
+}
+
+/** The strings of one language on this installation. */
+export function publicStringsFor(language: string): PublicStrings {
+  return resolvePublicStrings(language, publicStringOverrides);
+}
+
+/**
+ * The `language` prop of a public form, which is a client component. A form
+ * with no `language` prop uses `en`, so the prop is left out for `en`. The
+ * page data that Next.js sends with an English page then holds no extra
+ * value for each form.
+ */
+export function clientLanguageProp(
+  language: string | undefined,
+): { language?: string } {
+  return language === undefined || language === fallbackPublicLanguage
+    ? {}
+    : { language };
+}
+
+/** Puts each value in place of its `{name}` placeholder. */
+export function formatPublicString(
+  template: string,
+  values: Readonly<Record<string, string>>,
+): string {
+  return template.replace(/\{([a-zA-Z]+)\}/gu, (placeholder, name: string) =>
+    Object.hasOwn(values, name) ? values[name]! : placeholder,
+  );
+}
+
+function deepFreeze<T extends object>(value: T): T {
+  for (const child of Object.values(value)) {
+    if (typeof child === "object" && child !== null) deepFreeze(child);
+  }
+  return Object.freeze(value);
+}

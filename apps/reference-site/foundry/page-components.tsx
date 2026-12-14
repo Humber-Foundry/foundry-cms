@@ -25,6 +25,7 @@ import {
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
+import { clientLanguageProp } from "@/src/public-strings";
 import { AttentionNotes } from "../components/attention-notes";
 import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
@@ -357,7 +358,7 @@ const installedRegistrations = Object.freeze([
    * can see the block while they arrange the page without filling their own
    * inbox. See ADR-0044.
    */
-  installPageComponent(contactFormComponent, ({ section, editingSurface }) => {
+  installPageComponent(contactFormComponent, ({ section, editingSurface, language }) => {
     const props = registeredProps(contactFormComponent, section);
     return (
       <section
@@ -372,6 +373,7 @@ const installedRegistrations = Object.freeze([
           actionLabel={props.actionLabel}
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
+          {...clientLanguageProp(language)}
         />
       </section>
     );
@@ -455,7 +457,7 @@ const installedRegistrations = Object.freeze([
       </section>
     );
   }),
-  installPageComponent(newsletterSignupComponent, ({ section, editingSurface }) => {
+  installPageComponent(newsletterSignupComponent, ({ section, editingSurface, language }) => {
     const props = registeredProps(newsletterSignupComponent, section);
     return (
       <section
@@ -470,6 +472,7 @@ const installedRegistrations = Object.freeze([
           consentNote={props.consentNote}
           titleId={`${section.id}_title`}
           previewOnly={editingSurface === true}
+          {...clientLanguageProp(language)}
         />
       </section>
     );

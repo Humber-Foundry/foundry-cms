@@ -7,16 +7,19 @@
  * referrer strings cannot be set on one page and forgotten on the other.
  */
 export function newsletterPublicPage({
+  language,
   title,
   body,
   status = 200,
 }: {
+  /** The `lang` of the page. */
+  language: string;
   title: string;
   body: string;
   status?: number;
 }) {
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+    `<!doctype html><html lang="${escapeHtmlAttribute(language)}"><head><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width">` +
       `<title>${escapeText(title)}</title></head><body>${body}</body></html>`,
     {
@@ -33,7 +36,8 @@ export function newsletterPublicPage({
   );
 }
 
-function escapeText(value: string) {
+/** Makes a value safe to place in HTML text. */
+export function escapeText(value: string) {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

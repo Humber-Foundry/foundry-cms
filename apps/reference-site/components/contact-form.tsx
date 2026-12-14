@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import {
+  fallbackPublicLanguage,
+  publicStringsFor,
+  type PublicStrings,
+} from "../src/public-strings";
 import { contactFormEnvelope } from "./contact-form-envelope";
 import { loadTurnstile } from "./turnstile";
 import { useFirstUse, useHydrated } from "./use-first-use";
@@ -52,16 +57,19 @@ type Status =
   | ({ state: "error"; message: string } & FormContract);
 
 /** The text of the form's one status note in each state. */
-function noteText(status: Status): string {
+function noteText(
+  status: Status,
+  strings: PublicStrings["contactForm"],
+): string {
   switch (status.state) {
     case "done":
-      return "Thank you. Your message has been sent, and we will read it.";
+      return strings.sent;
     case "unavailable":
-      return "This form is not ready yet, so it cannot take your message. Please try again later.";
+      return strings.unavailable;
     case "error":
       return status.message;
     default:
-      return "We use your message and your address only to reply to you.";
+      return strings.privacyNote;
   }
 }
 
@@ -75,6 +83,8 @@ export type ContactFormProps = Readonly<{
   titleId?: string;
   /** True inside the dashboard editor, where the form must not send anything. */
   previewOnly?: boolean;
+  /** The language of the page, for the form's fixed text. Defaults to `en`. */
+  language?: string;
 }>;
 
 export function ContactForm({
@@ -84,7 +94,9 @@ export function ContactForm({
   actionLabel,
   titleId,
   previewOnly = false,
+  language = fallbackPublicLanguage,
 }: ContactFormProps) {
+  const strings = publicStringsFor(language).contactForm;
   const nameId = useId();
   const emailId = useId();
   const messageId = useId();
@@ -204,7 +216,7 @@ export function ContactForm({
       setStatus({
         state: "error",
         ...contract,
-        message: "Please finish the check above, then try again.",
+        message: strings.finishCheck,
       });
       return;
     }
@@ -236,10 +248,10 @@ export function ContactForm({
         ...contract,
         message:
           response.status === 429
-            ? "Too many tries just now. Please wait a minute and try again."
+            ? strings.tooManyTries
             : response.status === 503
-              ? "This form cannot take messages just now. Your words are still here — please try again later."
-              : "We could not send your message. Please try again.",
+              ? strings.notTakingMessages
+              : strings.sendFailed,
       });
     } catch {
       window.turnstile?.reset(widgetId.current);
@@ -247,7 +259,7 @@ export function ContactForm({
       setStatus({
         state: "error",
         ...contract,
-        message: "We could not reach the server. Please try again.",
+        message: strings.serverUnreachable,
       });
     }
   }
@@ -274,7 +286,7 @@ export function ContactForm({
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="contact-form-fields" onSubmit={submit} noValidate>
           <label className="contact-form-label" htmlFor={nameId}>
-            Your name
+            {strings.nameLabel}
           </label>
           <input
             className="contact-form-input"
@@ -290,7 +302,7 @@ export function ContactForm({
           />
 
           <label className="contact-form-label" htmlFor={emailId}>
-            Email address
+            {strings.emailLabel}
           </label>
           <input
             className="contact-form-input"
@@ -306,7 +318,7 @@ export function ContactForm({
           />
 
           <label className="contact-form-label" htmlFor={messageId}>
-            Message
+            {strings.messageLabel}
           </label>
           <textarea
             className="contact-form-input contact-form-message"
@@ -329,13 +341,10 @@ export function ContactForm({
             type="submit"
             disabled={cannotSend}
           >
-            {status.state === "sending" ? "Sending…" : actionLabel}
+            {status.state === "sending" ? strings.sending : actionLabel}
           </button>
           <noscript>
-            <p className="contact-form-note">
-              This form needs JavaScript turned on, because every message is
-              checked for automated traffic before it is accepted.
-            </p>
+            <p className="contact-form-note">{strings.needsJavaScript}</p>
           </noscript>
         </form>
       )}
@@ -346,7 +355,7 @@ export function ContactForm({
         role="status"
         tabIndex={-1}
       >
-        {noteText(status)}
+        {noteText(status, strings)}
       </p>
     </div>
   );
