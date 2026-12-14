@@ -36,6 +36,11 @@ import {
 } from "../src/content-editor-outbox";
 import { missingTranslationsInFieldOrder } from "../src/editor-language";
 import { listEditorPages } from "../src/editor-page-selection";
+import {
+  secondPageId,
+  secondPageSectionId,
+  withSecondPage,
+} from "../src/test-support/two-page-site-definition";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
@@ -110,7 +115,10 @@ type SaveBody = Readonly<{
  * it in the order the real save command does: compositions, then pruning,
  * then cleared translations, then field edits.
  */
-function fakeRevisionsRoute(initial: SiteDefinition, options?: { hang?: boolean }) {
+function fakeRevisionsRoute(
+  initial: SiteDefinition,
+  options?: { hang?: boolean; conflict?: boolean },
+) {
   let stored = initial;
   let revision = 2;
   const saves: SaveBody[] = [];
@@ -125,10 +133,17 @@ function fakeRevisionsRoute(initial: SiteDefinition, options?: { hang?: boolean 
       typeof init.body === "string"
     ) {
       const body = JSON.parse(init.body) as SaveBody & { operation?: string };
+      if (body.operation === "create_workspace") {
+        return Response.json({ workspaceId: "workspace_languages_fresh" });
+      }
       if (body.operation !== undefined) {
         return new Promise<Response>(() => undefined);
       }
       saves.push(body);
+      // Another tab saved first.
+      if (options?.conflict === true) {
+        return Response.json({ error: "revision_conflict" }, { status: 409 });
+      }
       if (options?.hang === true) {
         return new Promise<Response>(() => undefined);
       }
@@ -200,7 +215,12 @@ const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }>
 function mount(
   workspaceId: string,
   definition: SiteDefinition,
-  options: { language?: string; revision?: number } = {},
+  options: {
+    language?: string;
+    revision?: number;
+    pageId?: string;
+    stale?: boolean;
+  } = {},
 ) {
   const host = document.createElement("div");
   // The dashboard layout wraps every destination in this element.
@@ -221,9 +241,10 @@ function mount(
         heading: "Pages",
         fieldGroups: ["Page", "Navigation", "Footer", "SEO"],
         showComposition: true,
-        selectedPageId: homePage(definition).id,
+        selectedPageId: options.pageId ?? homePage(definition).id,
         pages: listEditorPages(definition),
         selectedLanguage: options.language,
+        initialStale: options.stale ?? false,
       }),
     );
   });
@@ -339,6 +360,25 @@ function selectedSectionLabel(host: HTMLElement): string | null {
 
 function canvasScrollY(host: HTMLElement): number {
   return host.querySelector("iframe")?.contentWindow?.scrollY ?? 0;
+}
+
+/**
+ * The address the editor next navigates to. The browser's `navigate` event
+ * names it, and the navigation is cancelled, so the test page stays.
+ */
+function nextNavigation(): Promise<string> {
+  const navigation = (window as unknown as {
+    navigation: EventTarget;
+  }).navigation;
+  return new Promise((resolve) => {
+    const listener = (event: Event) => {
+      const navigate = event as Event & { destination: { url: string } };
+      navigation.removeEventListener("navigate", listener);
+      event.preventDefault();
+      resolve(navigate.destination.url);
+    };
+    navigation.addEventListener("navigate", listener);
+  });
 }
 
 let addressBefore = "";
@@ -635,6 +675,65 @@ describe("editing a two-language site (#299)", () => {
     // This test visits each of the page's 43 missing texts in turn, so it
     // needs more than the default 15 seconds.
   }, 60_000);
+
+  it("comes back to the same page and language after 'Reload latest' and 'Start a fresh draft'", async () => {
+    const site: SiteDefinition = {
+      ...withSecondPage(),
+      site: {
+        ...withSecondPage().site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    const quote = `${secondPageId}.${secondPageSectionId}.quote`;
+
+    // "Reload latest" after a save that met another tab's save.
+    const conflictWorkspace = "workspace_languages_reload_latest";
+    await clearContentEditorOutbox(conflictWorkspace);
+    fakeRevisionsRoute(site, { conflict: true });
+    const conflicted = mount(conflictWorkspace, site, {
+      language: "fr",
+      pageId: secondPageId,
+    });
+    await enterEditMode(conflicted.host);
+    await waitFor(() => canvasText(conflicted.host, quote) !== null, "the about quote");
+    await typeOnCanvas(conflicted.host, quote, "Une citation");
+    await waitFor(
+      () => buttonNamed(conflicted.host, "Reload latest")?.disabled === false,
+      "the 'Reload latest' control",
+    );
+    const reloaded = nextNavigation();
+    await userEvent.click(buttonNamed(conflicted.host, "Reload latest")!);
+    const reloadAddress = new URL(await reloaded);
+    expect(reloadAddress.searchParams.get("page")).toBe(secondPageId);
+    expect(reloadAddress.searchParams.get("lang")).toBe("fr");
+    expect(reloadAddress.searchParams.get("workspace")).toBe(conflictWorkspace);
+    expect(reloadAddress.searchParams.get("recovery")).not.toBeNull();
+    unmount(conflicted);
+    await clearContentEditorOutbox(conflictWorkspace);
+
+    // "Start a fresh draft" from a draft made on an older site.
+    const staleWorkspace = "workspace_languages_fresh_draft";
+    await clearContentEditorOutbox(staleWorkspace);
+    fakeRevisionsRoute(site);
+    const stale = mount(staleWorkspace, site, {
+      language: "fr",
+      pageId: secondPageId,
+      stale: true,
+    });
+    await waitFor(
+      () => buttonNamed(stale.host, "Start a fresh draft")?.disabled === false,
+      "the 'Start a fresh draft' control",
+    );
+    const fresh = nextNavigation();
+    await userEvent.click(buttonNamed(stale.host, "Start a fresh draft")!);
+    const freshAddress = new URL(await fresh);
+    expect(freshAddress.searchParams.get("page")).toBe(secondPageId);
+    expect(freshAddress.searchParams.get("lang")).toBe("fr");
+    expect(freshAddress.searchParams.get("workspace")).toBe(
+      "workspace_languages_fresh",
+    );
+    await clearContentEditorOutbox(staleWorkspace);
+  });
 
   it("saves typed French as a translation, leaves English alone, and undoes across a switch", async () => {
     const workspaceId = "workspace_languages_type";
