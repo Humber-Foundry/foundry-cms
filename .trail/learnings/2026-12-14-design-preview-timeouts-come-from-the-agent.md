@@ -28,6 +28,6 @@ The third wait, the Design link, is a full page load. Under `next dev` the first
 - An edit must not end a stored save attempt, during a save or after a failed one. The server may already hold it, so the next save sends it again under the same key. Only a server answer ends it. A new key on the old revision is refused as out of date.
 - After a reload, the editor does not know the draft a restored attempt was built from. The `saved` step then gets `sent: null` and keeps the working draft unless it equals the stored one.
 - The status stays `saving` while a save runs, even after an edit, so a second save cannot start beside it.
-- An edit made during a save is not written to browser recovery storage until the save ends. The storage effect skips while a save attempt is stored. After a network failure it stays unwritten until the next edit or Save.
+- An edit made during a save is not written to browser recovery storage until the save ends. The storage effect skips while the status is "saving". After a failed save, the effect writes the edits together with the stored attempt (`saveAttempt`), so a reload sends the attempt again and then the newer edits. Before this, an unsafe rich-text link could block every save, and a reload lost the edits made after the failure.
 
 In the code: `content-editor.tsx` (`editsAreAccepted`, `discardEvidenceForChangedDraft`, `save`, `attemptDraft`), `content-editor-history.ts` (`contentEditorStatusLocked`, `statusAfterChange`, the `saved` case), `verifyQuickSecondChoices` in `scripts/verify-private-dashboard-browser.mjs`.

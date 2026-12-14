@@ -299,7 +299,6 @@ export function useContentEditorPersistence({
     if (
       !coordinated ||
       lifecycle.phase === "loading" ||
-      lifecycle.attempt !== null ||
       editorStatus === "saving" ||
       editorStatus === "conflict" ||
       editorStatus === "stale" ||
@@ -307,10 +306,15 @@ export function useContentEditorPersistence({
     ) {
       return;
     }
+    // A failed save keeps its attempt until a server answer ends it. Edits
+    // made after that failure are stored with the attempt, so a reload sends
+    // the attempt again and then the newer edits (#326).
     const persistence =
-      edits.length === 0
-        ? controller.clear()
-        : controller.snapshot(baseRevision, edits);
+      lifecycle.attempt !== null
+        ? controller.saveAttempt(baseRevision, edits, lifecycle.attempt)
+        : edits.length === 0
+          ? controller.clear()
+          : controller.snapshot(baseRevision, edits);
     void persistence.catch(() => {
       onStorageError(
         "Browser recovery storage could not record the latest edit. Keep this tab open until it is saved.",

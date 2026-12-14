@@ -642,4 +642,94 @@ describe("editing while an autosave runs", () => {
     expect(host.textContent).not.toContain(conflictMessage);
     expect(route.stored().definition.site.name).toBe("Name sent first");
   });
+
+  it("keeps an edit in browser storage while a failed save waits behind an unsafe link", async () => {
+    vi.stubGlobal("prompt", vi.fn().mockReturnValue("javascript:alert(1)"));
+    const route = standInRevisionsRoute("workspace_autosave_blocked_retry");
+    const host = await open("workspace_autosave_blocked_retry", false);
+    const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
+    const startEditing = async (page: HTMLElement) => {
+      const editButton = Array.from(
+        page.querySelectorAll<HTMLButtonElement>(".mode-toggle button"),
+      ).find((button) => button.textContent === "Edit")!;
+      await userEvent.click(editButton);
+      await waitFor(
+        () =>
+          page.querySelector(`[data-field-path="${siteNamePath}"] input`) !==
+          null,
+        "site_name_field_missing",
+      );
+      return () =>
+        page.querySelector<HTMLInputElement>(
+          `[data-field-path="${siteNamePath}"] input`,
+        )!;
+    };
+    const siteName = await startEditing(host);
+    await userEvent.fill(siteName(), "Name sent first");
+    await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+    route.saves[0]!.finish("network");
+    await waitFor(
+      () => host.textContent?.includes(networkMessage) === true,
+      "network_message_not_shown",
+    );
+
+    // The owner adds a link the editor will not store. No save can start
+    // until the link is fixed, so the failed save stays stored.
+    const canvas = await editorCanvas(host);
+    const contact = canvas.getElementById("section_contact")!;
+    await userEvent.click(contact.querySelector<HTMLElement>("h1, h2") ?? contact);
+    const linkButton = Array.from(
+      contact
+        .querySelector("#section_contact-rendered-body-editor")
+        ?.closest(".rich-text-editor")
+        ?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent === "Link");
+    await userEvent.click(linkButton!);
+    await waitFor(
+      () =>
+        canvas
+          .querySelector("#section_contact-rendered-body-editor")
+          ?.getAttribute("aria-invalid") === "true",
+      "unsafe_link_not_reported",
+    );
+
+    // The owner adds a section, then the page reloads.
+    host.querySelector<HTMLElement>(".add-section-menu summary")!.click();
+    await waitFor(
+      () => host.querySelector(".add-section-menu button") !== null,
+      "add_section_menu_closed",
+    );
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".add-section-menu button"),
+    )
+      .find((button) => button.textContent === "Image and copy story")!
+      .click();
+    await quietPeriod();
+    expect(route.saves).toHaveLength(1);
+    const [before] = mounted.splice(0);
+    flushSync(() => before!.unmount());
+    document.body.replaceChildren();
+    const reloaded = await reopen("workspace_autosave_blocked_retry", false);
+
+    // The reloaded editor sends the failed save again under its own key, then
+    // the added section on the revision that save returned.
+    await waitFor(() => route.saves.length === 2, "restored_attempt_not_sent");
+    expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+    route.saves[1]!.finish("ok");
+    await waitFor(() => route.saves.length === 3, "added_section_not_sent");
+    expect(route.saves[2]!.body.baseRevision).toBe(5);
+    route.saves[2]!.finish("ok");
+    await waitFor(
+      () => reloaded.textContent?.includes(savedText) === true,
+      "draft_not_saved",
+    );
+    expect(route.stored().definition.site.name).toBe("Name sent first");
+    expect(
+      homePage(route.stored().definition).sections.filter(
+        (section) =>
+          section.type === "registered" &&
+          section.component === "imageCopyStory",
+      ),
+    ).toHaveLength(1);
+  }, 60_000);
 });

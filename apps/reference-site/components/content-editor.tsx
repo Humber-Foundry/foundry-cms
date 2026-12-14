@@ -464,7 +464,9 @@ export function ContentEditor({
         return;
       }
       // The same rule as `discardEvidenceForChangedDraft`: the stored save
-      // attempt is kept, so the next save sends it under the same key.
+      // attempt is kept, so the next save sends it under the same key. The
+      // lines are repeated because this callback is stable and that function
+      // is not.
       setApprovalId(null);
       setPreviewedRevision(null);
       pendingApprovalAttempt.current = null;

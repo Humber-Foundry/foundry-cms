@@ -548,8 +548,8 @@ async function main() {
       throw new Error(`private_dashboard_custom_title_field_count:${await storyTitle.count()}`);
     }
     const editedStoryTitle = "The useful question is already in the room.";
-    // The first save of this edit is refused on the network, the way a
-    // dropped connection refuses it. Autosave does not send the same change
+    // The route aborts the first save of this edit, as a network failure
+    // does. Autosave does not send the same change
     // again by itself, so the draft waits for the owner, and Save is the one
     // way to finish it. That makes the press below required: the step fails at
     // the normal step limit if Save is never offered.
