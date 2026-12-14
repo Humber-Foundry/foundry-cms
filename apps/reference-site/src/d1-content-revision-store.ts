@@ -11,6 +11,7 @@ import {
   ContentRevisionConfigurationError,
   ContentRevisionBookmarkError,
   ContentRevisionConflictError,
+  ContentRevisionValidationError,
   ContentWorkspaceAccessError,
   createBlogPostArtifactFingerprint,
   createBlogPostRevisionId,
@@ -22,6 +23,7 @@ import {
   withContentRevisionBookmark,
 } from "@humber-foundry/application";
 import {
+  siteDefinitionReferencedMediaAssetIds,
   type BlogPost,
   type SiteDefinition,
   type SiteId,
@@ -38,6 +40,48 @@ type D1StatementPreparer = Pick<
   D1DatabaseBinding | D1DatabaseSessionBinding,
   "prepare"
 >;
+
+function prepareMediaReferences(
+  database: D1StatementPreparer,
+  revision: ContentRevision,
+) {
+  return database.prepare(
+    `INSERT INTO content_workspace_media_references (
+       site_id, workspace_id, revision, asset_id
+     )
+     SELECT ?1, ?2, ?3, photo.value
+     FROM json_each(?4) AS photo
+     WHERE EXISTS (
+       SELECT 1 FROM content_workspaces AS workspace
+       JOIN content_revisions AS revision
+         ON revision.workspace_id = workspace.workspace_id
+        AND revision.revision = workspace.current_revision
+       WHERE workspace.site_id = ?1 AND workspace.workspace_id = ?2
+         AND workspace.lifecycle = 'open'
+         AND revision.revision = ?3 AND revision.content_hash = ?5
+     )
+       AND NOT EXISTS (
+         SELECT 1 FROM content_workspace_media_references AS existing
+         WHERE existing.workspace_id = ?2 AND existing.revision = ?3
+           AND existing.asset_id = photo.value
+       )`,
+  ).bind(
+    revision.definition.site.id,
+    revision.workspaceId,
+    revision.revision,
+    JSON.stringify([...siteDefinitionReferencedMediaAssetIds(revision.definition)]),
+    revision.inputs.contentHash,
+  );
+}
+
+function rethrowUnavailableMedia(error: unknown): never {
+  if (error instanceof Error && error.message.includes("media_asset_unavailable")) {
+    throw new ContentRevisionValidationError({
+      media: "A photo in this draft is no longer available. Choose another photo before saving.",
+    });
+  }
+  throw error;
+}
 
 function prepareMcpMutationReceiptInsert(
   target: D1StatementPreparer,
@@ -1002,7 +1046,8 @@ export function createD1ContentRevisionStore(
           revision: initialRevision,
           artifacts: initialArtifacts,
         }) ?? []),
-      ]);
+        prepareMediaReferences(database, initialRevision),
+      ]).catch(rethrowUnavailableMedia);
       return (results[0]?.meta.changes ?? 0) === 1;
     },
     async requireAccess(actorId) {
@@ -1653,7 +1698,8 @@ export function createD1ContentRevisionStore(
                 joinedResult,
               ),
             ]),
-      ]);
+        prepareMediaReferences(session, command.revision),
+      ]).catch(rethrowUnavailableMedia);
 
       if ((results[2]?.meta.changes ?? 0) > 0) {
         return {

@@ -237,15 +237,21 @@ closes it. It never makes a language view, so it cannot fail.
 
 - The Photos page uses the referenced set to refuse a delete. A section that
   every language hides can be shown again, so its photo must stay.
-- The media route checks the referenced set of the published site and of the
-  caller's latest draft before it deletes a photo, and refuses with
-  `media_asset_referenced`. The media store counts only placed photos, so
-  without this check a direct request could delete a photo that only an
-  image field or a translation uses. This check is in the route only. It
-  does not read other people's drafts, and a save made at the same moment
-  can pass it. [#328](https://github.com/Humber-Foundry/foundry-cms/issues/328)
-  replaces it with a check in the media application, for every delete path
-  and every open draft.
+- The media application checks the referenced set of the published site and
+  every open draft workspace before it deletes a photo, regardless of who
+  owns the draft or which delete path called it. A refusal returns
+  `media_asset_referenced` and names the published site, the caller's draft,
+  another member's draft, or a draft photo placement as applicable. The
+  response does not expose another member's workspace id or content. D1
+  records the referenced set with each saved draft revision. Its migration
+  backfills canonical references in existing open drafts; the application
+  reads every current open draft on the primary database with the same
+  reference helper, including encoded paths the SQL backfill cannot decode.
+  D1's delete reservation and content save share an atomic guard:
+  a save adding a reference and a delete of that photo cannot both succeed.
+  Local development uses its shared media-content coordinator for the same
+  save/delete ordering. The media route uses the application rule and has no
+  separate delete rule.
 - An editor's photo access for a draft preview uses the referenced set too.
   The editor may need any photo the draft holds.
 

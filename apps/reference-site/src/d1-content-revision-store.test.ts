@@ -7,16 +7,22 @@ import {
   ContentRevisionConfigurationError,
   ContentRevisionBookmarkError,
   ContentRevisionIdempotencyError,
+  ContentRevisionValidationError,
   ContentWorkspaceAccessError,
   createContentActorId,
   createContentRevisionApplication,
   createContentWorkspaceId,
+  createInMemoryMediaSourceStore,
+  createMediaAssetApplication,
+  createMediaAssetId,
 } from "@humber-foundry/application";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   homePage,
   referenceSiteDefinition,
+  serializeRichTextDocument,
+  RICH_TEXT_VERSION,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -27,6 +33,7 @@ import {
   reconcileVerifiedBlogPostPublication,
 } from "./d1-content-revision-store";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
+import { createD1MediaAssetStore } from "./d1-media-asset-store";
 
 describe("D1 content revision store", () => {
   const editorActorId = createContentActorId("membership-editor");
@@ -45,6 +52,7 @@ describe("D1 content revision store", () => {
       "0014_blog_post_artifact_fingerprints.sql",
       "0015_blog_post_render_artifacts.sql",
       "0022_blog_post_scheduling_archive.sql",
+      "0040_content_workspace_media_references.sql",
     ],
     { compatibilityDate: "2026-07-26" },
   );
@@ -2127,6 +2135,91 @@ describe("D1 content revision store", () => {
       revision: 0,
     });
   });
+
+  it.each(["simultaneous", "save first", "delete first"] as const)(
+    "a save and delete cannot both succeed for a newly referenced photo (%s)",
+    async (order) => {
+      const content = createApplication();
+      await createWorkspace(content, "create-photo-race");
+      const assetId = createMediaAssetId("asset_save_delete_race");
+      const media = createMediaAssetApplication({
+        siteId: referenceSiteDefinition.site.id,
+        actorId: editorActorId,
+        assets: createD1MediaAssetStore(database),
+        sources: createInMemoryMediaSourceStore(),
+        findAssetUsages: async () => [],
+      });
+      await media.commands.upload({
+        actorId: editorActorId,
+        assetId,
+        source: new Uint8Array([1, 2, 3]),
+        byteLength: 3,
+        contentType: "image/png",
+        fileName: "race.png",
+        width: 100,
+        height: 100,
+        idempotencyKey: "upload-photo-race",
+      });
+      const save = () => content.commands.save({
+        actorId: editorActorId,
+        workspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 0,
+        edits: [{
+          path: "section_contact.body",
+          format: "richText",
+          value: serializeRichTextDocument({
+            version: RICH_TEXT_VERSION,
+            type: "document",
+            children: [
+              {
+                type: "paragraph",
+                children: [{ type: "text", text: "A photo", marks: [] }],
+              },
+              { type: "image", src: `/api/media/${assetId}`, alt: "Photo" },
+            ],
+          }),
+        }],
+        idempotencyKey: "save-photo-race-0001",
+      });
+      const remove = () => media.commands.delete({
+        actorId: editorActorId,
+        assetId,
+        idempotencyKey: "delete-photo-race",
+      });
+      async function saveAfterDeletion() {
+        await remove();
+        return save();
+      }
+      const outcomes = order === "save first"
+        ? await Promise.allSettled([Promise.resolve(await save()), remove()])
+        : order === "delete first"
+          ? await Promise.allSettled([saveAfterDeletion(), Promise.resolve()])
+          : await Promise.allSettled([save(), remove()]);
+
+      expect(outcomes.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+      if (outcomes[0]?.status === "rejected") {
+        expect(outcomes[0].reason).toBeInstanceOf(ContentRevisionValidationError);
+        expect(outcomes[0].reason.fields).toHaveProperty("media");
+      }
+      if (outcomes[1]?.status === "rejected") {
+        expect(outcomes[1].reason).toEqual(expect.objectContaining({
+          message: "media_asset_referenced",
+          referenceCount: 1,
+          usages: [{ kind: "draft" }],
+        }));
+      }
+      const current = await content.queries.getCurrent();
+      const photo = await media.queries.getAsset(assetId);
+      if (outcomes[0]?.status === "fulfilled") {
+        expect(current.revision).toBe(1);
+        expect(photo).not.toBeNull();
+      } else {
+        expect(current.revision).toBe(0);
+        expect(photo).toBeNull();
+      }
+    },
+  );
 
   it.each(["before", "after"] as const)(
     "converges on one restored revision when the D1 response is lost %s commit",
