@@ -1433,6 +1433,18 @@ describe("MCP campaign and analytics tool registry", () => {
   });
 });
 
+describe("the English a translation was checked against (#300)", () => {
+  it("is never an input of an MCP tool", () => {
+    // `$defs` holds the stored Site Definition shapes some tools return or
+    // read, where a translation has its `basis`. A tool's own input is
+    // everything else, and no write takes a basis: the server sets it.
+    for (const schema of Object.values(mcpToolInputSchemas)) {
+      const { $defs: _stored, ...input } = schema as Record<string, unknown>;
+      expect(schemaPropertyNames(input)).not.toContain("basis");
+    }
+  });
+});
+
 describe("precompiled MCP tool input validators (#290)", () => {
   function restructureInput(sectionType: unknown) {
     return {

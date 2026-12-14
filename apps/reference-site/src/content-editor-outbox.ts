@@ -41,7 +41,8 @@ export type ContentEditorOutboxRecord = Readonly<{
  * Every edit in a record as one list on its base revision. A newer edit
  * replaces the attempt's edit at the same language and path, and keeps that
  * edit's base value. A newer edit that puts a value back to the base value
- * removes the edit.
+ * removes the edit, unless it carries the English a French text was checked
+ * against (`basis`, #300).
  */
 export function outboxRecordEdits(
   record: Pick<ContentEditorOutboxRecord, "edits" | "newerEdits">,
@@ -54,7 +55,9 @@ export function outboxRecordEdits(
     const sent = edits.get(key);
     if (sent === undefined) {
       edits.set(key, newer);
-    } else if (newer.value === sent.baseValue) {
+    } else if (newer.value === sent.baseValue && newer.basis === undefined) {
+      // The text is back to where it was, and nothing was checked: there
+      // is nothing to send. A newer "Still correct" carries `basis` (#300).
       edits.delete(key);
     } else {
       edits.set(key, { ...newer, baseValue: sent.baseValue });
@@ -436,7 +439,8 @@ export function createContentEditorOutboxController(
             return (
               claimed !== undefined &&
               (claimed.baseValue !== edit.baseValue ||
-                claimed.value !== edit.value)
+                claimed.value !== edit.value ||
+                claimed.basis !== edit.basis)
             );
           });
           if (conflicts) {

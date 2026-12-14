@@ -1542,8 +1542,9 @@ export function updateEditableSiteField(
   if (isTranslationEdit(definition, edit)) {
     // A translation is checked like the field's own text: a required text
     // may not be blank. The language and the field are checked by
-    // `setTranslation`, which refuses a shared field. A recovered check
-    // keeps the English the owner checked (`basis`, #300).
+    // `setTranslation` or `setTranslationEntry`, which refuse a shared
+    // field. A recovered check keeps the English the owner checked
+    // (`basis`, #300).
     if (
       edit.format !== "richText" &&
       !binding.field.optional &&

@@ -645,3 +645,24 @@ describe("a browser recovery record at the size limit (#343)", () => {
   });
 });
 
+describe("a check made while a save runs (#300)", () => {
+  it("keeps a newer 'Still correct' whose French text is the text before the save", () => {
+    const sent = {
+      path: "section_hero.title",
+      language: "fr",
+      value: "Nouveau titre",
+      baseValue: "Titre",
+    };
+    const newer = {
+      path: "section_hero.title",
+      language: "fr",
+      value: "Titre",
+      baseValue: "Nouveau titre",
+      basis: "English B",
+    };
+
+    expect(outboxRecordEdits({ edits: [sent], newerEdits: [newer] })).toEqual([
+      { ...newer, baseValue: "Titre" },
+    ]);
+  });
+});

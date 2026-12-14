@@ -4,7 +4,6 @@ import {
   findPageById,
   listTranslatableSiteFields,
   findTranslation,
-  setTranslation,
   setTranslationEntry,
   translationChanges,
   listEditableSiteFields,
@@ -509,33 +508,27 @@ function mergeExternalRevision(
   // translation that differs from the draft a running save was sent from is
   // a local change too (#326).
   const { written, cleared } = localTranslationChanges(state, sent);
-  for (const { language, path, value } of written) {
+  for (const { language, path } of written) {
     // The local entry is written whole, with the English the owner checked
     // it against. With `setTranslation`, a "Still correct" made against
     // English B would be stored against the English C this revision brings,
     // and C was never checked (#300).
+    // `written` comes from the working draft, so the entry is there.
     const local = findTranslation(
       state.workingDefinition,
       language,
       path,
       installedPageComponentRegistry,
     );
+    if (local === undefined) continue;
     const translate = (definition: SiteDefinition) =>
-      local === undefined
-        ? setTranslation(
-            definition,
-            language,
-            path,
-            value,
-            installedPageComponentRegistry,
-          )
-        : setTranslationEntry(
-            definition,
-            language,
-            path,
-            local,
-            installedPageComponentRegistry,
-          );
+      setTranslationEntry(
+        definition,
+        language,
+        path,
+        local,
+        installedPageComponentRegistry,
+      );
     try {
       merged = translate(merged);
     } catch {

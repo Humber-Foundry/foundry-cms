@@ -1092,7 +1092,10 @@ export function recoverStaleEdits(
   destinationValues: ReadonlyMap<string, string>,
   richTextPaths: ReadonlySet<string> = new Set(),
   // The draft the edits are recovered into. With it, a structure record
-  // written before #343 gives a field record for each text it changes.
+  // written before #343 gives a field record for each text it changes, and
+  // a check is "already applied" only when the draft holds its basis
+  // (#300). The editor checks each edit again when it applies it, on the
+  // draft the earlier edits made.
   destination?: SiteDefinition,
 ): Readonly<{
   available: boolean;
