@@ -22,6 +22,8 @@ export function InlineText({
   value,
   multiline = false,
   label,
+  fieldPath,
+  needsTranslation,
   onCommit,
   onSelectSection,
 }: {
@@ -30,6 +32,18 @@ export function InlineText({
   value: string;
   multiline?: boolean;
   label: string;
+  /**
+   * The Site Definition field path of this text, such as
+   * `section_hero.title`. "Next missing text" finds the text by it.
+   */
+  fieldPath?: string;
+  /**
+   * Set while the owner edits in another language and this text has no
+   * translation yet, for example "needs French". The default-language text
+   * then shows dimmed with this mark beside it, and typing in it writes the
+   * translation (spec #291 section 4.2).
+   */
+  needsTranslation?: string;
   /** Returns false when the value is not allowed; the text reverts. */
   onCommit(next: string): boolean;
   /**
@@ -101,10 +115,12 @@ export function InlineText({
     }
   };
 
-  return (
+  const text = (
     <span
       ref={ref}
       data-inline-edit={path}
+      data-field-path={fieldPath}
+      className={needsTranslation === undefined ? undefined : "inline-text-missing"}
       // Puck sets user-select:none on a component and everything inside it, so
       // a drag moves the component instead of selecting words. Editable text is
       // the exception: dragging across it selects it, the way it does in any
@@ -112,7 +128,9 @@ export function InlineText({
       // the component and cannot be lost by a specificity change elsewhere.
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
       role="textbox"
-      aria-label={label}
+      aria-label={
+        needsTranslation === undefined ? label : `${label} (${needsTranslation})`
+      }
       aria-multiline={multiline}
       tabIndex={0}
       suppressContentEditableWarning
@@ -144,5 +162,16 @@ export function InlineText({
         }
       }}
     />
+  );
+  if (needsTranslation === undefined) return text;
+  return (
+    <>
+      {text}
+      {/* The mark is outside the editable text, so typing never touches it.
+        * The text's own name already says it, so screen readers skip this. */}
+      <span className="needs-translation-mark" aria-hidden="true">
+        {needsTranslation}
+      </span>
+    </>
   );
 }

@@ -304,6 +304,12 @@ copies of the text, plus about 45 bytes for each entry's path key and
   translations yet. Nothing writes a translation in 1.8.0. The tickets that
   add translation writes (#298, #299, #302) must handle them.
 
+  Update for #299: the save command now takes out the translations of a
+  section or a list item that a page composition removes
+  (`pruneTranslations`). This covers a save from the editor and a section
+  restructure, because both apply a page composition. A page copy does not
+  copy the translations of the page. A blog update is still for #302.
+
 ## Alternatives considered
 
 - **A new serialization version for the `_<lang>` files** — rejected

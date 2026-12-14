@@ -73,6 +73,17 @@ edits that page's words in the field list, and the screen says that adding,
 moving and removing sections is not ready there yet. A canvas that drew the
 home page under another page's name would tell the owner something untrue.
 
+### 7. The language is `&lang=<tag>` (added by #299)
+
+On a site with more than one language, the address names the language the
+owner edits in: `/dash/pages?page=<id>&lang=fr`. The same module reads it.
+`readEditorLanguage` reads the parameter, and `resolveEditorLanguage` returns
+it when the site has that language, or the default language when it does not.
+The default language is never written to the address, so an address with no
+`lang` opens the default language. `editorPageHref` writes both parameters,
+so a language switch, a save and a recovery clean-up keep the language, and a
+reload opens the same language.
+
 ## Consequences
 
 Pages no longer opens straight into the editor, so the three browser journeys

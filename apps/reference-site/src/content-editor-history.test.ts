@@ -712,4 +712,64 @@ describe("content editor history", () => {
     expect(synchronized.workingDefinition).toEqual(incoming);
     expect(synchronized.status).toBe("saved");
   });
+
+  describe("translations (#299)", () => {
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+
+    it("writes a French edit as a translation and undoes it", () => {
+      const initial = createContentEditorState({ definition: twoLanguages, revision: 1 });
+      const edited = contentEditorReducer(initial, {
+        type: "edit",
+        path: "section_hero.title",
+        value: "Titre",
+        language: "fr",
+      });
+
+      expect(homePage(edited.workingDefinition).sections[0]).toEqual(
+        homePage(twoLanguages).sections[0],
+      );
+      expect(homePage(edited.workingDefinition).translations?.fr).toEqual({
+        "section_hero.title": {
+          value: "Titre",
+          basis: "Turn a good idea into something people can use.",
+        },
+      });
+      expect(edited.status).toBe("dirty");
+      expect(contentEditorReducer(edited, { type: "undo" }).workingDefinition).toBe(
+        twoLanguages,
+      );
+    });
+
+    it("keeps an unsaved French text when another tab saves English text", () => {
+      const initial = createContentEditorState({ definition: twoLanguages, revision: 1 });
+      const edited = contentEditorReducer(initial, {
+        type: "edit",
+        path: "section_hero.title",
+        value: "Titre",
+        language: "fr",
+      });
+      const elsewhere = {
+        ...twoLanguages,
+        site: { ...twoLanguages.site, footer: "Saved in another tab." },
+      };
+
+      const merged = contentEditorReducer(edited, {
+        type: "externalRevision",
+        definition: elsewhere,
+        revision: 2,
+      });
+
+      expect(merged.workingDefinition.site.footer).toBe("Saved in another tab.");
+      expect(homePage(merged.workingDefinition).translations?.fr?.["section_hero.title"]?.value).toBe(
+        "Titre",
+      );
+    });
+  });
 });
+

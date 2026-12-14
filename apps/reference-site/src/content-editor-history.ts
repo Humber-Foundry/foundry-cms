@@ -1,5 +1,8 @@
 import {
+  clearTranslation,
   findPageById,
+  setTranslation,
+  translationChanges,
   listEditableSiteFields,
   pageCompositionSlotId,
   toPageCompositionIdentity,
@@ -9,6 +12,8 @@ import {
   type SitePage,
   replacePage,
 } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
 
 /**
  * The structure of one page of a draft, as a comparable value. A page the
@@ -279,6 +284,30 @@ function mergeExternalRevision(
     }
     merged = updated;
   }
+  // An unsaved translation is kept too. The field list above holds only
+  // default-language text, so the French text the owner typed would
+  // otherwise be lost when another tab saves (#299).
+  const { written, cleared } = translationChanges(
+    state.persistedDefinition,
+    state.workingDefinition,
+  );
+  for (const { language, path, value } of written) {
+    try {
+      merged = setTranslation(
+        merged,
+        language,
+        path,
+        value,
+        installedPageComponentRegistry,
+      );
+    } catch {
+      // The field or the language is gone from the incoming revision, so
+      // there is nothing left to translate.
+    }
+  }
+  for (const { language, path } of cleared) {
+    merged = clearTranslation(merged, language, path);
+  }
   return merged;
 }
 
@@ -382,9 +411,12 @@ export function contentEditorReducer(
   }
   switch (action.type) {
     case "edit": {
+      // The registry lets an edit that names a language translate the text
+      // of a registered section (ADR-0059 section 3).
       const workingDefinition = updateEditableSiteField(
         state.workingDefinition,
         action,
+        installedPageComponentRegistry,
       );
       if (workingDefinition === null) {
         return state;

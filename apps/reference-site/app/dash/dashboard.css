@@ -2488,6 +2488,122 @@
   color: var(--dash-accent);
 }
 
+/* EN | FR (#299). The same quiet segmented control as Browse | Edit, with
+ * the language tag as its label. */
+.language-switch {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--dash-line);
+  border-radius: 0.5rem;
+}
+
+.language-switch button {
+  min-height: 2.25rem;
+  min-width: 2.75rem;
+  border: 0;
+  padding: 0.35rem 0.6rem;
+  background: var(--dash-surface);
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.language-switch button + button {
+  border-left: 1px solid var(--dash-line);
+}
+
+.language-switch button[aria-pressed="true"] {
+  background: var(--dash-accent-tint);
+  color: var(--dash-accent);
+}
+
+/* One slim line under the top bar while the owner edits in another
+ * language: how many texts still show the default text, and the way to the
+ * next one. */
+.language-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dash-space-2) var(--dash-space-3);
+  padding: var(--dash-space-1) var(--editor-pad, 1rem);
+  border-bottom: 1px solid var(--dash-line);
+  background: var(--dash-canvas);
+  font-size: var(--dash-text-small);
+}
+
+.language-strip-count {
+  margin: 0;
+  color: var(--dash-ink-soft);
+}
+
+.language-strip .copy-button {
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  font-size: var(--dash-text-small);
+}
+
+/* A text with no translation shows the default-language text dimmed, with a
+ * small mark. These rules are not scoped to the dashboard, because the
+ * canvas draws the page inside its own frame. */
+.inline-text-missing {
+  opacity: 0.55;
+}
+
+.needs-translation-mark {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  padding: 0.05em 0.45em;
+  border-radius: 999px;
+  /* The draft amber: the text is written in one language, not yet in this
+   * one. The canvas frame has no dashboard tokens, so each has its value. */
+  background: var(--dash-draft-tint, #fbf1d9);
+  color: var(--dash-draft-ink, #72540c);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.5;
+  text-transform: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.editor-field-missing input,
+.editor-field-missing textarea,
+.editor-field-missing select {
+  color: var(--dash-ink-soft);
+}
+
+.editor-field-translation {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dash-space-2);
+}
+
+.editor-field-same {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--dash-accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.editor-field-same:disabled {
+  color: var(--dash-ink-soft);
+  cursor: default;
+}
+
+.editor-conflict-language {
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+}
+
 .editor-immersive .editor-toolbar-actions {
   gap: 0.4rem;
 }

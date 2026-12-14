@@ -143,6 +143,14 @@ factories already follow. The reference installation passes
   registered `richText` prop has no published file under
   `content/rich-text/_<lang>/` yet.
 
+  Update for #299: the editor writes translations, so it passes the registry
+  to `listTranslatableSiteFields`, `languageView` and the new
+  `editorLanguageView`. `isSiteDefinitionWithPageComponents` now runs
+  `assertRegisteredTranslationsValid`. That check refuses a stored
+  translation whose path is not a registered text field of its page, and a
+  translated section that the component would refuse. The base check skips
+  these paths, because it has no registry.
+
 ### 4. A registered rich-text prop is a published rich-text file
 
 Spec #291 section 7 says registered rich-text props become published

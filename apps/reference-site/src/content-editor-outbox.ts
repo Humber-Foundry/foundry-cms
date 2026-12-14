@@ -1,4 +1,7 @@
-import type { StaleRecoveryEdit } from "./content-editor-recovery";
+import {
+  recoveryEditKey,
+  type StaleRecoveryEdit,
+} from "./content-editor-recovery";
 
 const databaseName = "foundry-cms-content-editor";
 const storeName = "workspace-outbox";
@@ -70,7 +73,8 @@ function isOutboxEdit(
     "value" in value &&
     typeof value.value === "string" &&
     "baseValue" in value &&
-    typeof value.baseValue === "string"
+    typeof value.baseValue === "string" &&
+    (!("language" in value) || typeof value.language === "string")
   );
 }
 
@@ -110,7 +114,7 @@ function parseOutboxCandidate(
     !candidate.edits.every(isOutboxEdit) ||
     new Set(
       candidate.edits.map((edit: unknown) =>
-        isOutboxEdit(edit) ? edit.path : "",
+        isOutboxEdit(edit) ? recoveryEditKey(edit) : "",
       ),
     ).size !== candidate.edits.length ||
     ("attempt" in candidate &&
@@ -334,7 +338,7 @@ export function createContentEditorOutboxController(
         const claimedEdits = new Map<string, StaleRecoveryEdit>();
         for (const candidate of candidates) {
           const conflicts = candidate.edits.some((edit) => {
-            const claimed = claimedEdits.get(edit.path);
+            const claimed = claimedEdits.get(recoveryEditKey(edit));
             return (
               claimed !== undefined &&
               (claimed.baseValue !== edit.baseValue ||
@@ -346,14 +350,16 @@ export function createContentEditorOutboxController(
           }
           selected.push(candidate);
           candidate.edits.forEach((edit) =>
-            claimedEdits.set(edit.path, edit),
+            claimedEdits.set(recoveryEditKey(edit), edit),
           );
         }
       }
+      // Keyed by language and path, so an English and a French edit at one
+      // path are both kept (#299).
       const editsByPath = new Map<string, StaleRecoveryEdit>();
       for (const candidate of selected) {
         for (const edit of candidate.edits) {
-          editsByPath.set(edit.path, edit);
+          editsByPath.set(recoveryEditKey(edit), edit);
         }
       }
       const latest = selected.at(-1)!;

@@ -16,7 +16,9 @@ import {
   editorPageHref,
   fieldsForEditorPage,
   listEditorPages,
+  readEditorLanguage,
   readEditorPageId,
+  resolveEditorLanguage,
   resolveEditorPage,
 } from "./editor-page-selection";
 import { withSecondPage } from "./test-support/two-page-site-definition";
@@ -136,6 +138,42 @@ describe("editorPageHref", () => {
     expect(
       editorPageHref("/dash/pages?workspace=w&page=page_about", "page_home"),
     ).toBe("/dash/pages?workspace=w&page=page_home");
+  });
+});
+
+describe("the language in the address (#299)", () => {
+  const twoLanguages: SiteDefinition = {
+    ...twoPages,
+    site: {
+      ...twoPages.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+  };
+
+  it("reads the language the address names", () => {
+    expect(readEditorLanguage({ lang: "fr" })).toBe("fr");
+    expect(readEditorLanguage({})).toBeUndefined();
+    expect(readEditorLanguage({ lang: " " })).toBeUndefined();
+    expect(readEditorLanguage({ lang: ["fr", "en"] })).toBeUndefined();
+  });
+
+  it("opens a site language the address names, else the default language", () => {
+    expect(resolveEditorLanguage(twoLanguages, "fr")).toBe("fr");
+    expect(resolveEditorLanguage(twoLanguages, undefined)).toBe("en");
+    expect(resolveEditorLanguage(twoLanguages, "de")).toBe("en");
+    expect(resolveEditorLanguage(twoPages, "fr")).toBe("en");
+  });
+
+  it("puts a language beside the page, so a reload keeps it", () => {
+    expect(editorPageHref("/dash/pages?workspace=w", "page_about", "fr")).toBe(
+      "/dash/pages?workspace=w&page=page_about&lang=fr",
+    );
+  });
+
+  it("takes the language out when none is given", () => {
+    expect(editorPageHref("/dash/pages?workspace=w&page=page_about&lang=fr", "page_home")).toBe(
+      "/dash/pages?workspace=w&page=page_home",
+    );
   });
 });
 

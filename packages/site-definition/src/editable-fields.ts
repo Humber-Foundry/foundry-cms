@@ -39,18 +39,46 @@ import type {
   PageComponentRegistry,
 } from "./page-component-registry";
 import { parseSiteHref } from "./site-href";
+import { setTranslation } from "./languages";
 
+/**
+ * One field edit. `language` names the site language the text is in. Absent,
+ * or the default language, means the edit writes the field itself. Another
+ * site language means the edit writes the field's translation in that
+ * language, with `basis` set to a copy of the current default-language text
+ * (spec #291 section 4.6). Only a translatable field takes another language.
+ */
 export type SiteDefinitionEdit =
   | Readonly<{
       path: string;
       format?: "plainText";
       value: string;
+      language?: string;
     }>
   | Readonly<{
       path: string;
       format: "richText";
       value: SerializedRichTextDocument;
+      language?: string;
     }>;
+
+/** Whether an edit writes a translation instead of the field itself. */
+export function isTranslationEdit(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+): boolean {
+  return (
+    edit.language !== undefined &&
+    edit.language !== definition.site.languages.default
+  );
+}
+
+/** The text of an edit as a translation stores it. */
+function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
+  return edit.format === "richText"
+    ? parseSerializedRichTextDocument(edit.value)
+    : edit.value;
+}
 
 type EditableSiteFieldBase = Readonly<{
   path: string;
@@ -1217,8 +1245,9 @@ function isTranslatableBinding(
 
 function translatableBindings(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): Array<Readonly<{ binding: EditableFieldBinding; field: TranslatableSiteField }>> {
-  return editableFieldBindings(definition)
+  return editableFieldBindings(definition, pageComponents)
     .filter((binding) => isTranslatableBinding(definition, binding))
     .map((binding) => {
       const { field } = binding;
@@ -1256,14 +1285,18 @@ function translatableBindings(
  *
  * The path is the full editable field path, exactly as
  * `listEditableSiteFields` builds it, and it is the key of the field's
- * translation on its owner. Text inside an installation-registered section is
- * not here. It has field paths when the caller gives the component registry
- * (`listEditableSiteFields`), but no translation can be stored for it yet.
+ * translation on its owner. Give `pageComponents`, the installation's
+ * component registry, to include the text of installation-registered
+ * sections. Without it, a registered section has no translatable fields,
+ * because only the registry knows which of its props are text (ADR-0059).
  */
 export function listTranslatableSiteFields(
   definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
 ): ReadonlyArray<TranslatableSiteField> {
-  return translatableBindings(definition).map(({ field }) => field);
+  return translatableBindings(definition, pageComponents).map(
+    ({ field }) => field,
+  );
 }
 
 /**
@@ -1294,14 +1327,19 @@ export function requireUniqueSiteFieldPaths(
  * so a web address is trimmed and a keyword list is parsed the same way. The
  * language view uses this to put a language's translations into the fields.
  * A path that is not a translatable field is ignored, so a caller checks the
- * paths first.
+ * paths first. Give `pageComponents` to write the text of registered
+ * sections too.
  */
 export function withTranslatableFieldValues(
   definition: SiteDefinition,
   values: ReadonlyMap<string, string | RichTextDocument>,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const draft = structuredClone(definition) as MutableSiteDefinition;
-  for (const { binding, field } of translatableBindings(definition)) {
+  for (const { binding, field } of translatableBindings(
+    definition,
+    pageComponents,
+  )) {
     const value = values.get(field.path);
     if (value === undefined) continue;
     binding.write(
@@ -1394,6 +1432,29 @@ export function updateEditableSiteField(
   ) {
     return null;
   }
+  if (isTranslationEdit(definition, edit)) {
+    // A translation is checked like the field's own text: a required text
+    // may not be blank. The language and the field are checked by
+    // `setTranslation`, which refuses a shared field.
+    if (
+      edit.format !== "richText" &&
+      !binding.field.optional &&
+      edit.value.trim() === ""
+    ) {
+      return null;
+    }
+    try {
+      return setTranslation(
+        definition,
+        edit.language!,
+        edit.path,
+        translationValue(edit),
+        pageComponents,
+      );
+    } catch {
+      return null;
+    }
+  }
   const draft = structuredClone(
     definition,
   ) as unknown as MutableSiteDefinition;
@@ -1424,11 +1485,29 @@ export function applySiteDefinitionEdits(
     ]),
   );
   const errors = Object.create(null) as Record<string, string>;
+  const { languages } = definition.site;
+  const translatablePaths = new Set(
+    edits.some((edit) => isTranslationEdit(definition, edit))
+      ? listTranslatableSiteFields(definition, pageComponents).map(
+          ({ path }) => path,
+        )
+      : [],
+  );
   for (const edit of edits) {
     const editedPostSlug = definition.blog.posts.some(
       ({ id }) => edit.path === `${id}.slug`,
     );
-    if (!bindings.has(edit.path)) {
+    if (
+      isTranslationEdit(definition, edit) &&
+      !languages.available.includes(edit.language!)
+    ) {
+      errors[edit.path] = `This site has no language ${edit.language}.`;
+    } else if (
+      isTranslationEdit(definition, edit) &&
+      !translatablePaths.has(edit.path)
+    ) {
+      errors[edit.path] = "This field is the same in every language.";
+    } else if (!bindings.has(edit.path)) {
       errors[edit.path] =
         `This field is not in Site Definition ${definition.definitionVersion}.`;
     } else if (
@@ -1483,12 +1562,29 @@ export function applySiteDefinitionEdits(
   const editedPostIds = new Set<string>();
   for (const edit of edits) {
     const binding = bindings.get(edit.path)!;
-    binding.write(draft, edit.value);
     if (binding.blogPostId !== undefined) {
       editedPostIds.add(binding.blogPostId);
     }
+    if (isTranslationEdit(definition, edit)) continue;
+    binding.write(draft, edit.value);
   }
   normalizeSeoShareImages(draft);
+  // Translations are written after the default-language text, so each
+  // `basis` is a copy of the text this same save leaves in the field.
+  let translated = draft as unknown as SiteDefinition;
+  for (const edit of edits) {
+    if (!isTranslationEdit(definition, edit)) continue;
+    translated = setTranslation(
+      translated,
+      edit.language!,
+      edit.path,
+      translationValue(edit),
+      pageComponents,
+    );
+  }
+  if (translated !== (draft as unknown as SiteDefinition)) {
+    Object.assign(draft, structuredClone(translated));
+  }
   for (const postId of editedPostIds) {
     const post = draft.blog.posts.find(({ id }) => id === postId);
     if (post !== undefined) {

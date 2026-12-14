@@ -23,6 +23,7 @@ import {
   comparableRecoveryValue,
   preserveStaleEdits,
   recoverStaleEdits,
+  recoveryEditKey,
   upgradeLegacyRichTextRecoveryEdit,
   type StaleRecoveryPointer,
   type StaleRecoveryEdit,
@@ -118,13 +119,17 @@ export async function preparePreservedRevisionRecovery({
             throw new Error("stale_edit_recovery_unavailable");
           }
           return [...chained.recovered, ...chained.conflicts].map(
-            (edit): StaleRecoveryEdit =>
-              edit.format === "richText"
+            (edit): StaleRecoveryEdit => {
+              // An edit in another language keeps its language (#299).
+              const language =
+                edit.language === undefined ? {} : { language: edit.language };
+              return edit.format === "richText"
                 ? {
                     path: edit.path,
                     format: edit.format,
                     value: edit.value,
                     baseValue: edit.baseValue,
+                    ...language,
                   }
                 : {
                     path: edit.path,
@@ -133,11 +138,15 @@ export async function preparePreservedRevisionRecovery({
                     ...(edit.format === undefined
                       ? {}
                       : { format: edit.format }),
-                  },
+                    ...language,
+                  };
+            },
           );
         })();
-  const durableByPath = new Map(
-    durableRecoveryEdits.map((edit) => [edit.path, edit] as const),
+  // Keyed by language and path: an English and a French edit at one path
+  // are two edits (#299).
+  const durableByKey = new Map(
+    durableRecoveryEdits.map((edit) => [recoveryEditKey(edit), edit] as const),
   );
   const durableRichTextPaths = new Set(
     durableRecoveryEdits.flatMap((edit) =>
@@ -157,7 +166,7 @@ export async function preparePreservedRevisionRecovery({
     edits: ReadonlyArray<StaleRecoveryEdit>,
   ): StaleRecoveryEdit[] =>
     edits.filter((edit) => {
-      const durable = durableByPath.get(edit.path);
+      const durable = durableByKey.get(recoveryEditKey(edit));
       if (durable === undefined) {
         return true;
       }

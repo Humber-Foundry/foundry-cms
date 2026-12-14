@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  clearTranslation,
   createDefaultPageSection,
+  setTranslation,
   homePage,
   referenceSiteDefinition,
   remapPageSectionNestedIds,
@@ -12,7 +14,11 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  applyRecoveryEdit,
   applyStructuralRecovery,
+  noTranslation,
+  recoveryEditKey,
+  translationRecoveryEdits,
   comparableRecoveryValue,
   clearStaleEdits,
   excludeCompositionOwnedEdits,
@@ -970,4 +976,113 @@ describe("stale edit recovery", () => {
       ).recovered,
     ).toEqual([first]);
   });
+
+  describe("an edit in another language (#299)", () => {
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    const french = {
+      path: "section_hero.title",
+      language: "fr",
+      baseValue: noTranslation,
+      value: "Titre en français",
+    };
+
+    it("keys an edit by its language and its path", () => {
+      expect(recoveryEditKey(edit)).toBe("section_hero.title");
+      expect(recoveryEditKey(french)).not.toBe(recoveryEditKey(edit));
+    });
+
+    it("keeps an English and a French edit at the same path when sources merge", () => {
+      expect(mergeRecoverySources([edit], [french])).toEqual([edit, french]);
+      expect(mergeStaleRecoveryEdits([edit, french], [french], new Set())).toEqual([french]);
+      expect(
+        mergeStaleRecoveryEdits([edit, french], [], new Set([recoveryEditKey(french)])),
+      ).toEqual([french]);
+    });
+
+    it("stores both edits in browser storage and offers the French text back", () => {
+      const storage = createStorage();
+      preserveStaleEdits(storage, "recovery-fr", "workspace-first", [edit, french]);
+      const plan = planStructuralFirstRecovery(twoLanguages, [edit, french]);
+
+      expect(plan.destinationValues.get(recoveryEditKey(french))).toBe(noTranslation);
+      expect(
+        recoverStaleEdits(
+          storage,
+          "recovery-fr",
+          "workspace-first",
+          new Map([
+            ...plan.destinationValues,
+            [edit.path, edit.baseValue],
+          ]),
+        ),
+      ).toEqual({ available: true, recovered: [edit, french], conflicts: [] });
+    });
+
+    it("writes a recovered French edit as a translation, with English unchanged", () => {
+      const recovered = applyRecoveryEdit(twoLanguages, french)!;
+      expect(homePage(recovered).sections[0]).toEqual(
+        homePage(twoLanguages).sections[0],
+      );
+      expect(homePage(recovered).translations?.fr?.["section_hero.title"]?.value).toBe(
+        "Titre en français",
+      );
+      // A cleared translation is recovered as a clear.
+      expect(
+        homePage(
+          applyRecoveryEdit(recovered, {
+            ...french,
+            baseValue: "Titre en français",
+            value: noTranslation,
+          })!,
+        ).translations,
+      ).toBeUndefined();
+    });
+
+    it("keeps a French edit to a section the structural record adds", () => {
+      const section = createDefaultPageSection(
+        "proof",
+        "section_new_proof",
+        referenceSectionContext,
+      );
+      const frenchInNewSection = {
+        path: "section_new_proof.quote",
+        language: "fr",
+        baseValue: noTranslation,
+        value: "Une citation",
+      };
+      expect(
+        excludeCompositionOwnedEdits(
+          [frenchInNewSection, { ...edit, path: "section_new_proof.quote" }],
+          homePage(referenceSiteDefinition),
+          [section],
+        ),
+      ).toEqual([frenchInNewSection]);
+    });
+
+    it("lists the translations a draft writes and clears as recovery edits", () => {
+      const persisted = setTranslation(twoLanguages, "fr", "section_hero.eyebrow", "Avant");
+      const working = clearTranslation(
+        setTranslation(persisted, "fr", "section_hero.title", "Titre en français"),
+        "fr",
+        "section_hero.eyebrow",
+      );
+      expect(translationRecoveryEdits(persisted, working)).toEqual([
+        { ...french, format: "plainText" },
+        {
+          path: "section_hero.eyebrow",
+          language: "fr",
+          format: "plainText",
+          baseValue: "Avant",
+          value: noTranslation,
+        },
+      ]);
+    });
+  });
 });
+

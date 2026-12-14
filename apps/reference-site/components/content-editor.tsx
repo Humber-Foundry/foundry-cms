@@ -12,14 +12,19 @@ import {
 
 import type { ContentRevision } from "@humber-foundry/application";
 import {
+  applyLanguageViewChange,
+  editorLanguageView,
   findPageById,
   isPageCompositionSlotId,
   listEditableSiteFields,
+  listTranslatableSiteFields,
+  setTranslation,
   pageCompositionSlotId,
   toPageComposition,
   toPageCompositionIdentity,
   updateEditableSiteField,
   type EditableSiteField,
+  type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
@@ -38,6 +43,7 @@ import {
 } from "../src/content-publication-client";
 import { sendContentRevisionAttempt } from "../src/content-revision-client";
 import {
+  applyRecoveryEdit,
   applyStructuralRecovery,
   clearStaleEdits,
   comparableRecoveryBaseValue,
@@ -45,12 +51,16 @@ import {
   excludeCompositionOwnedEdits,
   mergeStaleRecoveryEdits,
   mergeRecoverySources,
+  noTranslation,
   planStructuralFirstRecovery,
   preserveStaleEdits,
+  recoveryEditKey,
   recoveryToForward,
   recoverStaleEdits,
   resolveStructuralRecovery,
   synchronizeStaleEdits,
+  translationRecoveryEdits,
+  translationRecoveryValues,
   upgradeLegacyRichTextRecoveryEdit,
   type StaleRecoveryConflict,
   type StaleRecoveryEdit,
@@ -66,9 +76,18 @@ import {
   editorPageForLinkPath,
   editorPageHref,
   fieldsForEditorPage,
+  resolveEditorLanguage,
   resolveEditorPage,
   type EditorPageSummary,
 } from "../src/editor-page-selection";
+import {
+  languageName,
+  recoveredLanguagesNote,
+  missingTextsInFieldOrder,
+  nextMissingText,
+  sectionIdOfFieldPath,
+  translationSaveChanges,
+} from "../src/editor-language";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
 import { DesignDestination } from "./design-destination";
@@ -81,7 +100,10 @@ import {
 } from "./publication-history";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
-import { VisualComponentEditor } from "./visual-component-editor";
+import {
+  VisualComponentEditor,
+  type CanvasFocusRequest,
+} from "./visual-component-editor";
 // Type only — erased at compile, so the server-only module is never bundled
 // into this client component.
 import type { SiteImageTile } from "../src/site-used-photos";
@@ -172,6 +194,7 @@ export function ContentEditor({
   showPublicationHistory = true,
   siteImages = [],
   selectedPageId,
+  selectedLanguage,
   pages = [],
 }: {
   csrfToken: string;
@@ -214,6 +237,11 @@ export function ContentEditor({
    * destination that edits the whole site, which then works on the home page.
    */
   selectedPageId?: string;
+  /**
+   * The language the owner edits in, from `&lang=` in the address. Absent,
+   * or a language the site does not have, opens the default language.
+   */
+  selectedLanguage?: string;
   /** Every page of the draft, for the page switcher. Empty when there is no
    * switcher to show. */
   pages?: ReadonlyArray<EditorPageSummary>;
@@ -330,19 +358,86 @@ export function ContentEditor({
     [state.workingDefinition, selectedPageId],
   );
   /**
+   * The language the owner edits in (spec #291 section 4.1). Switching it
+   * changes the view, not the draft: the working state stays the whole
+   * stored definition, default text and every translation, so Undo works
+   * across a switch. The canvas and the field list draw the view.
+   */
+  const [requestedLanguage, setRequestedLanguage] = useState(selectedLanguage);
+  const siteLanguages = state.workingDefinition.site.languages;
+  const language = resolveEditorLanguage(
+    state.workingDefinition,
+    requestedLanguage,
+  );
+  const inDefaultLanguage = language === siteLanguages.default;
+  const languageView = useMemo(
+    () =>
+      editorLanguageView(
+        state.workingDefinition,
+        language,
+        installedPageComponentRegistry,
+      ),
+    [state.workingDefinition, language],
+  );
+  const viewPage = useMemo(
+    () => resolveEditorPage(languageView.definition, selectedPageId).page,
+    [languageView.definition, selectedPageId],
+  );
+  const translatablePaths = useMemo(
+    () =>
+      new Set(
+        listTranslatableSiteFields(
+          state.workingDefinition,
+          installedPageComponentRegistry,
+        ).map(({ path }) => path),
+      ),
+    [state.workingDefinition],
+  );
+  const missingTexts = useMemo(
+    () =>
+      inDefaultLanguage
+        ? []
+        : missingTextsInFieldOrder(
+            languageView.definition,
+            selectedPage.id,
+            languageView.missingPaths,
+          ),
+    [inDefaultLanguage, languageView, selectedPage.id],
+  );
+  const missingLabel = `needs ${languageName(language)}`;
+  // The text the owner last moved to or put the caret in, so "Next missing
+  // text" goes on from there and "Same in French" knows which text it means.
+  const [focusedText, setFocusedText] = useState<string | undefined>();
+  const [focusRequest, setFocusRequest] = useState<
+    CanvasFocusRequest | undefined
+  >();
+  /** The language to put in an address: none for the default language. */
+  const addressLanguage = inDefaultLanguage ? undefined : language;
+  /**
    * The address of the editor on this page. A save and a recovery clean-up
    * both rewrite the address, so they must keep the page the owner is on
-   * instead of dropping back to the home page.
+   * instead of dropping back to the home page, and the language too.
    */
-  const editorUrl = editorPageHref(activeWorkspaceUrl, selectedPage.id);
+  const editorUrl = editorPageHref(
+    activeWorkspaceUrl,
+    selectedPage.id,
+    addressLanguage,
+  );
   /**
    * The fields this page shows: its own, plus the fields that belong to the
    * whole site. Every page's fields stay in the draft and stay saved; this
    * only decides what is put in front of the owner.
    */
+  const viewFields = useMemo(
+    () =>
+      languageView.definition === state.workingDefinition
+        ? workingFields
+        : listEditableSiteFields(languageView.definition),
+    [languageView.definition, state.workingDefinition, workingFields],
+  );
   const shownFields = useMemo(
-    () => fieldsForEditorPage(workingFields, selectedPage.id),
-    [workingFields, selectedPage.id],
+    () => fieldsForEditorPage(viewFields, selectedPage.id),
+    [viewFields, selectedPage.id],
   );
   const richTextPaths = useMemo(
     () =>
@@ -381,13 +476,29 @@ export function ContentEditor({
     [changedPages],
   );
   /**
+   * The translations this draft writes or takes out. The field edits above
+   * carry default-language text only, so a save carries these beside them
+   * (spec #291 section 4.6).
+   */
+  const translationSave = useMemo(
+    () =>
+      translationSaveChanges(
+        state.persistedDefinition,
+        state.workingDefinition,
+      ),
+    [state.persistedDefinition, state.workingDefinition],
+  );
+  const hasUnsavedTranslations =
+    translationSave.edits.length > 0 || translationSave.cleared.length > 0;
+  /**
    * Whether this draft holds a change the server has not stored yet.
    *
    * Read from the edits themselves, not from the editor's status. A workspace
    * that is merely stale, or mid-save, has nothing the owner would lose, and
    * telling them otherwise would be untrue.
    */
-  const hasUnsavedEdits = edits.length > 0 || compositions.length > 0;
+  const hasUnsavedEdits =
+    edits.length > 0 || compositions.length > 0 || hasUnsavedTranslations;
   const recoverableEdits = useMemo<StaleRecoveryEdit[]>(
     () => {
       const fieldEdits = edits.map((edit) => ({
@@ -423,9 +534,24 @@ export function ContentEditor({
           ),
         );
       }
-      return [...compositionEdits, ...keptFieldEdits];
+      return [
+        ...compositionEdits,
+        ...keptFieldEdits,
+        // Each translation is kept under its language and path, so a crash
+        // before the save does not lose the owner's French text (#299).
+        ...translationRecoveryEdits(
+          state.persistedDefinition,
+          state.workingDefinition,
+        ),
+      ];
     },
-    [changedPages, edits, persistedFields],
+    [
+      changedPages,
+      edits,
+      persistedFields,
+      state.persistedDefinition,
+      state.workingDefinition,
+    ],
   );
   const persistence = useContentEditorPersistence({
     workspaceId: initialRevision.workspaceId,
@@ -539,11 +665,11 @@ export function ContentEditor({
           recoveredEdits,
         );
         const conflicts: StaleRecoveryConflict[] = [];
-        let recoveredCount = 0;
+        const recovered: StaleRecoveryEdit[] = [];
         let alreadyAppliedCount = 0;
         let recoveryDefinition = state.workingDefinition;
         for (const edit of orderedEdits) {
-          const currentValue = currentValues.get(edit.path);
+          const currentValue = currentValues.get(recoveryEditKey(edit));
           if (currentValue === undefined) {
             conflicts.push({
               ...edit,
@@ -576,7 +702,7 @@ export function ContentEditor({
                 definition: result.definition,
                 refreshProjection: true,
               });
-              recoveredCount += 1;
+              recovered.push(edit);
             } else {
               conflicts.push({
                 ...edit,
@@ -585,7 +711,7 @@ export function ContentEditor({
               });
             }
           } else {
-            const updatedDefinition = updateEditableSiteField(
+            const updatedDefinition = applyRecoveryEdit(
               recoveryDefinition,
               edit,
             );
@@ -597,8 +723,8 @@ export function ContentEditor({
               });
             } else {
               recoveryDefinition = updatedDefinition;
-              dispatch({ type: "edit", ...edit });
-              recoveredCount += 1;
+              dispatchRecoveredEdit(edit, updatedDefinition);
+              recovered.push(edit);
             }
           }
         }
@@ -625,11 +751,14 @@ export function ContentEditor({
           setMessage(
             "Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.",
           );
-        } else if (recoveredCount > 0) {
+        } else if (recovered.length > 0) {
+          // The message names any other language, because the owner sees
+          // one language at a time (#299).
+          const languages = recoveredLanguagesNote(recovered);
           setMessage(
             record.baseRevision === state.persistedRevision
-              ? "Unsaved browser edits were recovered. Review and save them when ready."
-              : "Unsaved browser edits were safely rebased onto the latest revision. Review and save them when ready.",
+              ? `Unsaved browser edits were recovered.${languages} Review and save them when ready.`
+              : `Unsaved browser edits were safely rebased onto the latest revision.${languages} Review and save them when ready.`,
           );
         }
       })
@@ -757,6 +886,8 @@ export function ContentEditor({
       ...workingFields.map(
         (field) => [field.path, field.value] as const,
       ),
+      // Each translation is offered under its language and path.
+      ...translationRecoveryValues(state.workingDefinition),
       // Every page offers its own structure under its own slot id, so a
       // stored record is compared with the page it was made on.
       ...state.workingDefinition.pages.map(
@@ -838,20 +969,21 @@ export function ContentEditor({
           nextConflicts.push(result.conflict);
         }
       } else {
-        const updatedDefinition = updateEditableSiteField(
+        const updatedDefinition = applyRecoveryEdit(
           recoveryDefinition,
           edit,
         );
         if (updatedDefinition === null) {
           nextConflicts.push({
             ...edit,
-            currentValue: destinationValues.get(edit.path) ?? null,
+            currentValue:
+              destinationValues.get(recoveryEditKey(edit)) ?? null,
             reason: "changed",
           });
         } else {
           applied.push(edit);
           recoveryDefinition = updatedDefinition;
-          dispatch({ type: "edit", ...edit });
+          dispatchRecoveredEdit(edit, updatedDefinition);
         }
       }
     }
@@ -866,7 +998,7 @@ export function ContentEditor({
       );
     } else if (applied.length > 0) {
       setMessage(
-        "Unsaved edits were recovered in this fresh workspace. Review and save them when ready.",
+        `Unsaved edits were recovered in this fresh workspace.${recoveredLanguagesNote(applied)} Review and save them when ready.`,
       );
     }
     setRecoverySourcesReady(true);
@@ -895,7 +1027,7 @@ export function ContentEditor({
     const pending = mergeStaleRecoveryEdits(
       recoveryPending.current,
       recoverableEdits,
-      new Set(recoveryConflicts.map((conflict) => conflict.path)),
+      new Set(recoveryConflicts.map((conflict) => recoveryEditKey(conflict))),
     );
     try {
       if (
@@ -956,8 +1088,11 @@ export function ContentEditor({
         workspaceId: initialRevision.workspaceId,
         schemaVersion: state.persistedDefinition.schemaVersion,
         baseRevision: state.persistedRevision,
-        edits,
+        edits: [...edits, ...translationSave.edits],
         ...(compositions.length === 0 ? {} : { compositions }),
+        ...(translationSave.cleared.length === 0
+          ? {}
+          : { clearedTranslations: translationSave.cleared }),
       }),
     );
     try {
@@ -1209,6 +1344,60 @@ export function ContentEditor({
   }
 
   /**
+   * An edit from the field list. In another language, a text field writes
+   * its translation; a shared field, such as a link, writes the field for
+   * every language (spec #291 section 4.6).
+   */
+  function editInView(fieldEdit: SiteDefinitionEdit): boolean {
+    return edit(
+      inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
+        ? fieldEdit
+        : { ...fieldEdit, language },
+    );
+  }
+
+  /**
+   * "Same in French" (spec #291 section 4.4): store a translation equal to
+   * the default-language text. It counts as translated, and it is still
+   * marked out of date when the default-language text changes.
+   */
+  function sameInLanguage(path: string): void {
+    if (inDefaultLanguage || !editsAreAccepted()) return;
+    const field = listTranslatableSiteFields(
+      state.workingDefinition,
+      installedPageComponentRegistry,
+    ).find((candidate) => candidate.path === path);
+    if (field === undefined) return;
+    discardEvidenceForChangedDraft();
+    dispatch({
+      type: "compose",
+      definition: setTranslation(
+        state.workingDefinition,
+        language,
+        path,
+        field.value,
+        installedPageComponentRegistry,
+      ),
+    });
+  }
+
+  /**
+   * Put one recovered edit into the draft. A translation edit can also take a
+   * translation out, so it is applied as a whole definition and the canvas
+   * draws it again.
+   */
+  function dispatchRecoveredEdit(
+    recovered: StaleRecoveryEdit,
+    definition: SiteDefinition,
+  ): void {
+    if (recovered.language === undefined) {
+      dispatch({ type: "edit", ...recovered });
+    } else {
+      dispatch({ type: "compose", definition, refreshProjection: true });
+    }
+  }
+
+  /**
    * Several field edits as one step, so choosing a preset look is one change
    * to undo instead of six. It fails the same way a single edit does: if any
    * one value is not registered, nothing changes.
@@ -1443,8 +1632,8 @@ export function ContentEditor({
       recoverableEdits,
       new Set(
         initialStale
-          ? recoveryPending.current.map((edit) => edit.path)
-          : recoveryConflicts.map((conflict) => conflict.path),
+          ? recoveryPending.current.map((edit) => recoveryEditKey(edit))
+          : recoveryConflicts.map((conflict) => recoveryEditKey(conflict)),
       ),
     );
     try {
@@ -1525,6 +1714,18 @@ export function ContentEditor({
           );
           return;
         }
+      } else if (conflict.language !== undefined) {
+        const recovered = editsAreAccepted()
+          ? applyRecoveryEdit(state.workingDefinition, conflict)
+          : null;
+        if (recovered === null) {
+          setMessage(
+            "That recovered value no longer fits the current Site Definition. It remains preserved until you keep the latest value.",
+          );
+          return;
+        }
+        discardEvidenceForChangedDraft();
+        dispatchRecoveredEdit(conflict, recovered);
       } else {
         if (!edit(conflict)) {
           setMessage(
@@ -1534,12 +1735,13 @@ export function ContentEditor({
         }
       }
     }
+    const conflictKey = recoveryEditKey(conflict);
     const remaining = recoveryConflicts.filter(
-      (candidate) => candidate.path !== conflict.path,
+      (candidate) => recoveryEditKey(candidate) !== conflictKey,
     );
     recoveryPending.current = recoveryPending.current.filter(
       (candidate) =>
-        candidate.path !== conflict.path || resolution === "mine",
+        recoveryEditKey(candidate) !== conflictKey || resolution === "mine",
     );
     void (recoveryPending.current.length === 0
       ? persistence.clear()
@@ -1572,10 +1774,14 @@ export function ContentEditor({
         // The in-memory choice remains usable; the durable record stays intact.
       }
     }
+    const conflictName =
+      conflict.language === undefined
+        ? conflict.path
+        : `${conflict.path} (${languageName(conflict.language)})`;
     setMessage(
       resolution === "mine"
-        ? `Your value for ${conflict.path} is ready to save.`
-        : `The latest value for ${conflict.path} was kept.`,
+        ? `Your value for ${conflictName} is ready to save.`
+        : `The latest value for ${conflictName} was kept.`,
     );
   }
 
@@ -1648,6 +1854,7 @@ export function ContentEditor({
     publicationBusy ||
     hasInvalidRichText ||
     edits.length > 0 ||
+    hasUnsavedTranslations ||
     state.status !== "saved" ||
     (!previewChecked && approvalId === null) ||
     (publication !== null && publicationIsActive(publication));
@@ -1771,7 +1978,9 @@ export function ContentEditor({
           className="copy-button"
           // editorLocked already covers recoveryConflicts.length > 0.
           disabled={
-            (edits.length === 0 && compositions.length === 0) ||
+            (edits.length === 0 &&
+              compositions.length === 0 &&
+              !hasUnsavedTranslations) ||
             hasInvalidRichText ||
             editorLocked
           }
@@ -1830,11 +2039,18 @@ export function ContentEditor({
         <p>Resolve these changed field paths manually:</p>
         <ul>
           {recoveryConflicts.map((edit) => (
-            <li key={edit.path}>
+            <li key={recoveryEditKey(edit)}>
               <code>{edit.path}</code>
+              {/* The recovered text may be a translation, so the owner is
+                * told which language it is in (#299). */}
+              {edit.language === undefined ? null : (
+                <span className="editor-conflict-language">
+                  {languageName(edit.language)}
+                </span>
+              )}
               {edit.reason === "changed" ? (
                 <>
-                  <span>Latest: {edit.currentValue}</span>
+                  <span>Latest: {displayRecoveredText(edit.currentValue)}</span>
                   <span>Your unsaved value: {displayEditableValue(edit)}</span>
                   <span className="editor-conflict-actions">
                     <button
@@ -1888,11 +2104,12 @@ export function ContentEditor({
 
   function openPage(pageId: string) {
     if (pageId === selectedPage.id) return;
+    const address = editorPageHref(activeWorkspaceUrl, pageId, addressLanguage);
     if (hasUnsavedEdits) {
-      setAddressToLeaveFor(editorPageHref(activeWorkspaceUrl, pageId));
+      setAddressToLeaveFor(address);
       return;
     }
-    leaveEditorFor(editorPageHref(activeWorkspaceUrl, pageId));
+    leaveEditorFor(address);
   }
 
   /** Goes back to the list of pages, asking first about unsaved edits. */
@@ -1951,6 +2168,103 @@ export function ContentEditor({
       </div>
     );
 
+  /** Changes the language shown. The draft and the canvas stay as they are. */
+  function switchLanguage(tag: string) {
+    if (tag === language) return;
+    setRequestedLanguage(tag);
+    setFocusedText(undefined);
+    // The address names the language, so a reload and the return from a
+    // preview keep it (spec #291 section 4.1). Nothing reloads.
+    window.history.replaceState(
+      null,
+      "",
+      editorPageHref(
+        activeWorkspaceUrl,
+        selectedPage.id,
+        tag === siteLanguages.default ? undefined : tag,
+      ),
+    );
+  }
+
+  /** "Next missing text": select its section and put the caret in it. */
+  function goToNextMissingText() {
+    const path = nextMissingText(
+      languageView.definition,
+      selectedPage.id,
+      languageView.missingPaths,
+      focusedText,
+    );
+    if (path === undefined) return;
+    setEditorMode("edit");
+    setMobileControlsOpen(false);
+    setFocusedText(path);
+    setFocusRequest((previous) => ({
+      fieldPath: path,
+      sectionId: sectionIdOfFieldPath(viewPage, path),
+      nonce: (previous?.nonce ?? 0) + 1,
+    }));
+  }
+
+  // EN | FR in the top bar. Only a site with more than one language has it.
+  const languageSwitchNode =
+    siteLanguages.available.length < 2 ? null : (
+      <div className="language-switch" role="group" aria-label="Language">
+        {siteLanguages.available.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            aria-pressed={tag === language}
+            aria-label={languageName(tag)}
+            title={`Edit in ${languageName(tag)}`}
+            onClick={() => switchLanguage(tag)}
+          >
+            {tag.toUpperCase()}
+          </button>
+        ))}
+      </div>
+    );
+
+  const languageNameShown = languageName(language);
+  const focusedTextIsMissing =
+    focusedText !== undefined && languageView.missingPaths.has(focusedText);
+  // In another language: how many texts on this page still show the default
+  // text, and the way to the next one (spec #291 section 4.2).
+  const missingTextNode = inDefaultLanguage ? null : (
+    <div
+      className="language-strip"
+      role="group"
+      aria-label={`${languageNameShown} text`}
+    >
+      <p className="language-strip-count" role="status" aria-live="polite">
+        {missingTexts.length === 0
+          ? `Every text on this page is in ${languageNameShown}.`
+          : `${missingTexts.length} ${
+              missingTexts.length === 1 ? "text needs" : "texts need"
+            } ${languageNameShown} on this page`}
+      </p>
+      {missingTexts.length === 0 ? null : (
+        <button
+          type="button"
+          className="copy-button"
+          onClick={goToNextMissingText}
+        >
+          Next missing text <span aria-hidden="true">→</span>
+        </button>
+      )}
+      {focusedTextIsMissing ? (
+        <button
+          type="button"
+          className="copy-button"
+          disabled={editorLocked}
+          title={`Keep the ${languageName(siteLanguages.default)} text as the ${languageNameShown} text`}
+          onClick={() => sameInLanguage(focusedText!)}
+        >
+          Same in {languageNameShown}
+        </button>
+      ) : null}
+    </div>
+  );
+
   const pageSwitchPromptNode =
     addressToLeaveFor === null ? null : (
       <div className="editor-page-switch-prompt" role="alert">
@@ -1997,8 +2311,12 @@ export function ContentEditor({
       workingFields={shownFields}
       errors={state.errors}
       editorLocked={editorLocked}
-      edit={edit}
+      edit={editInView}
       updateRichTextValidation={updateRichTextValidation}
+      missingPaths={languageView.missingPaths}
+      missingLabel={missingLabel}
+      sameLabel={`Same in ${languageNameShown}`}
+      onSame={sameInLanguage}
     />
   );
 
@@ -2099,6 +2417,7 @@ export function ContentEditor({
           {/* Inside the controls, so on a phone the one Menu sheet carries the
             * way to another page as well. */}
           {pageSwitcherNode}
+          {languageSwitchNode}
           <div className="mode-toggle" role="group" aria-label="Editor mode">
             <button
               type="button"
@@ -2162,6 +2481,7 @@ export function ContentEditor({
             <p className="editor-publication-note">{publicationNote}</p>
           )}
         </div>
+        {missingTextNode}
       </div>
       {pageSwitchPromptNode}
       {conflictsNode}
@@ -2172,8 +2492,8 @@ export function ContentEditor({
           onAuxClickCapture={(event) => browseNavigation(event)}
         >
           <SiteRenderer
-            definition={state.workingDefinition}
-            page={selectedPage}
+            definition={languageView.definition}
+            page={viewPage}
             editingSurface
           />
         </div>
@@ -2187,8 +2507,16 @@ export function ContentEditor({
             // ones — must not remount the editor and destroy the owner's
             // selection mid-edit.
             key={`projection:${selectedPage.id}:${state.projectionVersion}`}
-            definition={state.workingDefinition}
-            page={selectedPage}
+            // The canvas draws the view of the language the owner edits in.
+            // A language switch is not in the key: the canvas draws the new
+            // text in place and keeps the selection and the scroll position.
+            definition={languageView.definition}
+            page={viewPage}
+            language={language}
+            missingPaths={languageView.missingPaths}
+            missingLabel={missingLabel}
+            onTextFocus={setFocusedText}
+            focusRequest={focusRequest}
             disabled={editorLocked}
             media={{
               csrfToken: mutationToken,
@@ -2212,12 +2540,27 @@ export function ContentEditor({
               ) {
                 return;
               }
+              // A change made in another language keeps the shared layout and
+              // turns changed text into translations (spec #291 section 4.6).
+              const next = applyLanguageViewChange(
+                state.workingDefinition,
+                language,
+                languageView.definition,
+                definition,
+                installedPageComponentRegistry,
+              );
+              if (
+                JSON.stringify(next) ===
+                JSON.stringify(state.workingDefinition)
+              ) {
+                return;
+              }
               persistence.discardAttempt();
               setApprovalId(null);
               setPreviewedRevision(null);
               pendingApprovalAttempt.current = null;
               pendingPublicationAttempt.current = null;
-              dispatch({ type: "compose", definition });
+              dispatch({ type: "compose", definition: next });
             }}
           />
         </div>
@@ -2234,6 +2577,10 @@ function EditorFieldGroups({
   editorLocked,
   edit,
   updateRichTextValidation,
+  missingPaths = noMissingPaths,
+  missingLabel = "",
+  sameLabel = "",
+  onSame = () => undefined,
 }: {
   groups: ReadonlyArray<EditableFieldGroup>;
   collapsed: boolean;
@@ -2242,6 +2589,13 @@ function EditorFieldGroups({
   editorLocked: boolean;
   edit(edit: SiteDefinitionEdit): void;
   updateRichTextValidation(source: string, invalid: boolean): void;
+  /** Fields with no translation in the language shown. */
+  missingPaths?: ReadonlySet<string>;
+  /** The mark beside such a field, such as "needs French". */
+  missingLabel?: string;
+  /** The name of the action that keeps the default text, "Same in French". */
+  sameLabel?: string;
+  onSame?(path: string): void;
 }) {
   // On a phone each group is a collapsible section, closed by default so the
   // panel is a short list of section names instead of an endless scroll of
@@ -2307,9 +2661,44 @@ function EditorFieldGroups({
                 // The schema path stays on the element as data-field-path for
                 // debugging and tests. It is not shown, because a site owner
                 // reads "SEO title", not "page.home.seo.title".
+                // In another language, a field with no translation shows the
+                // default-language text dimmed, with a mark, and offers to keep
+                // that text as the translation (spec #291 sections 4.2, 4.4).
+                const missing = missingPaths.has(field.path);
                 const fieldLabel = (
-                  <span id={labelId}>{field.label}</span>
+                  <>
+                    <span id={labelId}>{field.label}</span>
+                    {missing ? (
+                      <span className="editor-field-translation">
+                        <span
+                          className="needs-translation-mark"
+                          id={`${field.path}-missing`}
+                        >
+                          {missingLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="editor-field-same"
+                          disabled={editorLocked}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            onSame(field.path);
+                          }}
+                        >
+                          {sameLabel}
+                        </button>
+                      </span>
+                    ) : null}
+                  </>
                 );
+                // While the mark shows, the control is named by its label
+                // alone, and the mark describes it. Otherwise the label
+                // element names it, as before.
+                const missingNaming = missing
+                  ? {
+                      "aria-labelledby": labelId,
+                    }
+                  : {};
                 // An optional field needs to say what happens when it is left
                 // blank, or the owner cannot tell "empty" from "broken".
                 const fieldHint =
@@ -2324,10 +2713,11 @@ function EditorFieldGroups({
                 // A hint a screen reader never reaches is not a hint. Name it
                 // ahead of the error so the control reads out what the field
                 // is for before what is wrong with it.
-                const fieldDescribedBy =
-                  field.hint === undefined
-                    ? `${field.path}-error`
-                    : `${field.path}-hint ${field.path}-error`;
+                const fieldDescribedBy = [
+                  ...(missing ? [`${field.path}-missing`] : []),
+                  ...(field.hint === undefined ? [] : [`${field.path}-hint`]),
+                  `${field.path}-error`,
+                ].join(" ");
                 const fieldError = (
                   <small id={`${field.path}-error`}>
                     {errors[field.path] ?? ""}
@@ -2336,7 +2726,9 @@ function EditorFieldGroups({
                 if (field.format === "richText") {
                   return (
                     <div
-                      className="editor-field"
+                      className={
+                        missing ? "editor-field editor-field-missing" : "editor-field"
+                      }
                       key={field.path}
                       data-field-path={field.path}
                       role="group"
@@ -2367,7 +2759,11 @@ function EditorFieldGroups({
                   );
                 }
                 return (
-                  <label key={field.path} data-field-path={field.path}>
+                  <label
+                    key={field.path}
+                    data-field-path={field.path}
+                    className={missing ? "editor-field-missing" : undefined}
+                  >
                     {fieldLabel}
                     {fieldHint}
                     {field.siteHrefTargets !== undefined ? (
@@ -2388,6 +2784,7 @@ function EditorFieldGroups({
                       />
                     ) : field.values !== undefined ? (
                       <select
+                        {...missingNaming}
                         disabled={editorLocked}
                         value={field.value}
                         aria-invalid={Boolean(errors[field.path])}
@@ -2409,6 +2806,7 @@ function EditorFieldGroups({
                     ) : field.multiline ? (
                       <textarea
                         rows={3}
+                        {...missingNaming}
                         className="editor-field-textarea"
                         disabled={editorLocked}
                         value={field.value}
@@ -2424,6 +2822,7 @@ function EditorFieldGroups({
                       />
                     ) : (
                       <input
+                        {...missingNaming}
                         disabled={editorLocked}
                         value={field.value}
                         aria-invalid={Boolean(errors[field.path])}
@@ -2458,6 +2857,19 @@ function EditorFieldGroups({
   );
 }
 
+const noMissingPaths: ReadonlySet<string> = new Set();
+
 function displayEditableValue(edit: SiteDefinitionEdit): string {
-  return edit.format === "richText" ? "Rich-text content" : edit.value;
+  return edit.format === "richText"
+    ? edit.value === noTranslation
+      ? displayRecoveredText(edit.value)
+      : "Rich-text content"
+    : displayRecoveredText(edit.value);
+}
+
+/** A recovered text as the owner reads it. */
+function displayRecoveredText(value: string | null): string {
+  return value === noTranslation
+    ? "No translation (the default-language text shows)"
+    : (value ?? "");
 }

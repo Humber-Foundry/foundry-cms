@@ -16,6 +16,7 @@ import {
   type TranslatableFieldOwner,
   type TranslatableSiteField,
 } from "./editable-fields";
+import type { PageComponentRegistry } from "./page-component-registry";
 import { homePageSlug, reservedPageSlugs } from "./pages";
 import { validateRichTextDocument, type RichTextDocument } from "./rich-text";
 import { siteHrefPageId } from "./site-href";
@@ -104,13 +105,17 @@ function ownerTranslations(
   }
 }
 
-/** The translation of one field in one language, or `undefined`. */
+/**
+ * The translation of one field in one language, or `undefined`. Give
+ * `pageComponents` to find the translation of registered section text.
+ */
 export function findTranslation(
   definition: SiteDefinition,
   language: string,
   path: string,
+  pageComponents?: PageComponentRegistry,
 ): Translation | undefined {
-  const field = listTranslatableSiteFields(definition).find(
+  const field = listTranslatableSiteFields(definition, pageComponents).find(
     (candidate) => candidate.path === path,
   );
   if (field === undefined) return undefined;
@@ -136,19 +141,21 @@ export class TranslationRefusedError extends Error {
  * The translation is stored on the owner of the field. Its `basis` is a copy
  * of the field's current default-language value, so writing a translation also
  * confirms it (spec #291 section 4.3). Writing the same text again only
- * confirms it.
+ * confirms it. Give `pageComponents` to translate the text of a registered
+ * section (ADR-0059).
  */
 export function setTranslation(
   definition: SiteDefinition,
   language: string,
   path: string,
   value: TranslationText,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const { languages } = definition.site;
   if (language === languages.default || !languages.available.includes(language)) {
     throw new TranslationRefusedError("translation_language_invalid");
   }
-  const field = listTranslatableSiteFields(definition).find(
+  const field = listTranslatableSiteFields(definition, pageComponents).find(
     (candidate) => candidate.path === path,
   );
   if (field === undefined) {
@@ -252,12 +259,13 @@ function translationsInLanguage(
 function translatedDefinition(
   definition: SiteDefinition,
   language: string,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const values = new Map<string, TranslationText>();
   for (const [path, translation] of translationsInLanguage(definition, language)) {
     values.set(path, translation.value);
   }
-  return withTranslatableFieldValues(definition, values);
+  return withTranslatableFieldValues(definition, values, pageComponents);
 }
 
 /**
@@ -276,10 +284,14 @@ function translatedDefinition(
  *
  * A link inside a section to a page not shown in `language` is kept. The
  * public renderer sends it to the default-language page (decision 8, #296).
+ *
+ * Give `pageComponents` to put the translations of registered section text in
+ * too. Without it, a registered section shows its default-language text.
  */
 export function languageView(
   definition: SiteDefinition,
   language: string,
+  pageComponents?: PageComponentRegistry,
 ): LanguageView {
   const { languages } = definition.site;
   if (!languages.available.includes(language)) {
@@ -316,7 +328,7 @@ export function languageView(
   if (language !== languages.default) {
     const stored = translationsInLanguage(filtered, language);
     const values = new Map<string, TranslationText>();
-    for (const field of listTranslatableSiteFields(filtered)) {
+    for (const field of listTranslatableSiteFields(filtered, pageComponents)) {
       const translation = stored.get(field.path);
       if (translation !== undefined) {
         values.set(field.path, translation.value);
@@ -326,7 +338,7 @@ export function languageView(
         defaultTextPaths.add(field.path);
       }
     }
-    translated = withTranslatableFieldValues(filtered, values);
+    translated = withTranslatableFieldValues(filtered, values, pageComponents);
   }
   return {
     definition: {
@@ -456,6 +468,7 @@ export function assertSiteLanguagesValid(
   const checkOwner = (
     translations: Translations | undefined,
     ownsField: (owner: TranslatableFieldOwner) => boolean,
+    leftToRegistry: (path: string) => boolean = () => false,
   ) => {
     for (const [language, entries] of Object.entries(translations ?? {})) {
       if (language === languages.default || !available.has(language)) {
@@ -463,17 +476,14 @@ export function assertSiteLanguagesValid(
       }
       for (const [path, translation] of Object.entries(entries)) {
         const field = fields.get(path);
+        // Only the component registry knows which props of a registered
+        // section are text, so `assertRegisteredTranslationsValid` checks
+        // these paths (ADR-0059 section 3).
+        if (field === undefined && leftToRegistry(path)) continue;
         if (field === undefined || !ownsField(field.owner)) {
           refuse("translation_field_invalid");
         }
-        for (const text of [translation.value, translation.basis]) {
-          if (field.format === "plainText") {
-            if (typeof text !== "string") refuse("translation_type_invalid");
-          } else {
-            if (typeof text === "string") refuse("translation_type_invalid");
-            validateRichTextDocument(text as RichTextDocument);
-          }
-        }
+        requireTranslationType(field, translation);
       }
     }
   };
@@ -482,6 +492,7 @@ export function assertSiteLanguagesValid(
     checkOwner(
       page.translations,
       (owner) => owner.kind === "page" && owner.pageId === page.id,
+      (path) => isRegisteredSectionPath(definition, page, path),
     );
   }
   for (const post of definition.blog.posts) {
@@ -532,6 +543,94 @@ export function assertSiteLanguagesValid(
   }
 }
 
+function requireTranslationType(
+  field: TranslatableSiteField,
+  translation: Translation,
+): void {
+  for (const text of [translation.value, translation.basis]) {
+    if (field.format === "plainText") {
+      if (typeof text !== "string") refuse("translation_type_invalid");
+    } else {
+      if (typeof text === "string") refuse("translation_type_invalid");
+      validateRichTextDocument(text as RichTextDocument);
+    }
+  }
+}
+
+/**
+ * Whether a path names a prop inside a registered section of a page:
+ * `<page prefix><sectionId>.props.…`. The home page has no prefix
+ * (ADR-0017).
+ */
+function isRegisteredSectionPath(
+  definition: SiteDefinition,
+  page: SitePage,
+  path: string,
+): boolean {
+  const home = definition.pages.find(({ slug }) => slug === homePageSlug);
+  const prefix = page === home ? "" : `${page.id}.`;
+  return page.sections.some(
+    (section) =>
+      section.type === "registered" &&
+      path.startsWith(`${prefix}${section.id}.props.`),
+  );
+}
+
+/**
+ * The checks on the translations of registered section text, which need the
+ * installation's component registry. `isSiteDefinitionWithPageComponents`
+ * runs it after the base check. It throws a `TypeError` whose message names
+ * the rule.
+ *
+ * - Every translation inside a registered section names a text prop of that
+ *   section, on the page that holds it, with the type of that prop.
+ * - With each language's translations written in, every section still passes
+ *   its component's own rules. So a translation cannot hold text the
+ *   component would refuse, such as an empty title.
+ */
+export function assertRegisteredTranslationsValid(
+  definition: SiteDefinition,
+  pageComponents: PageComponentRegistry,
+): void {
+  const fields = new Map(
+    listTranslatableSiteFields(definition, pageComponents).map((field) => [
+      field.path,
+      field,
+    ]),
+  );
+  const languagesWithRegisteredText = new Set<string>();
+  for (const page of definition.pages) {
+    for (const [language, entries] of Object.entries(page.translations ?? {})) {
+      for (const [path, translation] of Object.entries(entries)) {
+        if (!isRegisteredSectionPath(definition, page, path)) continue;
+        const field = fields.get(path);
+        if (
+          field === undefined ||
+          field.owner.kind !== "page" ||
+          field.owner.pageId !== page.id
+        ) {
+          refuse("translation_field_invalid");
+        }
+        requireTranslationType(field, translation);
+        languagesWithRegisteredText.add(language);
+      }
+    }
+  }
+  for (const language of languagesWithRegisteredText) {
+    const translated = translatedDefinition(definition, language, pageComponents);
+    for (const page of translated.pages) {
+      for (const section of page.sections) {
+        if (
+          section.type === "registered" &&
+          !pageComponents.validate(section).ok
+        ) {
+          refuse("translation_value_invalid");
+        }
+      }
+    }
+  }
+}
+
 /**
  * A language tag is a reserved first path segment once a site has more than
  * one language or puts the language in its addresses, so no page may take one
@@ -546,4 +645,268 @@ function requireNoLanguageSlug(
   if (definition.pages.some(({ slug }) => languageTags.has(slug))) {
     refuse("site_page_slug_language");
   }
+}
+
+/**
+ * The definition with one translation taken out, so the field shows its
+ * default-language text again. An empty language map and an empty
+ * `translations` map are taken out too, because "none" has one stored form
+ * (ADR-0056 section 5). A translation that does not exist is no change.
+ */
+export function clearTranslation(
+  definition: SiteDefinition,
+  language: string,
+  path: string,
+): SiteDefinition {
+  const without = <Owner extends Readonly<{ translations?: Translations }>>(
+    owner: Owner,
+  ): Owner => {
+    if (owner.translations?.[language]?.[path] === undefined) return owner;
+    const { [path]: _removed, ...rest } = owner.translations[language]!;
+    const { [language]: _language, ...otherLanguages } = owner.translations;
+    const translations: Translations =
+      Object.keys(rest).length === 0
+        ? otherLanguages
+        : { ...otherLanguages, [language]: rest };
+    const copy = { ...owner };
+    if (Object.keys(translations).length === 0) {
+      delete (copy as { translations?: Translations }).translations;
+    } else {
+      (copy as { translations?: Translations }).translations = translations;
+    }
+    return copy;
+  };
+  return {
+    ...definition,
+    site: without(definition.site),
+    pages: definition.pages.map(without),
+    blog: { ...definition.blog, posts: definition.blog.posts.map(without) },
+  };
+}
+
+/**
+ * The definition with every translation taken out whose field no longer
+ * exists on its owner. A section removed in any language is removed from the
+ * shared layout, so its translations go with it (spec #291 section 4.5,
+ * ADR-0056 "Consequences"). The same is true for a removed list item.
+ *
+ * Without `pageComponents`, a translation inside a registered section is
+ * kept, because only the registry knows which of its props are text.
+ */
+export function pruneTranslations(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  const fields = new Map(
+    listTranslatableSiteFields(definition, pageComponents).map((field) => [
+      field.path,
+      field,
+    ]),
+  );
+  const orphans: Array<Readonly<{ language: string; path: string }>> = [];
+  const collect = (
+    translations: Translations | undefined,
+    owns: (owner: TranslatableFieldOwner) => boolean,
+    keepWithoutRegistry: (path: string) => boolean = () => false,
+  ) => {
+    for (const [language, entries] of Object.entries(translations ?? {})) {
+      for (const path of Object.keys(entries)) {
+        const field = fields.get(path);
+        if (field !== undefined && owns(field.owner)) continue;
+        if (pageComponents === undefined && keepWithoutRegistry(path)) continue;
+        orphans.push({ language, path });
+      }
+    }
+  };
+  collect(definition.site.translations, (owner) => owner.kind === "site");
+  for (const page of definition.pages) {
+    collect(
+      page.translations,
+      (owner) => owner.kind === "page" && owner.pageId === page.id,
+      (path) => isRegisteredSectionPath(definition, page, path),
+    );
+  }
+  for (const post of definition.blog.posts) {
+    collect(
+      post.translations,
+      (owner) => owner.kind === "post" && owner.postId === post.id,
+    );
+  }
+  return orphans.reduce(
+    (result, { language, path }) => clearTranslation(result, language, path),
+    definition,
+  );
+}
+
+/** What the editor draws for one language. */
+export type EditorLanguageView = Readonly<{
+  /**
+   * The stored definition with this language's translations written into the
+   * fields. Nothing is taken out: hidden sections, the translations maps and
+   * the language lists stay, so a change made on this view can be turned
+   * back into a stored draft (`applyLanguageViewChange`). A field with no
+   * translation shows its default-language text.
+   */
+  definition: SiteDefinition;
+  /**
+   * The field paths shown in this language that have default-language text
+   * and no translation: the texts that "need French". A web address is never
+   * here (decision 4). An SEO title or description is, because the owner
+   * still has to write it. Empty in the default language.
+   */
+  missingPaths: ReadonlySet<string>;
+}>;
+
+/**
+ * The definition as the editor draws it in one language (spec #291 section
+ * 4.1). The editor's working state stays the whole stored definition; this is
+ * only what the canvas and the field list show.
+ */
+export function editorLanguageView(
+  definition: SiteDefinition,
+  language: string,
+  pageComponents?: PageComponentRegistry,
+): EditorLanguageView {
+  if (language === definition.site.languages.default) {
+    return { definition, missingPaths: new Set() };
+  }
+  const shownPaths = new Set(
+    listTranslatableSiteFields(
+      languageView(definition, language, pageComponents).definition,
+      pageComponents,
+    ).map(({ path }) => path),
+  );
+  const stored = translationsInLanguage(definition, language);
+  const missingPaths = new Set(
+    listTranslatableSiteFields(definition, pageComponents)
+      .filter(
+        (field) =>
+          field.role !== "slug" &&
+          shownPaths.has(field.path) &&
+          !stored.has(field.path) &&
+          hasText(field),
+      )
+      .map(({ path }) => path),
+  );
+  return {
+    definition: translatedDefinition(definition, language, pageComponents),
+    missingPaths,
+  };
+}
+
+function translatableValues(
+  definition: SiteDefinition,
+  pageComponents: PageComponentRegistry | undefined,
+): Map<string, TranslationText> {
+  return new Map(
+    listTranslatableSiteFields(definition, pageComponents).map((field) => [
+      field.path,
+      field.value,
+    ]),
+  );
+}
+
+/**
+ * Turn a change made on the editor's view of a non-default language back into
+ * the stored draft (spec #291 section 4.6).
+ *
+ * - The layout is shared: the order of sections, added and removed sections,
+ *   section styles, photos and links are taken from `after` as they are.
+ * - The default-language text of every field that already existed stays as
+ *   it is stored. Text the owner changed in the view becomes a translation in
+ *   `language`, with `basis` set to a copy of the current default-language
+ *   text.
+ * - A field that is new in `after`, such as the text of a new section, keeps
+ *   its text as default-language text. There was no stored text to keep.
+ * - Translations of fields that no longer exist are taken out.
+ *
+ * `before` is the view the change was made on. In the default language the
+ * view is the definition, so `after` is returned as it is.
+ */
+export function applyLanguageViewChange(
+  definition: SiteDefinition,
+  language: string,
+  before: SiteDefinition,
+  after: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  if (language === definition.site.languages.default) return after;
+  const storedValues = translatableValues(definition, pageComponents);
+  const beforeValues = translatableValues(before, pageComponents);
+  const afterValues = translatableValues(after, pageComponents);
+  const restored = new Map<string, TranslationText>();
+  for (const path of afterValues.keys()) {
+    const stored = storedValues.get(path);
+    if (stored !== undefined) restored.set(path, stored);
+  }
+  let result = withTranslatableFieldValues(after, restored, pageComponents);
+  for (const [path, value] of afterValues) {
+    const shown = beforeValues.get(path);
+    if (shown === undefined || canonicalJson(shown) === canonicalJson(value)) {
+      continue;
+    }
+    result = setTranslation(result, language, path, value, pageComponents);
+  }
+  return pruneTranslations(result, pageComponents);
+}
+
+/** One translation written between two drafts. */
+export type TranslationWrite = Readonly<{
+  language: string;
+  path: string;
+  value: TranslationText;
+}>;
+
+/** One translation removed between two drafts. */
+export type TranslationClear = Readonly<{ language: string; path: string }>;
+
+function everyTranslation(
+  definition: SiteDefinition,
+): Map<string, Readonly<{ language: string; path: string; translation: Translation }>> {
+  const found = new Map<
+    string,
+    Readonly<{ language: string; path: string; translation: Translation }>
+  >();
+  const owners: ReadonlyArray<Readonly<{ translations?: Translations }>> = [
+    definition.site,
+    ...definition.pages,
+    ...definition.blog.posts,
+  ];
+  for (const owner of owners) {
+    for (const [language, entries] of Object.entries(owner.translations ?? {})) {
+      for (const [path, translation] of Object.entries(entries)) {
+        found.set(JSON.stringify([language, path]), { language, path, translation });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The translations `after` writes or removes compared with `before`. A
+ * translation whose text or `basis` differs is written again, so a save also
+ * carries a confirmation. The editor sends these with a save, because the
+ * ordinary field edits carry only default-language text.
+ */
+export function translationChanges(
+  before: SiteDefinition,
+  after: SiteDefinition,
+): Readonly<{
+  written: ReadonlyArray<TranslationWrite>;
+  cleared: ReadonlyArray<TranslationClear>;
+}> {
+  const previous = everyTranslation(before);
+  const next = everyTranslation(after);
+  const written: TranslationWrite[] = [];
+  const cleared: TranslationClear[] = [];
+  for (const [key, { language, path, translation }] of next) {
+    const old = previous.get(key)?.translation;
+    if (old === undefined || canonicalJson(old) !== canonicalJson(translation)) {
+      written.push({ language, path, value: translation.value });
+    }
+  }
+  for (const [key, { language, path }] of previous) {
+    if (!next.has(key)) cleared.push({ language, path });
+  }
+  return { written, cleared };
 }

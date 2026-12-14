@@ -34,6 +34,42 @@ export function readEditorPageId(
   return trimmed === "" ? undefined : trimmed;
 }
 
+/**
+ * The search-parameter name that carries the language the owner edits in
+ * (spec #291 section 4.1). It sits beside `?page=`, so a reload and the
+ * return from a preview keep the language.
+ */
+export const editorLanguageParameter = "lang";
+
+/**
+ * The language asked for in the address, or `undefined` when the address
+ * names none. A repeated parameter names no single language, so it is
+ * ignored.
+ */
+export function readEditorLanguage(
+  searchParams: Readonly<Record<string, string | string[] | undefined>>,
+): string | undefined {
+  const requested = searchParams[editorLanguageParameter];
+  if (typeof requested !== "string") return undefined;
+  const trimmed = requested.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+/**
+ * The language the editor opens in: the one the address names when it is a
+ * site language, else the default language. A language the site no longer
+ * has opens the default language, where every text is the site's own text.
+ */
+export function resolveEditorLanguage(
+  definition: SiteDefinition,
+  requested: string | undefined,
+): string {
+  const { languages } = definition.site;
+  return requested !== undefined && languages.available.includes(requested)
+    ? requested
+    : languages.default;
+}
+
 /** The page the editor opens, and whether the address actually found it. */
 export type ResolvedEditorPage = Readonly<{
   page: SitePage;
@@ -170,11 +206,23 @@ function stableText(value: unknown): string {
  * `base` is the address of the destination, with the workspace it already
  * carries. The page id replaces any page the address already named, so
  * switching pages never stacks two page parameters.
+ *
+ * `language` is the language to edit in. The caller gives it only for a
+ * language other than the default one, so an address in the default
+ * language carries no `lang`.
  */
-export function editorPageHref(base: string, pageId: string): string {
+export function editorPageHref(
+  base: string,
+  pageId: string,
+  language?: string,
+): string {
   const [path, query = ""] = splitOnce(base, "?");
   const parameters = new URLSearchParams(query);
   parameters.set(editorPageParameter, pageId);
+  parameters.delete(editorLanguageParameter);
+  if (language !== undefined) {
+    parameters.set(editorLanguageParameter, language);
+  }
   return `${path}?${parameters.toString()}`;
 }
 

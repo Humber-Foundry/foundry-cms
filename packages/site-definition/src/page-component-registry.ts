@@ -5,6 +5,7 @@ import type {
   SitePage,
 } from "./index";
 import { isBaseSiteDefinition } from "./index";
+import { assertRegisteredTranslationsValid } from "./languages";
 import { parseSiteHref } from "./site-href";
 import { designContract } from "./design-tokens";
 import {
@@ -791,10 +792,18 @@ export function isSiteDefinitionWithPageComponents(
   value: unknown,
   registry: PageComponentRegistry = foundationPageComponentRegistry,
 ): value is SiteDefinition {
-  return (
-    isBaseSiteDefinition(value) &&
-    value.pages.every((page) =>
+  if (
+    !isBaseSiteDefinition(value) ||
+    !value.pages.every((page) =>
       page.sections.every((section) => registry.validate(section).ok),
     )
-  );
+  ) {
+    return false;
+  }
+  try {
+    assertRegisteredTranslationsValid(value, registry);
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -52,6 +52,7 @@ export function WorkspaceEditorSurface({
   staleRecovery,
   siteImages,
   selectedPageId,
+  selectedLanguage,
   pages = [],
 }: {
   variant: keyof typeof variants;
@@ -64,6 +65,8 @@ export function WorkspaceEditorSurface({
   siteImages: ReadonlyArray<SiteImageTile>;
   /** The page the owner opened. Design edits the whole site and passes none. */
   selectedPageId?: string;
+  /** The language from `&lang=` in the address. Design passes none. */
+  selectedLanguage?: string;
   /** Every page of the draft, for the page switcher. */
   pages?: ReadonlyArray<EditorPageSummary>;
 }) {
@@ -93,6 +96,7 @@ export function WorkspaceEditorSurface({
       staleRecovery={staleRecovery}
       siteImages={siteImages}
       selectedPageId={selectedPageId}
+      selectedLanguage={selectedLanguage}
       pages={pages}
       {...variants[variant]}
     />

@@ -478,3 +478,113 @@ describe("content workspace schema recovery", () => {
     ]);
   });
 });
+
+describe("recovering edits in another site language (#299)", () => {
+  /** A browser storage held in memory, so a test can read what was kept. */
+  function memoryStorage() {
+    const items = new Map<string, string>();
+    return {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+      items,
+    };
+  }
+
+  function keptEdits(storage: ReturnType<typeof memoryStorage>, id: string) {
+    const kept = [...storage.items].find(([key]) => key.endsWith(`:${id}`));
+    expect(kept).toBeDefined();
+    return JSON.parse(kept![1]).edits as unknown[];
+  }
+
+  const englishName = {
+    path: "site_foundry_reference.name",
+    baseValue: "Foundry Reference",
+    value: "Saved English name",
+  };
+  const frenchName = {
+    path: "site_foundry_reference.name",
+    baseValue: "\u0000no-translation",
+    value: "Nom en français",
+    format: "plainText" as const,
+    language: "fr",
+  };
+
+  it("keeps a French browser edit beside a saved English edit at the same path", async () => {
+    const storage = memoryStorage();
+    const pointer = await preparePreservedRevisionRecovery({
+      preservedRevision,
+      durableRecoveryEdits: [englishName],
+      readOutbox: async () => ({
+        workspaceId: preservedRevision.workspaceId,
+        baseRevision: preservedRevision.revision,
+        edits: [frenchName],
+      }),
+      storage,
+      createRecoveryId: () => "12345678-1234-4123-8123-123456789abc",
+    });
+    expect(pointer).toBeDefined();
+    expect(keptEdits(storage, pointer!.id)).toEqual([englishName, frenchName]);
+  });
+
+  it("keeps the language of an edit carried over from an earlier recovery", async () => {
+    const storage = memoryStorage();
+    const earlier = await preparePreservedRevisionRecovery({
+      preservedRevision,
+      readOutbox: async () => ({
+        workspaceId: preservedRevision.workspaceId,
+        baseRevision: preservedRevision.revision,
+        edits: [frenchName],
+      }),
+      storage,
+      createRecoveryId: () => "11111111-1111-4111-8111-111111111111",
+    });
+    const later = await preparePreservedRevisionRecovery({
+      preservedRevision: {
+        ...preservedRevision,
+        workspaceId: createContentWorkspaceId("workspace_later"),
+      },
+      activeRecovery: earlier,
+      readOutbox: async () => null,
+      storage,
+      createRecoveryId: () => "22222222-2222-4222-8222-222222222222",
+    });
+    expect(keptEdits(storage, later!.id)).toEqual([frenchName]);
+  });
+
+  it("does not turn a cleared French rich text into an English rich-text edit", async () => {
+    const storage = memoryStorage();
+    const contact = homePage(referenceSiteDefinition).sections.find(
+      ({ id }) => id === "section_contact",
+    );
+    expect(contact).toBeDefined();
+    const clear = {
+      path: "section_contact.body",
+      baseValue: "earlier French",
+      value: "\u0000no-translation",
+      language: "fr",
+    };
+    const richBody = serializeRichTextDocument(
+      createRichTextDocumentFromPlainText("Saved English body"),
+    );
+    const pointer = await preparePreservedRevisionRecovery({
+      preservedRevision,
+      durableRecoveryEdits: [
+        {
+          path: "section_contact.body",
+          format: "richText",
+          baseValue: richBody,
+          value: richBody,
+        },
+      ],
+      readOutbox: async () => ({
+        workspaceId: preservedRevision.workspaceId,
+        baseRevision: preservedRevision.revision,
+        edits: [clear],
+      }),
+      storage,
+      createRecoveryId: () => "12345678-1234-4123-8123-123456789abc",
+    });
+    expect(keptEdits(storage, pointer!.id)).toContainEqual(clear);
+  });
+});
