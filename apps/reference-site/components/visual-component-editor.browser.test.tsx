@@ -2035,12 +2035,13 @@ describe("editing a text styled in capitals (#349)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("stores the letters of a part that has its own capitals style", async () => {
+  it("stores the letter case as typed in a part that has its own capitals style", async () => {
     // A browser without plaintext-only editing keeps pasted markup, so a
     // part of the text can carry its own style.
     const workspaceId = "workspace_browser_capitals_child";
     const { target } = await mountCapitalsEditor(workspaceId);
 
+    const outerStyle = target.getAttribute("style");
     target.focus();
     target.innerHTML =
       'A <b>small</b> <span style="text-transform: uppercase !important">studio</span>';
@@ -2050,7 +2051,7 @@ describe("editing a text styled in capitals (#349)", () => {
     // The read put every style back: the text still shows in capitals, the
     // styled part keeps its own style, and a part with no style gets none.
     const part = target.querySelector("span")!;
-    expect(target.style.textTransform).toBe("");
+    expect(target.getAttribute("style")).toBe(outerStyle);
     expect(part.getAttribute("style")).toBe(
       "text-transform: uppercase !important",
     );

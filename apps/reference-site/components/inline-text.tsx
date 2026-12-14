@@ -105,19 +105,19 @@ export function InlineText({
     // pasted markup, and that markup can carry its own transform.
     // Each element gets its exact style attribute back after the read, or no
     // style attribute when it had none.
-    const styled = [element, ...element.querySelectorAll<HTMLElement>("*")];
-    const previous = styled.map((part) => ({
+    const parts = [element, ...element.querySelectorAll<HTMLElement>("*")];
+    const saved = parts.map((part) => ({
       part,
       style: part.getAttribute("style"),
     }));
     let text: string;
     try {
-      for (const { part } of previous) {
+      for (const { part } of saved) {
         part.style.setProperty("text-transform", "none", "important");
       }
       text = element.innerText;
     } finally {
-      for (const { part, style } of previous) {
+      for (const { part, style } of saved) {
         // The attribute is set before it is removed. Without that, Chrome
         // writes the changed inline style back as an empty style attribute.
         part.setAttribute("style", style ?? "");

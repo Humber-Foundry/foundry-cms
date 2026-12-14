@@ -1264,7 +1264,12 @@ describe("a text styled in capitals in the French view (#349)", () => {
   const eyebrowPath = "section_hero.eyebrow";
   const titlePath = "section_hero.title";
 
-  /** Selects the whole canvas text, types over it, and leaves it. */
+  /**
+   * Selects the whole canvas text, types over it with real key presses, and
+   * leaves it. The file's typeOnCanvas sets the text directly; key presses
+   * type the letters the way the owner does, so the case-only edit is a
+   * real edit.
+   */
   async function typeOverOnCanvas(
     host: HTMLElement,
     fieldPath: string,
