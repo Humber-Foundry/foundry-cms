@@ -114,6 +114,7 @@ function activeConnection(
 function fixture(overrides: {
   connection?: McpConnectionGrant | null;
   definition?: SiteDefinition;
+  locale?: string;
   onFind?: () => void;
   resolveConnection?: () => McpConnectionGrant | null;
 } = {}) {
@@ -132,7 +133,7 @@ function fixture(overrides: {
       }),
       siteMetadata: {
         canonicalUrl: "https://foundry.example",
-        locale: "en-CA",
+        locale: overrides.locale ?? "en-CA",
         timeZone: "America/Vancouver",
         async getLiveRelease() {
           return {
@@ -937,6 +938,40 @@ describe("MCP reads in one language", () => {
       expect.objectContaining({ locale: "fr", defaultLanguage: "fr" }),
     );
   });
+
+  it.each([
+    ["en", "en-CA", "en-CA"],
+    ["en", "en", "en"],
+    ["en", "fr", "en"],
+    ["en", "fr-CA", "en"],
+    ["en", "en-@@@", "en"],
+    ["en", "", "en"],
+    ["fr", "fr-CA", "fr-CA"],
+    ["fr", "fr", "fr"],
+    ["fr", "en-CA", "fr"],
+  ])(
+    "reports the locale for default %s with the installation locale %j as %s",
+    async (defaultLanguage, installed, expected) => {
+      const definition: SiteDefinition = {
+        ...twoPageDefinition,
+        site: {
+          ...twoPageDefinition.site,
+          languages: {
+            default: defaultLanguage,
+            available: [defaultLanguage],
+            addressMode: "single",
+          },
+        },
+      };
+      const { application } = fixture({ definition, locale: installed });
+
+      const site = await application.getSite(principal);
+
+      expect(site.result).toEqual(
+        expect.objectContaining({ locale: expected }),
+      );
+    },
+  );
 
   it("reads the site in French with the counts of every page and post", async () => {
     const { application } = fixture({ definition: twoLanguages });

@@ -334,13 +334,20 @@ function translationCountsByContent(
 /**
  * The `locale` `foundry://site` reports. An older client reads it as the
  * site's default language. The installation's locale (for example `en-CA`)
- * stays when its language is the default language, so a one-language site
- * reports what it reported before languages. Otherwise the default language
- * tag is the locale.
+ * stays when it is a valid language tag and its language is the default
+ * language, so a one-language site reports what it reported before
+ * languages. Otherwise the default language tag is the locale.
  */
 function defaultLocale(installationLocale: string, defaultLanguage: string): string {
-  const [language] = installationLocale.split(/[-_]/u);
-  return language?.toLowerCase() === defaultLanguage.toLowerCase()
+  let canonical: string | undefined;
+  try {
+    [canonical] = Intl.getCanonicalLocales(installationLocale);
+  } catch {
+    // A locale that is not a valid language tag names no language.
+    canonical = undefined;
+  }
+  const [language] = (canonical ?? "").split("-");
+  return language === defaultLanguage.toLowerCase()
     ? installationLocale
     : defaultLanguage;
 }
