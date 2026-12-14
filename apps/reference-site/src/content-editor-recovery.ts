@@ -138,6 +138,17 @@ export function translationRecoveryValues(
 }
 
 /**
+ * Every default-language field of a draft, registered-section text included.
+ * Each recovery source lists fields with this one function, so none of them
+ * misses the text of a registered section (#343).
+ */
+export function recoveryFields(
+  definition: SiteDefinition,
+): ReadonlyArray<EditableSiteField> {
+  return listEditableSiteFields(definition, installedPageComponentRegistry);
+}
+
+/**
  * The current value of every field a recovery edit can name: each
  * default-language field, registered-section text included, and each
  * translation under its language and path. Both recovery sources, the
@@ -148,7 +159,7 @@ export function recoveryFieldValues(
   definition: SiteDefinition,
 ): Array<readonly [string, string]> {
   return [
-    ...listEditableSiteFields(definition, installedPageComponentRegistry).map(
+    ...recoveryFields(definition).map(
       (field) => [field.path, field.value] as const,
     ),
     ...translationRecoveryValues(definition),
@@ -267,14 +278,12 @@ export function draftRecoveryEdits(
   working: SiteDefinition,
   base: SiteDefinition = persisted,
 ): StaleRecoveryEdit[] {
-  const fields = (definition: SiteDefinition) =>
-    listEditableSiteFields(definition, installedPageComponentRegistry);
   const baseFields = new Map(
-    fields(base).map((field) => [field.path, field.value]),
+    recoveryFields(base).map((field) => [field.path, field.value]),
   );
   const fieldEdits = changedFieldEdits(
-    fields(persisted),
-    fields(working),
+    recoveryFields(persisted),
+    recoveryFields(working),
   ).map(
     (edit): StaleRecoveryEdit => ({
       ...edit,
@@ -441,7 +450,9 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
         !("id" in component) ||
         typeof component.id !== "string" ||
         !("type" in component) ||
-        typeof component.type !== "string"
+        typeof component.type !== "string" ||
+        (component.type === "registered" &&
+          !("component" in component && typeof component.component === "string"))
       ) {
         throw new Error("invalid_component");
       }

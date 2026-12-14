@@ -7,17 +7,16 @@ import {
   findPageById,
   homePage,
   isPageCompositionSlotId,
-  listEditableSiteFields,
   toPageComposition,
   type PageSection,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
-import { installedPageComponentRegistry } from "../foundry/page-components";
 import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
 
 import {
   excludeCompositionOwnedEdits,
   mergeRecoverySources,
+  recoveryFields,
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 
@@ -88,15 +87,13 @@ export function durableSchemaRecoveryEdits(
 ): StaleRecoveryEdit[] {
   const base = upgradeSiteDefinitionForCurrentSchema(baseDefinition);
   const current = upgradeSiteDefinitionForCurrentSchema(currentDefinition);
-  // With the registry, the text of a registered section is a field record of
-  // its own. The page's structure record keeps the text of a section the page
-  // already holds, so without it that text would be lost (#343).
-  const fields = (definition: SiteDefinition) =>
-    listEditableSiteFields(definition, installedPageComponentRegistry);
+  // The text of a registered section is a field record of its own. The
+  // page's structure record keeps the text of a section the page already
+  // holds, so without it that text would be lost (#343).
   const baseFields = new Map(
-    fields(base).map((field) => [field.path, field]),
+    recoveryFields(base).map((field) => [field.path, field]),
   );
-  const fieldEdits = fields(current).flatMap(
+  const fieldEdits = recoveryFields(current).flatMap(
     ({ path, value, format }) => {
       const baseField = baseFields.get(path);
       if (baseField === undefined || baseField.value === value) {
