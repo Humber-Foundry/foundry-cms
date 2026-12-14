@@ -7,6 +7,20 @@ const databaseName = "foundry-cms-content-editor";
 const storeName = "workspace-outbox";
 const maximumOutboxEdits = 500;
 
+/**
+ * One tab's browser recovery record.
+ *
+ * - `edits`: the edits on `baseRevision`. With an `attempt`, these are the
+ *   edits that attempt sends.
+ * - `attempt`: a save attempt that has no server answer yet. A retry sends
+ *   its key and body unchanged.
+ * - `newerEdits`: the edits made after the attempt started, on top of the
+ *   draft the attempt sends. Each `baseValue` is the attempt's value. Only a
+ *   record with an attempt has them (#335). A record written before #335 has
+ *   none and reads as before.
+ *
+ * Edits are keyed by language and path (`recoveryEditKey`).
+ */
 export type ContentEditorOutboxRecord = Readonly<{
   workspaceId: string;
   baseRevision: number;
@@ -15,7 +29,50 @@ export type ContentEditorOutboxRecord = Readonly<{
     body: string;
     idempotencyKey: string;
   }>;
+  newerEdits?: ReadonlyArray<StaleRecoveryEdit>;
 }>;
+
+/**
+ * Every edit in a record as one list on its base revision: the attempt's
+ * edits with the newer edits laid over them. A newer edit that puts a value
+ * back to the base value ends that edit.
+ */
+export function outboxRecordEdits(
+  record: Pick<ContentEditorOutboxRecord, "edits" | "newerEdits">,
+): StaleRecoveryEdit[] {
+  const edits = new Map(
+    record.edits.map((edit) => [recoveryEditKey(edit), edit]),
+  );
+  for (const newer of record.newerEdits ?? []) {
+    const key = recoveryEditKey(newer);
+    const sent = edits.get(key);
+    if (sent === undefined) {
+      edits.set(key, newer);
+    } else if (newer.value === sent.baseValue) {
+      edits.delete(key);
+    } else {
+      edits.set(key, { ...newer, baseValue: sent.baseValue });
+    }
+  }
+  return [...edits.values()];
+}
+
+/** The number of edits a record holds, the attempt's and the newer ones. */
+function outboxRecordSize(
+  record: Pick<ContentEditorOutboxRecord, "edits" | "newerEdits">,
+): number {
+  return record.edits.length + (record.newerEdits?.length ?? 0);
+}
+
+function hasUniqueEditKeys(edits: ReadonlyArray<unknown>): boolean {
+  return (
+    new Set(
+      edits.map((edit: unknown) =>
+        isOutboxEdit(edit) ? recoveryEditKey(edit) : "",
+      ),
+    ).size === edits.length
+  );
+}
 
 type StoredContentEditorOutboxRecord = ContentEditorOutboxRecord &
   Readonly<{ updatedAt?: number }>;
@@ -110,16 +167,23 @@ function parseOutboxCandidate(
     !Number.isSafeInteger(candidate.baseRevision) ||
     !("edits" in candidate) ||
     !Array.isArray(candidate.edits) ||
-    candidate.edits.length > maximumOutboxEdits ||
     !candidate.edits.every(isOutboxEdit) ||
-    new Set(
-      candidate.edits.map((edit: unknown) =>
-        isOutboxEdit(edit) ? recoveryEditKey(edit) : "",
-      ),
-    ).size !== candidate.edits.length ||
+    !hasUniqueEditKeys(candidate.edits) ||
     ("attempt" in candidate &&
       candidate.attempt !== undefined &&
-      !isOutboxAttempt(candidate.attempt))
+      !isOutboxAttempt(candidate.attempt)) ||
+    ("newerEdits" in candidate &&
+      candidate.newerEdits !== undefined &&
+      (!("attempt" in candidate) ||
+        candidate.attempt === undefined ||
+        !Array.isArray(candidate.newerEdits) ||
+        !candidate.newerEdits.every(isOutboxEdit) ||
+        !hasUniqueEditKeys(candidate.newerEdits))) ||
+    candidate.edits.length +
+      ("newerEdits" in candidate && Array.isArray(candidate.newerEdits)
+        ? candidate.newerEdits.length
+        : 0) >
+      maximumOutboxEdits
   ) {
     return null;
   }
@@ -175,6 +239,9 @@ export async function readContentEditorOutbox(
         ...(record.attempt === undefined
           ? {}
           : { attempt: record.attempt }),
+        ...(record.newerEdits === undefined
+          ? {}
+          : { newerEdits: record.newerEdits }),
       };
 }
 
@@ -266,15 +333,24 @@ export function createContentEditorOutboxController(
     baseRevision: number,
     edits: ReadonlyArray<StaleRecoveryEdit>,
     attempt?: ContentEditorOutboxRecord["attempt"],
+    newerEdits: ReadonlyArray<StaleRecoveryEdit> = [],
   ): Promise<void> =>
-    serialize(() =>
-      driver.write({
-        workspaceId: storageId,
-        baseRevision,
-        edits,
-        ...(attempt === undefined ? {} : { attempt }),
-      }),
-    );
+    // A record with more edits could not be read back, so the write is
+    // refused and the record already stored stays. The attempt's edits and
+    // the newer edits count together.
+    outboxRecordSize({ edits, newerEdits }) > maximumOutboxEdits
+      ? Promise.reject(new Error("content_editor_outbox_too_large"))
+      : serialize(() =>
+          driver.write({
+            workspaceId: storageId,
+            baseRevision,
+            edits,
+            ...(attempt === undefined ? {} : { attempt }),
+            ...(attempt === undefined || newerEdits.length === 0
+              ? {}
+              : { newerEdits }),
+          }),
+        );
 
   return Object.freeze({
     read: async (
@@ -372,8 +448,14 @@ export function createContentEditorOutboxController(
         ...(selected.length === 1 && latest.attempt !== undefined
           ? { attempt: latest.attempt }
           : {}),
+        ...(selected.length === 1 &&
+        latest.attempt !== undefined &&
+        latest.newerEdits !== undefined &&
+        latest.newerEdits.length > 0
+          ? { newerEdits: latest.newerEdits }
+          : {}),
       };
-      if (stored.edits.length > maximumOutboxEdits) {
+      if (outboxRecordSize(stored) > maximumOutboxEdits) {
         throw new Error("content_editor_outbox_too_large");
       }
       if (
@@ -405,7 +487,21 @@ export function createContentEditorOutboxController(
       baseRevision: number,
       edits: ReadonlyArray<StaleRecoveryEdit>,
       attempt: NonNullable<ContentEditorOutboxRecord["attempt"]>,
-    ) => record(baseRevision, edits, attempt),
+      newerEdits: ReadonlyArray<StaleRecoveryEdit> = [],
+    ) => record(baseRevision, edits, attempt, newerEdits),
+    /**
+     * Ends the stored attempt after the server stored it as `revision`. One
+     * write replaces the record with the edits still to save on that
+     * revision, or clears it when there are none. There is no moment with no
+     * record while edits are still to save (#335).
+     */
+    acknowledge: (
+      revision: number,
+      edits: ReadonlyArray<StaleRecoveryEdit>,
+    ) =>
+      edits.length === 0
+        ? serialize(() => driver.clear(storageId))
+        : record(revision, edits),
     clear: () => serialize(() => driver.clear(storageId)),
   });
 }

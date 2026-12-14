@@ -30,15 +30,17 @@ import { ContentEditor } from "./content-editor";
  * an owner who works quickly does. Before #326 the editor refused every edit
  * while a save ran, and a quick second choice was lost without a message.
  *
- * WHAT #326 PROMISES
+ * WHAT #326 AND #335 PROMISE
  * - An edit made while a save runs is taken. It stays on screen and in
  *   memory, and the editor shows "Saving…".
- * - That edit is held back from browser recovery storage and from the next
- *   save until the save ends. A running save is not ended or sent under a new
- *   key because of it.
+ * - That edit is held back from the next save until the save ends. A running
+ *   save is not ended or sent under a new key because of it.
+ * - Browser recovery storage holds it at once, as a newer edit beside the
+ *   running save attempt (#335). A tab that closes during the save keeps it.
  * - When the save ends, the edit is compared with the confirmed revision and
  *   becomes a pending edit as usual:
- *   - success: the confirmed revision is the one the server returned;
+ *   - success: the confirmed revision is the one the server returned. One
+ *     write replaces the stored record with the edits still to save on it;
  *   - any other answer: the confirmed draft does not change. After a stale
  *     answer, the sent edit and the new edit go to a fresh workspace
  *     together, as the sent edit did before #326.
@@ -46,18 +48,16 @@ import { ContentEditor } from "./content-editor";
  *   stale too.
  * - A save whose answer was lost is kept and sent again under its key, also
  *   when an undo left nothing else to save, because the server may hold it.
+ * - After a reload, the stored attempt is sent again first, with its own key
+ *   and body. The newer edits go in a later save. When the server already
+ *   took the attempt, the reload opens that revision and puts only the newer
+ *   edits on it.
  *
- * THE ACCEPTED GAP. If the tab closes or crashes while a save runs, the edits
- * made during that save can be lost. Before #326 those edits were refused, so
- * this is not worse than before. Known cases:
- * - The tab closes after the server stored the save, but before the "saved"
- *   step wrote browser recovery storage again. Inside the gap.
- * - An undo made during a save, then a lost answer, then a reload that finds
- *   the server stored the save. The stored record has the save but no edits,
- *   so the reload shows the saved draft and the undo is gone. The reload
- *   comes after the save ended, but before #326 that undo was refused, so it
- *   is not worse than before.
- * #335 closes both cases with a full save model.
+ * KNOWN LIMITS
+ * - A write that waits for the workspace lock is lost if the tab closes
+ *   before it gets the lock (#364).
+ * - After an acknowledged stale answer, the confirmed draft stays the draft
+ *   the save started from (#365).
  */
 
 /**

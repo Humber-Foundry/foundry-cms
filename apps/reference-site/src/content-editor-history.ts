@@ -605,7 +605,7 @@ export function createContentEditorState({
   };
 }
 
-function definitionsAreEqual(
+export function definitionsAreEqual(
   first: SiteDefinition,
   second: SiteDefinition,
 ): boolean {

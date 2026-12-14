@@ -11,6 +11,17 @@ import type { StaleRecoveryEdit } from "./content-editor-recovery";
 
 type SaveAttempt = NonNullable<ContentEditorOutboxRecord["attempt"]>;
 
+/**
+ * The recovery record of one save attempt: the edits it sends, on the
+ * confirmed revision, and the edits made after it started, on the draft it
+ * sends (#335).
+ */
+export type ContentEditorAttemptRecord = Readonly<{
+  idempotencyKey: string;
+  edits: ReadonlyArray<StaleRecoveryEdit>;
+  newerEdits: ReadonlyArray<StaleRecoveryEdit>;
+}>;
+
 export type ContentEditorWorkspaceCoordinator = Readonly<{
   run<Value>(operation: () => Promise<Value>): Promise<Value>;
 }>;
@@ -216,13 +227,21 @@ export function useContentEditorPersistence({
   workspaceId,
   baseRevision,
   edits,
+  attemptRecord,
   editorStatus,
   recoveryBlocked,
   onStorageError,
 }: {
   workspaceId: string;
   baseRevision: number;
+  /** Every pending edit: the working draft against the confirmed revision. */
   edits: ReadonlyArray<StaleRecoveryEdit>;
+  /**
+   * The record of the save attempt this page knows the sent draft of. It is
+   * used while that attempt is the stored one. Without it, a stored attempt
+   * is written with every pending edit, as before #335.
+   */
+  attemptRecord: ContentEditorAttemptRecord | null;
   editorStatus: ContentEditorState["status"];
   recoveryBlocked: boolean;
   onStorageError(message: string): void;
@@ -295,24 +314,38 @@ export function useContentEditorPersistence({
     };
   }, [tabId, workspaceId]);
 
-  // Browser recovery storage holds the edits the working draft has over the
-  // confirmed revision. While a save runs it is not written: edits made then
-  // stay in memory until the save ends. If the tab closes or crashes during a
-  // save, those edits can be lost. #335 closes that gap. When the save ends,
-  // every outcome writes the record again, conflict and stale too, with the
-  // kept save attempt if there is one (#326).
+  /**
+   * Writes a stored attempt with the edits of this render or a later one. An
+   * attempt this page knows the sent draft of is written as its own edits
+   * plus the newer edits. Any other attempt is written with every pending
+   * edit.
+   */
+  const latest = useRef({ baseRevision, edits, attemptRecord });
+  latest.current = { baseRevision, edits, attemptRecord };
+  const storeAttempt = (attempt: SaveAttempt): Promise<void> => {
+    const current = latest.current;
+    return current.attemptRecord?.idempotencyKey === attempt.idempotencyKey
+      ? controller.saveAttempt(
+          current.baseRevision,
+          current.attemptRecord.edits,
+          attempt,
+          current.attemptRecord.newerEdits,
+        )
+      : controller.saveAttempt(current.baseRevision, current.edits, attempt);
+  };
+
+  // Browser recovery storage holds every pending edit, and the save attempt
+  // that has no server answer yet. It is written on every change, also while
+  // a save runs: an edit made then is stored as a newer edit beside the
+  // attempt, so a tab that closes during the save keeps it (#335). Every save
+  // outcome writes the record again, conflict and stale too (#326).
   useEffect(() => {
-    if (
-      !coordinated ||
-      lifecycle.phase === "loading" ||
-      editorStatus === "saving" ||
-      recoveryBlocked
-    ) {
+    if (!coordinated || lifecycle.phase === "loading" || recoveryBlocked) {
       return;
     }
     const persistence =
       lifecycle.attempt !== null
-        ? controller.saveAttempt(baseRevision, edits, lifecycle.attempt)
+        ? storeAttempt(lifecycle.attempt)
         : edits.length === 0
           ? controller.clear()
           : controller.snapshot(baseRevision, edits);
@@ -326,6 +359,7 @@ export function useContentEditorPersistence({
     controller,
     editorStatus,
     edits,
+    attemptRecord,
     lifecycle.attempt,
     lifecycle.phase,
     onStorageError,
@@ -348,27 +382,42 @@ export function useContentEditorPersistence({
     restoreAttempt: (attempt: SaveAttempt) =>
       transition({ type: "attempt", attempt }),
     discardAttempt: () => transition({ type: "snapshot" }),
-    async beginAttempt(body: string) {
+    /**
+     * Starts a save attempt, or the stored one again. The attempt is returned
+     * at once, so the caller can name its sent draft before anything renders.
+     * `stored` settles when browser recovery storage holds it. The write runs
+     * under the workspace lock and takes the edits current at that time, so
+     * an edit made while it waits is not overwritten.
+     */
+    beginAttempt(body: string): Readonly<{
+      attempt: SaveAttempt;
+      stored: Promise<void>;
+    }> {
       const attempt =
         lifecycle.attempt ?? {
           body,
           idempotencyKey: crypto.randomUUID(),
-      };
+        };
       transition({ type: "attempt", attempt });
-      try {
-        await coordinate(() =>
-          controller.saveAttempt(baseRevision, edits, attempt),
-        );
-      } catch (error) {
+      const stored = coordinate(() => storeAttempt(attempt)).catch(() => {
         onStorageError(
           "Browser recovery storage is unavailable. This save will continue with its stable retry identity.",
         );
-      }
-      return attempt;
+      });
+      return { attempt, stored };
     },
-    async acknowledge() {
+    /**
+     * Ends the stored attempt after the server stored it as `revision`. One
+     * write replaces the record with `remaining`, the edits still to save on
+     * that revision. The write is queued at once, before the editor renders
+     * the new revision, so it lands before any later write (#335).
+     */
+    acknowledge(
+      revision: number,
+      remaining: ReadonlyArray<StaleRecoveryEdit>,
+    ): Promise<void> {
       transition({ type: "acknowledged" });
-      await coordinate(() => controller.clear());
+      return controller.acknowledge(revision, remaining);
     },
     clear: () => coordinate(() => controller.clear()),
     snapshot: (snapshotEdits: ReadonlyArray<StaleRecoveryEdit>) =>

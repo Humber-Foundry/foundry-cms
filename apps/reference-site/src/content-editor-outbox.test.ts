@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createContentEditorOutboxController,
+  outboxRecordEdits,
   type ContentEditorOutboxRecord,
 } from "./content-editor-outbox";
 
@@ -424,6 +425,30 @@ describe("content editor outbox controller", () => {
         attempt,
         newerEdits: [newerTitle, newerFrench],
       });
+    });
+
+    it("lays the newer edits over the attempt's edits as one list on the base revision", () => {
+      const subtitle = {
+        path: "section_hero.subtitle",
+        baseValue: "Original subtitle",
+        value: "Sent subtitle",
+      } as const;
+      // The owner put the subtitle back to its start value during the save.
+      const subtitleBack = {
+        ...subtitle,
+        baseValue: "Sent subtitle",
+        value: "Original subtitle",
+      };
+      expect(
+        outboxRecordEdits({
+          edits: [edit, subtitle],
+          newerEdits: [newerTitle, subtitleBack, newerFrench],
+        }),
+      ).toEqual([
+        { ...newerTitle, baseValue: edit.baseValue },
+        newerFrench,
+      ]);
+      expect(outboxRecordEdits({ edits: [edit] })).toEqual([edit]);
     });
 
     it("writes no newer edits field when there are none", async () => {
