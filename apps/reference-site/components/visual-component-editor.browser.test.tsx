@@ -1913,21 +1913,54 @@ describe("editing a text styled in capitals (#349)", () => {
     return undefined;
   }
 
-  it("stores nothing and starts no save when the caret only visits the text", async () => {
+  it("stores nothing when the caret only visits the text", async () => {
     const workspaceId = "workspace_browser_capitals_visit";
-    const { target, fetchMock } = await mountCapitalsEditor(workspaceId);
+    const { host, target, fetchMock } = await mountCapitalsEditor(workspaceId);
 
     target.focus();
     expect(target.ownerDocument.activeElement).toBe(target);
     target.blur();
-    // Nothing can be waited for when nothing should happen. The wait is
-    // longer than the 250 ms autosave delay in useContentEditorAutosave
-    // (src/content-editor-persistence.ts).
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-
     expect(target.textContent).toBe(eyebrow);
-    expect(await readContentEditorOutbox(workspaceId)).toBeNull();
-    expect(fetchMock.mock.calls.some(isSave)).toBe(false);
+
+    // A real edit to another text starts a save. That save carries every
+    // edit the editor holds, so the visit must not be in it.
+    const title = await findOnCanvas(
+      host,
+      '#section_hero [data-inline-edit="title"]',
+    );
+    await typeOverAndLeave(title, "A new title");
+    expect(await outboxValue(workspaceId, "section_hero.title")).toBe(
+      "A new title",
+    );
+    let saves = fetchMock.mock.calls.filter(isSave);
+    for (let index = 0; index < 50 && saves.length === 0; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      saves = fetchMock.mock.calls.filter(isSave);
+    }
+    expect(saves).toHaveLength(1);
+    const sent = JSON.parse(saves[0]![1]!.body as string) as {
+      edits: Array<{ path: string; value: unknown }>;
+    };
+    expect(sent.edits.map(({ path }) => path)).toEqual(["section_hero.title"]);
+    const record = await readContentEditorOutbox(workspaceId);
+    expect(record?.edits.map(({ path }) => path)).toEqual([
+      "section_hero.title",
+    ]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("stores the letters of a part that has its own capitals style", async () => {
+    // A browser without plaintext-only editing keeps pasted markup, so a
+    // part of the text can carry its own style.
+    const workspaceId = "workspace_browser_capitals_child";
+    const { target } = await mountCapitalsEditor(workspaceId);
+
+    target.focus();
+    target.innerHTML =
+      'A small <span style="text-transform: uppercase !important">studio</span>';
+    target.blur();
+
+    expect(await outboxValue(workspaceId)).toBe("A small studio");
     await clearContentEditorOutbox(workspaceId);
   });
 

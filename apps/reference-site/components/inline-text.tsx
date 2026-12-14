@@ -86,13 +86,26 @@ export function InlineText({
     // innerText keeps the line breaks the owner typed, but it also follows
     // CSS text-transform: a text styled in capitals reads in capitals. The
     // transform is turned off for the read, so the value is the text as it
-    // was typed and stored, never as it is displayed (#349).
-    const previous = element.style.getPropertyValue("text-transform");
-    const previousPriority =
-      element.style.getPropertyPriority("text-transform");
-    element.style.setProperty("text-transform", "none", "important");
-    const text = element.innerText;
-    element.style.setProperty("text-transform", previous, previousPriority);
+    // was typed and stored, never as it is displayed (#349). It is turned off
+    // on every element inside the text too: the fallback editing mode keeps
+    // pasted markup, and that markup can carry its own transform.
+    const styled = [element, ...element.querySelectorAll<HTMLElement>("*")];
+    const previous = styled.map(({ style }) => ({
+      style,
+      value: style.getPropertyValue("text-transform"),
+      priority: style.getPropertyPriority("text-transform"),
+    }));
+    let text: string;
+    try {
+      for (const { style } of previous) {
+        style.setProperty("text-transform", "none", "important");
+      }
+      text = element.innerText;
+    } finally {
+      for (const { style, value, priority } of previous) {
+        style.setProperty("text-transform", value, priority);
+      }
+    }
     // innerText represents trailing block boundaries as a newline.
     const trimmed = text.replace(/\n+$/u, "");
     return multiline ? trimmed : trimmed.replaceAll("\n", " ");
