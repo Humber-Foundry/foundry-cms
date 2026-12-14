@@ -287,6 +287,12 @@ Input schema constraints:
   draft is refused with `VALIDATION_FAILED`.
 - Every page's fields are reachable. A page other than the home page carries
   its page id in front of each path (ADR-0017).
+- The text of an installation-registered section is reachable. A text,
+  long text or rich-text prop is at `<sectionId>.props.<key>`. The text of
+  one item in a list is at `<sectionId>.props.<key>.<itemId>.<field>`, for
+  example `section_cards.props.cards.section_cards_item_2.body`. The item id
+  stays with its item when the list is reordered (ADR-0059). A photo, a link,
+  a choice and a protected prop are not content fields.
 - Rich text is the canonical editor JSON, not HTML.
 - This v1 patch surface exposes only `set`; it never accepts delete, unset,
   relationship, file, code or markup commands.
@@ -378,9 +384,13 @@ schema instead, with `VALIDATION_FAILED` and no named reason.
 
 `foundry.section.list` takes no input and needs `site.read`. It answers with
 every section type this installation registers, the words an owner reads for
-it, the section styles it offers, and the fields `foundry.content.patch` can
-write on it. A field the Site Definition protects is not listed, because
-editing it is always refused.
+it, the section styles it offers, and the text fields `foundry.content.patch`
+can write on it. Each field has a `path`, the path `foundry.content.patch`
+accepts, as a template: put the section id in place of `<sectionId>` and the
+item id in place of `<itemId>`. On a page below the home page, put the page id
+and a dot in front. A field the Site Definition protects is not listed, and
+neither is a photo, a link or a choice, because `foundry.content.patch`
+refuses them.
 
 ### Add a photo and put it on a page
 

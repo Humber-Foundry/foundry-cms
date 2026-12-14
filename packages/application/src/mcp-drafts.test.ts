@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createPageComponentRegistry,
+  createRegisteredPageComponent,
   createRichTextDocumentFromPlainText,
   createSiteId,
   findPageById,
+  foundationPageComponentRegistry,
   homePage,
   isMintedPageId,
   listEditableSiteFields,
   mintedPageId,
   referenceSiteDefinition,
+  type PageComponentRegistry,
+  type PageSection,
+  type RegisteredPageSection,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -31,9 +38,11 @@ import {
   mcpMediaListMaxPageSize,
   mcpMediaUploadMaxByteLength,
   mcpRestructureScopes,
+  mcpRevisionScopes,
   sha256CanonicalJson,
   type McpMediaAsset,
   type McpMutationFailure,
+  type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
   type McpConnectionPrincipal,
@@ -57,7 +66,21 @@ function principal(
   };
 }
 
-function fixture(scopes: ReadonlyArray<string>) {
+/**
+ * `siteDefinition` replaces the published site and the start of every draft.
+ * `pageComponents` is the installation's section registry, given to the read,
+ * draft and content revision applications alike, as the real runtime does.
+ */
+function fixture(
+  scopes: ReadonlyArray<string>,
+  {
+    siteDefinition = referenceSiteDefinition,
+    pageComponents,
+  }: Readonly<{
+    siteDefinition?: SiteDefinition;
+    pageComponents?: PageComponentRegistry;
+  }> = {},
+) {
   let activePrincipal = principal(scopes);
   const workspaces = new Map<ContentWorkspaceId, ContentRevisionApplication>();
   const workspaceByKey = new Map<string, ContentWorkspaceId>();
@@ -110,7 +133,7 @@ function fixture(scopes: ReadonlyArray<string>) {
     site: createSiteApplication({
       siteId: referenceSiteDefinition.site.id,
       publishedSites: createInMemoryPublishedSiteRepository([
-        createPublishedSiteBundle(referenceSiteDefinition),
+        createPublishedSiteBundle(siteDefinition),
       ]),
     }),
     siteMetadata: {
@@ -143,9 +166,11 @@ function fixture(scopes: ReadonlyArray<string>) {
     },
     createInvocationId: () => `invocation-${audit.length + 1}`,
     now: () => now,
+    ...(pageComponents === undefined ? {} : { pageComponents }),
   });
   const drafts = createMcpDraftApplication({
     base: read,
+    ...(pageComponents === undefined ? {} : { pageComponents }),
     runtime: {
       async replayMutation({ principal: replayPrincipal, audit: event }) {
         const key =
@@ -207,7 +232,8 @@ function fixture(scopes: ReadonlyArray<string>) {
         let application = workspaces.get(workspaceId);
         if (application === undefined) {
           application = createContentRevisionApplication({
-            siteDefinition: referenceSiteDefinition,
+            siteDefinition,
+            ...(pageComponents === undefined ? {} : { pageComponents }),
             store: createInMemoryContentRevisionStore(),
             workspaceId,
             actorId,
@@ -3304,5 +3330,233 @@ describe("MCP photo tools", () => {
     ).toBe(uploaded.assetId);
     // The preview is where the agent stops. Nothing here approves it.
     expect(preview.humanReviewUrl).toContain(preview.previewId);
+  });
+});
+
+describe("MCP content patch on the text of an installation-registered section", () => {
+  const cardGridComponent = createRegisteredPageComponent({
+    type: "cardGrid",
+    label: "Card grid",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Our work" },
+      story: {
+        control: "richText",
+        label: "Story",
+        defaultValue: createRichTextDocumentFromPlainText("A long story."),
+      },
+      imageSrc: { control: "image", label: "Image", defaultValue: "/foundry-workshop.svg" },
+      cards: {
+        control: "array",
+        label: "Cards",
+        minItems: 1,
+        maxItems: 4,
+        fields: {
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+          body: { control: "textarea", label: "Body", defaultValue: "A card body." },
+        },
+        defaultValue: [
+          { title: "First card", body: "First body." },
+          { title: "Second card", body: "Second body." },
+        ],
+      },
+    },
+  });
+  const pageComponents = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [cardGridComponent],
+  );
+  const home = homePage(referenceSiteDefinition);
+
+  /** The reference site with the given sections added to the home page. */
+  function siteWith(...sections: ReadonlyArray<PageSection>): SiteDefinition {
+    return {
+      ...referenceSiteDefinition,
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id === home.id
+          ? { ...page, sections: [...page.sections, ...sections] }
+          : page,
+      ),
+    };
+  }
+
+  async function openDraft(
+    fixtureValue: ReturnType<typeof fixture>,
+    idempotencyKey: string,
+  ) {
+    return resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey },
+        context,
+      ),
+    );
+  }
+
+  async function currentDefinition(
+    fixtureValue: ReturnType<typeof fixture>,
+    workspaceId: ContentWorkspaceId,
+  ) {
+    return resultOf<{ current: { definition: SiteDefinition } }>(
+      await fixtureValue.application.getWorkspace(
+        fixtureValue.activePrincipal,
+        workspaceId,
+        context,
+      ),
+    ).current.definition;
+  }
+
+  it("sets a registered section's title and a card body by path", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: siteWith(cardGridComponent.createDefault("section_cards")),
+      pageComponents,
+    });
+    const opened = await openDraft(fixtureValue, "open-registered-patch-1");
+
+    await fixtureValue.application.patchContent(
+      fixtureValue.activePrincipal,
+      {
+        workspaceId: opened.workspaceId,
+        expectedRevision: 0,
+        idempotencyKey: "patch-registered-text-1",
+        operations: [
+          { op: "set", field: "section_cards.props.title", value: "Our new work" },
+          {
+            op: "set",
+            field: "section_cards.props.cards.section_cards_item_2.body",
+            value: "A rewritten second body.",
+          },
+        ],
+      },
+      context,
+    );
+
+    const grid = homePage(
+      await currentDefinition(fixtureValue, opened.workspaceId),
+    ).sections.find(({ id }) => id === "section_cards") as RegisteredPageSection;
+    expect(grid.props.title).toBe("Our new work");
+    expect(grid.props.cards).toEqual([
+      { id: "section_cards_item_1", title: "First card", body: "First body." },
+      {
+        id: "section_cards_item_2",
+        title: "Second card",
+        body: "A rewritten second body.",
+      },
+    ]);
+  });
+
+  it("refuses a photo of a registered section as a content field", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: siteWith(cardGridComponent.createDefault("section_cards")),
+      pageComponents,
+    });
+    const opened = await openDraft(fixtureValue, "open-registered-patch-2");
+
+    await expect(
+      fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-registered-photo-1",
+          operations: [
+            { op: "set", field: "section_cards.props.imageSrc", value: "/other.svg" },
+          ],
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      message: "This draft has no field at section_cards.props.imageSrc.",
+    });
+  });
+
+  it("counts a changed registered text as a content change for the draft scopes", () => {
+    const grid = cardGridComponent.createDefault(
+      "section_cards",
+    ) as RegisteredPageSection;
+    const base = siteWith(grid);
+    const draft = siteWith({
+      ...grid,
+      props: { ...grid.props, title: "Our new work" },
+    });
+    const revision = (definition: SiteDefinition) =>
+      ({ definition }) as unknown as ContentRevision;
+
+    expect(
+      mcpRevisionScopes(
+        revision(base),
+        revision(draft),
+        mcpDesignDraftScope,
+        pageComponents,
+      ),
+    ).toEqual([mcpContentDraftScope]);
+  });
+
+  it("accepts every field foundry.section.list names, on every section type", async () => {
+    const probes = pageComponents.allowedComponents.map((type) =>
+      pageComponents.createDefault(type, `section_probe_${type.toLowerCase()}`, {
+        definition: referenceSiteDefinition,
+        page: home,
+      }),
+    );
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: siteWith(...probes),
+      pageComponents,
+    });
+    const listed = (
+      await fixtureValue.application.listSectionTypes(
+        fixtureValue.activePrincipal,
+      )
+    ).result.sections;
+    const operations = probes.flatMap((section) => {
+      const type = section.type === "registered" ? section.component : section.type;
+      const itemIds =
+        section.type === "registered"
+          ? Object.values(section.props).flatMap((value) =>
+              Array.isArray(value)
+                ? value.map((item) => String((item as { id: string }).id))
+                : [],
+            )
+          : [];
+      return listed
+        .find(({ sectionType }) => sectionType === type)!
+        .fields.flatMap(({ path, format }) =>
+          (path.includes("<itemId>") ? itemIds : [""]).map((itemId) => ({
+            op: "set" as const,
+            field: path
+              .replace("<sectionId>", section.id)
+              .replace("<itemId>", itemId),
+            ...(format === "richText"
+              ? {
+                  format: "richText" as const,
+                  value: createRichTextDocumentFromPlainText("Listed rich text"),
+                }
+              : { value: "Listed text" }),
+          })),
+        );
+    });
+    // Each registered section type adds text, so the check is not empty.
+    expect(operations.map(({ field }) => field)).toEqual(
+      expect.arrayContaining([
+        "section_probe_cardgrid.props.cards.section_probe_cardgrid_item_1.body",
+        "section_probe_contactform.props.title",
+        "section_probe_hero.title",
+      ]),
+    );
+    const opened = await openDraft(fixtureValue, "open-registered-patch-3");
+
+    const patched = resultOf<{ revision: number }>(
+      await fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-every-listed-field-1",
+          operations,
+        },
+        context,
+      ),
+    );
+    expect(patched.revision).toBe(1);
   });
 });

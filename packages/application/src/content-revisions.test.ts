@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   homePage,
   createDefaultPageSection,
+  createPageComponentRegistry,
+  createRegisteredPageComponent,
+  foundationPageComponentRegistry,
+  listEditableSiteFields,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   createSiteId,
@@ -10,6 +14,7 @@ import {
   toPageComposition,
   type PageComposition,
   type PageSection,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -1622,5 +1627,93 @@ describe("section style reconciliation per page", () => {
       variant: storedHeroVariant,
     });
     expect(withHomePath.components[0]).toMatchObject({ variant: "focused" });
+  });
+});
+
+describe("saving reordered cards of an installation-registered section", () => {
+  const cardGridComponent = createRegisteredPageComponent({
+    type: "cardGrid",
+    label: "Card grid",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Our work" },
+      cards: {
+        control: "array",
+        label: "Cards",
+        fields: {
+          title: { control: "text", label: "Title", defaultValue: "A card" },
+          body: { control: "textarea", label: "Body", defaultValue: "A card body." },
+        },
+        defaultValue: [
+          { title: "First card", body: "First body." },
+          { title: "Second card", body: "Second body." },
+        ],
+      },
+    },
+  });
+  const pageComponents = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [cardGridComponent],
+  );
+  const home = homePage(referenceSiteDefinition);
+  const withGrid: SiteDefinition = {
+    ...referenceSiteDefinition,
+    pages: referenceSiteDefinition.pages.map((page) =>
+      page.id === home.id
+        ? {
+            ...page,
+            sections: [
+              ...page.sections,
+              cardGridComponent.createDefault("section_cards"),
+            ],
+          }
+        : page,
+    ),
+  };
+  const cardText = (definition: SiteDefinition) =>
+    Object.fromEntries(
+      listEditableSiteFields(definition, pageComponents)
+        .filter(({ path }) => path.startsWith("section_cards.props.cards."))
+        .map(({ path, value }) => [path, value]),
+    );
+
+  it("keeps each card's field path through the save command", async () => {
+    const application = createContentRevisionApplication({
+      siteDefinition: withGrid,
+      pageComponents,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-reorder-cards");
+    // The editor sends the page's composition with the two cards swapped.
+    // Each card keeps the id it was read with.
+    const composition = structuredClone(toPageComposition(homePage(withGrid)));
+    const grid = composition.components.find(
+      ({ id }) => id === "section_cards",
+    ) as unknown as { props: { cards: unknown[] } };
+    grid.props.cards.reverse();
+
+    const saved = await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [],
+      compositions: [composition],
+      idempotencyKey: "save-reordered-cards",
+    });
+
+    const savedGrid = homePage(saved.definition).sections.find(
+      ({ id }) => id === "section_cards",
+    );
+    expect(
+      savedGrid?.type === "registered"
+        ? (savedGrid.props.cards as Array<{ id: string }>).map(({ id }) => id)
+        : [],
+    ).toEqual(["section_cards_item_2", "section_cards_item_1"]);
+    expect(cardText(saved.definition)).toEqual(cardText(withGrid));
+    expect(
+      cardText(saved.definition)[
+        "section_cards.props.cards.section_cards_item_1.title"
+      ],
+    ).toBe("First card");
   });
 });

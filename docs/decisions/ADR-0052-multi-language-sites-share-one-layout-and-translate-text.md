@@ -60,6 +60,8 @@ Registered text gets the field path `<page prefix><sectionId>.props.<key>`.
 Inside an array it gets `<page prefix><sectionId>.props.<key>.<itemId>.<field>`.
 Every item of an array in registered props gets a stable `id`, the same rule
 the built-in sections use (ADR-0033 section 4). Issue #294 builds this.
+[ADR-0059](ADR-0059-registered-text-gets-field-paths-from-the-component-registry.md)
+records how: the paths come from the installation's component registry.
 
 ### 3. Each translation is stored on its owner (change 2)
 
