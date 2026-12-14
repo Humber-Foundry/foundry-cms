@@ -1933,9 +1933,9 @@ describe("editing a text styled in capitals (#349)", () => {
 
   it("stores an edit that only changes the text to capitals", async () => {
     // The text reads the same before and after on screen; the stored value
-    // still changes, because the owner typed it. Main passes this test too,
-    // because it stored capitals anyway. It fails on a fix that compares the
-    // text as displayed, such as the one tried in 42f42bd1.
+    // still changes, because the owner typed it. The code before #349 also
+    // passes this test, because it stored capitals anyway. The test fails on
+    // a fix that stores nothing when the text reads the same as at focus.
     const workspaceId = "workspace_browser_capitals_upper";
     const { target } = await mountCapitalsEditor(workspaceId);
 
