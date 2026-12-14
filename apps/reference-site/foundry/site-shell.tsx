@@ -14,11 +14,11 @@ import {
 import { publicLinkElement } from "../components/public-link";
 import {
   formatProductString,
-  productStringMarks,
   productStringsFor,
 } from "../src/product-strings";
 import {
   defaultTextLanguage,
+  pageProductStringMarks,
   resolvePublicLink,
   type PublicLanguageContext,
 } from "../src/public-language";
@@ -81,9 +81,7 @@ export function SiteHeader({
 }) {
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const strings = productStringsFor(language).siteShell;
-  // Only a page with a language in its address marks its product strings,
-  // so a one-language page stays the same (ADR-0061).
-  const marks = publicLanguage === undefined ? {} : productStringMarks(language, "siteShell");
+  const marks = pageProductStringMarks(publicLanguage, "siteShell");
   const siteId = definition.site.id;
   const siteNameLang = defaultTextLanguage(publicLanguage, `${siteId}.name`);
   const homeLinkName = languageMarkedName(

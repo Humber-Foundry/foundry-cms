@@ -90,6 +90,9 @@ export function PublicBlogPostList({
           publicLanguage === undefined
             ? { link: { href: postHref(post) }, textLanguages: {} }
             : {
+                // `post` comes from the language view, so its slug can be a
+                // translated slug. `postLink` uses the stored slug, which is
+                // the one address that is served.
                 link: publicLanguage.postLink(post.id),
                 textLanguages: postCardTextLanguages(publicLanguage, post, thumbnail),
               };

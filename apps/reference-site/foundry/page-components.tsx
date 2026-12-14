@@ -27,11 +27,8 @@ import {
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
-import {
-  clientLanguageProp,
-  productStringMarks,
-  type ProductStrings,
-} from "@/src/product-strings";
+import { clientLanguageProp, type ProductStrings } from "@/src/product-strings";
+import { pageProductStringMarks } from "@/src/public-language";
 import { AttentionNotes } from "../components/attention-notes";
 import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
@@ -284,24 +281,33 @@ function formTextLanguages<Key extends string>(
     const lang = propLanguage(context, key);
     if (lang !== undefined) found[key] = lang;
   }
-  return Object.keys(found).length === 0 ? {} : { textLanguages: found };
+  return propUnlessEmpty("textLanguages", found);
 }
 
 /**
  * The `stringLanguages` prop of a public form: the language of each product
- * string that is not in the page language. Only a page with a language in
- * its address marks its product strings, and the prop is left out when no
- * string needs a mark, so the form's page data on every other page stays
+ * string that is not in the page language (`pageProductStringMarks`). It is
+ * `{}` when there is none, so the form's page data on every other page stays
  * the same (ADR-0061).
  */
 function formStringLanguages<Group extends "contactForm" | "newsletterSignup">(
   context: PageComponentRenderContext,
   group: Group,
 ): { stringLanguages?: Partial<Record<keyof ProductStrings[Group], string>> } {
-  const { publicLanguage, language } = context;
-  if (publicLanguage === undefined || language === undefined) return {};
-  const marks = productStringMarks(language, group);
-  return Object.keys(marks).length === 0 ? {} : { stringLanguages: marks };
+  return propUnlessEmpty("stringLanguages", pageProductStringMarks(context.publicLanguage, group));
+}
+
+/**
+ * The prop `name` with the value `languages`, or no prop when `languages`
+ * is empty. A form prop that is left out adds nothing to the page data.
+ */
+function propUnlessEmpty<Name extends string, Languages extends object>(
+  name: Name,
+  languages: Languages,
+): Partial<Record<Name, Languages>> {
+  return Object.keys(languages).length === 0
+    ? {}
+    : ({ [name]: languages } as Record<Name, Languages>);
 }
 
 function Highlight({ children }: { children: ReactNode }) {

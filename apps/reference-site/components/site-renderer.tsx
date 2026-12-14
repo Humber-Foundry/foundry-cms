@@ -15,8 +15,11 @@ import {
 } from "@/foundry/page-components";
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
-import { productStringMarks, productStringsFor } from "@/src/product-strings";
-import type { PublicLanguageContext } from "@/src/public-language";
+import { productStringsFor } from "@/src/product-strings";
+import {
+  pageProductStringMarks,
+  type PublicLanguageContext,
+} from "@/src/public-language";
 import {
   PublicBlogPostList,
   publicBlogPosts,
@@ -168,7 +171,7 @@ export function SiteRenderer({
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const photoLoading = photoLoadingFor(page.sections, definition);
   const strings = productStringsFor(language).siteRenderer;
-  const marks = publicLanguage === undefined ? {} : productStringMarks(language, "siteRenderer");
+  const marks = pageProductStringMarks(publicLanguage, "siteRenderer");
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader

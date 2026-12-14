@@ -56,15 +56,18 @@ export function htmlFiles(root) {
 /**
  * Compares the built HTML of two checkouts. `base` and `head` are each
  * `{ pages, buildId }`: the folder of prerendered pages and the build id.
- * It returns the file lists and, per file, whether the two are equal.
+ * It returns the file lists and, for each file in either list, whether the
+ * two are equal. A file in only one list is not equal.
  */
 export function compareBuiltHtml(base, head) {
   const baseFiles = htmlFiles(base.pages);
   const headFiles = htmlFiles(head.pages);
   const sameList = JSON.stringify(baseFiles) === JSON.stringify(headFiles);
-  const files = baseFiles.map((file) => ({
+  const allFiles = [...new Set([...baseFiles, ...headFiles])].sort();
+  const files = allFiles.map((file) => ({
     file,
     equal:
+      baseFiles.includes(file) &&
       headFiles.includes(file) &&
       normalizeBuiltHtml(readFileSync(join(base.pages, file), "utf8"), base.buildId) ===
         normalizeBuiltHtml(readFileSync(join(head.pages, file), "utf8"), head.buildId),

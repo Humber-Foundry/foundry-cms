@@ -16,12 +16,13 @@ import { publicLinkElement } from "@/components/public-link";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import {
   defaultTextLanguage,
+  pageProductStringMarks,
   resolvePublicLink,
   type PublicLanguageContext,
   type PublicLink,
 } from "@/src/public-language";
 import { sectionAnchor } from "@/src/section-anchor";
-import { fallbackProductLanguage, productStringMarks, productStringsFor } from "@/src/product-strings";
+import { fallbackProductLanguage, productStringsFor } from "@/src/product-strings";
 
 /**
  * Renders one field's text editable in place inside the section's own markup.
@@ -285,14 +286,13 @@ export const renderProofPageComponent: PageComponentRenderer = (context) => {
   if (section.type !== "proof") throw new TypeError("proof_page_component_required");
   const t = inlineOr(context);
   const label = productStringsFor(language).proofSection.label;
-  // Only a page with a language in its address marks its product strings
-  // (ADR-0061). An `aria-label` cannot carry `lang`, so a marked label is a
-  // hidden element that the section names with `aria-labelledby`.
+  // An `aria-label` cannot carry `lang`, so a marked label is a hidden
+  // element that the section names with `aria-labelledby` (ADR-0061).
   const name = languageMarkedName(label, [
     {
       id: `${section.id}_label`,
       text: label,
-      lang: publicLanguage === undefined ? undefined : productStringMarks(language, "proofSection").label,
+      lang: pageProductStringMarks(publicLanguage, "proofSection").label,
     },
   ]);
   return createElement(

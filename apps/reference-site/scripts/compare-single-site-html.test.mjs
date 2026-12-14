@@ -51,14 +51,15 @@ describe("compareBuiltHtml", () => {
     ]);
   });
 
-  it("reports a changed page and a missing page", () => {
+  it("reports a changed page, a missing page and an added page", () => {
     const base = builtPages({ "index.html": "<p>Home</p>", "about.html": "<p>About</p>" });
-    const head = builtPages({ "index.html": '<p lang="en">Home</p>' });
+    const head = builtPages({ "index.html": '<p lang="en">Home</p>', "team.html": "<p>Team</p>" });
     const result = compareBuiltHtml({ pages: base, buildId: "x" }, { pages: head, buildId: "x" });
     expect(result.sameList).toBe(false);
     expect(result.files).toEqual([
       { file: "about.html", equal: false },
       { file: "index.html", equal: false },
+      { file: "team.html", equal: false },
     ]);
   });
 });

@@ -1,7 +1,9 @@
 import { createElement, type ReactNode } from "react";
 
 /**
- * Helpers that mark default-language text on a page in another language
+ * Helpers that mark a text with its language when it is not in the page
+ * language: default-language text for a missing translation, and English
+ * product strings on a page in a language the product does not ship
  * (ADR-0061). Each one sets nothing when there is no language, so the page
  * data of a one-language page does not change.
  */
@@ -40,8 +42,9 @@ export type NamePart = Readonly<{ id: string; text: string; lang?: string }>;
  * - `labels` are the hidden elements. Pass them as extra children of the
  *   element.
  *
- * When no part has a language, it is `aria-label` with `label`, and there
- * are no hidden elements, so the element is the same as before.
+ * When no part has a language, `props` is `aria-label` with `label`, and
+ * `labels` is empty. The element then has the same `aria-label` and no
+ * extra children.
  */
 export function languageMarkedName(
   label: string,

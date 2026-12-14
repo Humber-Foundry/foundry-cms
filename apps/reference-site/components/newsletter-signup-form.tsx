@@ -271,7 +271,7 @@ export function NewsletterSignupForm({
   const busy = previewOnly || !hydrated || status.state === "sending";
   const cannotSend = busy || status.state === "unknown";
 
-  const noteString = noteKey(status);
+  const noteStringKey = noteKey(status);
 
   return (
     <div
@@ -333,9 +333,9 @@ export function NewsletterSignupForm({
         role="status"
         tabIndex={-1}
         // Until something happens, the note is the owner's consent sentence.
-        lang={noteString === null ? textLanguages?.consentNote : stringLanguages?.[noteString]}
+        lang={noteStringKey === null ? textLanguages?.consentNote : stringLanguages?.[noteStringKey]}
       >
-        {noteString === null ? consentNote : strings[noteString]}
+        {noteStringKey === null ? consentNote : strings[noteStringKey]}
       </p>
     </div>
   );

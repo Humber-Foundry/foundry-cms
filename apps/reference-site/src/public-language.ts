@@ -16,6 +16,10 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
+import {
+  productStringMarks,
+  type ProductStrings,
+} from "./product-strings";
 import { findPublicPage } from "./public-page";
 import { languagesDefaultFirst } from "./site-languages";
 
@@ -371,4 +375,19 @@ export function languageChooser(
       descriptionLanguage: textLanguage(`${siteId}.description`),
     };
   });
+}
+
+/**
+ * The product strings of `group` that need a language mark on this page
+ * (`productStringMarks`). Only a page with a language in its address marks
+ * its product strings. With no `publicLanguage` the result is empty, so a
+ * one-language page does not change (ADR-0061).
+ */
+export function pageProductStringMarks<Group extends keyof ProductStrings>(
+  publicLanguage: PublicLanguageContext | undefined,
+  group: Group,
+): Partial<Record<keyof ProductStrings[Group], string>> {
+  return publicLanguage === undefined
+    ? {}
+    : productStringMarks(publicLanguage.language, group);
 }
