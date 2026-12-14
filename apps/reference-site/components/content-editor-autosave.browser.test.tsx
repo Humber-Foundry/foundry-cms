@@ -1237,6 +1237,9 @@ describe("editing while an autosave runs", () => {
       );
       closeTab();
 
+      // Counted before the reload: the restored attempt can leave while the
+      // page is still drawing its fields.
+      const sentBefore = route.saves.length;
       const second = await reload(workspaceId);
       const secondName = await siteNameField(second.host);
       const secondTitle = textField(second.host, pageTitlePath);
@@ -1247,7 +1250,6 @@ describe("editing while an autosave runs", () => {
       );
       // The restored attempt goes again, unchanged. Its answer is lost too,
       // and the tab closes.
-      const sentBefore = route.saves.length;
       await waitFor(
         () =>
           route.saves
@@ -1271,6 +1273,7 @@ describe("editing while an autosave runs", () => {
         "server_did_not_store",
       );
 
+      const sentAtThird = route.saves.length;
       const third = await reload(workspaceId, route.stored());
       const thirdName = await siteNameField(third.host);
       const thirdTitle = textField(third.host, pageTitlePath);
@@ -1278,7 +1281,6 @@ describe("editing while an autosave runs", () => {
         () => thirdName().value === startName && thirdTitle().value === titleA,
         "second_reload_lost_the_start_value",
       );
-      const sentAtThird = route.saves.length;
       await waitFor(
         () => route.saves.length > sentAtThird,
         "start_value_not_sent",
