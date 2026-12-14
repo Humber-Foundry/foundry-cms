@@ -1677,6 +1677,116 @@ describe("visual component editor browser acceptance", () => {
     ).toBe("Text formatting for Body");
   });
 
+  it("never sends another workspace's browser recovery record and keeps it for that workspace", async () => {
+    const workspaceId = "workspace_browser_own_draft";
+    const neighbourWorkspaceId = "workspace_browser_own_draft_neighbour";
+    const otherWorkspaceId = "workspace_browser_other_draft";
+    const siteNamePath = `${referenceSiteDefinition.site.id}.name`;
+    const descriptionPath = `${referenceSiteDefinition.site.id}.description`;
+    const footerPath = `${referenceSiteDefinition.site.id}.footer`;
+    // Two foreign browser recovery records: one with an unanswered save
+    // attempt for a workspace whose id starts with this one's, and a closed
+    // tab of an unrelated workspace.
+    const neighbourEdits = [
+      {
+        path: descriptionPath,
+        baseValue: referenceSiteDefinition.site.description,
+        value: "Neighbour workspace edit",
+      },
+    ];
+    const foreignRecords = [
+      {
+        workspaceId: neighbourWorkspaceId,
+        baseRevision: 4,
+        edits: neighbourEdits,
+        attempt: {
+          body: JSON.stringify({
+            workspaceId: neighbourWorkspaceId,
+            schemaVersion: referenceSiteDefinition.schemaVersion,
+            baseRevision: 4,
+            edits: neighbourEdits,
+          }),
+          idempotencyKey: "neighbour-attempt-0001",
+        },
+        newerEdits: [],
+      },
+      {
+        workspaceId: `${otherWorkspaceId}::closed-tab`,
+        baseRevision: 4,
+        edits: [
+          {
+            path: footerPath,
+            baseValue: referenceSiteDefinition.site.footer,
+            value: "Closed tab of another workspace",
+          },
+        ],
+      },
+    ];
+    for (const record of foreignRecords) {
+      await writeContentEditorOutbox(record);
+    }
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 4,
+      edits: [
+        {
+          path: siteNamePath,
+          baseValue: referenceSiteDefinition.site.name,
+          value: "Own workspace edit",
+        },
+      ],
+    });
+    const sentBodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === "string") {
+          sentBodies.push(JSON.parse(init.body) as unknown);
+        }
+        return new Promise<Response>(() => undefined);
+      }),
+    );
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    mounted.push(root);
+
+    flushSync(() => {
+      root.render(
+        createElement(ContentEditor, {
+          csrfToken: "mutation-token",
+          initialRevision: browserRevision(workspaceId),
+          initialPreviewUrl: "/preview",
+          activeWorkspaceUrl: "/dash",
+        }),
+      );
+    });
+    for (let index = 0; index < 100 && sentBodies.length === 0; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    // The fetch stub never answers, so the first save stays in flight and the
+    // editor sends no other request. Every record that recovery selected is
+    // in that one request.
+
+    expect(sentBodies).toEqual([
+      expect.objectContaining({
+        workspaceId,
+        edits: [
+          expect.objectContaining({
+            path: siteNamePath,
+            value: "Own workspace edit",
+          }),
+        ],
+      }),
+    ]);
+    expect(await listContentEditorOutboxRecords(neighbourWorkspaceId)).toEqual(
+      [expect.objectContaining(foreignRecords[0])],
+    );
+    expect(await listContentEditorOutboxRecords(otherWorkspaceId)).toEqual([
+      expect.objectContaining(foreignRecords[1]),
+    ]);
+  });
+
   it("preserves an incompatible rich-text recovery conflict when use-my-value is rejected", async () => {
     const workspaceId = "workspace_browser_invalid_rich_text_recovery";
     const callToAction = homePage(referenceSiteDefinition).sections.find(
