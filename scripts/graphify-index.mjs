@@ -337,6 +337,14 @@ function acquireRefreshLock(repositoryRoot) {
   let ownerOid = writeLockOwner(repositoryRoot, owner);
   let failedAttempts = 0;
   let lastError = "";
+  // A failed compare-and-swap is retried only when another refresher changed
+  // the lock ref between our read and our update. If the ref is unchanged,
+  // Git itself could not update it (for example, a stale ref .lock file), so
+  // a retry cannot succeed and each try waits for Git's ref lock timeout.
+  // We fail closed at once in that case (#340). Trade-off: a concurrent
+  // refresher that holds Git's ref .lock for more than that timeout before it
+  // writes also makes us fail closed at once. That is safe, because no
+  // refresh runs twice.
   while (true) {
     const existing = currentRefreshLock(repositoryRoot);
     if (existing === null) {
@@ -350,7 +358,10 @@ function acquireRefreshLock(repositoryRoot) {
       }
       failedAttempts += 1;
       lastError = acquisition.error;
-      if (failedAttempts >= maximumRefreshLockRetries) {
+      if (
+        currentRefreshLock(repositoryRoot) === null ||
+        failedAttempts >= maximumRefreshLockRetries
+      ) {
         fail(
           "Could not atomically acquire the Graphify refresh lock: " +
             lastError,
@@ -376,7 +387,10 @@ function acquireRefreshLock(repositoryRoot) {
     }
     failedAttempts += 1;
     lastError = takeover.error;
-    if (failedAttempts >= maximumRefreshLockRetries) {
+    if (
+      currentRefreshLock(repositoryRoot)?.oid === existing.oid ||
+      failedAttempts >= maximumRefreshLockRetries
+    ) {
       fail(
         "Could not atomically reclaim the Graphify refresh lock: " +
           lastError,
