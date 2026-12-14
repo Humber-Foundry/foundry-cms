@@ -407,17 +407,13 @@ export function ContentEditor({
   const endHighlight = useCallback((id: number) => {
     setHighlight((current) => (current?.id === id ? undefined : current));
   }, []);
-  const showHighlightSheet = useCallback((id: number, open: boolean) => {
-    if (highlightIds.current === id) setEditorPanelOpen(open);
-  }, []);
   const highlightControl = useMemo<MissingTextHighlightControl>(
     () => ({
       highlight,
       selected: highlightSelected,
       end: endHighlight,
-      showSheet: showHighlightSheet,
     }),
-    [highlight, highlightSelected, endHighlight, showHighlightSheet],
+    [highlight, highlightSelected, endHighlight],
   );
   /** The language to put in an address: none for the default language. */
   const addressLanguage = inDefaultLanguage ? undefined : language;
@@ -2636,21 +2632,6 @@ function EditorFieldGroups({
       fields: groupFields.filter((field) => (field.section ?? group) === key),
     }));
   });
-  // A group the mark opens stays open after the mark ends, as if the owner
-  // had opened it: the tap that ends the mark is the owner going to the
-  // field. Only the owner closes it again.
-  const highlightId = hasHighlight ? highlight?.highlight?.id : undefined;
-  const highlightedCard = cards.find((card) =>
-    card.fields.some((field) => field.path === highlightedPath),
-  )?.key;
-  useEffect(() => {
-    if (highlightId === undefined || highlightedCard === undefined) return;
-    setOpenGroups((current) =>
-      current.has(highlightedCard)
-        ? current
-        : new Set(current).add(highlightedCard),
-    );
-  }, [highlightId, highlightedCard]);
   const fieldGroups = (
       <div className="editor-groups">
         {cards.map((card) => {

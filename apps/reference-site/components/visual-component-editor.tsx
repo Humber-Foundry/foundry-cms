@@ -1135,11 +1135,6 @@ export type MissingTextHighlightControl = Readonly<{
   selected(id: number): void;
   /** The owner acted: the mark ends. */
   end(id: number): void;
-  /**
-   * On a phone: opens the settings sheet when the text has no copy on the
-   * page, and closes it when it has one, so the marked text is on screen.
-   */
-  showSheet(id: number, open: boolean): void;
 }>;
 
 const HighlightContext = createContext<MissingTextHighlightControl | undefined>(
@@ -1218,20 +1213,9 @@ function MissingTextSelection() {
       },
     });
     const fieldSelector = `[data-field-path="${CSS.escape(highlight.fieldPath)}"]`;
-    let onPage = false;
     for (const candidate of editorDocuments()) {
       if (candidate === document) continue;
-      const copy = candidate.querySelector(fieldSelector);
-      if (copy === null) continue;
-      onPage = true;
-      copy.scrollIntoView({ block: "center" });
-    }
-    // On a phone the side panel is a sheet below the screen. A text with no
-    // copy on the page is only in the sheet, so the sheet opens; a text on
-    // the page stays in view with the sheet closed. The breakpoint is the
-    // one of the sheet in dashboard.css.
-    if (window.matchMedia("(max-width: 760px)").matches) {
-      control.showSheet(highlight.id, !onPage);
+      candidate.querySelector(fieldSelector)?.scrollIntoView({ block: "center" });
     }
     // Only a new press selects. The getters are stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
