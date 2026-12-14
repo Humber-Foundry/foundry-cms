@@ -604,7 +604,14 @@ describe("two field keys that differ only in letter case", () => {
           },
         },
       }),
-    ).toThrow(new TypeError(twinRefusal("idTwin", "cards.id", "cards.iD")));
+    ).toThrow(
+      new TypeError(
+        twinRefusal("idTwin", "cards.id", "cards.iD").replace(
+          '"cards.id" and',
+          '"cards.id" (the id each list item gets) and',
+        ),
+      ),
+    );
   });
 
   it("allows the same key in a list item and at the top level", () => {

@@ -213,12 +213,12 @@ function requireFieldPathSegmentKeys(
   type: string,
   fields: Readonly<Record<string, PageComponentField>>,
   parent = "",
-  itemIdKey?: "id",
+  itemsGetId = false,
 ): void {
   // A list item that does not declare `id` gets one in its stored props
-  // (ADR-0056 section 2), so `id` is a key at that level too.
+  // (ADR-0052 section 2), so `id` is a key at that level too.
   const keysByLowerCase = new Map<string, string>(
-    itemIdKey === undefined ? [] : [[itemIdKey, itemIdKey]],
+    itemsGetId ? [["id", "id"]] : [],
   );
   for (const [key, field] of Object.entries(fields)) {
     const name = `${parent}${key}`;
@@ -230,7 +230,7 @@ function requireFieldPathSegmentKeys(
     const twin = keysByLowerCase.get(key.toLowerCase());
     if (twin !== undefined) {
       throw new TypeError(
-        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}" and "${name}". These keys differ only in letter case. This applies to every key, because a key can be part of a published rich-text file name, and a file system that ignores letter case gives the two names one file. ${fieldKeyRenameSteps}`,
+        `page_component_field_key_case_twin: component "${type}", keys "${parent}${twin}"${itemsGetId && twin === "id" ? " (the id each list item gets)" : ""} and "${name}". These keys differ only in letter case. This applies to every key, because a key can be part of a published rich-text file name, and a file system that ignores letter case gives the two names one file. ${fieldKeyRenameSteps}`,
       );
     }
     keysByLowerCase.set(key.toLowerCase(), key);
@@ -241,7 +241,7 @@ function requireFieldPathSegmentKeys(
         type,
         field.fields,
         `${name}.`,
-        hasImplicitItemId(field) ? "id" : undefined,
+        hasImplicitItemId(field),
       );
     }
   }
