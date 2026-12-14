@@ -20,26 +20,8 @@ import {
   hydrateManagedBlogPosts,
   type D1ContentRevisionInitializationExtension,
 } from "./d1-content-revision-store";
+import { resolveContentReleaseInputs } from "./content-release-inputs";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
-
-function releaseInputs(environment: HumanAccessEnvironment) {
-  const commit =
-    process.env.FOUNDRY_RELEASE_COMMIT_SHA ??
-    environment.FOUNDRY_PRODUCTION_BASE;
-  const rendererVersion =
-    commit ??
-    environment.CF_VERSION_METADATA?.id ??
-    environment.FOUNDRY_RENDERER_VERSION;
-  if (
-    commit === undefined ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit) ||
-    rendererVersion === undefined ||
-    rendererVersion.trim() === ""
-  ) {
-    throw new ContentRevisionConfigurationError();
-  }
-  return { commit, rendererVersion };
-}
 
 function application(input: {
   environment: HumanAccessEnvironment;
@@ -52,7 +34,8 @@ function application(input: {
   if (input.environment.FOUNDRY_DB === undefined) {
     throw new ContentRevisionConfigurationError();
   }
-  const { commit, rendererVersion } = releaseInputs(input.environment);
+  const { productionBaseCommit, rendererVersion } =
+    resolveContentReleaseInputs(input.environment);
   return createContentRevisionApplication({
     siteDefinition: installedSiteDefinition,
     pageComponents: installedPageComponentRegistry,
@@ -71,7 +54,7 @@ function application(input: {
     actorId: input.actorId,
     rendererVersion,
     productionBase: (contentHash) =>
-      `git:${commit}@content:${contentHash}`,
+      `git:${productionBaseCommit}@content:${contentHash}`,
   });
 }
 
