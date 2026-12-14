@@ -53,9 +53,13 @@ import { ContentEditor } from "./content-editor";
  *   took the attempt, the reload opens that revision and puts only the newer
  *   edits on it.
  *
+ * WHAT #364 AND #373 PROMISE
+ * - The per-edit write does not wait for the workspace lock. A tab that
+ *   closes while a locked write waits keeps its edits (#364).
+ * - A recovery clear or snapshot that waits for the workspace lock is not
+ *   made if this tab wrote a more recent record in that time (#373).
+ *
  * KNOWN LIMITS
- * - A write that waits for the workspace lock is lost if the tab closes
- *   before it gets the lock (#364).
  * - After an acknowledged stale answer, the confirmed draft stays the draft
  *   the save started from (#365).
  */
@@ -1237,6 +1241,9 @@ describe("editing while an autosave runs", () => {
       );
       closeTab();
 
+      // Counted before the reload: the restored attempt can leave while the
+      // page is still drawing its fields.
+      const sentBefore = route.saves.length;
       const second = await reload(workspaceId);
       const secondName = await siteNameField(second.host);
       const secondTitle = textField(second.host, pageTitlePath);
@@ -1247,7 +1254,6 @@ describe("editing while an autosave runs", () => {
       );
       // The restored attempt goes again, unchanged. Its answer is lost too,
       // and the tab closes.
-      const sentBefore = route.saves.length;
       await waitFor(
         () =>
           route.saves
@@ -1271,6 +1277,7 @@ describe("editing while an autosave runs", () => {
         "server_did_not_store",
       );
 
+      const sentAtThird = route.saves.length;
       const third = await reload(workspaceId, route.stored());
       const thirdName = await siteNameField(third.host);
       const thirdTitle = textField(third.host, pageTitlePath);
@@ -1278,7 +1285,6 @@ describe("editing while an autosave runs", () => {
         () => thirdName().value === startName && thirdTitle().value === titleA,
         "second_reload_lost_the_start_value",
       );
-      const sentAtThird = route.saves.length;
       await waitFor(
         () => route.saves.length > sentAtThird,
         "start_value_not_sent",
@@ -1423,6 +1429,237 @@ describe("editing while an autosave runs", () => {
         "draft_not_saved",
       );
       expect(homePage(route.stored().definition).title).toBe(titleA);
+    }, 60_000);
+
+    it("offers an edit back and saves it when the tab closed while its save attempt waited for the workspace lock another tab held (#364)", async () => {
+      const workspaceId = "workspace_closed_waiting_for_lock";
+      // The same lock name as createContentEditorWorkspaceCoordinator uses.
+      const workspaceLock = `foundry-cms:content-editor:${workspaceId}`;
+      const route = standInRevisionsRoute(workspaceId);
+      const tabB = await openEditor(workspaceId, { design: false });
+      const name = await siteNameField(tabB.host);
+
+      // Tab A holds the workspace lock.
+      let releaseTabA!: () => void;
+      const tabAHolds = new Promise<void>((resolve) => {
+        releaseTabA = resolve;
+      });
+      await new Promise<void>((taken) => {
+        void navigator.locks.request(workspaceLock, () => {
+          taken();
+          return tabAHolds;
+        });
+      });
+      // Tab B closes before it gets the lock, so a request it makes for the
+      // lock from now on is never granted and its callback never runs.
+      const request = LockManager.prototype.request;
+      let lockRequestsFromTabB = 0;
+      const lockSpy = vi
+        .spyOn(LockManager.prototype, "request")
+        .mockImplementation(function (
+          this: LockManager,
+          ...args: Parameters<LockManager["request"]>
+        ) {
+          if (args[0] === workspaceLock) {
+            lockRequestsFromTabB += 1;
+            return new Promise(() => undefined);
+          }
+          return (request as (...values: unknown[]) => Promise<unknown>).apply(
+            this,
+            args,
+          );
+        } as LockManager["request"]);
+
+      try {
+        // Tab B makes an edit. Its autosave starts a save attempt, and the
+        // write of the attempt to the browser recovery record waits for the
+        // lock. The save request is sent only after that write, so it never
+        // leaves: the server save fails, and the server still holds
+        // revision 4 when tab B closes.
+        await userEvent.fill(name(), nameA);
+        await waitFor(
+          () => lockRequestsFromTabB > 0,
+          "recovery_write_did_not_wait_for_the_lock",
+        );
+        await quietPeriod();
+        expect(route.saves).toHaveLength(0);
+        expect(route.stored().revision).toBe(4);
+        closeTab();
+      } finally {
+        lockSpy.mockRestore();
+        releaseTabA();
+      }
+
+      // On reload, the edit is offered back and saved.
+      const reloaded = await reload(workspaceId);
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameA,
+        "edit_lost_while_waiting_for_the_lock",
+      );
+      await waitFor(() => route.saves.length === 1, "recovered_edit_not_sent");
+      expect(valueSent(route.saves[0]!.body, siteNamePath)).toBe(nameA);
+      route.saves[0]!.finish("ok");
+      await waitFor(
+        () => route.stored().revision === 5,
+        "recovered_edit_not_saved",
+      );
+    }, 60_000);
+
+    /**
+     * Holds back every request this page makes for the workspace lock, as
+     * when another tab holds it. `grantNext` gives the lock to the oldest
+     * waiting request, runs its write and waits until it ends. A request that
+     * is never granted never runs, as for a tab that closes first.
+     */
+    function holdWorkspaceLock(workspaceId: string) {
+      // The same lock name as createContentEditorWorkspaceCoordinator uses.
+      const workspaceLock = `foundry-cms:content-editor:${workspaceId}`;
+      const request = LockManager.prototype.request;
+      const waiting: Array<() => Promise<void>> = [];
+      const lockSpy = vi.spyOn(LockManager.prototype, "request");
+      lockSpy.mockImplementation(function (
+        this: LockManager,
+        ...args: Parameters<LockManager["request"]>
+      ) {
+        if (args[0] !== workspaceLock) {
+          return (request as (...values: unknown[]) => Promise<unknown>).apply(
+            this,
+            args,
+          );
+        }
+        const operation = args.at(-1) as (lock: Lock | null) => unknown;
+        return new Promise<unknown>((resolve, reject) => {
+          waiting.push(async () => {
+            try {
+              resolve(await operation(null));
+            } catch (error) {
+              reject(error);
+            }
+          });
+        });
+      } as LockManager["request"]);
+      return {
+        waiting: () => waiting.length,
+        async grantNext() {
+          const next = waiting.shift();
+          if (next === undefined) throw new Error("no_lock_request_waiting");
+          await next();
+        },
+        /** Gives every later request the real lock again. */
+        release: () => lockSpy.mockRestore(),
+      };
+    }
+
+    /**
+     * Stores one edit of the site name, from start to name A, in a browser
+     * recovery record that a closed tab left. The server holds `serverName`
+     * at revision 5. Then the page loads with every request for the
+     * workspace lock held back, and the read of the record gets the lock.
+     */
+    async function reloadWithStoredEdit(
+      workspaceId: string,
+      serverName: string,
+    ) {
+      const route = standInRevisionsRoute(workspaceId);
+      route.storeElsewhere(withSiteName(serverName));
+      await clearContentEditorOutbox(workspaceId);
+      workspaces.push(workspaceId);
+      await writeContentEditorOutbox({
+        workspaceId: `${workspaceId}::tab_old`,
+        baseRevision: 4,
+        edits: [{ path: siteNamePath, baseValue: startName, value: nameA }],
+      });
+      const lock = holdWorkspaceLock(workspaceId);
+      const editor = await reload(workspaceId, route.stored());
+      await waitFor(
+        () => lock.waiting() === 1,
+        "record_read_did_not_ask_for_the_lock",
+      );
+      await lock.grantNext();
+      return { route, lock, editor };
+    }
+
+    it("offers back an edit typed while the clear of an already applied record waited for the workspace lock (#373)", async () => {
+      const workspaceId = "workspace_late_clear";
+      // The server already holds the stored edit, so every recovered edit is
+      // already in the draft and recovery clears the record.
+      const { route, lock, editor } = await reloadWithStoredEdit(
+        workspaceId,
+        nameA,
+      );
+      await waitFor(
+        () =>
+          editor.host.textContent?.includes("already in this draft") === true,
+        "already_applied_message_missing",
+      );
+      // The clear waits for the lock. The owner types a more recent edit,
+      // and the per-edit write stores it without the lock.
+      await waitFor(
+        () => lock.waiting() === 1,
+        "clear_did_not_wait_for_the_lock",
+      );
+      const name = await siteNameField(editor.host);
+      await userEvent.fill(name(), nameB);
+      await waitForRecord(
+        workspaceId,
+        (record) => recordedValue(record, siteNamePath) === nameB,
+        "recent_edit_not_stored",
+      );
+      // The clear gets the lock. The tab closes before any later locked
+      // write, such as an autosave's, gets it.
+      await lock.grantNext();
+      closeTab();
+      lock.release();
+
+      const reloaded = await reload(workspaceId, route.stored());
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameB,
+        "recent_edit_lost_to_the_late_clear",
+      );
+    }, 60_000);
+
+    it("offers back an edit typed while the snapshot after a recovery choice waited for the workspace lock (#373)", async () => {
+      const workspaceId = "workspace_late_recovery_snapshot";
+      // Another editor changed the name after the stored edit was made, so
+      // recovery offers a choice.
+      const { route, lock, editor } = await reloadWithStoredEdit(
+        workspaceId,
+        nameX,
+      );
+      await waitFor(
+        () => toolbarButton(editor.host, "Use my value") !== undefined,
+        "recovery_choice_missing",
+      );
+      // The snapshot of the owner's choice waits for the lock. The owner
+      // types a more recent edit, and the per-edit write stores it without
+      // the lock.
+      await userEvent.click(toolbarButton(editor.host, "Use my value"));
+      await waitFor(
+        () => lock.waiting() === 1,
+        "snapshot_did_not_wait_for_the_lock",
+      );
+      const name = await siteNameField(editor.host);
+      await waitFor(() => name().value === nameA, "chosen_value_not_used");
+      await userEvent.fill(name(), nameB);
+      await waitForRecord(
+        workspaceId,
+        (record) => recordedValue(record, siteNamePath) === nameB,
+        "recent_edit_not_stored",
+      );
+      // The snapshot gets the lock. The tab closes before any later locked
+      // write, such as an autosave's, gets it.
+      await lock.grantNext();
+      closeTab();
+      lock.release();
+
+      const reloaded = await reload(workspaceId, route.stored());
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameB,
+        "recent_edit_lost_to_the_late_snapshot",
+      );
     }, 60_000);
 
     it("leaves another tab's record and its newer edit alone when this tab's save succeeds", async () => {
