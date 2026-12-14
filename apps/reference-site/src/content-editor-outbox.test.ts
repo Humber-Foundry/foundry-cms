@@ -378,3 +378,44 @@ describe("content editor outbox controller", () => {
   });
 });
 
+describe("a browser recovery record at the size limit (#343)", () => {
+  const edits = (count: number, prefix = "Value") =>
+    Array.from({ length: count }, (_, index) => ({
+      path: `section_hero.title_${index}`,
+      baseValue: "Base",
+      value: `${prefix} ${index}`,
+    }));
+
+  it("refuses to write more than 500 edits and keeps the record it holds", async () => {
+    const { driver, records } = memoryDriver();
+    const controller = createContentEditorOutboxController(
+      "workspace_limit",
+      driver,
+      "tab_one",
+    );
+    await controller.snapshot(3, edits(500));
+    await expect(controller.snapshot(3, edits(501, "Newer"))).rejects.toThrow(
+      "content_editor_outbox_too_large",
+    );
+    expect(records.get("workspace_limit::tab_one")?.edits).toEqual(edits(500));
+  });
+
+  it("stops a read that finds a stored record with more than 500 edits, and keeps it", async () => {
+    const { driver, records } = memoryDriver();
+    records.set("workspace_limit::closed_tab", {
+      workspaceId: "workspace_limit::closed_tab",
+      baseRevision: 3,
+      edits: edits(501),
+    });
+    const controller = createContentEditorOutboxController(
+      "workspace_limit",
+      driver,
+      "tab_two",
+    );
+    await expect(controller.read(async () => false)).rejects.toThrow(
+      "content_editor_outbox_too_large",
+    );
+    expect(records.get("workspace_limit::closed_tab")?.edits).toHaveLength(501);
+  });
+});
+

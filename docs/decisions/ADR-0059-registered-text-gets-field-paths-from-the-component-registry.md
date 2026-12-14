@@ -4,7 +4,9 @@
 - **Amended:** 2026-12-13 by
   [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
   (the translatable field list and the language view take the registry;
-  section 3)
+  section 3); 2026-12-14 by
+  [#343](https://github.com/Humber-Foundry/foundry-cms/issues/343) (draft
+  recovery takes the registry; section 3)
 - **Date:** 2026-12-13
 - **Issue:** [#294](https://github.com/Humber-Foundry/foundry-cms/issues/294)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291),
@@ -156,6 +158,39 @@ factories already follow. The reference installation passes
   translation whose path is not a registered text field of its page, and a
   translated section that the component would refuse. The base check skips
   these paths, because it has no registry.
+
+  Update for #343: draft recovery passes the registry. The side panel still
+  does not list registered text. Recovery needs it because a page's
+  structure record keeps the text of a section the page already holds. So a
+  change to registered text is kept as its own field record, with the
+  existing `{ path, value, baseValue }` shape. `draftRecoveryEdits` and
+  `durableSchemaRecoveryEdits` list fields with the registry, and both
+  recovery sources compare with
+  `recoveryFieldValues`, which uses it too. "Use my value" checks a
+  recovered field with the registry, as the editor's reducer does. A
+  structure record names a registered section by its component, as
+  `toPageCompositionIdentity` does with the registry, so a record for a page
+  with a registered section matches that page.
+
+  A record written before this change holds registered text only inside the
+  structure record. Before recovery compares the edits,
+  `withFieldRecordsFromStructure` gives a field record for each text that a
+  structure record changes in a registered section that both the record and
+  its base hold. A list item the record adds gets a field record with no
+  earlier text. A field record the record already holds stays as it is. The
+  stale-workspace recovery runs it on the old browser record before it merges
+  that record with the saved edits, so a saved field record cannot hide newer
+  text. The structure-record upgrade keeps a registered section as it is.
+  Before, it refused every page that held one. Schema-upgrade
+  recovery (`durableSchemaRecoveryEdits`) also carries each translation, with
+  `translationRecoveryEdits`, in the record shape #299 uses.
+
+  Field records make a stored record longer. Both stores now use one limit,
+  `maximumRecoveryEdits` (500 edits). No write stores a record over the
+  limit: the write is refused, the older record stays, and the edit still
+  goes to the server save. A stored record over the limit is not deleted
+  when it is read. Recovery stops, and the editor shows the existing
+  "recovery storage is unavailable" message.
 
 ### 4. A registered rich-text prop is a published rich-text file
 

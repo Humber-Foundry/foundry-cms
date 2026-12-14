@@ -182,6 +182,9 @@ export function preservedRevisionOf(contentRevision: ContentRevision) {
     workspaceId: contentRevision.workspaceId,
     revision: contentRevision.revision,
     schemaVersion: contentRevision.inputs.schemaVersion,
+    // The stored draft. Recovery reads the pages of an old browser record
+    // from it (#343).
+    definition: contentRevision.definition,
   };
 }
 

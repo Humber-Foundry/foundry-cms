@@ -9,6 +9,8 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { preparePreservedRevisionRecovery } from "./content-draft-recovery";
+import { durableSchemaRecoveryEdits } from "../src/content-schema-recovery";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 const preservedRevision = {
   workspaceId: createContentWorkspaceId("workspace_legacy"),
@@ -586,5 +588,61 @@ describe("recovering edits in another site language (#299)", () => {
       createRecoveryId: () => "12345678-1234-4123-8123-123456789abc",
     });
     expect(keptEdits(storage, pointer!.id)).toContainEqual(clear);
+  });
+
+  it("keeps the newer registered text of an old outbox record over the saved one (#343)", async () => {
+    // V0 is the start, V1 was saved in the old workspace, and V2 was typed
+    // after it. An editor before #343 kept V2 only inside the structure
+    // record.
+    const withTitle = (title: string) => ({
+      ...installedSiteDefinition,
+      pages: installedSiteDefinition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_newsletter" && section.type === "registered"
+            ? { ...section, props: { ...section.props, title } }
+            : section,
+        ),
+      })),
+    });
+    const saved = withTitle("Title saved in the old workspace");
+    const typed = withTitle("Title typed after the save");
+    const structure = (definition: typeof installedSiteDefinition) =>
+      JSON.stringify({
+        slotId: "slot_home_sections",
+        components: homePage(definition).sections,
+      });
+    const storage = memoryStorage();
+    const pointer = await preparePreservedRevisionRecovery({
+      preservedRevision: {
+        ...preservedRevision,
+        schemaVersion: installedSiteDefinition.schemaVersion,
+        definition: saved,
+      },
+      durableRecoveryEdits: durableSchemaRecoveryEdits(
+        installedSiteDefinition,
+        saved,
+      ),
+      readOutbox: async () => ({
+        workspaceId: preservedRevision.workspaceId,
+        baseRevision: preservedRevision.revision,
+        edits: [
+          {
+            path: "slot_home_sections",
+            value: structure(typed),
+            baseValue: structure(saved),
+          },
+        ],
+      }),
+      storage,
+      createRecoveryId: () => "33333333-3333-4333-8333-333333333333",
+    });
+    const title = (
+      keptEdits(storage, pointer!.id) as ReadonlyArray<{ path: string }>
+    ).find(({ path }) => path === "section_newsletter.props.title");
+    expect(title).toMatchObject({
+      value: "Title typed after the save",
+      baseValue: "Get the newsletter",
+    });
   });
 });
