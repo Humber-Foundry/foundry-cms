@@ -99,6 +99,44 @@ async function waitForDashboard(origin, child, logs) {
   throw new Error(`private_dashboard_server_timeout\n${logs.join("")}`);
 }
 
+/**
+ * The dashboard routes the timed steps below open, other than Blog.
+ *
+ * `next dev` compiles a route the first time it is requested. A step that is
+ * the first to open a route then waits for that compile as well as for the
+ * page, and on a slow or busy machine the two together have run past a step's
+ * time limit (#326). Each route is requested once here, so every timed step
+ * measures the page and not the compiler.
+ */
+const warmedDashboardRoutes = [
+  "/dash",
+  "/dash/pages",
+  "/dash/design",
+  "/dash/blog/new",
+];
+
+/**
+ * Requests each route in `warmedDashboardRoutes` once for `workspaceId`.
+ *
+ * It runs after the browser's first Blog visit, not before it. Any dashboard
+ * request creates the draft workspace, and that first visit is what the script
+ * has to observe from the browser.
+ */
+async function warmDashboardRoutes(origin, workspaceId) {
+  for (const path of warmedDashboardRoutes) {
+    const response = await fetch(
+      `${origin}${path}?workspace=${encodeURIComponent(workspaceId)}`,
+      { redirect: "manual" },
+    );
+    await response.arrayBuffer();
+    if (response.status !== 200) {
+      throw new Error(
+        `private_dashboard_warm_route_failed:${path}:${response.status}`,
+      );
+    }
+  }
+}
+
 function stopServer(child) {
   if (child.exitCode !== null || child.pid === undefined) return;
   try {
@@ -245,6 +283,8 @@ async function verifyDesignDestination(page) {
     );
   }
 
+  await verifyQuickSecondChoices(page);
+
   // Design edits are ordinary draft edits: they autosave and reach a saved
   // revision through the same toolbar Pages uses.
   await page.locator(".state-label.state-saved").waitFor({ timeout: 30_000 });
@@ -274,6 +314,55 @@ async function verifyDesignDestination(page) {
     .getByRole("link", { name: "Overview", exact: true })
     .click();
   await page.waitForURL(/\/dash\?workspace=workspace_[a-f0-9]{24}$/u);
+}
+
+/**
+ * A second design choice made soon after the first one is kept.
+ *
+ * Autosave starts 250 ms after each edit. Before #326 the editor refused every
+ * edit while a save ran, and it showed no message. A second choice made just
+ * as the save started was lost. Each of these tries makes its second choice a
+ * little later than the one before, so together they cross the moment the
+ * autosave starts many times.
+ */
+async function verifyQuickSecondChoices(page) {
+  const accentInputs = page.locator(
+    '.design-option input[name="design.colour.accent"]',
+  );
+  const accents = await accentInputs.evaluateAll((inputs) =>
+    inputs.map((input) => input.value),
+  );
+  const canvas = page.locator(".design-preview .site-canvas");
+  const accentInput = (value) =>
+    page.locator(
+      `.design-option input[name="design.colour.accent"][value="${value}"]`,
+    );
+  const lost = [];
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const shown = accents.indexOf(
+      await canvas.getAttribute("data-colour-accent"),
+    );
+    const first = accents[(shown + 1) % accents.length];
+    const second = accents[(shown + 2) % accents.length];
+    await accentInput(first).click();
+    await page
+      .locator(`.design-preview .site-canvas[data-colour-accent="${first}"]`)
+      .waitFor();
+    await page.waitForTimeout(100 + attempt * 5);
+    await accentInput(second).click();
+    // An accepted choice is drawn in the same step as the click. Once the
+    // draft is saved again, what the preview shows is what the editor kept.
+    await page.locator(".state-label.state-saved").waitFor();
+    const kept = await canvas.getAttribute("data-colour-accent");
+    if (kept !== second) {
+      lost.push(`${attempt}:${first}->${second}:kept-${kept}`);
+    }
+  }
+  if (lost.length > 0) {
+    throw new Error(
+      `private_dashboard_design_quick_choice_lost:${lost.length}:${lost.join(",")}`,
+    );
+  }
 }
 
 async function main() {
@@ -337,7 +426,8 @@ async function main() {
     // "New post" (#230). It never opens straight into the writing box.
     await page.getByRole("heading", { name: "Blog", exact: true }).waitFor();
     await page.getByText("No posts yet").waitFor();
-    await page.getByRole("link", { name: "New post" }).waitFor();
+    const newPost = page.getByRole("link", { name: "New post" });
+    await newPost.waitFor();
     if ((await page.locator("form.composer").count()) > 0) {
       throw new Error("private_dashboard_blog_opened_in_the_writing_box");
     }
@@ -348,6 +438,12 @@ async function main() {
     ) {
       throw new Error("private_dashboard_blog_asked_for_a_workspace");
     }
+    await warmDashboardRoutes(
+      origin,
+      new URL(await newPost.getAttribute("href"), origin).searchParams.get(
+        "workspace",
+      ),
+    );
 
     // Overview reports that same draft, and it has changed nothing yet. Its
     // site card says so and offers the one way in (#228).
@@ -452,25 +548,49 @@ async function main() {
       throw new Error(`private_dashboard_custom_title_field_count:${await storyTitle.count()}`);
     }
     const editedStoryTitle = "The useful question is already in the room.";
-    const savedResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/foundry-cms/revisions" &&
-        response.status() === 201,
-    );
+    // The route aborts the first save of this edit, as a network failure
+    // does. Autosave does not send the same change
+    // again by itself, so the draft waits for the owner, and Save is the one
+    // way to finish it. That makes the press below required: the step fails at
+    // the normal step limit if Save is never offered.
+    const revisionsUrl = `${origin}/api/foundry-cms/revisions`;
+    const isRevisionSave = (request) =>
+      request.method() === "POST" &&
+      request.url() === revisionsUrl &&
+      !("operation" in JSON.parse(request.postData() ?? "{}"));
+    let refusedKey;
+    await page.route(revisionsUrl, async (route) => {
+      if (refusedKey === undefined && isRevisionSave(route.request())) {
+        refusedKey = route.request().headers()["idempotency-key"];
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
     await storyTitle.fill(editedStoryTitle);
     await storyTitle.press("Tab");
     await editorFrame.getByRole("heading", {
       name: editedStoryTitle,
     }).waitFor({ state: "visible" });
+    await page
+      .getByText("The save did not finish. Press Save to try again", {
+        exact: false,
+      })
+      .waitFor({ state: "attached" });
     // Save lives in the Menu sheet at this width; open it (which closes the
     // side panel) so the control is in reach.
     await openControls();
-    const saveRevision = page.getByRole("button", { name: "Save" });
-    if ((await saveRevision.count()) === 1 && await saveRevision.isEnabled()) {
-      await saveRevision.click();
-    }
+    const savedResponse = page.waitForResponse((response) =>
+      isRevisionSave(response.request()),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     const saved = await savedResponse;
+    await page.unroute(revisionsUrl);
+    // The press sent the refused attempt again under its own key, so a server
+    // that had stored it answers from its receipt.
+    if (saved.request().headers()["idempotency-key"] !== refusedKey) {
+      throw new Error("private_dashboard_save_not_resent_under_its_key");
+    }
     if (saved.status() !== 201) {
       throw new Error(
         `private_dashboard_save_failed:${saved.status()}:${await saved.text()}`,
