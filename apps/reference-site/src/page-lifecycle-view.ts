@@ -43,8 +43,8 @@ export type PageLanguageSummary = Readonly<{
   /** The English name, such as "French". */
   name: string;
   shown: boolean;
-  toWrite?: number;
-  toCheck?: number;
+  missing?: number;
+  outOfDate?: number;
 }>;
 
 /**
@@ -54,8 +54,8 @@ export type PageLanguageSummary = Readonly<{
 export function pageLanguageCountLine(language: PageLanguageSummary): string {
   if (!language.shown) return `Not shown in ${language.name}`;
   const parts = [
-    ...((language.toWrite ?? 0) > 0 ? [`${language.toWrite} to write`] : []),
-    ...((language.toCheck ?? 0) > 0 ? [`${language.toCheck} to check`] : []),
+    ...((language.missing ?? 0) > 0 ? [`${language.missing} to write`] : []),
+    ...((language.outOfDate ?? 0) > 0 ? [`${language.outOfDate} to check`] : []),
   ];
   return `${language.name}: ${parts.length === 0 ? "all written" : parts.join(", ")}`;
 }
@@ -141,8 +141,8 @@ export function listPageActions(
               tag,
               name: languageName(tag),
               shown,
-              toWrite: counts.missing,
-              toCheck: counts.outOfDate,
+              missing: counts.missing,
+              outOfDate: counts.outOfDate,
             };
       }),
     };

@@ -1,5 +1,6 @@
 import {
   isShownInLanguage,
+  languageName,
   listEditableSiteFields,
   pageDisplayTitle,
   pagePath,
@@ -79,16 +80,6 @@ function fieldName(field: EditableSiteField) {
  */
 function removedName(field: EditableSiteField) {
   return `${field.section ?? field.label} removed`;
-}
-
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
-/**
- * The English name of a site language, such as "French". The dashboard is
- * English only in v1 (decision 10).
- */
-function languageName(tag: string) {
-  return languageNames.of(tag) ?? tag;
 }
 
 /**

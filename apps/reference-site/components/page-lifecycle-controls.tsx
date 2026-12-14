@@ -532,7 +532,7 @@ function PageRowNote({ page }: { page: PageActionSummary }) {
             key={language.tag}
             className="page-language-count"
             data-work={
-              (language.toWrite ?? 0) + (language.toCheck ?? 0) > 0 ? "true" : "false"
+              (language.missing ?? 0) + (language.outOfDate ?? 0) > 0 ? "true" : "false"
             }
           >
             {pageLanguageCountLine(language)}

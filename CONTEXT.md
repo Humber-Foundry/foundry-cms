@@ -690,6 +690,15 @@ name), counts them as "texts need French", and goes to the next one with
 "Next missing text". "Same in French" stores a translation equal to the
 default-language text. Code says "missing translation".
 
+**Text to check / English changed — check this** — The dashboard's words for
+an **out-of-date translation**. The page editor marks each one "English
+changed — check this" (the default language's name), counts them as "to
+check", and goes to the next one with "Next text to check". "Still correct"
+stores the current default-language text as the translation's `basis`. The
+page list says "French: 12 to write, 2 to check": "to write" is the count of
+missing texts and "to check" the count of out-of-date ones. Code says "out of
+date" (`outOfDate`).
+
 **Revision** — Kept as a word, because support and an agent both refer to an
 exact revision number. The dashboard never shows a bare number; a help tip
 explains what it identifies wherever one appears.

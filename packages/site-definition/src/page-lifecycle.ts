@@ -819,8 +819,10 @@ export function setPageLanguages(
 /**
  * The section with `language` added to or taken out of its `hiddenIn` list.
  * An empty list is taken out, because "shown everywhere" has one stored form.
+ * The section's own operation and the editor's "Hide in French"
+ * (`setSectionHiddenIn`) both use it.
  */
-function withSectionHiddenIn(
+export function withSectionHiddenIn(
   section: PageSection,
   hidden: boolean,
   language: string,

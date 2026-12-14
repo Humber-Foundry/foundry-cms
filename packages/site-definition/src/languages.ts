@@ -20,6 +20,7 @@ import {
   type TranslatableSiteField,
 } from "./editable-fields";
 import type { PageComponentRegistry } from "./page-component-registry";
+import { withSectionHiddenIn } from "./page-lifecycle";
 import { homePageSlug, pageFieldPath, reservedPageSlugs } from "./pages";
 import {
   serializeRichTextDocument,
@@ -800,12 +801,6 @@ export function setSectionHiddenIn(
   if (page === undefined || !page.sections.some(({ id }) => id === sectionId)) {
     return definition;
   }
-  const withList = (section: PageSection): PageSection => {
-    const others = (section.hiddenIn ?? []).filter((tag) => tag !== language);
-    const hiddenIn = hidden ? [...others, language] : others;
-    const { hiddenIn: _previous, ...rest } = section;
-    return (hiddenIn.length === 0 ? rest : { ...rest, hiddenIn }) as PageSection;
-  };
   return {
     ...definition,
     pages: definition.pages.map((candidate) =>
@@ -814,11 +809,23 @@ export function setSectionHiddenIn(
         : {
             ...candidate,
             sections: candidate.sections.map((section) =>
-              section.id === sectionId ? withList(section) : section,
+              section.id === sectionId
+                ? withSectionHiddenIn(section, hidden, language)
+                : section,
             ),
           },
     ),
   };
+}
+
+const englishLanguageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+/**
+ * The English name of a language, such as "French" for `fr`. The dashboard
+ * is English only in v1 (decision 10), so the name is always in English.
+ */
+export function languageName(tag: string): string {
+  return englishLanguageNames.of(tag) ?? tag;
 }
 
 /** What the editor draws for one language. */
@@ -975,13 +982,37 @@ function countWork(items: ReadonlyArray<TranslationWorkItem>): TranslationCounts
 }
 
 /**
+ * The texts of one page that one language still needs, in the order the page
+ * editor's field list shows them (spec #291 section 5.9). `missing` are the
+ * texts "to write" and `outOfDate` the texts "to check".
+ *
+ * The page's texts are the paths `editorPageFieldPaths` gives: the page's own
+ * texts and the texts of the whole site. A post's texts are not here.
+ *
+ * This is the one page count. The page editor walks these lists, and
+ * `translationCounts` counts them for the page list and MCP, so the three
+ * never differ. `view` is the language's `editorLanguageView`.
+ */
+export function pageTranslationTexts(
+  definition: SiteDefinition,
+  view: Pick<EditorLanguageView, "missingPaths" | "outOfDate">,
+  pageId: string,
+  pageComponents?: PageComponentRegistry,
+): Readonly<{ missing: string[]; outOfDate: string[] }> {
+  const paths = editorPageFieldPaths(definition, pageId, pageComponents);
+  return {
+    missing: paths.filter((path) => view.missingPaths.has(path)),
+    outOfDate: paths.filter((path) => view.outOfDate.has(path)),
+  };
+}
+
+/**
  * The counts of texts to write and texts to check in one language, for each
  * page and each post (spec #291 sections 4.1 and 5.9).
  *
- * A page counts the paths `editorPageFieldPaths` gives: its own texts and the
- * texts of the whole site. A post counts its own texts. This is the one count:
- * the page list, the page editor and MCP all read it. Every count is zero in
- * the default language.
+ * A page counts the lists `pageTranslationTexts` gives. A post counts its own
+ * texts. The page list, the page editor and MCP all read this count. Every
+ * count is zero in the default language.
  */
 export function translationCounts(
   definition: SiteDefinition,
@@ -991,13 +1022,16 @@ export function translationCounts(
   page(pageId: string): TranslationCounts;
   post(postId: string): TranslationCounts;
 }> {
+  if (language === definition.site.languages.default) {
+    const none: TranslationCounts = { missing: 0, outOfDate: 0 };
+    return { page: () => none, post: () => none };
+  }
+  const view = editorLanguageView(definition, language, pageComponents);
   const work = translationWork(definition, language, pageComponents);
   return {
     page(pageId) {
-      const paths = new Set(
-        editorPageFieldPaths(definition, pageId, pageComponents),
-      );
-      return countWork(work.filter(({ path }) => paths.has(path)));
+      const texts = pageTranslationTexts(definition, view, pageId, pageComponents);
+      return { missing: texts.missing.length, outOfDate: texts.outOfDate.length };
     },
     post(postId) {
       return countWork(

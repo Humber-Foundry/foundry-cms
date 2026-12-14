@@ -41,7 +41,7 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
-import { InlineText, MissingTranslationText } from "./inline-text";
+import { InlineText, MissingTranslationText, OutOfDateMark } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
 import type {
@@ -115,7 +115,7 @@ function useCanvasTextProps(section: PageSection) {
         fieldPath !== undefined && context.missingPaths.has(fieldPath)
           ? context.missingLabel
           : undefined,
-      needsCheck:
+      outOfDateMark:
         fieldPath !== undefined && context.outOfDatePaths.has(fieldPath)
           ? context.outOfDateLabel
           : undefined,
@@ -170,9 +170,7 @@ function TranslatableTextHolder({
         <span className="needs-translation-mark">{context.missingLabel}</span>
       ) : null}
       {context.outOfDatePaths.has(fieldPath) ? (
-        <span className="check-translation-mark">
-          <span aria-hidden="true">↻</span> {context.outOfDateLabel}
-        </span>
+        <OutOfDateMark label={context.outOfDateLabel} />
       ) : null}
       {children}
     </div>
@@ -279,7 +277,7 @@ function EditableTypedSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -289,7 +287,7 @@ function EditableTypedSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
-        needsCheck={needsCheck}
+        outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -416,7 +414,7 @@ function EditableRegisteredSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -426,7 +424,7 @@ function EditableRegisteredSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
-        needsCheck={needsCheck}
+        outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -443,7 +441,7 @@ function EditableRegisteredSection({
       key={path}
       value={value}
       needsTranslation={textProps(path).needsTranslation}
-      needsCheck={textProps(path).needsCheck}
+      outOfDateMark={textProps(path).outOfDateMark}
     />
   );
 
@@ -567,7 +565,7 @@ function RenderedCallToActionSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, needsCheck, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
     return (
       <InlineText
         key={path}
@@ -577,7 +575,7 @@ function RenderedCallToActionSection({
         label={options?.label ?? path}
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
-        needsCheck={needsCheck}
+        outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
         onSelectSection={() => {
           selectSection();

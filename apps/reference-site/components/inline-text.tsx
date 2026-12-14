@@ -43,7 +43,7 @@ export function InlineText({
   label,
   fieldPath,
   needsTranslation,
-  needsCheck,
+  outOfDateMark,
   onCommit,
   onSelectSection,
 }: {
@@ -69,7 +69,7 @@ export function InlineText({
    * default-language text changed after it was translated, for example
    * "English changed — check this" (spec #291 section 4.3).
    */
-  needsCheck?: string;
+  outOfDateMark?: string;
   /** Returns false when the value is not allowed; the text reverts. */
   onCommit(next: string): boolean;
   /**
@@ -204,7 +204,7 @@ export function InlineText({
       }}
       role="textbox"
       aria-label={
-        [label, needsTranslation, needsCheck]
+        [label, needsTranslation, outOfDateMark]
           .filter((part) => part !== undefined)
           .map((part, index) => (index === 0 ? part : `(${part})`))
           .join(" ")
@@ -247,7 +247,7 @@ export function InlineText({
       }}
     />
   );
-  if (needsTranslation === undefined && needsCheck === undefined) return text;
+  if (needsTranslation === undefined && outOfDateMark === undefined) return text;
   return (
     <>
       {text}
@@ -258,10 +258,8 @@ export function InlineText({
           {needsTranslation}
         </span>
       )}
-      {needsCheck === undefined ? null : (
-        <span className="check-translation-mark" aria-hidden="true">
-          <span>↻</span> {needsCheck}
-        </span>
+      {outOfDateMark === undefined ? null : (
+        <OutOfDateMark label={outOfDateMark} hidden />
       )}
     </>
   );
@@ -276,21 +274,19 @@ export function InlineText({
 export function MissingTranslationText({
   value,
   needsTranslation,
-  needsCheck,
+  outOfDateMark,
 }: {
   value: string;
   /** The mark, such as "needs French", or undefined when the text is translated. */
   needsTranslation: string | undefined;
   /** The out-of-date mark, such as "English changed — check this". */
-  needsCheck?: string;
+  outOfDateMark?: string;
 }) {
-  if (needsCheck !== undefined) {
+  if (outOfDateMark !== undefined) {
     return (
       <>
         {value}
-        <span className="check-translation-mark">
-          <span aria-hidden="true">↻</span> {needsCheck}
-        </span>
+        <OutOfDateMark label={outOfDateMark} />
       </>
     );
   }
@@ -300,5 +296,24 @@ export function MissingTranslationText({
       <span className="inline-text-missing">{value}</span>
       <span className="needs-translation-mark">{needsTranslation}</span>
     </>
+  );
+}
+
+/**
+ * The out-of-date mark, such as "↻ English changed — check this" (decision
+ * 14). `hidden` keeps it from screen readers when the text it marks already
+ * says it in its own label.
+ */
+export function OutOfDateMark({
+  label,
+  hidden = false,
+}: {
+  label: string;
+  hidden?: boolean;
+}) {
+  return (
+    <span className="check-translation-mark" aria-hidden={hidden || undefined}>
+      <span aria-hidden="true">↻</span> {label}
+    </span>
   );
 }

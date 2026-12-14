@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  editorLanguageView,
   editorPageFieldPaths,
   homePage,
   listTranslatableSiteFields,
+  pageTranslationTexts,
   referenceSiteDefinition,
   setTranslation,
   translationCounts,
@@ -113,6 +115,29 @@ describe("the translation count of a page", () => {
     expect(translationCounts(withPost(), "en").page(homeId)).toEqual({
       missing: 0,
       outOfDate: 0,
+    });
+  });
+
+  it("gives the editor's lists and the count from the same texts, in field-list order", () => {
+    const written = translatedExcept(["section_hero.title", `${postId}.title`]);
+    const changed = updateEditableSiteField(written, {
+      path: "section_hero.summary",
+      value: "New English text",
+    });
+    if (changed === null) throw new Error("no hero summary");
+    const texts = pageTranslationTexts(
+      changed,
+      editorLanguageView(changed, "fr"),
+      homeId,
+    );
+
+    expect(texts).toEqual({
+      missing: ["section_hero.title"],
+      outOfDate: ["section_hero.summary"],
+    });
+    expect(translationCounts(changed, "fr").page(homeId)).toEqual({
+      missing: texts.missing.length,
+      outOfDate: texts.outOfDate.length,
     });
   });
 });

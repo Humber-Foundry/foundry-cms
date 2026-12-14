@@ -1,5 +1,6 @@
 import {
   editorPageFieldPaths,
+  languageName,
   pageFieldPath,
   setSectionHiddenIn,
   type PageSection,
@@ -20,15 +21,8 @@ import { parseRecoveryEditKey } from "./content-editor-recovery";
  * `applyLanguageViewChange`, `translationSaveChanges`).
  */
 
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
-/**
- * The English name of a language, such as "French" for `fr`. The dashboard
- * is English only in v1 (decision 10), so the name is always in English.
- */
-export function languageName(tag: string): string {
-  return languageNames.of(tag) ?? tag;
-}
+/** The English name of a language, such as "French" for `fr`. */
+export { languageName };
 
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 
@@ -50,7 +44,7 @@ export function recoveredLanguagesNote(
   ];
   return languages.length === 0
     ? ""
-    : ` Some are in ${languageList.format(languages.map(languageName))}.`;
+    : ` Some are in ${listOfLanguageNames(languages)}.`;
 }
 
 /**
@@ -72,7 +66,7 @@ export function conflictNote(
   ];
   return languages.length === 0
     ? ""
-    : `Text you have not saved was changed elsewhere. Some of it is in ${languageList.format(languages.map(languageName))}.`;
+    : `Text you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
 }
 
 /**
@@ -230,10 +224,10 @@ export function nextMissingTranslation(
   after: string | undefined,
 ): string | undefined {
   const order = pageFieldOrder(definition, pageId);
-  const missing = order.filter((path) => paths.has(path));
+  const candidates = order.filter((path) => paths.has(path));
   const from = after === undefined ? -1 : order.indexOf(after);
   return (
-    missing.find((path) => order.indexOf(path) > from) ?? missing[0]
+    candidates.find((path) => order.indexOf(path) > from) ?? candidates[0]
   );
 }
 
@@ -269,7 +263,7 @@ export function translatedLanguagesByPath(
  * "French exists for this text. It will be marked for checking."
  */
 export function translationExistsHint(languages: ReadonlyArray<string>): string {
-  const names = languageList.format(languages.map(languageName));
+  const names = listOfLanguageNames(languages);
   return languages.length === 1
     ? `${names} exists for this text. It will be marked for checking.`
     : `${names} exist for this text. They will be marked for checking.`;
@@ -307,5 +301,5 @@ export function sectionShownOnlyNote(
   const shown = languages.available.filter((tag) => !hidden.includes(tag));
   return shown.length === 0
     ? "Hidden in every language"
-    : `Shown in ${languageList.format(shown.map(languageName))} only`;
+    : `Shown in ${listOfLanguageNames(shown)} only`;
 }

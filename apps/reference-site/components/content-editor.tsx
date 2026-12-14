@@ -21,6 +21,7 @@ import {
   setSectionHiddenIn,
   setTranslation,
   pageCompositionSlotId,
+  pageTranslationTexts,
   translationSaveChanges,
   toPageComposition,
   toPageCompositionIdentity,
@@ -96,12 +97,12 @@ import {
   recoveredLanguagesNote,
   hideOutsideLanguage,
   listOfLanguageNames,
-  missingTranslationsInFieldOrder,
   nextMissingTranslation,
   translatedLanguagesByPath,
   translationExistsHint,
   sectionIdOfFieldPath,
 } from "../src/editor-language";
+import { OutOfDateMark } from "./inline-text";
 import { outOfDateLabel, TranslationCheck } from "./translation-check";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
@@ -417,32 +418,24 @@ export function ContentEditor({
       ),
     [state.workingDefinition],
   );
-  const missingTexts = useMemo(
+  // The texts this page still needs in the language, in field-list order:
+  // to write (missing) and to check (out of date). The page list and MCP
+  // count the same lists (`pageTranslationTexts`, issue #300).
+  const pageTexts = useMemo(
     () =>
-      inDefaultLanguage
-        ? []
-        : missingTranslationsInFieldOrder(
-            languageView.definition,
-            selectedPage.id,
-            languageView.missingPaths,
-          ),
-    [inDefaultLanguage, languageView, selectedPage.id],
+      pageTranslationTexts(
+        state.workingDefinition,
+        languageView,
+        selectedPage.id,
+        installedPageComponentRegistry,
+      ),
+    [state.workingDefinition, languageView, selectedPage.id],
   );
-  // The translations to check on this page.
+  const missingTexts = pageTexts.missing;
+  const outOfDateTexts = pageTexts.outOfDate;
   const outOfDatePaths = useMemo(
     () => new Set(languageView.outOfDate.keys()),
     [languageView],
-  );
-  const checkTexts = useMemo(
-    () =>
-      inDefaultLanguage
-        ? []
-        : missingTranslationsInFieldOrder(
-            languageView.definition,
-            selectedPage.id,
-            outOfDatePaths,
-          ),
-    [inDefaultLanguage, languageView, selectedPage.id, outOfDatePaths],
   );
   // In the default language: which texts have a translation, so the field
   // hint can say a change marks it for checking (spec #291 section 4.3).
@@ -463,7 +456,7 @@ export function ContentEditor({
     [translatedByPath],
   );
   const missingLabel = `needs ${languageName(language)}`;
-  const checkLabel = outOfDateLabel(languageName(siteLanguages.default));
+  const outOfDateMarkLabel = outOfDateLabel(languageName(siteLanguages.default));
   // The text the owner last moved to or put the caret in, so "Next missing
   // text" goes on from there and "Same in French" knows which text it means.
   const [focusedText, setFocusedText] = useState<string | undefined>();
@@ -2505,7 +2498,7 @@ export function ContentEditor({
   const defaultLanguageName = languageName(siteLanguages.default);
   const focusedTextIsMissing =
     focusedText !== undefined && languageView.missingPaths.has(focusedText);
-  const focusedCheck =
+  const focusedOutOfDate =
     focusedText === undefined ? undefined : languageView.outOfDate.get(focusedText);
   const focusedTranslatedHint =
     focusedText === undefined ? undefined : translatedHint(focusedText);
@@ -2515,9 +2508,9 @@ export function ContentEditor({
       : `${missingTexts.length} ${
           missingTexts.length === 1 ? "text needs" : "texts need"
         } ${editedLanguageName} on this page`,
-    ...(checkTexts.length === 0
+    ...(outOfDateTexts.length === 0
       ? []
-      : [`${checkTexts.length} to check`]),
+      : [`${outOfDateTexts.length} to check`]),
   ].join(" · ");
   // In another language: how many texts on this page still show the default
   // text or must be checked, and the way to the next one (spec #291 sections
@@ -2550,7 +2543,7 @@ export function ContentEditor({
           Next missing text <span aria-hidden="true">→</span>
         </button>
       )}
-      {checkTexts.length === 0 ? null : (
+      {outOfDateTexts.length === 0 ? null : (
         <button
           type="button"
           className="copy-button language-strip-next"
@@ -2583,15 +2576,13 @@ export function ContentEditor({
           </button>
         </p>
       ) : null}
-      {focusedCheck === undefined ? null : (
+      {focusedOutOfDate === undefined ? null : (
         // The text the caret is in changed in the default language: its old
         // and new text, next to it on the strip (decision 14).
         <div className="language-strip-check">
-          <span className="check-translation-mark" aria-hidden="true">
-            <span>↻</span> {checkLabel}
-          </span>
+          <OutOfDateMark label={outOfDateMarkLabel} hidden />
           <TranslationCheck
-            check={focusedCheck}
+            check={focusedOutOfDate}
             defaultLanguageName={defaultLanguageName}
             disabled={editorLocked}
             onStillCorrect={() => stillCorrect(focusedText!)}
@@ -2655,7 +2646,7 @@ export function ContentEditor({
       onSame={sameInLanguage}
       highlight={highlightControl}
       outOfDate={languageView.outOfDate}
-      outOfDateMark={checkLabel}
+      outOfDateMark={outOfDateMarkLabel}
       defaultLanguageName={defaultLanguageName}
       onStillCorrect={stillCorrect}
       translatedHint={translatedHint}
@@ -2858,7 +2849,7 @@ export function ContentEditor({
             missingPaths={languageView.missingPaths}
             missingLabel={missingLabel}
             outOfDatePaths={outOfDatePaths}
-            outOfDateLabel={checkLabel}
+            outOfDateLabel={outOfDateMarkLabel}
             siteLanguages={siteLanguages}
             onSectionShown={setSectionShown}
             onSectionAdded={(sectionId) => {

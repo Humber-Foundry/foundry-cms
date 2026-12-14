@@ -263,8 +263,8 @@ describe("the languages of each page in the Pages list", () => {
         tag: "fr",
         name: "French",
         shown: true,
-        toWrite: counts.missing,
-        toCheck: 1,
+        missing: counts.missing,
+        outOfDate: 1,
       },
     ]);
     expect(counts.missing).toBeGreaterThan(0);
@@ -275,10 +275,10 @@ describe("the languages of each page in the Pages list", () => {
 
   it("says when a language has nothing left, and when a page is not shown in it", () => {
     expect(
-      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, toWrite: 0, toCheck: 0 }),
+      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, missing: 0, outOfDate: 0 }),
     ).toBe("French: all written");
     expect(
-      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, toWrite: 3, toCheck: 0 }),
+      pageLanguageCountLine({ tag: "fr", name: "French", shown: true, missing: 3, outOfDate: 0 }),
     ).toBe("French: 3 to write");
     expect(pageLanguageCountLine({ tag: "fr", name: "French", shown: false })).toBe(
       "Not shown in French",
