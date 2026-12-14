@@ -12,6 +12,24 @@ export type PublicMetadataOptions = Readonly<{
 }>;
 
 /**
+ * The share image of one route as Open Graph and Twitter take it, or
+ * `undefined` when there is none. An empty alt is no description, so the tag
+ * is left off rather than published empty. The home hero fallback carries no
+ * alt text of its own.
+ */
+export function shareImages(
+  seo: ResolvedSeo,
+): Array<{ url: string; alt?: string }> | undefined {
+  return seo.shareImage === null
+    ? undefined
+    : [
+        seo.shareImage.alt.trim() === ""
+          ? { url: seo.shareImage.url }
+          : { url: seo.shareImage.url, alt: seo.shareImage.alt },
+      ];
+}
+
+/**
  * Turn one route's resolved SEO values into the Next.js metadata that becomes
  * the page's `<title>`, description, canonical link, and Open Graph and
  * Twitter tags.
@@ -24,16 +42,7 @@ export function publicMetadata(
   seo: ResolvedSeo,
   { siteName, kind }: PublicMetadataOptions,
 ): Metadata {
-  // An empty alt is no description, so the tag is left off rather than
-  // published empty. The home hero fallback carries no alt text of its own.
-  const images =
-    seo.shareImage === null
-      ? undefined
-      : [
-          seo.shareImage.alt.trim() === ""
-            ? { url: seo.shareImage.url }
-            : { url: seo.shareImage.url, alt: seo.shareImage.alt },
-        ];
+  const images = shareImages(seo);
 
   return {
     title: seo.title,

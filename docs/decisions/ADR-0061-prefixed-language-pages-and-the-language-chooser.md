@@ -1,6 +1,10 @@
 # ADR-0061: A `prefixed` site serves each page at `/<lang>/<slug>` from its language view, and `/` is a language chooser
 
 - **Status:** Accepted
+- **Amended:** 2026-12-13 by
+  [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md)
+  (the head of a language page and the sitemap per language; closes the
+  known gap below)
 - **Date:** 2026-12-13
 - **Issue:** [#296](https://github.com/Humber-Foundry/foundry-cms/issues/296)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -222,9 +226,9 @@ run the Worker and count nothing. Issue #305 adds the language label.
   The stylesheet has new rules, so its file name (a hash of its content)
   changes, and so does the build id. That is why the script replaces them.
 - Not done here: the head of each language page (`hreflang` alternates,
-  canonical, Open Graph locale) and the sitemap per language are #297. Until
-  then, the sitemap of a `prefixed` site lists the `single` addresses.
-- A known gap until #297 merges: the meta tags of a language page come from
+  canonical, Open Graph locale) and the sitemap per language are #297.
+  ADR-0062 adds them.
+- A known gap until #297 merges (closed by ADR-0062): the meta tags of a language page come from
   the language view, but the SEO fallback does not yet run inside the
   language. When a page name, page summary or site description has no
   translation, the title, description, Open Graph and Twitter tags of that

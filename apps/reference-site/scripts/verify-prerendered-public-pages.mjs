@@ -37,22 +37,31 @@ export function publishedSiteLanguages(definition) {
 }
 
 /**
- * The web address of each page below the home page that is shown in
- * `language`. It is the page's translated web address, else its stored one
- * (spec #291 decision 4). This is the rule of `languageView` in
+ * Each page shown in `language`, home page included, with its id and its web
+ * address in that language. The web address of a page below the home page
+ * is its translated web address, else its stored one (spec #291 decision 4).
+ * The home page keeps the empty slug. The prerender check and the sitemap
+ * list these (ADR-0062). This is the rule of `languageView` in
  * `@humber-foundry/site-definition`. Node runs this file without the
  * TypeScript loader, so it holds its own copy, and
  * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
  */
-function languagePageSlugs(definition, languages, language) {
+export function languagePages(definition, languages, language) {
   return (definition.pages ?? [])
-    .filter((page) => page.slug !== homePageSlug)
     .filter((page) => page.languages === undefined || page.languages.includes(language))
-    .map((page) =>
-      language === languages.default
-        ? page.slug
-        : page.translations?.[language]?.[`${page.id}.slug`]?.value ?? page.slug,
-    );
+    .map((page) => ({
+      id: page.id,
+      slug:
+        language === languages.default || page.slug === homePageSlug
+          ? page.slug
+          : page.translations?.[language]?.[`${page.id}.slug`]?.value ?? page.slug,
+    }));
+}
+
+function languagePageSlugs(definition, languages, language) {
+  return languagePages(definition, languages, language)
+    .map(({ slug }) => slug)
+    .filter((slug) => slug !== homePageSlug);
 }
 
 /**

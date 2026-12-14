@@ -8,6 +8,7 @@ import ts from "typescript";
 import { mediaAssetIdFromPublishedPath } from "@humber-foundry/site-definition/media-references";
 
 import {
+  languagePages,
   publicHtmlFiles,
   publishedSiteLanguages,
   readPublishedDefinition,
@@ -589,23 +590,67 @@ async function readPublishedDates(root) {
   return dates;
 }
 
-function searchAssetContents(definition, dates) {
+/**
+ * The address of each page in each language that shows it, with the
+ * addresses of the same page in its other languages, then `x-default`: the
+ * language chooser at `/` (spec #291 section 5.4, ADR-0062). The chooser
+ * comes first, with the alternates of the home page. A page hidden in a
+ * language has no entry and no alternate in it.
+ */
+function languagePageEntries(definition, languages, dates) {
+  const pathIn = (language, slug) => (slug === "" ? `/${language}/` : `/${language}/${slug}`);
+  const alternatesById = new Map();
+  for (const language of languages.available) {
+    for (const { id, slug } of languagePages(definition, languages, language)) {
+      if (!alternatesById.has(id)) alternatesById.set(id, []);
+      alternatesById.get(id).push({ language, path: pathIn(language, slug) });
+    }
+  }
+  const alternates = (id) => [...alternatesById.get(id), { language: "x-default", path: "/" }];
+  const home = (definition.pages ?? []).find((page) => page.slug === "");
+  return [
+    ...(home === undefined ? [] : [{ path: "/", date: dates?.pages[home.id], alternates: alternates(home.id) }]),
+    ...languages.available.flatMap((language) =>
+      languagePages(definition, languages, language).map(({ id, slug }) => ({
+        path: pathIn(language, slug),
+        date: dates?.pages[id],
+        alternates: alternates(id),
+      })),
+    ),
+  ];
+}
+
+function searchAssetContents(definition, languages, dates) {
   const origin = (definition.site.canonicalOrigin ?? "").replace(/\/+$/u, "");
+  const prefixed = languages.addressMode === "prefixed";
+  const pageEntries = prefixed
+    ? languagePageEntries(definition, languages, dates)
+    : (definition.pages ?? []).map((page) => ({
+        path: page.slug === "" ? "/" : `/${page.slug}`,
+        date: dates?.pages[page.id],
+        alternates: [],
+      }));
   const entries = [
-    ...(definition.pages ?? []).map((page) => ({
-      path: page.slug === "" ? "/" : `/${page.slug}`,
-      date: dates?.pages[page.id],
-      id: page.id,
-    })),
+    ...pageEntries,
+    // The blog has no language addresses yet (#302), so a post is listed at
+    // the one address that is served: `/blog/<stored slug>`.
     ...(definition.blog?.posts ?? [])
       .filter((post) => post.targetVisibility === "public")
-      .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], id: post.id })),
+      .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], alternates: [] })),
   ];
-  const urls = origin === "" ? [] : entries.map(({ path, date }) =>
-    `<url><loc>${escapeXml(`${origin}${path}`)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}</url>`,
+  const address = (path) => escapeXml(`${origin}${path}`);
+  const urls = origin === "" ? [] : entries.map(({ path, date, alternates }) =>
+    `<url><loc>${address(path)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}${alternates
+      .map(({ language, path: alternate }) =>
+        `<xhtml:link rel="alternate" hreflang="${escapeXml(language)}" href="${address(alternate)}"/>`)
+      .join("")}</url>`,
   );
+  // A single-language site keeps the sitemap it had before languages.
+  const namespaces = prefixed
+    ? 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml"'
+    : 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
   return {
-    "sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>\n`,
+    "sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>\n<urlset ${namespaces}>${urls.join("")}</urlset>\n`,
     "robots.txt": `User-agent: *\nDisallow: /dash\nDisallow: /api\nDisallow: /__foundry\nSitemap: ${origin}/sitemap.xml\n`,
   };
 }
@@ -632,7 +677,7 @@ export async function copyStaticPublicPages(root, options = {}) {
   await verifyPrerenderedPublicPages(root, settings);
   await assertBuiltFile(root, builtNotFoundPage);
   const dates = await readPublishedDates(root);
-  const searchFiles = searchAssetContents(definition, dates);
+  const searchFiles = searchAssetContents(definition, settings, dates);
 
   const ids = await readPublishedPhotoIds(root);
   const staging = ids.length > 0 ? await mkdtemp(join(tmpdir(), "foundry-published-photos-")) : null;

@@ -6,8 +6,10 @@ import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
-import { pageRouteMetadata } from "@/src/public-page";
-import { publicLanguageRoutePage } from "@/src/public-language";
+import {
+  languagePageMetadata,
+  publicLanguageRoutePage,
+} from "@/src/public-language";
 import {
   addressLanguage,
   languageHomeSegments,
@@ -51,8 +53,10 @@ async function loadLanguagePage(props: LanguagePageRouteProps) {
 export async function generateMetadata(
   props: LanguagePageRouteProps,
 ): Promise<Metadata> {
-  const { definition, page } = await loadLanguagePage(props);
-  return pageRouteMetadata(definition, page);
+  const { page, language } = await loadLanguagePage(props);
+  // The head comes from the language, not from the view alone (ADR-0062).
+  const stored = await installedSite.application.queries.getPublishedSite();
+  return languagePageMetadata(stored, language, page.id, installedSite.pageComponents);
 }
 
 /**
