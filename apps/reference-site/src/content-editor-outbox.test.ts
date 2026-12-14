@@ -376,5 +376,156 @@ describe("content editor outbox controller", () => {
     expect(record?.edits).toEqual([edit]);
     expect(record?.edits[0]).not.toHaveProperty("language");
   });
+
+  describe("the edits made after a save attempt started (#335)", () => {
+    const attempt = {
+      body: '{"workspaceId":"workspace_newer","baseRevision":4}',
+      idempotencyKey: "stable-attempt-newer-0004",
+    } as const;
+    // The attempt sent the title. The owner then typed over it, and wrote a
+    // French title, while the attempt ran.
+    const newerTitle = {
+      path: "section_hero.title",
+      baseValue: "Recovered before autosave",
+      value: "Typed during the save",
+    } as const;
+    const newerFrench = {
+      path: "section_hero.title",
+      language: "fr",
+      baseValue: "",
+      value: "Titre tapé pendant la sauvegarde",
+    } as const;
+
+    it("keeps the newer edits apart from the attempt's own edits", async () => {
+      const { driver, records } = memoryDriver();
+      const tab = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_one",
+      );
+      await tab.saveAttempt(4, [edit], attempt, [newerTitle, newerFrench]);
+      expect(records.get("workspace_newer::tab_one")).toEqual({
+        workspaceId: "workspace_newer::tab_one",
+        baseRevision: 4,
+        edits: [edit],
+        attempt,
+        newerEdits: [newerTitle, newerFrench],
+      });
+
+      const reopened = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_two",
+      );
+      await expect(reopened.read(async () => false)).resolves.toEqual({
+        workspaceId: "workspace_newer",
+        baseRevision: 4,
+        edits: [edit],
+        attempt,
+        newerEdits: [newerTitle, newerFrench],
+      });
+    });
+
+    it("writes no newer edits field when there are none", async () => {
+      const { driver, records } = memoryDriver();
+      const tab = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_one",
+      );
+      await tab.saveAttempt(4, [edit], attempt, []);
+      expect(records.get("workspace_newer::tab_one")).not.toHaveProperty(
+        "newerEdits",
+      );
+    });
+
+    it("reads a record written before #335 with its attempt and no newer edits", async () => {
+      const { driver, records } = memoryDriver();
+      // Main's record shape: the attempt, and every pending edit in one list.
+      records.set("workspace_newer::tab_old", {
+        workspaceId: "workspace_newer::tab_old",
+        baseRevision: 4,
+        edits: [edit],
+        attempt,
+      });
+      const reopened = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_two",
+      );
+      const record = await reopened.read(async () => false);
+      expect(record).toEqual({
+        workspaceId: "workspace_newer",
+        baseRevision: 4,
+        edits: [edit],
+        attempt,
+      });
+      expect(record).not.toHaveProperty("newerEdits");
+    });
+
+    it("refuses a write whose attempt edits and newer edits together pass the limit, and keeps the stored record", async () => {
+      const { driver, records } = memoryDriver();
+      const tab = createContentEditorOutboxController(
+        "workspace_newer",
+        driver,
+        "tab_one",
+      );
+      await tab.saveAttempt(4, [edit], attempt, [newerTitle]);
+      const many = (count: number, prefix: string) =>
+        Array.from({ length: count }, (_, index) => ({
+          path: `${prefix}_${index}.title`,
+          baseValue: "",
+          value: `Value ${index}`,
+        }));
+      await expect(
+        tab.saveAttempt(4, many(300, "attempt"), attempt, many(201, "newer")),
+      ).rejects.toThrow("content_editor_outbox_too_large");
+      expect(records.get("workspace_newer::tab_one")?.newerEdits).toEqual([
+        newerTitle,
+      ]);
+      // At the limit, the write goes through.
+      await tab.saveAttempt(4, many(300, "attempt"), attempt, many(200, "newer"));
+      expect(records.get("workspace_newer::tab_one")?.newerEdits).toHaveLength(
+        200,
+      );
+    });
+
+    it("replaces the record with the newer edits on the returned revision in one write", async () => {
+      const { driver, records } = memoryDriver();
+      const operations: string[] = [];
+      const tab = createContentEditorOutboxController(
+        "workspace_newer",
+        {
+          ...driver,
+          async write(record) {
+            operations.push(`write ${record.baseRevision}`);
+            await driver.write(record);
+          },
+          async clear(workspaceId) {
+            operations.push("clear");
+            await driver.clear(workspaceId);
+          },
+        },
+        "tab_one",
+      );
+      await tab.saveAttempt(4, [edit], attempt, [newerTitle]);
+      operations.length = 0;
+
+      await tab.acknowledge(5, [newerTitle]);
+      expect(operations).toEqual(["write 5"]);
+      expect(records.get("workspace_newer::tab_one")).toEqual({
+        workspaceId: "workspace_newer::tab_one",
+        baseRevision: 5,
+        edits: [newerTitle],
+      });
+
+      // With nothing newer, the record is cleared.
+      await tab.saveAttempt(5, [newerTitle], attempt, []);
+      operations.length = 0;
+      await tab.acknowledge(6, []);
+      expect(operations).toEqual(["clear"]);
+      expect(records.has("workspace_newer::tab_one")).toBe(false);
+    });
+  });
 });
 

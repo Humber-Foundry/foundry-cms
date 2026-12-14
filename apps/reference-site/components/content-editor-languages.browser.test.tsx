@@ -1265,6 +1265,85 @@ describe("editing a two-language site (#299)", () => {
     )).toBe(true);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("offers French typed during a save back after the tab closes, with English unchanged (#335)", async () => {
+    const workspaceId = "workspace_languages_closed_during_save";
+    await clearContentEditorOutbox(workspaceId);
+    // The first save never answers: the tab closes while it runs.
+    const first = fakeRevisionsRoute(twoLanguageSite(), { hang: true });
+    const closing = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(closing.host);
+    await waitFor(
+      () => canvasText(closing.host, "section_proof.quote") !== null,
+      "the proof quote",
+    );
+    await typeOnCanvas(closing.host, "section_proof.quote", "Texte envoyé");
+    await waitFor(() => first.saves.length === 1, "the first save");
+    await typeOnCanvas(
+      closing.host,
+      "section_proof.quote",
+      "Texte tapé pendant la sauvegarde",
+    );
+    // Browser recovery storage holds the newer French beside the attempt.
+    let record = await readContentEditorOutbox(workspaceId);
+    for (
+      let index = 0;
+      index < 50 &&
+      !(record?.newerEdits ?? []).some(
+        (edit) => edit.value === "Texte tapé pendant la sauvegarde",
+      );
+      index += 1
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      record = await readContentEditorOutbox(workspaceId);
+    }
+    expect(record?.attempt).toBeDefined();
+    expect(record?.newerEdits).toContainEqual(
+      expect.objectContaining({
+        path: "section_proof.quote",
+        language: "fr",
+        baseValue: "Texte envoyé",
+        value: "Texte tapé pendant la sauvegarde",
+      }),
+    );
+    unmount(closing);
+    vi.unstubAllGlobals();
+
+    // Reload on the same stored draft.
+    const route = fakeRevisionsRoute(twoLanguageSite());
+    const reloaded = mount(workspaceId, twoLanguageSite(), { language: "fr" });
+    await enterEditMode(reloaded.host);
+    await waitFor(
+      () =>
+        canvasText(reloaded.host, "section_proof.quote")?.textContent ===
+        "Texte tapé pendant la sauvegarde",
+      "the French typed during the save",
+    );
+    // The stored attempt is sent again first, then the newer French.
+    await waitFor(() => route.saves.length === 2, "the two saves");
+    expect(route.saves[0]).toEqual(first.saves[0]);
+    expect(route.saves[1]!.baseRevision).toBe(3);
+    expect(route.saves[1]!.edits).toContainEqual(
+      expect.objectContaining({
+        path: "section_proof.quote",
+        language: "fr",
+        value: "Texte tapé pendant la sauvegarde",
+      }),
+    );
+    await userEvent.click(languageButton(reloaded.host, "English"));
+    await waitFor(
+      () =>
+        canvasText(reloaded.host, "section_proof.quote")?.textContent ===
+        englishProofQuote,
+      "the English quote, unchanged",
+    );
+    expect(
+      route.saves.every((save) =>
+        save.edits.every((edit) => edit.language === "fr"),
+      ),
+    ).toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
 
 describe("a text styled in capitals in the French view (#349)", () => {

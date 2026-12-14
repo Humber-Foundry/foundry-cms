@@ -18,6 +18,7 @@ import { installedPageComponentRegistry } from "@/foundry/page-components";
 import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
+  writeContentEditorOutbox,
   type ContentEditorOutboxRecord,
 } from "../src/content-editor-outbox";
 
@@ -82,6 +83,8 @@ type SaveBody = Readonly<{
 type HeldSave = Readonly<{
   key: string;
   body: SaveBody;
+  /** The request body as sent, to compare a resent attempt byte for byte. */
+  raw: string;
   finish(outcome: SaveOutcome): void;
 }>;
 
@@ -160,7 +163,12 @@ function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
     }
     const key = new Headers(init.headers).get("idempotency-key") ?? "";
     const outcome = await new Promise<SaveOutcome>((finish) => {
-      saves.push({ key, body: body as unknown as SaveBody, finish });
+      saves.push({
+        key,
+        body: body as unknown as SaveBody,
+        raw: typeof init.body === "string" ? init.body : "",
+        finish,
+      });
       if (!hold) finish("ok");
     });
     if (outcome === "network") {
@@ -965,5 +973,370 @@ describe("editing while an autosave runs", () => {
       await answerEverySave(route, host, 1);
       expect(route.stored().definition.site.name).toBe(finalName);
     });
+  });
+
+  /**
+   * #335: the tab closes while a save runs, or just after it ends. A closed
+   * tab runs no more code, so the only copy of an edit made during the save is
+   * the one in browser recovery storage. These tests close the tab by
+   * unmounting the editor, then reload it on the revision the server holds.
+   */
+  describe("a tab closed during a save", () => {
+    const pageTitlePath = `${homePage(referenceSiteDefinition).id}.title`;
+    const startTitle = homePage(referenceSiteDefinition).title;
+    const titleA = "Title sent first";
+
+    /** Closes every open editor, as closing the tab does. */
+    function closeTab() {
+      for (const root of mounted.splice(0)) {
+        flushSync(() => root.unmount());
+      }
+      document.body.replaceChildren();
+    }
+
+    async function reload(
+      workspaceId: string,
+      initial?: Readonly<{ revision: number; definition: SiteDefinition }>,
+    ) {
+      return mount(workspaceId, {
+        design: false,
+        ...(initial === undefined ? {} : { initial }),
+      });
+    }
+
+    /**
+     * The value browser recovery storage holds for a path: the newer edit
+     * made after the attempt started, else the attempt's own edit.
+     */
+    function recordedValue(
+      record: ContentEditorOutboxRecord | null,
+      path: string,
+    ): unknown {
+      const newer = record?.newerEdits?.find((edit) => edit.path === path);
+      return newer !== undefined
+        ? newer.value
+        : record?.edits.find((edit) => edit.path === path)?.value;
+    }
+
+    async function waitForStored(
+      workspaceId: string,
+      condition: (record: ContentEditorOutboxRecord | null) => boolean,
+      failure: string,
+    ): Promise<void> {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        if (condition(await storedRecord(workspaceId))) return;
+        await new Promise((resolve) => window.setTimeout(resolve, 10));
+      }
+      throw new Error(failure);
+    }
+
+    function valueSent(body: SaveBody, path: string): unknown {
+      return body.edits.find((edit) => edit.path === path)?.value;
+    }
+
+    function textField(host: HTMLElement, path: string) {
+      return () =>
+        host.querySelector<HTMLInputElement>(
+          `[data-field-path="${path}"] input`,
+        )!;
+    }
+
+    it("offers back an edit made during a save that then failed on the network, and resends the save unchanged first", async () => {
+      const workspaceId = "workspace_closed_network";
+      const route = standInRevisionsRoute(workspaceId);
+      const editor = await openEditor(workspaceId, { design: false });
+      const name = await siteNameField(editor.host);
+      await userEvent.fill(name(), nameA);
+      await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+      await userEvent.fill(name(), nameB);
+      // The newer edit is stored beside the running attempt while it runs.
+      await waitForStored(
+        workspaceId,
+        (record) =>
+          record?.attempt?.idempotencyKey === route.saves[0]!.key &&
+          recordedValue(record, siteNamePath) === nameB,
+        "edit_made_during_the_save_not_stored",
+      );
+
+      closeTab();
+      route.saves[0]!.finish("network");
+
+      const reloaded = await reload(workspaceId);
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameB,
+        "edit_made_during_the_save_not_offered_back",
+      );
+      // The stored attempt goes first, with its own key and the same bytes.
+      await waitFor(() => route.saves.length === 2, "stored_attempt_not_sent");
+      expect(route.saves[1]!.key).toBe(route.saves[0]!.key);
+      expect(route.saves[1]!.raw).toBe(route.saves[0]!.raw);
+      route.saves[1]!.finish("ok");
+      // The newer edit goes in a later save, on the revision it returned.
+      await waitFor(() => route.saves.length === 3, "newer_edit_not_sent");
+      expect(route.saves[2]!.key).not.toBe(route.saves[0]!.key);
+      expect(route.saves[2]!.body.baseRevision).toBe(5);
+      expect(valueSent(route.saves[2]!.body, siteNamePath)).toBe(nameB);
+      route.saves[2]!.finish("ok");
+      await waitFor(
+        () => statusLabel(reloaded.host) === "Saved",
+        "draft_not_saved",
+      );
+      expect(route.stored().definition.site.name).toBe(nameB);
+    }, 60_000);
+
+    it.each(["edit", "undo to start"] as const)(
+      "keeps an %s made during a save the server took but whose answer was lost, when the reload opens the saved revision",
+      async (action) => {
+        const workspaceId = `workspace_closed_lost_${action}`.replace(
+          /\W+/g,
+          "_",
+        );
+        const route = standInRevisionsRoute(workspaceId);
+        const editor = await openEditor(workspaceId, { design: false });
+        const name = await siteNameField(editor.host);
+        await userEvent.fill(name(), nameA);
+        await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+        const finalName = await doOwnerAction(editor.host, name, action);
+        await waitForStored(
+          workspaceId,
+          (record) =>
+            record?.attempt !== undefined &&
+            recordedValue(record, siteNamePath) === finalName,
+          "change_made_during_the_save_not_stored",
+        );
+
+        closeTab();
+        // The server stores the save as revision 5. Its answer is lost.
+        route.saves[0]!.finish("lost");
+        await waitFor(
+          () => route.stored().revision === 5,
+          "server_did_not_store",
+        );
+
+        const reloaded = await reload(workspaceId, route.stored());
+        const reloadedName = await siteNameField(reloaded.host);
+        await waitFor(
+          () => reloadedName().value === finalName,
+          "change_made_during_the_save_lost",
+        );
+        expect(reloaded.host.textContent).not.toContain("overlap newer values");
+        // The server already holds the attempt, so only the newer change is
+        // sent, under a new key, on revision 5.
+        await waitFor(() => route.saves.length === 2, "newer_change_not_sent");
+        expect(route.saves[1]!.key).not.toBe(route.saves[0]!.key);
+        expect(route.saves[1]!.body.baseRevision).toBe(5);
+        expect(valueSent(route.saves[1]!.body, siteNamePath)).toBe(finalName);
+        route.saves[1]!.finish("ok");
+        await waitFor(
+          () => statusLabel(reloaded.host) === "Saved",
+          "draft_not_saved",
+        );
+        expect(route.stored().definition.site.name).toBe(finalName);
+      },
+      60_000,
+    );
+
+    it("keeps an edit made during a save when the tab closes at the first storage write after the save succeeds", async () => {
+      const workspaceId = "workspace_closed_on_success";
+      const route = standInRevisionsRoute(workspaceId);
+      const editor = await openEditor(workspaceId, { design: false });
+      const name = await siteNameField(editor.host);
+      await userEvent.fill(name(), nameA);
+      await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+      await userEvent.fill(name(), nameB);
+      await waitForStored(
+        workspaceId,
+        (record) => recordedValue(record, siteNamePath) === nameB,
+        "edit_made_during_the_save_not_stored",
+      );
+
+      // The tab closes at the first write to browser recovery storage after
+      // the answer arrives. The write itself still lands.
+      let answered = false;
+      let closedAt: "put" | "delete" | undefined;
+      const closeOnFirstWrite = (operation: "put" | "delete") => {
+        if (answered && closedAt === undefined) {
+          closedAt = operation;
+          closeTab();
+        }
+      };
+      const put = IDBObjectStore.prototype.put;
+      const remove = IDBObjectStore.prototype.delete;
+      const putSpy = vi
+        .spyOn(IDBObjectStore.prototype, "put")
+        .mockImplementation(function (
+          this: IDBObjectStore,
+          ...args: Parameters<IDBObjectStore["put"]>
+        ) {
+          if (this.name === "workspace-outbox") closeOnFirstWrite("put");
+          return put.apply(this, args);
+        });
+      const deleteSpy = vi
+        .spyOn(IDBObjectStore.prototype, "delete")
+        .mockImplementation(function (
+          this: IDBObjectStore,
+          ...args: Parameters<IDBObjectStore["delete"]>
+        ) {
+          if (this.name === "workspace-outbox") closeOnFirstWrite("delete");
+          return remove.apply(this, args);
+        });
+      answered = true;
+      route.saves[0]!.finish("ok");
+      await waitFor(
+        () => closedAt !== undefined,
+        "no_storage_write_after_the_answer",
+      );
+      putSpy.mockRestore();
+      deleteSpy.mockRestore();
+      expect(route.stored().revision).toBe(5);
+
+      const reloaded = await reload(workspaceId, route.stored());
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameB,
+        "edit_made_during_the_save_lost_on_success",
+      );
+      await waitFor(() => route.saves.length === 2, "newer_edit_not_sent");
+      expect(route.saves[1]!.body.baseRevision).toBe(5);
+      expect(valueSent(route.saves[1]!.body, siteNamePath)).toBe(nameB);
+    }, 60_000);
+
+    it("keeps a field put back to its start value during a save across two reloads and a lost retry, with a second field still to save", async () => {
+      const workspaceId = "workspace_closed_two_fields";
+      const route = standInRevisionsRoute(workspaceId);
+      // Two unsaved fields from before, in main's record shape: X is the
+      // site name and Y is the home page title. The editor sends both in one
+      // save.
+      await clearContentEditorOutbox(workspaceId);
+      workspaces.push(workspaceId);
+      await writeContentEditorOutbox({
+        workspaceId,
+        baseRevision: 4,
+        edits: [
+          { path: siteNamePath, baseValue: startName, value: nameA },
+          { path: pageTitlePath, baseValue: startTitle, value: titleA },
+        ],
+      });
+      const first = await reload(workspaceId);
+      const name = await siteNameField(first.host);
+      await waitFor(() => route.saves.length === 1, "first_save_not_sent");
+      expect(valueSent(route.saves[0]!.body, siteNamePath)).toBe(nameA);
+      expect(valueSent(route.saves[0]!.body, pageTitlePath)).toBe(titleA);
+
+      // X goes back to its start value while the save runs. The save fails
+      // on the network, and the page reloads.
+      await userEvent.fill(name(), startName);
+      route.saves[0]!.finish("network");
+      await waitFor(
+        () => first.host.textContent?.includes(networkMessage) === true,
+        "network_message_not_shown",
+      );
+      await waitForStored(
+        workspaceId,
+        (record) =>
+          record?.attempt?.idempotencyKey === route.saves[0]!.key &&
+          recordedValue(record, siteNamePath) === startName &&
+          recordedValue(record, pageTitlePath) === titleA,
+        "start_value_not_stored_with_the_attempt",
+      );
+      closeTab();
+
+      const second = await reload(workspaceId);
+      const secondName = await siteNameField(second.host);
+      const secondTitle = textField(second.host, pageTitlePath);
+      await waitFor(
+        () =>
+          secondName().value === startName && secondTitle().value === titleA,
+        "first_reload_lost_a_field",
+      );
+      // The restored attempt goes again, unchanged. Its answer is lost too,
+      // and the tab closes.
+      const sentBefore = route.saves.length;
+      await waitFor(
+        () =>
+          route.saves
+            .slice(sentBefore)
+            .some((save) => save.key === route.saves[0]!.key),
+        "restored_attempt_not_sent",
+      );
+      const retry = route.saves.at(-1)!;
+      expect(retry.key).toBe(route.saves[0]!.key);
+      expect(retry.raw).toBe(route.saves[0]!.raw);
+      // The rewrite after the attempt restarts still holds X's start value.
+      await waitForStored(
+        workspaceId,
+        (record) => recordedValue(record, siteNamePath) === startName,
+        "start_value_dropped_by_the_retry",
+      );
+      closeTab();
+      retry.finish("lost");
+      await waitFor(
+        () => route.stored().revision === 5,
+        "server_did_not_store",
+      );
+
+      const third = await reload(workspaceId, route.stored());
+      const thirdName = await siteNameField(third.host);
+      const thirdTitle = textField(third.host, pageTitlePath);
+      await waitFor(
+        () => thirdName().value === startName && thirdTitle().value === titleA,
+        "second_reload_lost_the_start_value",
+      );
+      const sentAtThird = route.saves.length;
+      await waitFor(
+        () => route.saves.length > sentAtThird,
+        "start_value_not_sent",
+      );
+      const next = route.saves.at(-1)!;
+      expect(next.key).not.toBe(route.saves[0]!.key);
+      expect(next.body.baseRevision).toBe(5);
+      expect(valueSent(next.body, siteNamePath)).toBe(startName);
+      next.finish("ok");
+      await waitFor(
+        () => statusLabel(third.host) === "Saved",
+        "draft_not_saved",
+      );
+      expect(route.stored().definition.site.name).toBe(startName);
+      expect(homePage(route.stored().definition).title).toBe(titleA);
+    }, 60_000);
+
+    it("recovers a record in main's shape, with its attempt and no newer edits, and resends that attempt unchanged", async () => {
+      const workspaceId = "workspace_closed_old_record";
+      const route = standInRevisionsRoute(workspaceId);
+      await clearContentEditorOutbox(workspaceId);
+      workspaces.push(workspaceId);
+      const body = JSON.stringify({
+        workspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 4,
+        edits: [{ path: siteNamePath, format: "plainText", value: nameA }],
+      });
+      const idempotencyKey = "stable-attempt-old-record-0004";
+      await writeContentEditorOutbox({
+        workspaceId: `${workspaceId}::tab_old`,
+        baseRevision: 4,
+        edits: [{ path: siteNamePath, baseValue: startName, value: nameA }],
+        attempt: { body, idempotencyKey },
+      });
+
+      const reloaded = await reload(workspaceId);
+      const reloadedName = await siteNameField(reloaded.host);
+      await waitFor(
+        () => reloadedName().value === nameA,
+        "old_record_not_offered_back",
+      );
+      await waitFor(() => route.saves.length === 1, "old_attempt_not_sent");
+      expect(route.saves[0]!.key).toBe(idempotencyKey);
+      expect(route.saves[0]!.raw).toBe(body);
+      route.saves[0]!.finish("ok");
+      await waitFor(
+        () => statusLabel(reloaded.host) === "Saved",
+        "draft_not_saved",
+      );
+      await quietPeriod();
+      expect(route.saves).toHaveLength(1);
+      expect(route.stored().definition.site.name).toBe(nameA);
+    }, 60_000);
   });
 });
