@@ -15,12 +15,13 @@ import {
 } from "@/foundry/page-components";
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
-import { productStringsFor } from "@/src/product-strings";
+import { productStringMarks, productStringsFor } from "@/src/product-strings";
 import type { PublicLanguageContext } from "@/src/public-language";
 import {
   PublicBlogPostList,
   publicBlogPosts,
 } from "./blog-index";
+import { languageMarkedText } from "./language-text";
 
 export function SiteSection(context: PageComponentRenderContext) {
   const validation = installedPageComponentRegistry.validate(context.section);
@@ -167,6 +168,7 @@ export function SiteRenderer({
   const resolvePageHref = defaultPageHref(homeHref, pageHref);
   const photoLoading = photoLoadingFor(page.sections, definition);
   const strings = productStringsFor(language).siteRenderer;
+  const marks = publicLanguage === undefined ? {} : productStringMarks(language, "siteRenderer");
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <SiteHeader
@@ -197,8 +199,12 @@ export function SiteRenderer({
         ))}
         {posts.length === 0 ? null : (
           <section className="blog-index" aria-labelledby="blog_index_title">
-            <p className="eyebrow">{strings.latestPostsEyebrow}</p>
-            <h2 id="blog_index_title">{strings.latestPostsTitle}</h2>
+            <p className="eyebrow">
+              {languageMarkedText(marks.latestPostsEyebrow, strings.latestPostsEyebrow)}
+            </p>
+            <h2 id="blog_index_title">
+              {languageMarkedText(marks.latestPostsTitle, strings.latestPostsTitle)}
+            </h2>
             <PublicBlogPostList
               posts={posts}
               postHref={(post) => blogPostHref(post.slug)}

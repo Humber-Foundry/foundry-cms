@@ -72,9 +72,11 @@ export function PublicBlogPostList({
   firstPhotoLoading: "lazy" | "eager";
   /**
    * On a page with a language in its address: the posts are in the default
-   * language's blog, so each link carries `hreflang` like the header Blog
-   * link, and each missing translation is marked (ADR-0061). Absent
-   * elsewhere: then the cards have no `lang` and no `hreflang`.
+   * language's blog, so each link is `publicLanguage.postLink`, not
+   * `postHref`. It goes to the post's stored slug and carries `hreflang`
+   * like the header Blog link, and each missing translation is marked
+   * (ADR-0061). Absent elsewhere: then the cards have no `lang` and no
+   * `hreflang`.
    */
   publicLanguage?: PublicLanguageContext;
 }) {
@@ -88,7 +90,7 @@ export function PublicBlogPostList({
           publicLanguage === undefined
             ? { link: { href: postHref(post) }, textLanguages: {} }
             : {
-                link: { ...publicLanguage.blog, href: postHref(post) },
+                link: publicLanguage.postLink(post.id),
                 textLanguages: postCardTextLanguages(publicLanguage, post, thumbnail),
               };
         return (

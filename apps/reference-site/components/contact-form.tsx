@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import type { TextLanguages } from "./language-text";
+import { langAttribute, languageMarkedText, type TextLanguages } from "./language-text";
 
 import {
   fallbackProductLanguage,
@@ -56,22 +56,27 @@ type Status =
   | ({ state: "ready" } & FormContract)
   | ({ state: "sending" } & FormContract)
   | { state: "done" }
-  | ({ state: "error"; message: string } & FormContract);
+  | ({ state: "error"; message: ContactFormErrorKey } & FormContract);
 
-/** The text of the form's one status note in each state. */
-function noteText(
-  status: Status,
-  strings: ProductStrings["contactForm"],
-): string {
+type ContactFormStrings = ProductStrings["contactForm"];
+
+/** The product strings the form shows when a message cannot be sent. */
+type ContactFormErrorKey = keyof Pick<
+  ContactFormStrings,
+  "finishCheck" | "tooManyTries" | "notTakingMessages" | "sendFailed" | "serverUnreachable"
+>;
+
+/** The product string of the form's one status note in each state. */
+function noteKey(status: Status): keyof ContactFormStrings {
   switch (status.state) {
     case "done":
-      return strings.sent;
+      return "sent";
     case "unavailable":
-      return strings.unavailable;
+      return "unavailable";
     case "error":
       return status.message;
     default:
-      return strings.privacyNote;
+      return "privacyNote";
   }
 }
 
@@ -89,6 +94,12 @@ export type ContactFormProps = Readonly<{
   language?: string;
   /** See `TextLanguages`. Absent on a page in the default language. */
   textLanguages?: TextLanguages<"title" | "body" | "actionLabel">;
+  /**
+   * The language of each product string that is not in the page language
+   * (`productStringMarks`). Set only on a page with a language in its
+   * address (ADR-0061).
+   */
+  stringLanguages?: TextLanguages<keyof ContactFormStrings>;
 }>;
 
 export function ContactForm({
@@ -100,8 +111,12 @@ export function ContactForm({
   previewOnly = false,
   language = fallbackProductLanguage,
   textLanguages,
+  stringLanguages,
 }: ContactFormProps) {
   const strings = productStringsFor(language).contactForm;
+  /** One product string, marked with its language when that is not the page language. */
+  const productText = (key: keyof ContactFormStrings) =>
+    languageMarkedText(stringLanguages?.[key], strings[key]);
   const nameId = useId();
   const emailId = useId();
   const messageId = useId();
@@ -221,7 +236,7 @@ export function ContactForm({
       setStatus({
         state: "error",
         ...contract,
-        message: strings.finishCheck,
+        message: "finishCheck",
       });
       return;
     }
@@ -253,10 +268,10 @@ export function ContactForm({
         ...contract,
         message:
           response.status === 429
-            ? strings.tooManyTries
+            ? "tooManyTries"
             : response.status === 503
-              ? strings.notTakingMessages
-              : strings.sendFailed,
+              ? "notTakingMessages"
+              : "sendFailed",
       });
     } catch {
       window.turnstile?.reset(widgetId.current);
@@ -264,7 +279,7 @@ export function ContactForm({
       setStatus({
         state: "error",
         ...contract,
-        message: strings.serverUnreachable,
+        message: "serverUnreachable",
       });
     }
   }
@@ -291,7 +306,7 @@ export function ContactForm({
       {status.state === "done" || status.state === "unavailable" ? null : (
         <form className="contact-form-fields" onSubmit={submit} noValidate>
           <label className="contact-form-label" htmlFor={nameId}>
-            {strings.nameLabel}
+            {productText("nameLabel")}
           </label>
           <input
             className="contact-form-input"
@@ -307,7 +322,7 @@ export function ContactForm({
           />
 
           <label className="contact-form-label" htmlFor={emailId}>
-            {strings.emailLabel}
+            {productText("emailLabel")}
           </label>
           <input
             className="contact-form-input"
@@ -323,7 +338,7 @@ export function ContactForm({
           />
 
           <label className="contact-form-label" htmlFor={messageId}>
-            {strings.messageLabel}
+            {productText("messageLabel")}
           </label>
           <textarea
             className="contact-form-input contact-form-message"
@@ -347,7 +362,7 @@ export function ContactForm({
             disabled={cannotSend}
           >
             {status.state === "sending" ? (
-              strings.sending
+              productText("sending")
             ) : textLanguages?.actionLabel === undefined ? (
               actionLabel
             ) : (
@@ -355,7 +370,7 @@ export function ContactForm({
             )}
           </button>
           <noscript>
-            <p className="contact-form-note">{strings.needsJavaScript}</p>
+            <p className="contact-form-note">{productText("needsJavaScript")}</p>
           </noscript>
         </form>
       )}
@@ -365,8 +380,9 @@ export function ContactForm({
         ref={note}
         role="status"
         tabIndex={-1}
+        {...langAttribute(stringLanguages?.[noteKey(status)])}
       >
-        {noteText(status, strings)}
+        {strings[noteKey(status)]}
       </p>
     </div>
   );

@@ -27,7 +27,11 @@ import {
   type PageComponentRenderer,
 } from "./page-component-renderers";
 import { sectionAnchor } from "@/src/section-anchor";
-import { clientLanguageProp } from "@/src/product-strings";
+import {
+  clientLanguageProp,
+  productStringMarks,
+  type ProductStrings,
+} from "@/src/product-strings";
 import { AttentionNotes } from "../components/attention-notes";
 import { photoSizes, SitePhoto } from "../components/site-photo";
 import { ContactForm } from "../components/contact-form";
@@ -283,6 +287,23 @@ function formTextLanguages<Key extends string>(
   return Object.keys(found).length === 0 ? {} : { textLanguages: found };
 }
 
+/**
+ * The `stringLanguages` prop of a public form: the language of each product
+ * string that is not in the page language. Only a page with a language in
+ * its address marks its product strings, and the prop is left out when no
+ * string needs a mark, so the form's page data on every other page stays
+ * the same (ADR-0061).
+ */
+function formStringLanguages<Group extends "contactForm" | "newsletterSignup">(
+  context: PageComponentRenderContext,
+  group: Group,
+): { stringLanguages?: Partial<Record<keyof ProductStrings[Group], string>> } {
+  const { publicLanguage, language } = context;
+  if (publicLanguage === undefined || language === undefined) return {};
+  const marks = productStringMarks(language, group);
+  return Object.keys(marks).length === 0 ? {} : { stringLanguages: marks };
+}
+
 function Highlight({ children }: { children: ReactNode }) {
   return <span className="marker-highlight">{children}</span>;
 }
@@ -409,6 +430,7 @@ const installedRegistrations = Object.freeze([
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, ["title", "body", "actionLabel"])}
+          {...formStringLanguages(context, "contactForm")}
         />
       </section>
     );
@@ -510,6 +532,7 @@ const installedRegistrations = Object.freeze([
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, ["title", "body", "actionLabel", "consentNote"])}
+          {...formStringLanguages(context, "newsletterSignup")}
         />
       </section>
     );

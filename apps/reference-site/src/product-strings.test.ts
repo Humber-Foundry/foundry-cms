@@ -4,6 +4,7 @@ import { productStringOverrides } from "../foundry/product-strings";
 import {
   formatProductString,
   productStringLanguage,
+  productStringMarks,
   shippedProductStrings,
   resolveProductStrings,
   shippedLanguageFor,
@@ -128,5 +129,28 @@ describe("productStringLanguage", () => {
     expect(productStringLanguage("de-AT", "languageChooser", "title", overrides)).toBe("de");
     expect(productStringLanguage("fr-CA", "languageChooser", "title", overrides)).toBe("fr-CA");
     expect(productStringLanguage("de", "siteShell", "blogLink", overrides)).toBe("en");
+  });
+});
+
+describe("productStringMarks", () => {
+  it("names every string of a group that a page in an unshipped language shows in English", () => {
+    const keys = Object.keys(shippedProductStrings.en.siteShell);
+    const marks = productStringMarks("de", "siteShell", {});
+    expect(Object.keys(marks).sort()).toEqual(keys.sort());
+    expect(new Set(Object.values(marks))).toEqual(new Set(["en"]));
+  });
+
+  it("names no string of a page whose language the product ships", () => {
+    expect(productStringMarks("fr", "siteShell", {})).toEqual({});
+    expect(productStringMarks("fr-CA", "siteShell", {})).toEqual({});
+    expect(productStringMarks("en", "siteShell", {})).toEqual({});
+    expect(productStringMarks("en-GB", "siteShell", {})).toEqual({});
+  });
+
+  it("leaves out a string that an installation override gives in the page language", () => {
+    const overrides = { de: { siteShell: { blogLink: "Blog auf Deutsch" } } };
+    const marks = productStringMarks("de", "siteShell", overrides);
+    expect(marks.blogLink).toBeUndefined();
+    expect(marks.skipToContent).toBe("en");
   });
 });

@@ -8,10 +8,10 @@ import {
   type SiteHref,
   type SitePage,
 } from "@humber-foundry/site-definition";
-import type { ReactNode } from "react";
+import { createElement, type ReactNode } from "react";
 
 import { MediaOccurrence } from "@/components/media-occurrence";
-import { langAttribute, languageMarkedText } from "@/components/language-text";
+import { langAttribute, languageMarkedName, languageMarkedText } from "@/components/language-text";
 import { publicLinkElement } from "@/components/public-link";
 import { RichTextRenderer } from "@/components/rich-text-renderer";
 import {
@@ -21,7 +21,7 @@ import {
   type PublicLink,
 } from "@/src/public-language";
 import { sectionAnchor } from "@/src/section-anchor";
-import { fallbackProductLanguage, productStringsFor } from "@/src/product-strings";
+import { fallbackProductLanguage, productStringMarks, productStringsFor } from "@/src/product-strings";
 
 /**
  * Renders one field's text editable in place inside the section's own markup.
@@ -281,14 +281,26 @@ export const renderServicesPageComponent: PageComponentRenderer = (context) => {
 };
 
 export const renderProofPageComponent: PageComponentRenderer = (context) => {
-  const { section, definition, language = definition?.site.languages.default ?? fallbackProductLanguage } = context;
+  const { section, definition, publicLanguage, language = definition?.site.languages.default ?? fallbackProductLanguage } = context;
   if (section.type !== "proof") throw new TypeError("proof_page_component_required");
   const t = inlineOr(context);
-  return (
-    <section className="proof" data-component-variant={section.variant} id={sectionAnchor(section)} aria-label={productStringsFor(language).proofSection.label}>
-      <figure><blockquote>“{t("quote", section.quote, { multiline: true, label: "Quote" })}”</blockquote><figcaption>{t("attribution", section.attribution, { label: "Attribution" })}</figcaption></figure>
-      <dl className="metrics">{section.metrics.map((metric) => <div key={metric.id}><dt>{markText(context, `${metric.id}.label`, metric.label)}</dt><dd>{markText(context, `${metric.id}.value`, metric.value)}</dd></div>)}</dl>
-    </section>
+  const label = productStringsFor(language).proofSection.label;
+  // Only a page with a language in its address marks its product strings
+  // (ADR-0061). An `aria-label` cannot carry `lang`, so a marked label is a
+  // hidden element that the section names with `aria-labelledby`.
+  const name = languageMarkedName(label, [
+    {
+      id: `${section.id}_label`,
+      text: label,
+      lang: publicLanguage === undefined ? undefined : productStringMarks(language, "proofSection").label,
+    },
+  ]);
+  return createElement(
+    "section",
+    { className: "proof", "data-component-variant": section.variant, id: sectionAnchor(section), ...name.props },
+    <figure><blockquote>“{t("quote", section.quote, { multiline: true, label: "Quote" })}”</blockquote><figcaption>{t("attribution", section.attribution, { label: "Attribution" })}</figcaption></figure>,
+    <dl className="metrics">{section.metrics.map((metric) => <div key={metric.id}><dt>{markText(context, `${metric.id}.label`, metric.label)}</dt><dd>{markText(context, `${metric.id}.value`, metric.value)}</dd></div>)}</dl>,
+    ...name.labels,
   );
 };
 

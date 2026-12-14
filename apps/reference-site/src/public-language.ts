@@ -81,6 +81,12 @@ export type PublicLanguageContext = Readonly<{
   /** The Blog link. The blog has no language addresses yet (#302). */
   blog: PublicLink;
   /**
+   * The link to one post: its default-language address, `/blog/<slug>`, with
+   * the slug that is stored, not a translated one. The blog has no language
+   * addresses yet (#302), so only that address is served.
+   */
+  postLink(postId: string): PublicLink;
+  /**
    * The default-language text of the page, or `null` in the default
    * language, where no text is marked (spec #291 section 5.2):
    * - `language` — the default language;
@@ -183,6 +189,11 @@ export function publicLanguageContext(
     homeHref: languagePagePath(language, homePageSlug),
     pageHref: (page) => languagePagePath(language, page.slug),
     blog: { href: "/blog", ...inLanguage(languages.default) },
+    postLink(postId) {
+      const post = definition.blog.posts.find(({ id }) => id === postId);
+      if (post === undefined) throw new Error(`post_not_found:${postId}`);
+      return { href: `/blog/${post.slug}`, ...inLanguage(languages.default) };
+    },
     defaultText:
       language === languages.default
         ? null

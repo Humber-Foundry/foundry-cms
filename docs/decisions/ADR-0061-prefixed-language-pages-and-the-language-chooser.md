@@ -95,7 +95,10 @@ so the part says `en`. The heading shows each text once.
   yet. On a page in a language other than the default, the header Blog link
   goes to the default-language blog at `/blog`, and it is marked in the same
   way. So is the link of each post card in the home page's post list, to
-  `/blog/<slug>`.
+  `/blog/<slug>`. That link uses the slug that is stored for the post, not
+  a translated slug. Only `/blog/<stored slug>` is served until #302 adds the
+  language blog routes, so a translated slug would give a broken link.
+  `PublicLanguageContext.postLink` makes the link from the post id.
 
 The language name comes from `Intl.DisplayNames` in that language, with a
 capital first letter ("English", "Français"). It is not a product string,
@@ -148,6 +151,26 @@ it with the right voice. A translated text never carries it.
 - **Image descriptions.** An `alt` is an attribute, so it cannot hold a
   `<span>`. A component marks it with `lang` on the `<img>`. `SitePhoto`
   takes a `lang` prop for this.
+- **Product strings.** A page in a language that the product does not ship
+  (for example `/de/`) shows the English product strings (ADR-0060). On a
+  page with a language in its address, each product string that is not in
+  the page language is marked with its language. `productStringMarks` finds
+  these strings. It follows the order of `resolveProductStrings`, so a
+  string that an installation overrides in the page language is not marked.
+  This covers the skip link, the navigation label, the Blog link, the
+  language switch label, the post list headings, the proof section label,
+  and the labels and notes of the two forms. The blog footer and the
+  not-found page are not on a language page, so they do not change. A page
+  with no language in its address marks no product string, so a `single`
+  site does not change.
+- **Accessible names.** An `aria-label` cannot carry `lang`. When a name has
+  a part in another language, the element gets `aria-labelledby` instead. It
+  points at one hidden element for each part, and each one carries its own
+  `lang` (`languageMarkedName`). The wordmark link uses this when the site
+  name has no translation: its name is the site name, marked with the
+  default language, and the rest of the "home" label, in the language of
+  that label. A name with no part in another language stays an
+  `aria-label`.
 
 ### 5. No language blog routes yet
 
@@ -189,16 +212,26 @@ run the Worker and count nothing. Issue #305 adds the language label.
 
 - A `prefixed` site serves every page in every language that shows it, as
   static files with no Worker run.
-- A `single` site renders the same HTML, page data included. To check it,
-  build `main` and the branch with
-  `src/test-support/single-language-site-with-posts.json` as the published
-  site, and compare the HTML files after removing the build id and the asset
-  file hashes. The pull request of #296 lists the commands. The stylesheet
-  has new rules, so its file name (a hash of its content) changes, and so
-  does the build id.
+- A `single` site renders the same HTML, page data included.
+  `scripts/compare-single-site-html.mjs` checks this. It builds two commits
+  with `src/test-support/single-language-site-with-posts.json` as the
+  published site, and compares every prerendered HTML file after it replaces
+  the build id and the hashed `/_next/static/` paths. It makes two full
+  builds, so it runs by hand, not in CI:
+  `node apps/reference-site/scripts/compare-single-site-html.mjs <main commit> HEAD`.
+  The stylesheet has new rules, so its file name (a hash of its content)
+  changes, and so does the build id. That is why the script replaces them.
 - Not done here: the head of each language page (`hreflang` alternates,
   canonical, Open Graph locale) and the sitemap per language are #297. Until
   then, the sitemap of a `prefixed` site lists the `single` addresses.
+- A known gap until #297 merges: the meta tags of a language page come from
+  the language view, but the SEO fallback does not yet run inside the
+  language. When a page name, page summary or site description has no
+  translation, the title, description, Open Graph and Twitter tags of that
+  page show the default-language text. A meta tag cannot carry `lang`, so
+  this text is not marked. Spec #291 decision 16 says a translated meta tag
+  must never show default-language text. Issue #297 owns this rule and has
+  these cases as acceptance checks.
 - An installation that changed `foundry/page-components.tsx` or
   `foundry/site-shell.tsx` keeps its own copy on a foundation sync. Its
   header then has no language switch, and its registered sections get only
