@@ -4,6 +4,21 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
 /**
+ * The text an editable text holds to show `value`. The text shows with
+ * white-space: pre-wrap, where a last line break does not show: Chromium
+ * keeps one there as the end of the last line. So a value that ends in a line
+ * break gets one more, and the empty last line shows (#357).
+ */
+function textShowing(value: string): string {
+  return value.endsWith("\n") ? `${value}\n` : value;
+}
+
+/** The value an editable text shows: its text without the last line's end. */
+function valueShown(text: string): string {
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
+/**
  * A piece of the page's own text, editable where it stands.
  *
  * The section's real markup renders this span in place of the plain string, so
@@ -55,6 +70,10 @@ export function InlineText({
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const lastCommitted = useRef(value);
+  // Set by the input event, which the browser sends for every change the
+  // owner makes: typing, deleting, pasting, undo, and IME input. A visit
+  // with no input commits nothing, whatever the read gives (#357).
+  const changed = useRef(false);
 
   // Puck treats a press on the canvas as the start of a section drag; the
   // portal makes this element interactive instead, exactly like the rich-text
@@ -74,9 +93,9 @@ export function InlineText({
     if (
       element !== null &&
       element.ownerDocument.activeElement !== element &&
-      element.textContent !== value
+      element.textContent !== textShowing(value)
     ) {
-      element.textContent = value;
+      element.textContent = textShowing(value);
       lastCommitted.current = value;
     }
   }, [value]);
@@ -93,16 +112,6 @@ export function InlineText({
       element.contentEditable = "true";
     }
   }, []);
-
-  /**
-   * The form every read takes. innerText represents trailing block
-   * boundaries as a newline, so trailing line breaks are dropped. A
-   * single-line text reads its line breaks as spaces.
-   */
-  const normalize = (text: string): string => {
-    const trimmed = text.replace(/\n+$/u, "");
-    return multiline ? trimmed : trimmed.replaceAll("\n", " ");
-  };
 
   const readValue = (): string => {
     const element = ref.current;
@@ -134,22 +143,20 @@ export function InlineText({
         if (style === null) part.removeAttribute("style");
       }
     }
-    return normalize(text);
+    // The text shows with white-space: pre-wrap, so innerText keeps every
+    // space and line break, and the value is exactly what the owner sees
+    // (#357). A single-line text stores no line breaks: a pasted one becomes
+    // a space.
+    const shown = valueShown(text);
+    return multiline ? shown : shown.replaceAll("\n", " ");
   };
 
   const commit = () => {
+    if (!changed.current) return;
+    changed.current = false;
     const next = readValue();
-    // A stored value with a trailing line break, or a single-line value with
-    // a line break, reads differently with no typing at all. So the stored
-    // value is also compared in the form a read takes (#357). The cost: an
-    // edit that only deletes a trailing line break, or only turns the line
-    // break of a single-line value into a space, is not stored.
-    if (
-      next === lastCommitted.current ||
-      next === normalize(lastCommitted.current)
-    ) {
-      return;
-    }
+    // An edit the owner then removed leaves the stored value as it was.
+    if (next === lastCommitted.current) return;
     if (onCommit(next)) {
       lastCommitted.current = next;
       return;
@@ -157,7 +164,7 @@ export function InlineText({
     // The schema refused the value (for example, emptied text); the page
     // keeps showing what it will actually publish.
     if (ref.current !== null) {
-      ref.current.textContent = lastCommitted.current;
+      ref.current.textContent = textShowing(lastCommitted.current);
     }
   };
 
@@ -191,7 +198,13 @@ export function InlineText({
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
-      onFocus={() => onSelectSection?.()}
+      onFocus={() => {
+        changed.current = false;
+        onSelectSection?.();
+      }}
+      onInput={() => {
+        changed.current = true;
+      }}
       onBlur={commit}
       onClick={(event) => {
         // Some of this text lives inside real links and buttons; a click here
@@ -212,7 +225,7 @@ export function InlineText({
         }
         if (event.key === "Escape") {
           if (ref.current !== null) {
-            ref.current.textContent = lastCommitted.current;
+            ref.current.textContent = textShowing(lastCommitted.current);
           }
           event.currentTarget.blur();
         }

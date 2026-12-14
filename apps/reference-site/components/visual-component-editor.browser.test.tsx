@@ -2,7 +2,7 @@ import { createElement, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 import {
   createDefaultPageSection,
@@ -99,6 +99,8 @@ async function editOnPage(
   expect(target).not.toBeNull();
   target!.focus();
   target!.textContent = next;
+  // Typing sends an input event; setting the text directly does not.
+  target!.dispatchEvent(new InputEvent("input", { bubbles: true }));
   target!.blur();
   await new Promise((resolve) => window.setTimeout(resolve, 20));
 }
@@ -2039,6 +2041,8 @@ describe("editing a text styled in capitals (#349)", () => {
     target.focus();
     target.innerHTML =
       'A <b>small</b> <span style="text-transform: uppercase !important">studio</span>';
+    // A paste sends an input event; setting the markup directly does not.
+    target.dispatchEvent(new InputEvent("input", { bubbles: true }));
     target.blur();
 
     expect(await outboxValue(workspaceId)).toBe("A small studio");
@@ -2136,6 +2140,9 @@ describe("editing a text styled in capitals (#349)", () => {
  * a text to that fallback mode, as such a browser would have it. They run in
  * Chromium only, so they prove Chromium's fallback mode. An older browser
  * that really uses the fallback can handle spaces in its own way.
+ *
+ * The same tests cover line breaks, and each kind of input that marks a text
+ * as changed: a visit with no input stores nothing.
  */
 describe("editing a text with spaces the page does not show (#357)", () => {
   const mountedRoots: Array<ReturnType<typeof createRoot>> = [];
@@ -2170,10 +2177,15 @@ describe("editing a text with spaces the page does not show (#357)", () => {
 
   /** Puts the caret at `offset` in the text's only text node. */
   function placeCaret(target: HTMLElement, offset: number): void {
+    selectText(target, offset, offset);
+  }
+
+  /** Selects from `start` to `end` in the text's only text node. */
+  function selectText(target: HTMLElement, start: number, end: number): void {
     target.focus();
     const range = target.ownerDocument.createRange();
-    range.setStart(target.firstChild!, offset);
-    range.collapse(true);
+    range.setStart(target.firstChild!, start);
+    range.setEnd(target.firstChild!, end);
     const selection = target.ownerDocument.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
@@ -2181,7 +2193,12 @@ describe("editing a text with spaces the page does not show (#357)", () => {
 
   it("stores nothing when the caret only visits texts with double, leading or trailing spaces or line breaks", async () => {
     const workspaceId = "workspace_browser_spaces_visit";
-    const stored = [
+    const stored: Array<{
+      section: string;
+      field: string;
+      value: string;
+      text?: string;
+    }> = [
       { section: "section_hero", field: "eyebrow", value: doubleSpaced },
       {
         section: "section_hero",
@@ -2198,6 +2215,9 @@ describe("editing a text with spaces the page does not show (#357)", () => {
         field: "introduction",
         value:
           "Small teams do their best work\nwhen strategy, design, and engineering stay in the same conversation.\n",
+        // A last line break does not show, so the editor holds one more to
+        // show the empty last line.
+        text: "Small teams do their best work\nwhen strategy, design, and engineering stay in the same conversation.\n\n",
       },
       {
         section: "section_proof",
@@ -2213,19 +2233,19 @@ describe("editing a text with spaces the page does not show (#357)", () => {
 
     // Each text is visited in Chrome's own mode and in the fallback mode.
     for (const mode of ["plaintext-only", "true"]) {
-      for (const { section, field, value } of stored) {
+      for (const { section, field, value, text = value } of stored) {
         const target = await findOnCanvas(
           host,
           `#${section} [data-inline-edit="${field}"]`,
         );
         target.contentEditable = mode;
-        expect(target.textContent).toBe(value);
+        expect(target.textContent).toBe(text);
         target.focus();
         expect(target.ownerDocument.activeElement).toBe(target);
         target.blur();
         expect(target.isConnected).toBe(true);
         expect(target.contentEditable).toBe(mode);
-        expect(target.textContent).toBe(value);
+        expect(target.textContent).toBe(text);
       }
     }
 
@@ -2325,4 +2345,275 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     );
     await clearContentEditorOutbox(workspaceId);
   });
+
+  // The tests below run in Chrome's own mode and in the fallback mode.
+  for (const mode of ["plaintext-only", "true"]) {
+    const modeName = mode === "true" ? "fallback" : mode;
+
+    /** Finds a canvas text and switches it to this test's editing mode. */
+    async function textInMode(
+      host: HTMLElement,
+      selector: string,
+    ): Promise<HTMLElement> {
+      const target = await findOnCanvas(host, selector);
+      target.contentEditable = mode;
+      return target;
+    }
+
+    it(`stores the deletion of the trailing line breaks of a multiline text (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_breaks_delete_${modeName}`;
+      const stored = "Small teams do their best work.\n\n";
+      const { host } = await mountInlineTextEditor(
+        workspaceId,
+        mountedRoots,
+        withSectionTexts([
+          { section: "section_services", field: "introduction", value: stored },
+        ]),
+      );
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="introduction"]',
+      );
+
+      // The editor shows the two empty lines with three line breaks; the
+      // owner selects from the end of the words to the end of the text.
+      expect(target.textContent).toBe(`${stored}\n`);
+      selectText(target, "Small teams do their best work.".length, stored.length + 1);
+      await userEvent.keyboard("{Backspace}");
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      expect(
+        await outboxValue(workspaceId, "section_services.introduction"),
+      ).toBe("Small teams do their best work.");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`keeps a trailing line break when the owner changes the words before it (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_breaks_keep_${modeName}`;
+      const stored = "First words.\n";
+      const { host } = await mountInlineTextEditor(
+        workspaceId,
+        mountedRoots,
+        withSectionTexts([
+          { section: "section_services", field: "introduction", value: stored },
+        ]),
+      );
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="introduction"]',
+      );
+
+      // The stored line break shows as an empty last line.
+      expect(target.textContent).toBe("First words.\n\n");
+      selectText(target, 0, "First words.".length);
+      await userEvent.keyboard("Second words.");
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      expect(
+        await outboxValue(workspaceId, "section_services.introduction"),
+      ).toBe("Second words.\n");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`stores a line break the owner adds at the end of a multiline text (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_breaks_add_${modeName}`;
+      const stored = "Small teams do their best work.";
+      const { host } = await mountInlineTextEditor(
+        workspaceId,
+        mountedRoots,
+        withSectionTexts([
+          { section: "section_services", field: "introduction", value: stored },
+        ]),
+      );
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="introduction"]',
+      );
+
+      placeCaret(target, stored.length);
+      await userEvent.keyboard("{Enter}");
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      // Chromium writes two line breaks for one Enter at the end: a last line
+      // break does not show, so the second one makes the new empty line show.
+      // The value holds the one line break the owner typed.
+      expect(target.textContent).toBe(`${stored}\n\n`);
+      expect(
+        await outboxValue(workspaceId, "section_services.introduction"),
+      ).toBe(`${stored}\n`);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`stores nothing when the owner types and then removes what they typed (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_spaces_revert_${modeName}`;
+      const { host, fetchMock } = await mountInlineTextEditor(
+        workspaceId,
+        mountedRoots,
+        withSectionTexts([
+          { section: "section_hero", field: "eyebrow", value: doubleSpaced },
+        ]),
+      );
+      const target = await textInMode(
+        host,
+        '#section_hero [data-inline-edit="eyebrow"]',
+      );
+
+      placeCaret(target, doubleSpaced.length);
+      await userEvent.keyboard("x{Backspace}");
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+      expect(target.textContent).toBe(doubleSpaced);
+
+      // A real edit to another text starts a save. That save carries every
+      // edit the editor holds, so the eyebrow may not be in it.
+      const title = await findOnCanvas(
+        host,
+        '#section_services [data-inline-edit="title"]',
+      );
+      await typeOverAndLeave(title, "A new title");
+      expect(await outboxValue(workspaceId, "section_services.title")).toBe(
+        "A new title",
+      );
+      const saves = await waitForSaves(fetchMock);
+      expect(saves).toHaveLength(1);
+      const sent = JSON.parse(saves[0]![1]!.body as string) as {
+        edits: Array<{ path: string; value: unknown }>;
+      };
+      expect(sent.edits).toEqual([
+        expect.objectContaining({ path: "section_services.title" }),
+      ]);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    // The tests below prove that each kind of input the owner can make
+    // marks the text as changed, so its value is stored.
+
+    it(`stores text the owner pastes (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_input_paste_${modeName}`;
+      const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="title"]',
+      );
+      const stored = target.textContent!;
+      const source = document.createElement("textarea");
+      source.value = " and more";
+      document.body.append(source);
+      source.select();
+      await userEvent.copy();
+
+      placeCaret(target, stored.length);
+      await userEvent.paste();
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      expect(await outboxValue(workspaceId, "section_services.title")).toBe(
+        `${stored} and more`,
+      );
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`stores an undo the owner makes from the keyboard (${modeName})`, async () => {
+      const workspaceId = `workspace_browser_input_undo_${modeName}`;
+      const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="title"]',
+      );
+      const stored = target.textContent!;
+      placeCaret(target, stored.length);
+      await userEvent.keyboard("!");
+      target.blur();
+      expect(await outboxValue(workspaceId, "section_services.title")).toBe(
+        `${stored}!`,
+      );
+
+      // The undo is the only input of the second visit.
+      target.focus();
+      await userEvent.keyboard(
+        navigator.platform.startsWith("Mac")
+          ? "{Meta>}z{/Meta}"
+          : "{Control>}z{/Control}",
+      );
+      expect(target.textContent).toBe(stored);
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      // The text is back to its stored value, so the editor drops the edit.
+      let edit: unknown = "not read";
+      for (let index = 0; index < 100; index += 1) {
+        const record = await readContentEditorOutbox(workspaceId);
+        edit = record?.edits.find(
+          ({ path }) => path === "section_services.title",
+        );
+        if (edit === undefined) break;
+        await new Promise((resolve) => window.setTimeout(resolve, 10));
+      }
+      expect(edit).toBeUndefined();
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`stores text the owner writes with an input method (${modeName})`, async () => {
+      // An input method (IME) first shows a composition and then commits
+      // the chosen text. Chromium's DevTools protocol drives both steps.
+      const workspaceId = `workspace_browser_input_ime_${modeName}`;
+      const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
+      const target = await textInMode(
+        host,
+        '#section_services [data-inline-edit="title"]',
+      );
+      const stored = target.textContent!;
+      const compositions: string[] = [];
+      target.addEventListener("compositionend", (event) => {
+        compositions.push(event.data);
+      });
+
+      placeCaret(target, stored.length);
+      await cdp().send("Input.imeSetComposition", {
+        text: "にほん",
+        selectionStart: 3,
+        selectionEnd: 3,
+      });
+      await cdp().send("Input.insertText", { text: "日本" });
+      expect(compositions).toEqual(["日本"]);
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      expect(await outboxValue(workspaceId, "section_services.title")).toBe(
+        `${stored}日本`,
+      );
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it(`turns the line break of a single-line text into a space when the owner edits it (${modeName})`, async () => {
+      // A single-line text has no line breaks once the owner edits it. A
+      // visit alone keeps the stored line break; see the first test.
+      const workspaceId = `workspace_browser_breaks_single_${modeName}`;
+      const stored = "A studio partner\nFoundry Reference";
+      const { host } = await mountInlineTextEditor(
+        workspaceId,
+        mountedRoots,
+        withSectionTexts([
+          { section: "section_proof", field: "attribution", value: stored },
+        ]),
+      );
+      const target = await textInMode(
+        host,
+        '#section_proof [data-inline-edit="attribution"]',
+      );
+
+      placeCaret(target, stored.length);
+      await userEvent.keyboard("!");
+      target.blur();
+      expect(target.contentEditable).toBe(mode);
+
+      expect(
+        await outboxValue(workspaceId, "section_proof.attribution"),
+      ).toBe("A studio partner Foundry Reference!");
+      await clearContentEditorOutbox(workspaceId);
+    });
+  }
 });
