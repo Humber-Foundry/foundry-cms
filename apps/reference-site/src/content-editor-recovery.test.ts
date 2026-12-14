@@ -14,6 +14,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  addRecoveryConflicts,
   applyRecoveryEdit,
   applyStructuralRecovery,
   noTranslation,
@@ -1086,3 +1087,40 @@ describe("stale edit recovery", () => {
   });
 });
 
+describe("the conflicts from two recovery sources (#299)", () => {
+  const conflict = (
+    path: string,
+    currentValue: string,
+    language?: string,
+  ) => ({
+    path,
+    ...(language === undefined ? {} : { language }),
+    format: "plainText" as const,
+    value: "Mine",
+    baseValue: "Base",
+    currentValue,
+    reason: "changed" as const,
+  });
+
+  it("keeps the conflicts one source found when the other adds its own", () => {
+    const fromOutbox = [conflict("section_hero.title", "Theirs", "fr")];
+    const fromReload = [conflict("site_foundry_reference.footer", "Theirs")];
+
+    expect(addRecoveryConflicts(fromOutbox, fromReload)).toEqual([
+      ...fromOutbox,
+      ...fromReload,
+    ]);
+    expect(addRecoveryConflicts(fromOutbox, [])).toEqual(fromOutbox);
+  });
+
+  it("lists a conflict both sources found once, as the later one says", () => {
+    const earlier = conflict("section_hero.title", "Old", "fr");
+    const later = conflict("section_hero.title", "Theirs", "fr");
+    const english = conflict("section_hero.title", "Theirs");
+
+    expect(addRecoveryConflicts([earlier, english], [later])).toEqual([
+      english,
+      later,
+    ]);
+  });
+});

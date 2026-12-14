@@ -8,7 +8,10 @@ import {
   createRichTextDocumentFromPlainText,
   createSerializedRichTextDocument,
   findPageByCompositionSlotId,
+  findPageById,
   listEditableSiteFields,
+  toPageComposition,
+  type EditableSiteField,
   isPageCompositionSlotId,
   pageCompositionSlotId,
   pageFieldPath,
@@ -21,6 +24,7 @@ import {
 } from "@humber-foundry/site-definition";
 import { canonicalJson } from "@humber-foundry/application";
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { pageCompositionChanged } from "./page-composition-puck";
 
 const staleEditRecoveryPrefix = "foundry-cms:stale-edit-recovery";
 const maximumRecoveredEdits = 500;
@@ -141,6 +145,7 @@ export function translationRecoveryValues(
 export function translationRecoveryEdits(
   persisted: SiteDefinition,
   working: SiteDefinition,
+  base: SiteDefinition = persisted,
 ): StaleRecoveryEdit[] {
   const fields = new Map(
     listTranslatableSiteFields(working, installedPageComponentRegistry).map(
@@ -154,7 +159,7 @@ export function translationRecoveryEdits(
   );
   const earlier = (language: string, path: string): string => {
     const translation = findTranslation(
-      persisted,
+      base,
       language,
       path,
       installedPageComponentRegistry,
@@ -196,6 +201,97 @@ export function translationRecoveryEdits(
       baseValue: earlier(language, path),
       value: noTranslation,
     }) as StaleRecoveryEdit),
+  ];
+}
+
+/** The default-language field edits that turn `persisted` into `working`. */
+export function changedFieldEdits(
+  persisted: ReadonlyArray<EditableSiteField>,
+  working: ReadonlyArray<EditableSiteField>,
+): SiteDefinitionEdit[] {
+  const persistedValues = new Map(
+    persisted.map((field) => [field.path, field.value]),
+  );
+  return working
+    .filter(
+      (field) =>
+        JSON.stringify(persistedValues.get(field.path)) !==
+        JSON.stringify(field.value),
+    )
+    .map((field): SiteDefinitionEdit =>
+      field.format === "richText"
+        ? { path: field.path, format: "richText", value: field.value }
+        : { path: field.path, format: "plainText", value: field.value },
+    );
+}
+
+/**
+ * The recovery edits that hold every unsaved change in `working`: one
+ * structural record per changed page, the field edits those records do not
+ * already carry, and each translation under its language and path.
+ *
+ * The editor keeps these in the browser, so a crash or "Reload latest" does
+ * not lose the owner's work.
+ *
+ * `base` is the stored draft the owner started from. It is `persisted`
+ * except during a conflict: then `persisted` is the draft saved elsewhere,
+ * and the base must stay the draft from before it. Recovery offers a choice
+ * only when the latest value differs from the base, so a base taken from
+ * the draft saved elsewhere would put the owner's value back with no choice.
+ */
+export function draftRecoveryEdits(
+  persisted: SiteDefinition,
+  working: SiteDefinition,
+  base: SiteDefinition = persisted,
+): StaleRecoveryEdit[] {
+  const persistedFields = listEditableSiteFields(persisted);
+  const baseFields = new Map(
+    listEditableSiteFields(base).map((field) => [field.path, field.value]),
+  );
+  const fieldEdits = changedFieldEdits(
+    persistedFields,
+    listEditableSiteFields(working),
+  ).map((edit) => ({
+    ...edit,
+    baseValue: baseFields.get(edit.path) ?? "",
+  })) as StaleRecoveryEdit[];
+  // One structural record per changed page, written under that page's own
+  // slot id. A crash recovery reads the slot id back and restores each
+  // change to the page it was made on.
+  const compositionEdits: StaleRecoveryEdit[] = [];
+  let keptFieldEdits = fieldEdits;
+  for (const page of working.pages) {
+    const persistedPage = findPageById(persisted, page.id);
+    if (!pageCompositionChanged(persistedPage, page)) continue;
+    const composition = toPageComposition(page);
+    const basePage = findPageById(base, page.id);
+    compositionEdits.push({
+      path: composition.slotId,
+      value: JSON.stringify(composition),
+      baseValue: JSON.stringify(
+        // A page this draft has but the stored one does not started empty,
+        // so its whole structure is the change.
+        basePage === undefined
+          ? { slotId: composition.slotId, components: [] }
+          : toPageComposition(basePage),
+      ),
+    });
+    keptFieldEdits = excludeCompositionOwnedEdits(
+      keptFieldEdits,
+      page,
+      composition.components.filter(
+        (component) =>
+          persistedPage === undefined ||
+          !persistedPage.sections.some(({ id }) => id === component.id),
+      ),
+    );
+  }
+  return [
+    ...compositionEdits,
+    ...keptFieldEdits,
+    // Each translation is kept under its language and path, so a crash
+    // before the save does not lose the owner's French text (#299).
+    ...translationRecoveryEdits(persisted, working, base),
   ];
 }
 
@@ -615,6 +711,23 @@ export function mergeRecoverySources(
     }
   }
   return [...merged.values()];
+}
+
+/**
+ * The conflicts the owner must settle, after a recovery source adds its own.
+ * The editor reads two sources after a reload, the browser outbox and the
+ * "Reload latest" record, so one source must not replace the other's
+ * conflicts. A conflict both report is listed once, as the later one says.
+ */
+export function addRecoveryConflicts(
+  current: ReadonlyArray<StaleRecoveryConflict>,
+  added: ReadonlyArray<StaleRecoveryConflict>,
+): StaleRecoveryConflict[] {
+  const addedKeys = new Set(added.map((conflict) => recoveryEditKey(conflict)));
+  return [
+    ...current.filter((conflict) => !addedKeys.has(recoveryEditKey(conflict))),
+    ...added,
+  ];
 }
 
 /**

@@ -44,12 +44,14 @@ import {
 } from "../src/content-publication-client";
 import { sendContentRevisionAttempt } from "../src/content-revision-client";
 import {
+  addRecoveryConflicts,
   applyRecoveryEdit,
   applyStructuralRecovery,
   clearStaleEdits,
   comparableRecoveryBaseValue,
   comparableRecoveryValue,
-  excludeCompositionOwnedEdits,
+  changedFieldEdits,
+  draftRecoveryEdits,
   mergeStaleRecoveryEdits,
   mergeRecoverySources,
   noTranslation,
@@ -60,7 +62,6 @@ import {
   recoverStaleEdits,
   resolveStructuralRecovery,
   synchronizeStaleEdits,
-  translationRecoveryEdits,
   translationRecoveryValues,
   upgradeLegacyRichTextRecoveryEdit,
   type StaleRecoveryConflict,
@@ -77,6 +78,7 @@ import {
   editorPageForLinkPath,
   editorPageHref,
   fieldsForEditorPage,
+  recoveryReloadHref,
   resolveEditorLanguage,
   resolveEditorPage,
   type EditorPageSummary,
@@ -156,26 +158,6 @@ export const designFieldGroups = [
 
 function publicationIsActive(publication: PublicationRecord): boolean {
   return !["verified-live", "blocked", "failed"].includes(publication.status);
-}
-
-function changedFields(
-  persisted: ReadonlyArray<EditableSiteField>,
-  working: ReadonlyArray<EditableSiteField>,
-): SiteDefinitionEdit[] {
-  const persistedValues = new Map(
-    persisted.map((field) => [field.path, field.value]),
-  );
-  return working
-    .filter(
-      (field) =>
-        JSON.stringify(persistedValues.get(field.path)) !==
-        JSON.stringify(field.value),
-    )
-    .map((field): SiteDefinitionEdit =>
-      field.format === "richText"
-        ? { path: field.path, format: "richText", value: field.value }
-        : { path: field.path, format: "plainText", value: field.value },
-    );
 }
 
 export function ContentEditor({
@@ -451,7 +433,7 @@ export function ContentEditor({
     [workingFields],
   );
   const edits = useMemo(
-    () => changedFields(persistedFields, workingFields),
+    () => changedFieldEdits(persistedFields, workingFields),
     [persistedFields, workingFields],
   );
   /**
@@ -503,55 +485,14 @@ export function ContentEditor({
   const hasUnsavedEdits =
     edits.length > 0 || compositions.length > 0 || hasUnsavedTranslations;
   const recoverableEdits = useMemo<StaleRecoveryEdit[]>(
-    () => {
-      const fieldEdits = edits.map((edit) => ({
-        ...edit,
-        baseValue:
-          persistedFields.find((field) => field.path === edit.path)?.value ??
-          "",
-      }));
-      // One structural record per changed page, written under that page's own
-      // slot id. A crash recovery reads the slot id back and restores each
-      // change to the page it was made on.
-      const compositionEdits: StaleRecoveryEdit[] = [];
-      let keptFieldEdits = fieldEdits;
-      for (const { page, persistedPage, composition } of changedPages) {
-        compositionEdits.push({
-          path: composition.slotId,
-          value: JSON.stringify(composition),
-          baseValue: JSON.stringify(
-            // A page this draft has but the stored one does not started empty,
-            // so its whole structure is the change.
-            persistedPage === undefined
-              ? { slotId: composition.slotId, components: [] }
-              : toPageComposition(persistedPage),
-          ),
-        });
-        keptFieldEdits = excludeCompositionOwnedEdits(
-          keptFieldEdits,
-          page,
-          composition.components.filter(
-            (component) =>
-              persistedPage === undefined ||
-              !persistedPage.sections.some(({ id }) => id === component.id),
-          ),
-        );
-      }
-      return [
-        ...compositionEdits,
-        ...keptFieldEdits,
-        // Each translation is kept under its language and path, so a crash
-        // before the save does not lose the owner's French text (#299).
-        ...translationRecoveryEdits(
-          state.persistedDefinition,
-          state.workingDefinition,
-        ),
-      ];
-    },
+    () =>
+      draftRecoveryEdits(
+        state.persistedDefinition,
+        state.workingDefinition,
+        state.conflictBaseDefinition,
+      ),
     [
-      changedPages,
-      edits,
-      persistedFields,
+      state.conflictBaseDefinition,
       state.persistedDefinition,
       state.workingDefinition,
     ],
@@ -739,7 +680,9 @@ export function ContentEditor({
           );
           return;
         }
-        setRecoveryConflicts(conflicts);
+        setRecoveryConflicts((current) =>
+          addRecoveryConflicts(current, conflicts),
+        );
         if (
           conflicts.length === 0 &&
           record.baseRevision === state.persistedRevision &&
@@ -994,7 +937,9 @@ export function ContentEditor({
       recoveryPending.current,
       [...applied, ...nextConflicts],
     );
-    setRecoveryConflicts(nextConflicts);
+    setRecoveryConflicts((current) =>
+      addRecoveryConflicts(current, nextConflicts),
+    );
     if (nextConflicts.length > 0) {
       setMessage(
         "Some unsaved edits overlap newer values or changed field paths. Choose how to resolve each one.",
@@ -1650,10 +1595,7 @@ export function ContentEditor({
       ) {
         throw new Error("stale_edit_recovery_unavailable");
       }
-      const query = new URLSearchParams({
-        recovery: recoveryId,
-        recoverFrom: recoverySourceWorkspaceId,
-      });
+      let workspaceId: string = initialRevision.workspaceId;
       if (destination === "fresh") {
         pendingWorkspaceAttempt.current ??= {
           body: JSON.stringify({ operation: "create_workspace" }),
@@ -1675,13 +1617,18 @@ export function ContentEditor({
         ) {
           throw new Error("content_workspace_creation_failed");
         }
-        query.set("workspace", result.body.workspaceId);
-      } else {
-        query.set("workspace", initialRevision.workspaceId);
+        workspaceId = result.body.workspaceId;
       }
-      // Stay on the destination the owner is editing from.
+      // Stay on the destination, the page and the language the owner is
+      // editing in.
       window.location.assign(
-        `${window.location.pathname}?${query.toString()}`,
+        recoveryReloadHref(window.location.pathname, {
+          recoveryId,
+          sourceWorkspaceId: recoverySourceWorkspaceId,
+          workspaceId,
+          pageId: selectedPage.id,
+          language: addressLanguage,
+        }),
       );
     } catch {
       setCreatingWorkspace(false);

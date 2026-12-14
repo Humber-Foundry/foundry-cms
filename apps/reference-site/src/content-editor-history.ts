@@ -33,7 +33,9 @@ function pageCompositionIdentity(
   const page = findPageById(definition, pageId);
   return page === undefined
     ? ""
-    : JSON.stringify(toPageCompositionIdentity(page));
+    : JSON.stringify(
+        toPageCompositionIdentity(page, installedPageComponentRegistry),
+      );
 }
 
 /** Every page id either of the two drafts holds, without repeats. */
@@ -98,19 +100,28 @@ function concurrentFieldConflicts(
   incoming: SiteDefinition,
 ): ReadonlyArray<string> {
   const persisted = new Map(
-    listEditableSiteFields(state.persistedDefinition).map((field) => [
+    listEditableSiteFields(
+      state.persistedDefinition,
+      installedPageComponentRegistry,
+    ).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const external = new Map(
-    listEditableSiteFields(incoming).map((field) => [
+    listEditableSiteFields(
+      incoming,
+      installedPageComponentRegistry,
+    ).map((field) => [
       field.path,
       field.value,
     ]),
   );
   const working = new Map(
-    listEditableSiteFields(state.workingDefinition).map((field) => [
+    listEditableSiteFields(
+      state.workingDefinition,
+      installedPageComponentRegistry,
+    ).map((field) => [
       field.path,
       field.value,
     ]),
@@ -190,7 +201,8 @@ function restoreLocalEditableOwner(
   path: string,
   listFields: (
     definition: SiteDefinition,
-  ) => ReadonlyArray<Readonly<{ path: string }>> = listEditableSiteFields,
+  ) => ReadonlyArray<Readonly<{ path: string }>> = (definition) =>
+    listEditableSiteFields(definition, installedPageComponentRegistry),
 ): SiteDefinition | null {
   const baseFieldPaths = new Set(
     listFields(withoutAnySections(working)).map((field) => field.path),
@@ -256,12 +268,18 @@ function mergeExternalRevision(
   incoming: SiteDefinition,
 ) {
   const persisted = new Map(
-    listEditableSiteFields(state.persistedDefinition).map((field) => [
+    listEditableSiteFields(
+      state.persistedDefinition,
+      installedPageComponentRegistry,
+    ).map((field) => [
       field.path,
       field.value,
     ]),
   );
-  const workingFields = listEditableSiteFields(state.workingDefinition);
+  const workingFields = listEditableSiteFields(
+    state.workingDefinition,
+    installedPageComponentRegistry,
+  );
   const locallyDirtyPaths = new Set(
     workingFields
       .filter((field) => persisted.get(field.path) !== field.value)
@@ -280,7 +298,7 @@ function mergeExternalRevision(
   const incomingFields =
     concurrentCompositionConflicts(state, incoming).length > 0
       ? []
-      : listEditableSiteFields(incoming);
+      : listEditableSiteFields(incoming, installedPageComponentRegistry);
   // An unsaved structural change is kept on whichever page it was made on.
   // Each page's sections are matched within that page alone, so the order the
   // owner set on one page is never written onto another.
@@ -309,7 +327,11 @@ function mergeExternalRevision(
   );
   for (const field of workingFields) {
     if (!locallyDirtyPaths.has(field.path)) continue;
-    const updated = updateEditableSiteField(merged, field);
+    const updated = updateEditableSiteField(
+      merged,
+      field,
+      installedPageComponentRegistry,
+    );
     if (updated === null) {
       const restored = restoreLocalEditableOwner(
         merged,
@@ -323,11 +345,17 @@ function mergeExternalRevision(
         (definition, incomingField) =>
           locallyDirtyPaths.has(incomingField.path)
             ? definition
-            : (updateEditableSiteField(definition, incomingField) ??
+            : (updateEditableSiteField(
+                definition,
+                incomingField,
+                installedPageComponentRegistry,
+              ) ??
               definition),
         restored,
       );
-      merged = updateEditableSiteField(merged, field) ?? merged;
+      merged =
+        updateEditableSiteField(merged, field, installedPageComponentRegistry) ??
+        merged;
       continue;
     }
     merged = updated;
@@ -378,6 +406,13 @@ function mergeExternalRevision(
 export type ContentEditorState = Readonly<{
   persistedRevision: number;
   persistedDefinition: SiteDefinition;
+  /**
+   * During a conflict: the stored draft from before the revision saved
+   * elsewhere. Browser recovery keeps each unsaved value with its value in
+   * this draft, so "Reload latest" still offers "Keep latest" or "Use my
+   * value". Outside a conflict it is `undefined`.
+   */
+  conflictBaseDefinition?: SiteDefinition;
   workingDefinition: SiteDefinition;
   past: ReadonlyArray<SiteDefinition>;
   future: ReadonlyArray<SiteDefinition>;
@@ -627,19 +662,24 @@ export function contentEditorReducer(
         compositionConflicts.length > 0 ||
         fieldConflicts.length > 0 ||
         translationConflicts.length > 0;
+      const status = hasConflict
+        ? "conflict"
+        : state.status === "saved"
+          ? "saved"
+          : state.status;
       return {
         ...state,
         persistedDefinition: action.definition,
         persistedRevision: action.revision,
+        // The first conflict's base is kept through any later revision.
+        conflictBaseDefinition:
+          status === "conflict"
+            ? (state.conflictBaseDefinition ?? state.persistedDefinition)
+            : undefined,
         workingDefinition: mergeExternalRevision(state, action.definition),
         past: [],
         future: [],
-        status:
-          hasConflict
-            ? "conflict"
-            : state.status === "saved"
-              ? "saved"
-              : state.status,
+        status,
         errors: {
           // Keyed by the slot of the page that actually changed, so the
           // record says which page is in trouble. The editor renders errors by

@@ -226,6 +226,35 @@ export function editorPageHref(
   return `${path}?${parameters.toString()}`;
 }
 
+/**
+ * The address "Reload latest" and "Start a fresh draft" go to. It names the
+ * browser record that holds the unsaved edits, and it keeps the page and the
+ * language the owner was editing, so they come back to the same place.
+ */
+export function recoveryReloadHref(
+  pathname: string,
+  {
+    recoveryId,
+    sourceWorkspaceId,
+    workspaceId,
+    pageId,
+    language,
+  }: Readonly<{
+    recoveryId: string;
+    sourceWorkspaceId: string;
+    workspaceId: string;
+    pageId: string;
+    language?: string;
+  }>,
+): string {
+  const query = new URLSearchParams({
+    recovery: recoveryId,
+    recoverFrom: sourceWorkspaceId,
+    workspace: workspaceId,
+  });
+  return editorPageHref(`${pathname}?${query.toString()}`, pageId, language);
+}
+
 function splitOnce(value: string, separator: string): [string, string?] {
   const at = value.indexOf(separator);
   return at === -1

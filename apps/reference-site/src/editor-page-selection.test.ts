@@ -14,6 +14,7 @@ import {
 import {
   editorPageForLinkPath,
   editorPageHref,
+  recoveryReloadHref,
   fieldsForEditorPage,
   listEditorPages,
   readEditorLanguage,
@@ -138,6 +139,35 @@ describe("editorPageHref", () => {
     expect(
       editorPageHref("/dash/pages?workspace=w&page=page_about", "page_home"),
     ).toBe("/dash/pages?workspace=w&page=page_home");
+  });
+});
+
+describe("recoveryReloadHref (#299)", () => {
+  it("comes back to the page and the language the owner was editing", () => {
+    expect(
+      recoveryReloadHref("/dash/pages", {
+        recoveryId: "recovery_1",
+        sourceWorkspaceId: "workspace_old",
+        workspaceId: "workspace_one",
+        pageId: "page_about",
+        language: "fr",
+      }),
+    ).toBe(
+      "/dash/pages?recovery=recovery_1&recoverFrom=workspace_old&workspace=workspace_one&page=page_about&lang=fr",
+    );
+  });
+
+  it("names no language in the default language", () => {
+    expect(
+      recoveryReloadHref("/dash/pages", {
+        recoveryId: "recovery_1",
+        sourceWorkspaceId: "workspace_one",
+        workspaceId: "workspace_one",
+        pageId: "page_home",
+      }),
+    ).toBe(
+      "/dash/pages?recovery=recovery_1&recoverFrom=workspace_one&workspace=workspace_one&page=page_home",
+    );
   });
 });
 
