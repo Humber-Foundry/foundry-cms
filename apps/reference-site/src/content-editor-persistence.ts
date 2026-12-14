@@ -312,24 +312,33 @@ export function useContentEditorPersistence({
 
   // Browser recovery storage always holds every edit the working draft has
   // over the confirmed revision, and the save attempt that has no answer yet.
-  // Every save outcome writes it, conflict and stale too (#326).
+  // Every save outcome writes it, conflict and stale too, and so does every
+  // edit made while a save runs (#326).
+  //
+  // Every write goes through the workspace lock, in the order it was asked
+  // for, so a newer record always lands after an older one. `beginAttempt`
+  // and `acknowledge()` use the same lock.
   //
   // Two moments are skipped:
-  // - While recovered edits clash with the draft. The owner settles each
-  //   clash, and that step writes the record.
-  // - While a save runs without a stored attempt. That happens only after
-  //   the server has answered and `acknowledge()` is clearing the record. The
-  //   next write comes from the "saved" step, on the new revision.
+  // - While `recoveryBlocked` is set: recovered edits clash with the draft,
+  //   or the workspace opened stale. The stored record is then the only copy
+  //   of those edits, and the editor writes it only when the owner settles
+  //   each clash.
+  // - The moment after `acknowledge()` cleared the record, while the status
+  //   is still "saving". The working draft is still compared with the old
+  //   revision then. The "saved" step comes next and writes the record on the
+  //   new revision.
   useEffect(() => {
     if (
       !coordinated ||
       lifecycle.phase === "loading" ||
       recoveryBlocked ||
-      (editorStatus === "saving" && lifecycle.attempt === null)
+      (editorStatus === "saving" && lifecycle.phase === "ready")
     ) {
       return;
     }
-    void storeRecoveryRecord(edits, lifecycle.attempt).catch(() => {
+    const attempt = lifecycle.attempt;
+    void coordinate(() => storeRecoveryRecord(edits, attempt)).catch(() => {
       onStorageError(
         "Browser recovery storage could not record the latest edit. Keep this tab open until it is saved.",
       );

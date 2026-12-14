@@ -439,7 +439,9 @@ export function ContentEditor({
     baseRevision: state.persistedRevision,
     edits: recoverableEdits,
     editorStatus: state.status,
-    recoveryBlocked: recoveryConflicts.length > 0,
+    // A workspace that opened stale holds its recovered edits outside the
+    // draft, so the stored record is their only copy.
+    recoveryBlocked: recoveryConflicts.length > 0 || initialStale,
     onStorageError: setMessage,
   });
   /**
@@ -448,7 +450,7 @@ export function ContentEditor({
    * working draft equals the confirmed revision: the server may hold that
    * attempt, so it must be sent again before anything else (#326).
    */
-  const status: ContentEditorState["status"] =
+  const displayedStatus: ContentEditorState["status"] =
     state.status === "saved" && persistence.attempt !== null
       ? "dirty"
       : state.status;
@@ -456,7 +458,7 @@ export function ContentEditor({
   // revision does not: "dirty" and "saving" while a save is pending,
   // "conflict" while another session's revision has landed underneath, and
   // "stale" when the whole workspace is behind production.
-  const hasUnsavedChanges = status !== "saved";
+  const hasUnsavedChanges = displayedStatus !== "saved";
   const updateRichTextValidation = useCallback(
     (source: string, invalid: boolean) => {
       setInvalidRichTextSources((current) => {
@@ -541,10 +543,10 @@ export function ContentEditor({
           outboxAttemptMatchesWorkspace(record, initialRevision.workspaceId)
             ? record.attempt!
             : null;
+        if (attemptToResend !== null) {
+          persistence.restoreAttempt(attemptToResend);
+        }
         if (record.edits.length === 0) {
-          if (attemptToResend !== null) {
-            persistence.restoreAttempt(attemptToResend);
-          }
           return;
         }
         const recoveredEdits = record.edits.map((edit) =>
@@ -635,8 +637,6 @@ export function ContentEditor({
           recoveryPending.current = [];
           if (attemptToResend === null) {
             void persistence.storeEdits([]);
-          } else {
-            persistence.restoreAttempt(attemptToResend);
           }
           setMessage(
             "Your last unsaved edits were already in this draft.",
@@ -644,9 +644,6 @@ export function ContentEditor({
           return;
         }
         setRecoveryConflicts(conflicts);
-        if (attemptToResend !== null) {
-          persistence.restoreAttempt(attemptToResend);
-        }
         if (conflicts.length > 0) {
           setMessage(
             "Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.",
@@ -1207,7 +1204,7 @@ export function ContentEditor({
       !hasInvalidRichText &&
       persistence.coordinated &&
       persistence.ready &&
-      status === "dirty" &&
+      displayedStatus === "dirty" &&
       (recoverableEdits.length > 0 || persistence.attempt !== null) &&
       recoveryConflicts.length === 0,
     fingerprint: JSON.stringify(recoverableEdits),
@@ -1626,7 +1623,7 @@ export function ContentEditor({
   // publish — and stays in reach while the page below is edited. The order
   // left to right follows the order the work happens.
   const publicationNote =
-    status !== "saved"
+    displayedStatus !== "saved"
       ? ""
       : publication !== null
         ? publicationLabels[publication.status]
@@ -1637,7 +1634,7 @@ export function ContentEditor({
   // The chip answers one question — is my work safe? — in plain words. The
   // revision number stays available to tests and support as data, and to
   // anyone who opens the help tip, but it is never the chip's own copy.
-  const statusChipLabels: Record<typeof status, string> = {
+  const statusChipLabels: Record<typeof displayedStatus, string> = {
     saved: "Saved",
     saving: "Saving…",
     dirty: "Unsaved changes",
@@ -1646,10 +1643,10 @@ export function ContentEditor({
   };
   const statusChip = (
     <span
-      className={`state-label state-${status}`}
+      className={`state-label state-${displayedStatus}`}
       data-revision={state.persistedRevision}
     >
-      {statusChipLabels[status]}
+      {statusChipLabels[displayedStatus]}
       <HelpTip label="What's a revision number?">
         Revision {state.persistedRevision}. Every save creates a new
         revision, so support can find this exact version of your work.
@@ -1691,7 +1688,7 @@ export function ContentEditor({
     publicationBusy ||
     hasInvalidRichText ||
     edits.length > 0 ||
-    status !== "saved" ||
+    displayedStatus !== "saved" ||
     (!previewChecked && approvalId === null) ||
     (publication !== null && publicationIsActive(publication));
   /*
@@ -1709,9 +1706,9 @@ export function ContentEditor({
    * has offers only "I've copied this value" — so the text does not name them.
    */
   const saveStepText =
-    status === "saved"
+    displayedStatus === "saved"
       ? "All changes are saved."
-      : status === "conflict"
+      : displayedStatus === "conflict"
         ? "Someone else changed this draft. Deal with that notice first, then publish."
         : recoveryConflicts.length > 0
           ? "Recovered edits clash with this draft. Settle each one in the notice, then publish."
@@ -1726,7 +1723,7 @@ export function ContentEditor({
         <p className="publish-panel-title">Put this draft on the live site</p>
         <PublishingConnectionStatus />
         <ol className="publish-steps">
-          <li data-done={status === "saved"}>{saveStepText}</li>
+          <li data-done={displayedStatus === "saved"}>{saveStepText}</li>
           <li data-done={previewChecked}>
             {previewChecked ? (
               "You have looked at the preview."
@@ -1784,7 +1781,7 @@ export function ContentEditor({
 
   const workflowButtons = (
     <>
-      {status === "conflict" || status === "stale" ? (
+      {displayedStatus === "conflict" || displayedStatus === "stale" ? (
         <button
           type="button"
           className="copy-button"
@@ -1795,12 +1792,12 @@ export function ContentEditor({
             !recoverySourcesReady
           }
           onClick={() =>
-            void recoverEdits(status === "stale" ? "fresh" : "current")
+            void recoverEdits(displayedStatus === "stale" ? "fresh" : "current")
           }
         >
           {creatingWorkspace
             ? "Starting…"
-            : status === "stale"
+            : displayedStatus === "stale"
               ? "Start a fresh draft"
               : "Reload latest"}
         </button>
@@ -1808,7 +1805,7 @@ export function ContentEditor({
       {/* Saving is automatic. The button appears only while there is
         * something unsaved, so a failed autosave always leaves a way to save
         * by hand. */}
-      {status === "dirty" || status === "saving" ? (
+      {displayedStatus === "dirty" || displayedStatus === "saving" ? (
         <button
           type="button"
           className="copy-button"
@@ -1818,15 +1815,15 @@ export function ContentEditor({
               compositions.length === 0 &&
               persistence.attempt === null) ||
             hasInvalidRichText ||
-            status === "saving" ||
+            displayedStatus === "saving" ||
             editorLocked
           }
           onClick={startSave}
         >
-          {status === "saving" ? "Saving…" : "Save"}
+          {displayedStatus === "saving" ? "Saving…" : "Save"}
         </button>
       ) : null}
-      {status === "stale" ? null : (
+      {displayedStatus === "stale" ? null : (
         <button
           type="button"
           className="copy-button"
@@ -1849,17 +1846,17 @@ export function ContentEditor({
               : "Preview ↗"}
         </button>
       )}
-      {status === "stale" ? null : publishMenu}
+      {displayedStatus === "stale" ? null : publishMenu}
     </>
   );
 
   const notesNode =
-    publicationNote !== "" || message !== "" || status === "stale" ? (
+    publicationNote !== "" || message !== "" || displayedStatus === "stale" ? (
       <div className="editor-notes">
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
-        {status === "stale" ? (
+        {displayedStatus === "stale" ? (
           <p className="editor-message">
             This draft was made against an older version of the site. Start a
             fresh workspace to keep editing; these edits stay preserved.
@@ -2115,7 +2112,7 @@ export function ContentEditor({
           * the collapsed button still says at a glance whether work is safe. */}
         <span
           className="editor-mobile-menu-status"
-          data-status={status}
+          data-status={displayedStatus}
           aria-hidden="true"
         />
       </button>
@@ -2199,7 +2196,7 @@ export function ContentEditor({
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
-          {status === "stale" ? (
+          {displayedStatus === "stale" ? (
             <p className="editor-message">
               This draft was made against an older version of the site. Start a
               fresh workspace to keep editing; these edits stay preserved.
@@ -2253,7 +2250,7 @@ export function ContentEditor({
             onChange={(definition) => {
               if (
                 publicationBusy ||
-                contentEditorStatusLocked(status)
+                contentEditorStatusLocked(displayedStatus)
               ) {
                 return;
               }
