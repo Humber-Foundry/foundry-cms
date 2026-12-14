@@ -803,16 +803,31 @@ describe("a browser recovery record at the size limit (#343)", () => {
 
     const route = fakeRevisionsRoute(startDraft, 2);
     const reopened = mount(workspaceId, startDraft, 2);
+    // The editor says so when it reads the record. The save message
+    // replaces it later, so the test records every message it shows.
+    const unavailable =
+      "Browser recovery storage is unavailable. Keep this tab open until your edits are saved.";
+    let saidUnavailable = false;
+    const messages = new MutationObserver(() => {
+      if (reopened.host.textContent?.includes(unavailable) === true) {
+        saidUnavailable = true;
+      }
+    });
+    messages.observe(reopened.host, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
     // The owner can still edit, and the edit still reaches the server.
+    // A save starts only after the editor has read the stored record.
     await enterEditMode(reopened.host);
     await typeTitle(reopened.host, ownerTitle);
     await waitFor(
       () => newsletterTitle(route.stored()) === ownerTitle,
       "the owner's title to be saved",
     );
-    expect(reopened.host.textContent).toContain(
-      "Browser recovery storage is unavailable. Keep this tab open until your edits are saved.",
-    );
+    messages.disconnect();
+    expect(saidUnavailable, "the storage-unavailable message").toBe(true);
     const stored = await listContentEditorOutboxRecords(workspaceId);
     expect(
       stored.find(({ workspaceId: id }) => id === `${workspaceId}::closed_tab`)
