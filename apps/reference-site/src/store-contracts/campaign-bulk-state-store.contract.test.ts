@@ -25,7 +25,8 @@ import {
 // The cases cover the writes #304 changes: an audience snapshot whose
 // recipients each hold a language, and a v3 send artifact that holds the
 // email of each other complete language and only the total recipient count
-// (ADR-0071).
+// (ADR-0071). They also cover the refusal of a send whose stored revision
+// holds a link that cannot open in an email (ADR-0071 section 9).
 
 const { database } = useMigratedTestDatabase([
   "0001_human_access.sql",
@@ -352,5 +353,78 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
     ).resolves.toBeNull();
     const read = await store.findOperation({ siteId, operationId });
     expect(read?.audienceSnapshot).toEqual(bilingualSnapshot());
+  });
+
+  it("ends a refused preparation as blocked, with its reason and no lease", async () => {
+    const store = create();
+    const claimed = await claimedOperation(store);
+
+    const refused = await store.recordPreparationRefusal({
+      operation: claimed,
+      reason: "campaign_link_cannot_open",
+      now: "2026-08-01T00:04:02.000Z",
+    });
+
+    expect(refused).toMatchObject({
+      state: "blocked",
+      detail: "campaign_link_cannot_open",
+      leaseToken: null,
+      leaseExpiresAt: null,
+      audienceSnapshot: null,
+      sendArtifact: null,
+      providerSendProof: null,
+      updatedAt: "2026-08-01T00:04:02.000Z",
+    });
+    await expect(store.findOperation({ siteId, operationId })).resolves.toEqual(
+      refused,
+    );
+  });
+
+  it("refuses to end a preparation it does not hold the lease for", async () => {
+    const store = create();
+    const claimed = await claimedOperation(store);
+
+    await expect(
+      store.recordPreparationRefusal({
+        operation: { ...claimed, leaseToken: "another-lease" },
+        reason: "campaign_link_cannot_open",
+        now: "2026-08-01T00:04:02.000Z",
+      }),
+    ).rejects.toThrow("bulk_execution_lease_lost");
+    const read = await store.findOperation({ siteId, operationId });
+    expect(read).toMatchObject({ state: "preparing", detail: null });
+  });
+
+  it("refuses to end a send as blocked once the provider attempt has opened", async () => {
+    const store = create();
+    const saved = await store.saveAudienceSnapshot({
+      operation: await claimedOperation(store),
+      snapshot: bilingualSnapshot(),
+      sendArtifact: bilingualArtifact,
+      sendArtifactHash: "7".repeat(64),
+      now: "2026-08-01T00:04:02.000Z",
+    });
+    const committed = await store.recordArtifactPublication({
+      operation: saved!,
+      outcome: { outcome: "committed", commitSha: "8".repeat(40) },
+      now: "2026-08-01T00:04:03.000Z",
+    });
+    const attempting = await store.beginProviderAttempt({
+      operation: committed,
+      activeSubscriberIds: [...subscribers],
+      providerCampaignId: "provider-campaign-304",
+      providerSendProof: "9".repeat(64),
+      now: "2026-08-01T00:04:04.000Z",
+    });
+
+    await expect(
+      store.recordPreparationRefusal({
+        operation: attempting!,
+        reason: "campaign_link_cannot_open",
+        now: "2026-08-01T00:04:05.000Z",
+      }),
+    ).rejects.toThrow("bulk_execution_lease_lost");
+    const read = await store.findOperation({ siteId, operationId });
+    expect(read).toMatchObject({ state: "attempting" });
   });
 });

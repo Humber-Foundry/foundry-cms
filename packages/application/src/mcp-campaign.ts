@@ -4,6 +4,10 @@ import type {
 } from "./campaign-bulk-delivery";
 import { campaignSenderDetailsNotConfiguredReason } from "./campaign-channel-state";
 import {
+  campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
+} from "./campaign-renderer";
+import {
   CampaignScheduleProposalError,
   isCampaignScheduleProposalError,
   mcpCampaignOperationScopes,
@@ -179,6 +183,7 @@ const campaignNamedRefusals: Readonly<Record<string, string>> = {
   campaign_language_unknown: "This campaign is not written in that language.",
   campaign_shared_field_changed:
     "The images and the link address are the same in every language. Change them in the default language.",
+  [campaignLinkCannotOpenReason]: campaignLinkCannotOpenSentence,
   campaign_link_needs_site_address:
     "A link that starts with / needs the site's address, and it is not available here. Write the full address, starting with https://.",
 };

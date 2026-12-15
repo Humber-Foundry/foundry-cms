@@ -196,6 +196,11 @@ describe("what a refused step says", () => {
    * change here has to be a deliberate one.
    */
   it("keeps the words of every refusal that blocks a send", () => {
+    expect(refusalMessage("campaign_link_cannot_open")).toBe(
+      "This campaign has a link that cannot open in an email. Open the " +
+        "campaign and save it, then send again. " +
+        "Reason: campaign_link_cannot_open.",
+    );
     expect(refusalMessage("bulk_test_required")).toBe(
       "Send a test first. Reason: bulk_test_required.",
     );

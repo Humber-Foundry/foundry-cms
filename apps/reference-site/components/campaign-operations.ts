@@ -21,7 +21,11 @@ import type {
   CampaignTestDeliveryEvidence,
   RenderedCampaign,
 } from "@humber-foundry/application";
-import { campaignTestRecipientLimit } from "@humber-foundry/application";
+import {
+  campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
+  campaignTestRecipientLimit,
+} from "@humber-foundry/application";
 import {
   mediaAssetIdFromImageAddress,
   mediaImageSrc,
@@ -269,6 +273,7 @@ const refusalSentences: Readonly<Record<string, string>> = {
     "The email provider is not answering. Try again in a few minutes.",
   campaign_revision_conflict:
     "Someone else changed this email. Reload the page and look again.",
+  [campaignLinkCannotOpenReason]: campaignLinkCannotOpenSentence,
 };
 
 /**

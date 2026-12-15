@@ -2077,3 +2077,155 @@ describe("the bulk state report counts recipients per language (ADR-0071)", () =
     expect(report.sendOperation?.recipientCountByLanguage).toEqual({ en: 2 });
   });
 });
+
+describe("a stored revision with a link that cannot open in an email (ADR-0071)", () => {
+  const sentence =
+    "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+  const resolvedTime = {
+    localDateTime: "2026-08-01T00:10:00",
+    ianaTimeZone: "UTC",
+    utcOffsetChoice: "+00:00",
+    executeAtUtc: "2026-08-01T00:10:00.000Z",
+    timeZoneDatabaseVersion: "2026a",
+  } as const;
+
+  /**
+   * The tested source with a call-to-action address that starts with `/`, as
+   * a revision saved before #304 can hold. The test evidence is unchanged,
+   * so only the link check can refuse it.
+   */
+  async function sourceWithSitePathLink(): Promise<CampaignBulkSource> {
+    const tested = await source();
+    return {
+      ...tested,
+      revision: {
+        ...tested.revision,
+        callToAction: { label: "Read", href: "/en/read" },
+      },
+    };
+  }
+
+  function publisherSpy() {
+    const published: string[] = [];
+    const publisher: CampaignBulkArtifactPublisher = {
+      async publish({ operationId }) {
+        published.push(operationId);
+        return { outcome: "committed", commitSha: "b".repeat(40) };
+      },
+      async reconcile() {
+        return { outcome: "not_found" };
+      },
+    };
+    return { published, publisher };
+  }
+
+  it("refuses the approval and saves no authorization", async () => {
+    const { application, providerRequests } = fixture({
+      loadSource: () => sourceWithSitePathLink(),
+    });
+
+    await expect(authorize(application)).rejects.toMatchObject({
+      code: "campaign_link_cannot_open",
+    });
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.authorization).toBeNull();
+    expect(providerRequests).toHaveLength(0);
+  });
+
+  it("refuses a schedule and a send now, and creates no schedule or send", async () => {
+    let linkCannotOpen = false;
+    const { application, providerRequests } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+    });
+    const authorized = await authorize(application);
+    linkCannotOpen = true;
+
+    await expect(
+      application.commands.activateSchedule({
+        actor: owner,
+        requestId: "bulk-schedule-link-0001",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+        resolvedTime,
+      }),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    await expect(
+      application.commands.sendNow({
+        actor: owner,
+        requestId: "bulk-send-now-link-0001",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+      }),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.schedule).toBeNull();
+    expect(state.sendOperation).toBeNull();
+    expect(providerRequests).toHaveLength(0);
+  });
+
+  it("ends a send scheduled before the change as blocked, with words the Owner can read", async () => {
+    let linkCannotOpen = false;
+    const { published, publisher } = publisherSpy();
+    const { application, advanceTo, providerRequests } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      artifactPublisher: publisher,
+    });
+    const authorized = await authorize(application);
+    await application.commands.activateSchedule({
+      actor: owner,
+      requestId: "bulk-schedule-link-0002",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+      resolvedTime,
+    });
+    // The stored revision is read again when the send runs.
+    linkCannotOpen = true;
+    advanceTo("2026-08-01T00:11:00.000Z");
+    const claimed = await application.scheduler.claimDue();
+
+    const executed = await application.scheduler.execute(
+      claimed!.id,
+      claimed!.leaseToken,
+    );
+
+    expect(executed).toMatchObject({
+      state: "blocked",
+      detail: "campaign_link_cannot_open",
+      leaseToken: null,
+      audienceSnapshot: null,
+      sendArtifact: null,
+    });
+    expect(providerRequests).toHaveLength(0);
+    expect(published).toHaveLength(0);
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.sendOperation).toMatchObject({
+      state: "blocked",
+      detail: sentence,
+    });
+
+    // A retry of the same revision is refused the same way and sends nothing.
+    const retried = await application.commands.retrySend({
+      actor: owner,
+      requestId: "bulk-retry-link-0001",
+      campaignId,
+      operationId: claimed!.id,
+    });
+    expect(retried).toMatchObject({
+      state: "blocked",
+      detail: "campaign_link_cannot_open",
+    });
+    expect(providerRequests).toHaveLength(0);
+    expect(published).toHaveLength(0);
+  });
+});

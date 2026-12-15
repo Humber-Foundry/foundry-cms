@@ -5,7 +5,11 @@ import {
   sha256CanonicalJson,
 } from "./deterministic-hash";
 import { AccessDeniedError } from "./human-access";
-import { renderCampaignRevision } from "./campaign-renderer";
+import {
+  campaignLinkCannotOpenReason,
+  campaignRevisionHasLinkThatCannotOpen,
+  renderCampaignRevision,
+} from "./campaign-renderer";
 import {
   campaignSenderDetailsNotConfiguredReason,
   refuseCommandsExcept,
@@ -844,6 +848,12 @@ export function createCampaignTestDeliveryApplication({
       );
     }
     const { campaign, revision } = current;
+    // A revision saved before #304 can hold a link that starts with `/`. It
+    // cannot open in an email, so the test is refused before anything is
+    // stored, reserved or sent (ADR-0071).
+    if (campaignRevisionHasLinkThatCannotOpen(revision)) {
+      throw new CampaignValidationError(campaignLinkCannotOpenReason);
+    }
     const capabilities = await adapter.capabilities();
     assertCapabilities(capabilities);
     const senderConfigurationFingerprint =

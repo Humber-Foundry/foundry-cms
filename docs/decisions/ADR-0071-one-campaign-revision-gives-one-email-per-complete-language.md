@@ -172,27 +172,49 @@ is open in [#438](https://github.com/Humber-Foundry/foundry-cms/issues/438).
 These counts are for the Owner, who holds the data. They stay in D1 and are
 never written to the Git artifact.
 
-### 9. Every link on the site is written as a full address
+### 9. A campaign link to a site page is stored as a full address
 
 An email opens outside the site, so a link that starts with `/` cannot
 open. When a campaign is saved, the call-to-action address and each link in
 the email body that starts with `/` is made absolute against the site's
-canonical origin. This uses `absoluteSiteUrl`, the same helper that makes a
-gallery picture absolute. It applies to the default text and to each
-language, so a French reader's "Lire la suite" opens the French post. An
-`https`, `mailto` or `#` link is kept as written, so its bytes do not
-change. If the site has no canonical origin, a save with such a link is
-refused (`campaign_link_needs_site_address`), because a bare path is never
-written into an email. The dashboard always has the site's address. The MCP
-runtime has none today, so over MCP a link must be a full `https` address.
+canonical origin with `absoluteSiteUrl`, the helper that makes a gallery
+picture absolute. It applies to the default text and to each language, so a
+French reader's "Lire la suite" opens the French post. An `https`, `mailto`
+or `#` link is kept as written, so its bytes do not change. If the site has
+no canonical origin, a save with such a link is refused
+(`campaign_link_needs_site_address`), because a bare path is never written
+into an email. The dashboard always has the site's address. The MCP runtime
+has none, so over MCP a link must be a full `https` address.
 
 The rule runs when a revision is saved, not when a stored revision is
-rendered. A stored revision keeps its bytes and its fingerprint. A campaign
-whose stored link starts with `/` gets the full address, and so new bytes,
-when it is next saved. That save writes a new revision, which already makes
-an earlier test stale (`bulk_test_stale`), so the Owner sends a new test and
-approves again, as after any edit. Until that save, a stored revision still
-holds the bare path, as it did before #304.
+rendered. A stored revision keeps its bytes and its fingerprint. A revision
+saved before #304 can still hold a link that starts with `/`. Every save
+makes those links absolute, in the default text and in each language. This
+includes a save in a language other than the default, so the shared
+call-to-action address is compared as a full address and is not refused as
+a shared change.
+
+A send-time guard (`campaign_link_cannot_open`) refuses a stored revision
+that still holds such a link. One check, `campaignRevisionHasLinkThatCannotOpen`,
+covers the call to action and the body, in every language. It runs at each
+step where the Owner is present: the test send, the approval, scheduling and
+send now. On a refusal nothing is stored, reserved or sent, and the Owner
+reads:
+
+> This campaign has a link that cannot open in an email. Open the campaign
+> and save it, then send again.
+
+The bulk send runs the same check as its last step before anything is
+published to Git or sent to the provider, for a campaign scheduled before
+this change. On a refusal it ends the send operation as `blocked`, the
+existing state for a send stopped before any provider request. Its `detail`
+holds `campaign_link_cannot_open`, and the send status shows the sentence
+above in the dashboard and in `foundry.campaign.status`. The dashboard shows
+a `blocked` send as a failed send. It is never a silent skip. A send whose
+provider attempt has opened is never ended this way; it is refused and sends
+nothing. The guard changes no stored data and no fingerprint. Saving the
+campaign writes a new revision, and the Owner sends a new test and approves
+again, as after any edit.
 
 ## Consequences
 

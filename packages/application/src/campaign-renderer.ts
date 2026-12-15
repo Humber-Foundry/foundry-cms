@@ -148,19 +148,33 @@ function validateCampaignImage(
   return Object.freeze({ url, alt });
 }
 
+/** The longest call-to-action address a campaign accepts. */
+const callToActionHrefMaxLength = 2_000;
+
+/** The longest body link the rich-text validator accepts. */
+const bodyLinkMaxLength = 2_048;
+
 /**
- * Make a link that starts with `/` absolute against the site's canonical
- * origin, the same way as a gallery picture. An email opens outside the site,
- * so a bare path is a link that cannot open. An `https`, `mailto` or `#` link
- * is kept as written. Without the site's address a bare path is refused,
- * because it must never be written into an email.
+ * A link that starts with `/` is a path on the site. An email opens outside
+ * the site, so such a link cannot open in an email.
+ */
+function isSitePathLink(href: string): boolean {
+  return href.startsWith("/");
+}
+
+/**
+ * Make a link that starts with `/` absolute with `absoluteSiteUrl`, the helper
+ * that makes a gallery picture absolute. An `https`, `mailto` or `#` link is
+ * kept as written. Without the site's address, a link that starts with `/` is
+ * refused (`campaign_link_needs_site_address`), because a bare path must never
+ * be written into an email. A full address that is too long is refused too.
  */
 function absoluteCampaignLink(
   href: string,
   siteCanonicalOrigin: string,
   maximum: number,
 ): string {
-  if (!href.startsWith("/")) {
+  if (!isSitePathLink(href)) {
     return href;
   }
   const absolute = absoluteSiteUrl(siteCanonicalOrigin, href as `/${string}`);
@@ -173,54 +187,31 @@ function absoluteCampaignLink(
   return absolute;
 }
 
-/** The longest body link the rich-text validator accepts. */
-const bodyLinkMaxLength = 2_048;
-
-function absoluteTextLinks(
-  children: ReadonlyArray<RichTextText>,
-  siteCanonicalOrigin: string,
-): RichTextText[] {
-  return children.map((text) => ({
-    ...text,
-    marks: text.marks.map((mark) =>
-      typeof mark === "object" && mark.type === "link"
-        ? {
-            ...mark,
-            href: absoluteCampaignLink(
-              mark.href,
-              siteCanonicalOrigin,
-              bodyLinkMaxLength,
-            ),
-          }
-        : mark,
-    ),
-  }));
-}
-
-function absoluteParagraphLinks(
-  paragraph: RichTextParagraph,
-  siteCanonicalOrigin: string,
-): RichTextParagraph {
-  return {
-    ...paragraph,
-    children: absoluteTextLinks(paragraph.children, siteCanonicalOrigin),
-  };
-}
-
 /**
- * Make every inline body image and every body link absolute, refusing any
- * that cannot be sent. The rich-text validator has already accepted each image
- * `src` and each link `href`. An image follows the same two-form rule as the
- * header and share images: a `/api/media/<assetId>` reference is made absolute
- * and any other path is refused. A link that starts with `/` is made absolute
- * (see `absoluteCampaignLink`).
+ * Give every body link and every body picture of a document to `change`, and
+ * return the document with the values it gives back. This is the one walk over
+ * the blocks that hold links: paragraph, heading, blockquote and both lists.
  */
-function absoluteEmailContent(
+function mapEmailContentAddresses(
   document: RichTextDocument,
-  siteCanonicalOrigin: string,
+  change: Readonly<{
+    link: (href: string) => string;
+    image: (src: string) => string;
+  }>,
 ): RichTextDocument {
-  const paragraph = (block: RichTextParagraph) =>
-    absoluteParagraphLinks(block, siteCanonicalOrigin);
+  const texts = (children: ReadonlyArray<RichTextText>): RichTextText[] =>
+    children.map((text) => ({
+      ...text,
+      marks: text.marks.map((mark) =>
+        typeof mark === "object" && mark.type === "link"
+          ? { ...mark, href: change.link(mark.href) }
+          : mark,
+      ),
+    }));
+  const paragraph = (block: RichTextParagraph): RichTextParagraph => ({
+    ...block,
+    children: texts(block.children),
+  });
   const list = <
     List extends Extract<RichTextBlock, { type: "bulletList" | "orderedList" }>,
   >(
@@ -235,29 +226,142 @@ function absoluteEmailContent(
   const children = document.children.map((block) =>
     visitRichTextBlock<RichTextBlock>(block, {
       paragraph,
-      heading: (heading) => ({
-        ...heading,
-        children: absoluteTextLinks(heading.children, siteCanonicalOrigin),
-      }),
+      heading: (heading) => ({ ...heading, children: texts(heading.children) }),
       blockquote: (quote) => ({
         ...quote,
         children: quote.children.map(paragraph),
       }),
       bulletList: list,
       orderedList: list,
-      image: (image) => {
-        const src = absoluteCampaignImageAddress(
-          image.src,
-          siteCanonicalOrigin,
-        );
-        if (src === null) {
-          throw new CampaignValidationError("campaign_image_invalid");
-        }
-        return { ...image, src };
-      },
+      image: (image) => ({ ...image, src: change.image(image.src) }),
     }),
   );
   return { ...document, children };
+}
+
+/**
+ * Make every inline body image and every body link absolute, refusing any
+ * that cannot be sent. The rich-text validator has already accepted each image
+ * `src` and each link `href`. An image follows the same two-form rule as the
+ * header and share images: a `/api/media/<assetId>` reference is made absolute
+ * and any other path is refused. A link that starts with `/` is made absolute
+ * (see `absoluteCampaignLink`).
+ */
+function absoluteEmailContent(
+  document: RichTextDocument,
+  siteCanonicalOrigin: string,
+): RichTextDocument {
+  return mapEmailContentAddresses(document, {
+    link: (href) =>
+      absoluteCampaignLink(href, siteCanonicalOrigin, bodyLinkMaxLength),
+    image: (src) => {
+      const absolute = absoluteCampaignImageAddress(src, siteCanonicalOrigin);
+      if (absolute === null) {
+        throw new CampaignValidationError("campaign_image_invalid");
+      }
+      return absolute;
+    },
+  });
+}
+
+type CampaignRevisionLinks = Pick<
+  CampaignRevision,
+  "callToAction" | "emailContent" | "translations"
+>;
+
+/**
+ * Give every link of a stored revision to `change`: the call-to-action
+ * address and the body links, in the default text and in each language.
+ * Pictures are left as they are.
+ */
+function mapCampaignRevisionLinks<Revision extends CampaignRevisionLinks>(
+  revision: Revision,
+  change: (href: string, maximum: number) => string,
+): Revision {
+  const body = (document: RichTextDocument) =>
+    mapEmailContentAddresses(document, {
+      link: (href) => change(href, bodyLinkMaxLength),
+      image: (src) => src,
+    });
+  const translations =
+    revision.translations === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(revision.translations).map(([language, fields]) => {
+            const href = fields["callToAction.href"];
+            const content = fields.emailContent;
+            return [
+              language,
+              {
+                ...fields,
+                ...(href === undefined || typeof href.value !== "string"
+                  ? {}
+                  : {
+                      "callToAction.href": {
+                        ...href,
+                        value: change(href.value, callToActionHrefMaxLength),
+                      },
+                    }),
+                ...(content === undefined || typeof content.value === "string"
+                  ? {}
+                  : { emailContent: { ...content, value: body(content.value) } }),
+              },
+            ];
+          }),
+        );
+  return {
+    ...revision,
+    callToAction: {
+      ...revision.callToAction,
+      href: change(revision.callToAction.href, callToActionHrefMaxLength),
+    },
+    emailContent: body(revision.emailContent),
+    ...(translations === undefined ? {} : { translations }),
+  };
+}
+
+/**
+ * What the Owner reads when a stored revision holds a link that cannot open
+ * in an email (`campaign_link_cannot_open`). The dashboard, MCP and the bulk
+ * send status all show these words.
+ */
+export const campaignLinkCannotOpenReason = "campaign_link_cannot_open";
+
+export const campaignLinkCannotOpenSentence =
+  "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+
+/**
+ * True when a stored revision still holds a link that starts with `/`, in
+ * the call to action or the body, in any language. A revision saved before
+ * #304 can hold one. It cannot open in an email, so a test send, an approval,
+ * a schedule and the bulk send refuse it (`campaign_link_cannot_open`) until
+ * the campaign is saved again (ADR-0071).
+ */
+export function campaignRevisionHasLinkThatCannotOpen(
+  revision: CampaignRevisionLinks,
+): boolean {
+  let found = false;
+  mapCampaignRevisionLinks(revision, (href) => {
+    if (isSitePathLink(href)) found = true;
+    return href;
+  });
+  return found;
+}
+
+/**
+ * The stored revision with every link that starts with `/` made absolute, in
+ * the default text and in each language. A save uses it, so that saving a
+ * campaign fixes a link that cannot open. Other values are not changed.
+ */
+export function campaignRevisionWithAbsoluteLinks<
+  Revision extends CampaignRevisionLinks,
+>(revision: Revision, siteCanonicalOrigin: string): Revision {
+  if (!campaignRevisionHasLinkThatCannotOpen(revision)) {
+    return revision;
+  }
+  return mapCampaignRevisionLinks(revision, (href, maximum) =>
+    absoluteCampaignLink(href, siteCanonicalOrigin, maximum),
+  );
 }
 
 /**
@@ -305,13 +409,20 @@ export function validateCampaignInput(
       input.shareImage,
       siteCanonicalOrigin,
     );
-    const href = requireText(input.callToAction.href, 2_000);
+    const href = requireText(
+      input.callToAction.href,
+      callToActionHrefMaxLength,
+    );
     if (!safeLink.test(href)) {
       throw new CampaignValidationError();
     }
     const callToAction = Object.freeze({
       label: requireText(input.callToAction.label, 200),
-      href: absoluteCampaignLink(href, siteCanonicalOrigin, 2_000),
+      href: absoluteCampaignLink(
+        href,
+        siteCanonicalOrigin,
+        callToActionHrefMaxLength,
+      ),
     });
     const emailContent = deepFreeze(
       absoluteEmailContent(

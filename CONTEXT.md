@@ -362,6 +362,13 @@ header image, share image or an inline body image in any language. The public me
 it, because a campaign image is meant to be seen by every recipient. See
 ADR-0014.
 
+**Campaign link** — The call-to-action address or a link in the email body.
+A link to a page on the site is stored as a full address, because a link that
+starts with `/` cannot open in an email. A save makes such a link absolute
+against the site's canonical origin. A stored revision that still holds one is
+refused at the test send, the approval, scheduling and the bulk send
+(`campaign_link_cannot_open`) until the campaign is saved again. See ADR-0071.
+
 **Derived campaign** — A campaign initially copied from one post revision. The
 source relationship records provenance only; later post edits never mutate the
 campaign.

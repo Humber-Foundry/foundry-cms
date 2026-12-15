@@ -6,7 +6,12 @@ import {
   sha256CanonicalJson,
   sha256Text,
 } from "./deterministic-hash";
-import { renderCampaignRevision } from "./campaign-renderer";
+import {
+  campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
+  campaignRevisionHasLinkThatCannotOpen,
+  renderCampaignRevision,
+} from "./campaign-renderer";
 import {
   campaignLegacyLanguage,
   recipientCampaignLanguage,
@@ -485,6 +490,19 @@ export type CampaignBulkStateStore = Readonly<{
     operation: CampaignBulkSendOperation;
     now: string;
   }): Promise<void>;
+  /**
+   * End a send that was refused before any provider request as `blocked`,
+   * the state a send stopped before the provider already takes. Its `detail`
+   * names the reason, and the dashboard shows it as a failed send. Only this
+   * executor's own lease on an operation still in `preparing`, with no
+   * provider proof, can be ended this way. Anything else is refused with
+   * `bulk_execution_lease_lost`.
+   */
+  recordPreparationRefusal(input: {
+    operation: CampaignBulkSendOperation;
+    reason: string;
+    now: string;
+  }): Promise<CampaignBulkSendOperation>;
   beginProviderAttempt(input: {
     operation: CampaignBulkSendOperation;
     activeSubscriberIds: ReadonlyArray<string>;
@@ -620,7 +638,11 @@ export function campaignBulkStateReport(
             recipientCountByLanguage: recipientCountByLanguage(
               state.operation,
             ),
-            detail: state.operation.detail,
+            // A refusal this module records carries the Owner's words.
+            detail:
+              state.operation.detail === campaignLinkCannotOpenReason
+                ? campaignLinkCannotOpenSentence
+                : state.operation.detail,
             updatedAt: state.operation.updatedAt,
           }),
   });
@@ -929,6 +951,17 @@ async function requireExactAuthorizationSource(
   return evidence;
 }
 
+/**
+ * Refuse a stored revision that still holds a link that starts with `/`.
+ * Approval, scheduling and a send now refuse it while the Owner is present;
+ * the bulk send records it as a failed send instead (ADR-0071).
+ */
+function requireLinksThatOpen(revision: CampaignRevision) {
+  if (campaignRevisionHasLinkThatCannotOpen(revision)) {
+    throw new CampaignBulkDeliveryError(campaignLinkCannotOpenReason);
+  }
+}
+
 function artifactBytes(artifact: CampaignBulkSendArtifact) {
   return `${canonicalJson(artifact)}\n`;
 }
@@ -1168,6 +1201,7 @@ export function createCampaignBulkDeliveryApplication({
     ) {
       throw new CampaignBulkDeliveryError("bulk_test_stale");
     }
+    requireLinksThatOpen(source.revision);
     const now = clock().toISOString();
     const exactAuthorizationFingerprint = await authorizationFingerprint(
       source.evidence,
@@ -1224,6 +1258,7 @@ export function createCampaignBulkDeliveryApplication({
     }
     const source = await loadSource(campaignId, authorization.testExecutionId);
     await requireExactAuthorizationSource(authorization, source, true);
+    requireLinksThatOpen(source.revision);
     return { owner, source, authorization };
   }
 
@@ -1522,6 +1557,26 @@ export function createCampaignBulkDeliveryApplication({
     ) {
       const authorization = activeAuthorization;
       let operation = claimedOperation;
+      // The last check before anything is published or sent. A campaign
+      // scheduled before #304 can hold a link that cannot open in an email.
+      // Nothing goes to Git or the provider. The send ends as `blocked`, which
+      // the dashboard shows as a failed send with the Owner's reason
+      // (ADR-0071).
+      if (campaignRevisionHasLinkThatCannotOpen(source.revision)) {
+        if (
+          operation.state === "preparing" &&
+          operation.providerSendProof === null
+        ) {
+          return store.recordPreparationRefusal({
+            operation,
+            reason: campaignLinkCannotOpenReason,
+            now: clock().toISOString(),
+          });
+        }
+        // An attempt that has opened is never ended here, because a request
+        // may exist. It is refused and sends nothing.
+        throw new CampaignBulkDeliveryError(campaignLinkCannotOpenReason);
+      }
       // An audience snapshot is immutable once a provider attempt has opened,
       // because only then can a request exist that a replacement would
       // contradict. Until then a negative subscriber state that appears after

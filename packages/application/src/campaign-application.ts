@@ -1,6 +1,7 @@
 import { blogPostPath } from "@humber-foundry/site-definition";
 
 import {
+  campaignRevisionWithAbsoluteLinks,
   campaignShareImageFromPost,
   renderCampaignRevision,
   validateCampaignChannelConfiguration,
@@ -868,6 +869,13 @@ export function createCampaignApplication({
           requireConfiguredChannel(),
           siteCanonicalOrigin,
         );
+        // A save makes every stored link that starts with `/` absolute, in
+        // the default text and in each language, so saving a campaign fixes
+        // a link that cannot open in an email (ADR-0071).
+        const stored = campaignRevisionWithAbsoluteLinks(
+          currentRevision,
+          siteCanonicalOrigin,
+        );
         const site = await readPublishedSite();
         // A derived campaign keeps the post's languages: a language the post
         // is not shown in has no address to link to.
@@ -880,18 +888,14 @@ export function createCampaignApplication({
             : undefined,
         );
         if (language === undefined || language === written.default) {
-          languageWrite = languageParts(written, currentRevision.translations);
+          languageWrite = languageParts(written, stored.translations);
         } else {
           if (!written.available.includes(language)) {
             throw new CampaignValidationError("campaign_language_unknown");
           }
           languageWrite = languageParts(
             written,
-            campaignTranslationsWithLanguageEdit(
-              currentRevision,
-              language,
-              authored,
-            ),
+            campaignTranslationsWithLanguageEdit(stored, language, authored),
           );
           // A language edit writes only that language's text. The default
           // text stays as it is.
@@ -901,8 +905,8 @@ export function createCampaignApplication({
             previewText: currentRevision.previewText,
             headerImage: currentRevision.headerImage ?? null,
             shareImage: currentRevision.shareImage ?? null,
-            callToAction: currentRevision.callToAction,
-            emailContent: currentRevision.emailContent,
+            callToAction: stored.callToAction,
+            emailContent: stored.emailContent,
           });
         }
       } catch (error) {

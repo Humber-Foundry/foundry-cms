@@ -406,6 +406,27 @@ describe("mcp campaign assistance", () => {
     expect(success.result).not.toHaveProperty("eligibleSubscriberCount");
   });
 
+  it("refuses a test of a revision whose link cannot open, in the Owner's words", async () => {
+    const harness = fixture({
+      async requestTest() {
+        throw new CampaignValidationError("campaign_link_cannot_open");
+      },
+    });
+    harness.activeGrant([mcpCampaignTestScope]);
+    await expect(
+      harness.application.requestTest(
+        principal([mcpCampaignTestScope]),
+        { campaignId, idempotencyKey },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "campaign_link_cannot_open",
+      message:
+        "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.",
+    });
+  });
+
   it("requests a test without naming or returning recipients", async () => {
     const harness = fixture();
     harness.activeGrant([mcpCampaignTestScope]);
@@ -1053,6 +1074,10 @@ describe("mcp campaign languages (ADR-0071)", () => {
     [
       "campaign_shared_field_changed",
       "The images and the link address are the same in every language. Change them in the default language.",
+    ],
+    [
+      "campaign_link_cannot_open",
+      "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.",
     ],
     [
       "campaign_link_needs_site_address",
