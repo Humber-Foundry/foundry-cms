@@ -8,6 +8,7 @@ import {
   type SiteHref,
 } from "@humber-foundry/site-definition";
 
+import { siteWithBlog, translatedId } from "./test-support/two-language-blog";
 import { twoPageSiteDefinition } from "./test-support/two-page-site-definition";
 
 const mocks = vi.hoisted(() => ({
@@ -340,8 +341,9 @@ describe("buildRevisionPreviewLinks with a language (#301)", () => {
 
   it("keeps the blog links inside the preview", () => {
     const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
-    const { definition } = withSecondPage();
-    const [post] = definition.blog.posts;
+    // A two-language site whose post has a French address, `portes-ouvertes`.
+    const definition = siteWithBlog();
+    const post = definition.blog.posts.find(({ id }) => id === translatedId);
     if (post === undefined) throw new Error("no_post");
     // A French page links to the preview's own blog routes, in the default
     // language, and never to a public blog address (#302).
