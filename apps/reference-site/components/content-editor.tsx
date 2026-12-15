@@ -46,6 +46,7 @@ import {
   refreshContentPublication,
   releaseMarkerRefusal,
   sendContentPublicationAttempt,
+  type OwnerMessageWithDetail,
 } from "../src/content-publication-client";
 import { sendContentRevisionAttempt } from "../src/content-revision-client";
 import {
@@ -260,9 +261,8 @@ export function ContentEditor({
   // Technical detail for the current message, shown behind "Technical
   // details" (ADR-0046 section 2). It belongs to one message only, so it
   // shows only while that message is the one on screen.
-  const [messageDetail, setMessageDetail] = useState<
-    Readonly<{ message: string; technicalDetail: string }> | null
-  >(null);
+  const [messageDetail, setMessageDetail] =
+    useState<OwnerMessageWithDetail | null>(null);
   const technicalDetails =
     messageDetail !== null && messageDetail.message === message ? (
       <details className="connection-status-details">

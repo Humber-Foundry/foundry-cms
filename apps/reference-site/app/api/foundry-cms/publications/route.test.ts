@@ -427,6 +427,45 @@ describe("content publication endpoint", () => {
     );
   });
 
+  it("keeps a deployment retry that meets no release marker resumable, not refused (#386)", async () => {
+    // Only a new publish is refused for a missing release marker. A retry
+    // belongs to a publication that already has a commit, so it keeps the
+    // resumable path.
+    const existing = {
+      id: `publish_${"2".repeat(32)}`,
+      workspaceId: "workspace_publish",
+      status: "failed",
+      commitSha: "c".repeat(40),
+    };
+    mocks.get.mockResolvedValue(existing);
+    mocks.retryDeployment.mockRejectedValue(
+      new ReleaseMarkerUnavailableError(),
+    );
+    let resumable = false;
+    mocks.executeMutation.mockImplementation(
+      async ({ execute }: { execute(): Promise<Response> }) => {
+        try {
+          return await execute();
+        } catch (error) {
+          resumable =
+            (error as Error).name === "HumanMutationExecutionResumableError";
+          return Response.json({ error: "retryable" }, { status: 503 });
+        }
+      },
+    );
+
+    const response = await POST(
+      request({
+        operation: "retry_deployment",
+        workspaceId: "workspace_publish",
+        publicationId: existing.id,
+      }),
+    );
+
+    expect(resumable).toBe(true);
+    expect(response.status).toBe(503);
+  });
+
   it("does not expose a workspace publication to an unauthorized actor", async () => {
     mocks.requireExistingAccess.mockRejectedValue(
       new (await import("@humber-foundry/application")).ContentWorkspaceAccessError(),

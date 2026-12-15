@@ -45,10 +45,11 @@ export class GitHubContentPublisherConfigurationError extends Error {
 }
 
 /**
- * The live site did not report a release marker, so it cannot be verified as
- * live. A build with no release marker answers 503 at
- * `/.well-known/foundry-release.json`, so a publish from it is refused
- * before any commit (#386). The message stays `release_marker_unavailable`.
+ * The live site answered that its build has no release marker: a 503 with
+ * `{ "error": "release_marker_unavailable" }` from
+ * `/.well-known/foundry-release.json`. Such a build is never reported live,
+ * so a publish from it is refused before any commit (#386). The message
+ * stays `release_marker_unavailable`.
  */
 export class ReleaseMarkerUnavailableError extends Error {
   constructor() {
@@ -950,7 +951,25 @@ export function createGitHubContentPublisher({
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
-      throw new ReleaseMarkerUnavailableError();
+      // Only the site's own answer for a build with no release marker names
+      // that case. Any other failure, such as a short 503 during a deploy of
+      // a built site, stays a plain error that can be retried.
+      if (
+        response.status === 503 &&
+        (await response
+          .json()
+          .then(
+            (body: unknown) =>
+              typeof body === "object" &&
+              body !== null &&
+              "error" in body &&
+              body.error === "release_marker_unavailable",
+          )
+          .catch(() => false))
+      ) {
+        throw new ReleaseMarkerUnavailableError();
+      }
+      throw new Error("release_marker_unavailable");
     }
     const marker: unknown = await response.json();
     return (

@@ -22,6 +22,12 @@ export function ownerOnlyRefusal(body: unknown): string | null {
   return null;
 }
 
+/** A plain sentence for the owner, and the technical detail behind it. */
+export type OwnerMessageWithDetail = Readonly<{
+  message: string;
+  technicalDetail: string;
+}>;
+
 /**
  * What the owner sees when the publications route refuses a publish because
  * the live site has no release marker yet (#386), or `null` for any other
@@ -31,7 +37,7 @@ export function ownerOnlyRefusal(body: unknown): string | null {
  */
 export function releaseMarkerRefusal(
   body: unknown,
-): Readonly<{ message: string; technicalDetail: string }> | null {
+): OwnerMessageWithDetail | null {
   if (
     typeof body === "object" &&
     body !== null &&

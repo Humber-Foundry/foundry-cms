@@ -161,11 +161,6 @@ function domainErrorResponse(error: unknown): Response | null {
   if (error instanceof ContentWorkspaceAccessError) {
     return Response.json({ error: "workspace_access_denied" }, { status: 403 });
   }
-  // The live site has no release marker, so the publish was refused before
-  // any commit. A build with no release marker cannot publish (#386).
-  if (error instanceof ReleaseMarkerUnavailableError) {
-    return Response.json({ error: "release_marker_unavailable" }, { status: 409 });
-  }
   return null;
 }
 
@@ -385,6 +380,18 @@ export async function POST(request: Request) {
           });
           return Response.json({ publication }, { status: 202 });
         } catch (error) {
+          // The live site's build has no release marker, so the new publish
+          // was refused before any commit (#386). Other operations keep the
+          // resumable path.
+          if (
+            command.operation === "publish" &&
+            error instanceof ReleaseMarkerUnavailableError
+          ) {
+            return Response.json(
+              { error: "release_marker_unavailable" },
+              { status: 409 },
+            );
+          }
           const domain = domainErrorResponse(error);
           if (domain !== null) {
             return domain;
