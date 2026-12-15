@@ -6,7 +6,7 @@ import {
   cloudflareContextImporters,
   forbiddenWorkerModuleChains,
   reachableOwnWorkerModules,
-  serverOnlyThrowText,
+  bundleHoldsServerOnlyText,
 } from "./lib/worker-bundle-boundary.mjs";
 import { run, siteRoot } from "./lib/worker-harness.mjs";
 
@@ -72,7 +72,7 @@ try {
     throw new Error("deploy_dry_run_wrote_no_bundle");
   }
   for (const name of bundles) {
-    if ((await readFile(join(directory, name), "utf8")).includes(serverOnlyThrowText)) {
+    if (bundleHoldsServerOnlyText(await readFile(join(directory, name), "utf8"))) {
       failures.push(`${name} holds the text that server-only throws`);
     }
   }

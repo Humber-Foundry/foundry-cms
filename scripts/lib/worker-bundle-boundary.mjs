@@ -18,13 +18,19 @@
  */
 
 /**
- * The full message that `node_modules/server-only/index.js` throws. esbuild
- * joins its two string parts, so a bundle that holds server-only holds this
- * text in one piece. A shorter part could match a module that only names the
- * message, such as the MCP failure report's table (#387).
+ * The first sentence of the message that `node_modules/server-only/index.js`
+ * throws. The package writes the message as two string parts. A bundler may
+ * join them or keep them apart, and the first sentence is whole in both forms.
+ * No module of ours may hold this sentence whole: the MCP failure report keeps
+ * only a hash of the message (#387).
  */
 export const serverOnlyThrowText =
-  "This module cannot be imported from a Client Component module. It should only be used from a Server Component.";
+  "This module cannot be imported from a Client Component module";
+
+/** True when bundle text holds the message that server-only throws. */
+export function bundleHoldsServerOnlyText(text) {
+  return text.includes(serverOnlyThrowText);
+}
 
 const forbiddenModulePattern =
   /(^|\/)node_modules\/server-only\/|(^|\/)foundry\/site-definition\.server\.tsx?$/u;

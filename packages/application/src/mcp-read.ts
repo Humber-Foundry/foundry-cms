@@ -530,24 +530,34 @@ export const reportableMcpErrorNames: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Known diagnostic messages, matched on their exact text, and the fixed code
- * reported for each (#387). Every other message is reported as
- * `message_withheld`, because a message can quote stored content. Add an
- * entry only for a fixed string that holds no data.
+ * The 32-bit FNV-1a hash of a text, over its UTF-16 code units. The MCP
+ * failure report compares messages by this hash, so the Worker bundle holds
+ * no plaintext of a known message (#387).
  */
-export const reportableMcpErrorMessages: ReadonlyMap<string, string> = new Map([
-  // node_modules/server-only/index.js, outside the react-server build. The
-  // text is joined here so the Worker bundle never holds it in one piece:
-  // `npm run verify:worker-boundary` fails on a bundle that holds the text
-  // server-only throws.
-  [
-    [
-      "This module cannot be imported from a Client Component module.",
-      "It should only be used from a Server Component.",
-    ].join(" "),
-    "server_only_module_reached",
-  ],
-]);
+export function mcpErrorMessageHash(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Known diagnostic messages, as the `mcpErrorMessageHash` of their exact
+ * text, and the fixed code reported for each (#387). Every other message is
+ * reported as `message_withheld`, because a message can quote stored content.
+ * Add an entry only for a fixed string that holds no data.
+ *
+ * The table keeps a hash, not the text, because `npm run
+ * verify:worker-boundary` fails on a Worker bundle that holds the
+ * server-only message. A test checks each hash against the real text.
+ */
+export const reportableMcpErrorMessageHashes: ReadonlyMap<number, string> =
+  new Map([
+    // node_modules/server-only/index.js, outside the react-server build.
+    [0xbce591ef, "server_only_module_reached"],
+  ]);
 
 function reportedErrorName(error: unknown): string {
   const name = error instanceof Error ? error.name : typeof error;
@@ -556,7 +566,10 @@ function reportedErrorName(error: unknown): string {
 
 function reportedErrorMessage(error: unknown): string {
   if (!(error instanceof Error)) return "";
-  return reportableMcpErrorMessages.get(error.message) ?? "message_withheld";
+  return (
+    reportableMcpErrorMessageHashes.get(mcpErrorMessageHash(error.message)) ??
+    "message_withheld"
+  );
 }
 
 export function createMcpReadApplication({
@@ -599,7 +612,7 @@ export function createMcpReadApplication({
    * stored content: a JSON.parse SyntaxError quotes the text it read. So the
    * class name passes only when it is in `reportableMcpErrorNames`, and the
    * message is reported only as the fixed code that
-   * `reportableMcpErrorMessages` gives for its exact text. Anything else is
+   * `reportableMcpErrorMessageHashes` gives for its exact text. Anything else is
    * reported as `name_withheld` or `message_withheld`.
    */
   reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;

@@ -26,6 +26,8 @@ import {
   createMcpReadApplication,
   createPublishedSiteBundle,
   createSiteApplication,
+  mcpErrorMessageHash,
+  reportableMcpErrorMessageHashes,
   type McpConnectionGrant,
   type McpReadAuditEvent,
   type McpUnexpectedFailure,
@@ -222,6 +224,24 @@ describe("the report of an unexpected MCP failure (#387)", () => {
     const answered = JSON.stringify(await answer);
     expect(answered).not.toContain("server_only_module_reached");
     expect(answered).not.toContain("Client Component");
+  });
+
+  it("keeps the hash of the exact message the real server-only package throws", () => {
+    let serverOnlyFailure: unknown;
+    try {
+      createRequire(import.meta.url)("server-only");
+    } catch (error) {
+      serverOnlyFailure = error;
+    }
+    expect(serverOnlyFailure).toBeInstanceOf(Error);
+    const message = (serverOnlyFailure as Error).message;
+
+    expect(reportableMcpErrorMessageHashes.get(mcpErrorMessageHash(message))).toBe(
+      "server_only_module_reached",
+    );
+    expect([...reportableMcpErrorMessageHashes.keys()]).toEqual([
+      mcpErrorMessageHash(message),
+    ]);
   });
 
   it("withholds a one-word message, even when it looks like a code", async () => {

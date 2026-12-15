@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import { describe, expect, it } from "vitest";
 
 import {
+  bundleHoldsServerOnlyText,
   cloudflareContextImporters,
   forbiddenWorkerModuleChains,
   reachableOwnWorkerModules,
@@ -136,7 +138,35 @@ describe("the custom Worker bundle boundary (#387)", () => {
     }
 
     expect(thrown).toBeInstanceOf(Error);
-    expect(thrown.message).toBe(serverOnlyThrowText);
+    expect(thrown.message.startsWith(serverOnlyThrowText)).toBe(true);
+  });
+
+  it("finds server-only in a bundle where esbuild joined its message", () => {
+    const bundle =
+      'throw new Error("This module cannot be imported from a Client Component module. It should only be used from a Server Component.");';
+
+    expect(bundleHoldsServerOnlyText(bundle)).toBe(true);
+  });
+
+  it("finds server-only in a bundle that keeps its message in two parts", () => {
+    const bundle = [
+      "throw new Error(",
+      '  "This module cannot be imported from a Client Component module. " +',
+      '    "It should only be used from a Server Component."',
+      ");",
+    ].join("\n");
+
+    expect(bundleHoldsServerOnlyText(bundle)).toBe(true);
+  });
+
+  it("does not find server-only in the MCP failure report's own source", () => {
+    const source = readFileSync(
+      new URL("../../packages/application/src/mcp-read.ts", import.meta.url),
+      "utf8",
+    );
+
+    expect(source).toContain("server_only_module_reached");
+    expect(bundleHoldsServerOnlyText(source)).toBe(false);
   });
 
   it("refuses a metafile without the Worker entry", () => {
