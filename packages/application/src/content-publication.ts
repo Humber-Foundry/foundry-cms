@@ -508,9 +508,9 @@ export class ContentPublicationIdempotencyError extends Error {
 /**
  * The check that the approved production base is live failed before the
  * publish claimed its row (#386). The publish claimed no publication row and
- * made no commit. The message and the
- * cause are the probe's own, so a caller can tell why the check failed.
- * The same failure after the claim is not wrapped: it keeps its own handling.
+ * made no commit. The message and the cause are the probe's own, so a caller
+ * can tell why the check failed. The same failure after the claim is not
+ * wrapped: it keeps its own handling.
  */
 export class ContentPublicationReleaseCheckFailedError extends Error {
   constructor(cause: unknown) {
