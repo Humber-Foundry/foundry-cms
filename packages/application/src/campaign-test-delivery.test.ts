@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import {
+  referenceSiteDefinition,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 import {
   createRichTextDocumentFromPlainText,
   createSiteId,
@@ -13,6 +16,7 @@ import {
   createCampaignApplication,
   createCampaignTestDeliveryApplication,
   createInMemoryCampaignTestDeliveryStore,
+  campaignTestRecipientLimit,
   type CampaignEditableInput,
   type NewsletterDeliveryAdapter,
   type NewsletterProviderOwnershipEvidence,
@@ -71,6 +75,8 @@ const campaignChannel = {
 const channelConfiguration =
   configuredCampaignChannel(campaignChannel);
 const testProviderMessageId = "<foundry-test-message@brevo.test>";
+/** The published site a fixture writes campaigns for. A case may change it. */
+let publishedSite: SiteDefinition = referenceSiteDefinition;
 
 function testProviderReceipt() {
   return {
@@ -120,7 +126,7 @@ function createFixture(
     identifyActor: () => authorizedMembership.id,
     findPostRevision: async () => null,
     resolveAudience: async () => ({ eligibleSubscriberCount: 3 }),
-    readPublishedSite: async () => referenceSiteDefinition,
+    readPublishedSite: async () => publishedSite,
     campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
     channelConfiguration,
     siteCanonicalOrigin: "https://example.test",
@@ -1872,5 +1878,115 @@ describe("campaign test delivery without the sender details", () => {
     ).rejects.toThrow("campaign_sender_details_not_configured");
     expect(adapter.prepareTest).not.toHaveBeenCalled();
     expect(adapter.sendTest).not.toHaveBeenCalled();
+  });
+});
+
+describe("a test of a campaign in more than one language (ADR-0071)", () => {
+  beforeEach(() => {
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+    };
+  });
+  afterEach(() => {
+    publishedSite = referenceSiteDefinition;
+  });
+
+  async function createBilingualCampaign(
+    campaignApplication: ReturnType<typeof createCampaignApplication>,
+  ) {
+    const created = await createCampaign(campaignApplication);
+    return campaignApplication.commands.edit({
+      actor,
+      requestId: "campaign-french-text",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      language: "fr",
+      input: {
+        ...input,
+        subject: "Une campagne de test exacte",
+        previewText: "Relisez cet envoi exact.",
+        callToAction: { ...input.callToAction, label: "Lire la suite" },
+        emailContent: createRichTextDocumentFromPlainText("Corps exact."),
+      },
+    });
+  }
+
+  it("sends every language to each test recipient and reserves one message per language", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const edited = await createBilingualCampaign(campaignApplication);
+
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "bilingual-test-2x2",
+      campaignId: edited.campaign.id,
+      testRecipientIds: ["owner-primary", "owner-second"],
+    });
+
+    expect(result.state).toBe("accepted");
+    expect(deliveryStore.listBudgetReservations()).toEqual([4]);
+    const sent = vi.mocked(adapter.sendTest).mock.calls[0]![0];
+    expect(sent.renderedCampaign.languages.map(({ language }) => language))
+      .toEqual(["en", "fr"]);
+    expect(sent.recipients).toHaveLength(2);
+  });
+
+  it("refuses a test of 2 languages to 3 people whole, sending and reserving nothing", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const edited = await createBilingualCampaign(campaignApplication);
+
+    await expect(
+      application.commands.requestTest({
+        actor,
+        requestId: "bilingual-test-2x3",
+        campaignId: edited.campaign.id,
+        testRecipientIds: ["owner-primary", "owner-second", "owner-third"],
+      }),
+    ).rejects.toThrow("test_recipient_language_limit");
+    expect(deliveryStore.listBudgetReservations()).toEqual([]);
+    expect(adapter.prepareTest).not.toHaveBeenCalled();
+    expect(adapter.sendTest).not.toHaveBeenCalled();
+    expect(deliveryStore.list()).toEqual([]);
+  });
+
+  it("keeps a campaign in one language exactly as before: 5 test recipients, 5 reserved", async () => {
+    publishedSite = referenceSiteDefinition;
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const recipients = ["one", "two", "three", "four", "five"].map(
+      (name) => `owner-${name}`,
+    );
+
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "one-language-test-5",
+      campaignId: created.campaign.id,
+      testRecipientIds: recipients,
+    });
+
+    expect(result.state).toBe("accepted");
+    expect(deliveryStore.listBudgetReservations()).toEqual([5]);
+  });
+});
+
+describe("how many people one test can go to", () => {
+  it("is 5 divided by the number of languages, rounded down", () => {
+    expect(campaignTestRecipientLimit(1)).toBe(5);
+    expect(campaignTestRecipientLimit(2)).toBe(2);
+    expect(campaignTestRecipientLimit(3)).toBe(1);
+    expect(campaignTestRecipientLimit(5)).toBe(1);
   });
 });

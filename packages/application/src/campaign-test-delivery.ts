@@ -246,6 +246,19 @@ export interface CampaignTestDeliveryStore {
 }
 
 export const maximumCampaignTestRecipients = 5;
+
+/**
+ * The most messages one test may send. A test sends every language's email
+ * to each test recipient, so this counts recipients × languages. It is the
+ * same number as the recipient limit, so a campaign in one language tests
+ * exactly as before (ADR-0071). The stored budget row counts messages.
+ */
+export const maximumCampaignTestMessages = maximumCampaignTestRecipients;
+
+/** How many people one test can go to when the email has `languageCount` languages. */
+export function campaignTestRecipientLimit(languageCount: number): number {
+  return Math.floor(maximumCampaignTestMessages / Math.max(1, languageCount));
+}
 export const maximumCampaignTestsPerRevisionWindow = 5;
 export const campaignTestRateLimitWindowMs = 60 * 60 * 1_000;
 export const maximumProviderTestRecipientsPerDay = 50;
@@ -858,6 +871,14 @@ export function createCampaignTestDeliveryApplication({
       revision,
       audience.eligibleSubscriberCount,
     );
+    // Every language goes to each test recipient. A test that does not fit
+    // is refused whole, before anything is reserved or sent.
+    if (
+      testRecipientIds.length >
+        campaignTestRecipientLimit(rendered.languages.length)
+    ) {
+      throw new CampaignValidationError("test_recipient_language_limit");
+    }
     let configuredRecipients =
       await resolveTestRecipients(testRecipientIds);
     assertResolvedRecipients(testRecipientIds, configuredRecipients);
@@ -1141,7 +1162,7 @@ export function createCampaignTestDeliveryApplication({
         providerOwnershipEvidence.accountScopeFingerprint,
       executionId: operation.executionId,
       attemptNumber: operation.attemptNumber,
-      recipientCount: configuredRecipients.length,
+      recipientCount: configuredRecipients.length * rendered.languages.length,
       budgetDay: attemptStartedAt.toISOString().slice(0, 10),
       reservedAt: attemptStartedAt.toISOString(),
     });
@@ -1689,6 +1710,8 @@ export function createCampaignTestDeliveryApplication({
 export function createInMemoryCampaignTestDeliveryStore():
   CampaignTestDeliveryStore & {
     list(): ReadonlyArray<CampaignTestDeliveryOperation>;
+    /** Every daily budget reservation, for a test to read. */
+    listBudgetReservations(): ReadonlyArray<number>;
     persistReceiptConfirmation(
       confirmation: CampaignTestReceiptConfirmation,
     ): Promise<CampaignTestReceiptConfirmation>;
@@ -1704,6 +1727,8 @@ export function createInMemoryCampaignTestDeliveryStore():
   }) => `${operation.siteId}:${operation.actorId}:${operation.requestId}`;
   const store: CampaignTestDeliveryStore & {
     list(): ReadonlyArray<CampaignTestDeliveryOperation>;
+    /** Every daily budget reservation, for a test to read. */
+    listBudgetReservations(): ReadonlyArray<number>;
     persistReceiptConfirmation(
       confirmation: CampaignTestReceiptConfirmation,
     ): Promise<CampaignTestReceiptConfirmation>;
@@ -1965,6 +1990,9 @@ export function createInMemoryCampaignTestDeliveryStore():
     },
     list() {
       return [...operations.values()];
+    },
+    listBudgetReservations() {
+      return [...dailyRecipientReservations.values()];
     },
   };
   return Object.freeze(store);
