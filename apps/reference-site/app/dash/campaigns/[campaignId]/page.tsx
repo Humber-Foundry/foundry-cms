@@ -13,7 +13,7 @@ import { campaignListHref } from "@/components/campaign-links";
 import { DashboardBackLink } from "@/components/dashboard-back-link";
 import { DashboardPageHeader } from "@/components/dashboard-page-header";
 import { CampaignScreen } from "@/components/campaign-screen";
-import { loadCampaignRequestContext } from "@/src/campaign-runtime";
+import { loadDashboardCampaignRequestContext } from "@/src/dashboard-request-contexts";
 import { campaignEditorMedia } from "@/src/campaign-editor-media";
 import {
   loadDashboardWorkspace,
@@ -48,7 +48,7 @@ export default async function DashboardCampaignPage({
   );
   const definition = await loadPublishedDefinition();
   const mutationToken = await loadMutationToken();
-  const campaignContext = await loadCampaignRequestContext(await headers());
+  const campaignContext = await loadDashboardCampaignRequestContext(await headers());
 
   // An id that is not a campaign id is a dead link, not a fault. It is checked
   // on its own so that a real fault inside the reads below stays visible

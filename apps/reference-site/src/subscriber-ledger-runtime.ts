@@ -15,7 +15,6 @@ import {
 
 import {
   authorizeAuthenticatedHumanIdentity,
-  loadHumanAccessRequestContext,
   loadHumanIdentityRequestContext,
   type AuthenticatedHumanIdentityContext,
   type HumanAccessRequestContext,
@@ -29,9 +28,7 @@ import {
 import { installedSite } from "../foundry/site-definition.server";
 
 export type SubscriberLedgerRequestContext = Readonly<{
-  identity: Awaited<
-    ReturnType<typeof loadHumanAccessRequestContext>
-  >["identity"];
+  identity: HumanAccessRequestContext["identity"];
   application: SubscriberLedgerApplication;
 }>;
 
@@ -42,9 +39,7 @@ async function createContext({
   store,
   identityKeySecret,
 }: {
-  humanContext: Awaited<
-    ReturnType<typeof authorizeAuthenticatedHumanIdentity>
-  >;
+  humanContext: HumanAccessRequestContext;
   store: SubscriberLedgerStore;
   identityKeySecret: string;
 }): Promise<SubscriberLedgerRequestContext> {
@@ -94,14 +89,17 @@ export async function authorizeSubscriberLedgerIdentity(
   });
 }
 
-export async function loadSubscriberLedgerRequestContext(
-  requestHeaders: Headers,
+/**
+ * The subscriber ledger for a person the caller has already loaded and
+ * authorized. It loads no person itself. An API route loads the person with
+ * `loadHumanIdentityRequestContext` and uses `authorizeSubscriberLedgerIdentity`;
+ * a page under /dash uses `loadDashboardSubscriberLedgerRequestContext` (#413).
+ */
+export async function subscriberLedgerRequestContextFor(
+  humanContext: HumanAccessRequestContext,
 ) {
   const dependencies = await loadDependencies();
-  return createContext({
-    humanContext: await loadHumanAccessRequestContext(requestHeaders),
-    ...dependencies,
-  });
+  return createContext({ humanContext, ...dependencies });
 }
 
 /**
