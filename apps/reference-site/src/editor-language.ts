@@ -2,9 +2,12 @@ import {
   editorPageFieldPaths,
   languageName,
   pageFieldPath,
+  setSectionHiddenIn,
   type PageSection,
   type SiteDefinition,
+  type SiteLanguages,
   type SitePage,
+  type Translations,
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
@@ -20,6 +23,11 @@ import { parseRecoveryEditKey } from "./content-editor-recovery";
 
 const languageList = new Intl.ListFormat("en", { type: "conjunction" });
 
+/** The English names of some languages as one list, such as "English and French". */
+export function listOfLanguageNames(tags: ReadonlyArray<string>): string {
+  return languageList.format(tags.map(languageName));
+}
+
 /**
  * The sentence a recovery message adds when some recovered texts are in
  * another language, such as " Some are in French." An edit carries a
@@ -33,7 +41,7 @@ export function recoveredLanguagesNote(
   ];
   return languages.length === 0
     ? ""
-    : ` Some are in ${languageList.format(languages.map(languageName))}.`;
+    : ` Some are in ${listOfLanguageNames(languages)}.`;
 }
 
 /**
@@ -55,7 +63,7 @@ export function conflictNote(
   ];
   return languages.length === 0
     ? ""
-    : `Text you have not saved was changed elsewhere. Some of it is in ${languageList.format(languages.map(languageName))}.`;
+    : `Text you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
 }
 
 /**
@@ -174,45 +182,104 @@ export function sectionIdOfFieldPath(
 }
 
 /**
- * The field paths of one page in field-list order: the page's own fields, the
- * texts the canvas edits, the fields of the whole site, and the fields of
- * every post. MCP counts a page's translations from the same list.
+ * The field paths a page's count covers, in field-list order: the page's own
+ * fields, the texts the canvas edits, and the fields of the whole site. MCP
+ * and the Pages list count a page's translations from the same list. A post's
+ * fields are not in it (issue #300).
  */
 function pageFieldOrder(definition: SiteDefinition, pageId: string): string[] {
   return editorPageFieldPaths(definition, pageId, installedPageComponentRegistry);
 }
 
 /**
- * The texts that need a translation on one page, in the order the field list
- * shows them: the page's own texts, the texts of the whole site, and the
- * texts of every post shown in the language. "Next missing text" walks this
- * list.
- */
-export function missingTranslationsInFieldOrder(
-  definition: SiteDefinition,
-  pageId: string,
-  missingPaths: ReadonlySet<string>,
-): string[] {
-  return pageFieldOrder(definition, pageId).filter((path) =>
-    missingPaths.has(path),
-  );
-}
-
-/**
- * The missing text "Next missing text" goes to: the first one after `after`
- * in field-list order, else the first one on the page. `after` may be a text
- * that is no longer missing, because the owner has just translated it.
+ * The text "Next missing text" (or "Next text to check") goes to: the first
+ * one of `paths` after `after` in the page's field-list order, else the first
+ * one. `after` may be a text that is no longer in `paths`, because the owner
+ * has just translated it.
  */
 export function nextMissingTranslation(
   definition: SiteDefinition,
   pageId: string,
-  missingPaths: ReadonlySet<string>,
+  paths: ReadonlySet<string>,
   after: string | undefined,
 ): string | undefined {
   const order = pageFieldOrder(definition, pageId);
-  const missing = order.filter((path) => missingPaths.has(path));
+  const candidates = order.filter((path) => paths.has(path));
   const from = after === undefined ? -1 : order.indexOf(after);
   return (
-    missing.find((path) => order.indexOf(path) > from) ?? missing[0]
+    candidates.find((path) => order.indexOf(path) > from) ?? candidates[0]
   );
+}
+
+/**
+ * For each field path, the languages that hold a translation of it, in the
+ * order of the site's languages. The page editor uses it in the default
+ * language, to say that a change will mark those translations for checking
+ * (spec #291 section 4.3).
+ */
+export function translatedLanguagesByPath(
+  definition: SiteDefinition,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const found = new Map<string, string[]>();
+  const owners: ReadonlyArray<Readonly<{ translations?: Translations }>> = [
+    definition.site,
+    ...definition.pages,
+    ...definition.blog.posts,
+  ];
+  for (const language of definition.site.languages.available) {
+    for (const owner of owners) {
+      for (const path of Object.keys(owner.translations?.[language] ?? {})) {
+        const languages = found.get(path) ?? [];
+        if (!languages.includes(language)) languages.push(language);
+        found.set(path, languages);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The hint on a default-language text that has a translation, for example
+ * "French exists for this text. It will be marked for checking."
+ */
+export function translationExistsHint(languages: ReadonlyArray<string>): string {
+  const names = listOfLanguageNames(languages);
+  return languages.length === 1
+    ? `${names} exists for this text. It will be marked for checking.`
+    : `${names} exist for this text. They will be marked for checking.`;
+}
+
+/**
+ * The definition with one section hidden in every site language except
+ * `language`. A section added while the owner edits a language that is not
+ * the default starts like this, so the other languages do not publish its
+ * placeholder text (decision 13).
+ */
+export function hideOutsideLanguage(
+  definition: SiteDefinition,
+  pageId: string,
+  sectionId: string,
+  language: string,
+): SiteDefinition {
+  return definition.site.languages.available.reduce(
+    (result, tag) =>
+      setSectionHiddenIn(result, pageId, sectionId, tag, tag !== language),
+    definition,
+  );
+}
+
+/**
+ * Where a section is shown, when some language hides it: for example "Shown
+ * in French only". `undefined` when every language shows it.
+ */
+export function sectionShownOnlyNote(
+  section: PageSection,
+  languages: SiteLanguages,
+): string | undefined {
+  const hidden = section.hiddenIn ?? [];
+  if (hidden.length === 0) return undefined;
+  const shown = languages.available.filter((tag) => !hidden.includes(tag));
+  return shown.length === 0
+    ? "Hidden in every language"
+    : `Shown in ${listOfLanguageNames(shown)} only`;
 }

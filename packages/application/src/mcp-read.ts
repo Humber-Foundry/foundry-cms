@@ -2,12 +2,11 @@ import {
   designContract,
   findPageById,
   foundationPageComponentRegistry,
-  editorPageFieldPaths,
   languageView,
   resolvePageSeo,
   sectionTypeTextFields,
   siteDefinitionSchema,
-  translationWork,
+  translationCounts,
   type PageComponentRegistry,
   type SiteDefinition,
   type SiteId,
@@ -298,37 +297,21 @@ export function mcpReadLanguage(
 
 /**
  * The count of missing and out-of-date texts of every page and post in one
- * language. It counts the items `foundry.translation.list` returns
- * (`translationWork`).
+ * language. It counts the items `foundry.translation.list` returns, through
+ * the one shared count (`translationCounts`) that the page editor and the
+ * page list read too.
  *
- * A post counts its own texts. A page counts the texts the page editor
- * counts for it (`editorPageFieldPaths`): its own texts, the texts of the
- * whole site, and the texts of every post shown in the language. Issue #300
- * decides whether post texts stay in a page's count.
+ * A post counts its own texts. A page counts its own texts and the texts of
+ * the whole site. A post's texts are not in a page's count (issue #300).
  */
 function translationCountsByContent(
   definition: SiteDefinition,
   language: string,
   pageComponents: PageComponentRegistry,
 ): (kind: PublishedContentKind, contentId: string) => McpTranslationCounts {
-  const work = translationWork(definition, language, pageComponents);
-  const countOf = (items: ReadonlyArray<(typeof work)[number]>) => ({
-    missing: items.filter(({ status }) => status === "missing").length,
-    outOfDate: items.filter(({ status }) => status === "outOfDate").length,
-  });
-  return (kind, contentId) => {
-    if (kind === "post") {
-      return countOf(
-        work.filter(
-          ({ owner }) => owner.kind === "post" && owner.postId === contentId,
-        ),
-      );
-    }
-    const paths = new Set(
-      editorPageFieldPaths(definition, contentId, pageComponents),
-    );
-    return countOf(work.filter(({ path }) => paths.has(path)));
-  };
+  const counts = translationCounts(definition, language, pageComponents);
+  return (kind, contentId) =>
+    kind === "post" ? counts.post(contentId) : counts.page(contentId);
 }
 
 /**

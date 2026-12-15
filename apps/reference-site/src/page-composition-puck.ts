@@ -319,7 +319,8 @@ export function puckDataToDefinition(
 
 /**
  * Whether one page's structure differs between two drafts: its sections, their
- * order, their type, and the scaffolding of its registered sections.
+ * order, their type, the scaffolding of its registered sections, and the
+ * languages each section is hidden in.
  *
  * Both pages are the same page read from two drafts, so a caller compares like
  * with like. A page absent from one of the drafts counts as changed.
@@ -340,6 +341,15 @@ export function pageCompositionChanged(
     ) !==
       JSON.stringify(
         working.sections.filter(({ type }) => type === "registered"),
-      )
+      ) ||
+    // Which languages a section is hidden in is a layout choice, so the save
+    // carries it in the composition (spec #291 section 4.5, #300).
+    JSON.stringify(sectionLanguages(persisted)) !==
+      JSON.stringify(sectionLanguages(working))
   );
+}
+
+/** Each section's id with the languages it is hidden in. */
+function sectionLanguages(page: SitePage) {
+  return page.sections.map(({ id, hiddenIn }) => [id, hiddenIn ?? []]);
 }

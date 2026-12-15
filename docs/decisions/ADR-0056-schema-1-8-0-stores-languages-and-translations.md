@@ -373,6 +373,32 @@ copies of the text, plus about 45 bytes for each entry's path key and
      site, and the texts of every post shown in the language. Rejected for
      now: leaving post texts out of a page's count, because that changes the
      editor in an MCP ticket. #300 owns the page counts and decides it.
+
+     Update for #300: a post's texts leave a page's count. A page counts its
+     own texts and the texts of the whole site (the site name, the
+     navigation, the footer), because those show on every page. A post
+     counts its own texts. Before, one missing post title counted on every
+     row of the Pages list. The page editor, the Pages list and MCP read one
+     count, `translationCounts`, built on `editorPageFieldPaths`. The Pages
+     editor does not show the post fields (its field groups have no Blog
+     group), so "Next missing text" walks the page's count only. Before
+     #300 it could stop on a post field that was not on screen. The post
+     composer gets its language marks in #302.
+
+     Also for #300: a translation edit in a save may carry `basis`, the
+     default-language text the owner checked the translation against. The
+     server stores it as given. Without it, the server stores the text the
+     save leaves in the field, as before. The editor sends it only when the
+     two differ: the default-language text changed after the check, for
+     example in another tab. A save is applied to the revision the editor
+     read, so the text it leaves is the text the editor had. The server
+     checks a `basis` as it checks the field's own text, with the same
+     limits. A default-language edit may not carry `basis`. No MCP tool
+     takes it. Every browser recovery record of a written translation
+     carries its `basis`, because a record may be applied after another tab
+     saved different default-language text. So an unsaved "Still correct",
+     and a text changed after it, keep their mark through a reload. A record
+     written before #300 has no `basis` and is read as before.
   5. `foundry://site` keeps `locale` for older clients as the default
      language. The installation's locale stays when its language is the
      default language; otherwise `locale` is the default language tag.

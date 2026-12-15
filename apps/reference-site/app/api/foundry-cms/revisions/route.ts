@@ -289,6 +289,8 @@ type PageMutationBody =
         pageId: string;
         title: string;
         slug: string;
+        /** "This page in": the languages the page is shown in (#300). */
+        languages?: ReadonlyArray<string>;
       }>)
   | (PageMutationCommon &
       Readonly<{
@@ -357,6 +359,22 @@ function parsePageMutation(value: unknown): PageMutationBody | null {
   }
   if (typeof candidate.pageId !== "string") {
     throw new TypeError("page_command_invalid");
+  }
+  if (candidate.operation === "rename_page" && candidate.languages !== undefined) {
+    if (
+      !Array.isArray(candidate.languages) ||
+      !candidate.languages.every((language) => typeof language === "string")
+    ) {
+      throw new TypeError("page_command_invalid");
+    }
+    return {
+      operation: "rename_page",
+      ...common,
+      pageId: candidate.pageId,
+      title: candidate.title,
+      slug: candidate.slug,
+      languages: candidate.languages as ReadonlyArray<string>,
+    };
   }
   return {
     operation: candidate.operation,
@@ -456,6 +474,9 @@ async function savePageMutation(
         pageId: mutation.pageId,
         title: mutation.title,
         slug: mutation.slug,
+        ...(mutation.languages === undefined
+          ? {}
+          : { languages: mutation.languages }),
       });
     case "duplicate_page":
       return application.commands.duplicatePage({
@@ -743,6 +764,11 @@ function parseSaveBody(
       typeof entry.language === "string"
         ? { language: entry.language }
         : {};
+    // The default-language text a translation was checked against (#300).
+    // Its shape is checked here; whether the edit may carry it is the
+    // domain's decision (`applySiteDefinitionEdits`).
+    const basis =
+      typeof entry.basis === "string" ? { basis: entry.basis } : {};
     if (typeof entry.path !== "string") {
       errors[path] = "Provide a stable Site Definition field path.";
     } else if (
@@ -752,6 +778,8 @@ function parseSaveBody(
       errors[path] = "Provide a site language tag.";
     } else if (typeof entry.value !== "string") {
       errors[path] = "Enter a text value.";
+    } else if (entry.basis !== undefined && typeof entry.basis !== "string") {
+      errors[path] = "Provide the checked text as text.";
     } else if (
       entry.format !== undefined &&
       entry.format !== "plainText" &&
@@ -765,6 +793,9 @@ function parseSaveBody(
           format: "richText",
           value: createSerializedRichTextDocument(entry.value),
           ...language,
+          ...(basis.basis === undefined
+            ? {}
+            : { basis: createSerializedRichTextDocument(basis.basis) }),
         });
       } catch {
         errors[path] =
@@ -778,11 +809,13 @@ function parseSaveBody(
               format: "plainText",
               value: entry.value,
               ...language,
+              ...basis,
             }
           : {
               path: entry.path,
               value: entry.value,
               ...language,
+              ...basis,
             },
       );
     }

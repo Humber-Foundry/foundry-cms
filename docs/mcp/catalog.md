@@ -301,8 +301,10 @@ Input schema constraints:
   it writes that field's translation. The default-language text does not
   change. The translation stores a copy of the current default-language text
   as its `basis` (ADR-0052 decision 14), so a `set` with the same text
-  confirms a translation that was out of date. A `set` in the default
-  language, or with no `language`, is the ordinary edit.
+  confirms a translation that was out of date. The operations of one patch
+  run in order: a default-language `set` after the translation's `set`
+  marks the translation for checking, as two patches in that order do. A
+  `set` in the default language, or with no `language`, is the ordinary edit.
 - `clear_translation` takes `field` and `language` and takes that
   translation out, so the field shows its default-language text again.
 - A language write is split into translations by `translationSaveChanges`,
@@ -352,10 +354,9 @@ is that language view: translated text, and no page, post or section hidden
 in it. `foundry.site.get` adds `translationCounts`, one entry per page and
 post, and each list item and document adds `translations`, with the count of
 `missing` and `outOfDate` texts. A post counts its own texts. A page counts
-what the page editor counts for it: its own texts, the texts of the whole
-site, and the texts of every post shown in that language. So one missing
-post title counts on every page and on its post. #300 decides whether post
-texts stay in a page's count. A slug with no translation uses the
+what the page editor and the Pages list count for it: its own texts and the
+texts of the whole site. A post's texts are not in a page's count (#300), so
+one missing post title counts on its post only. A slug with no translation uses the
 default-language slug, so it is never counted as missing. A cursor is bound
 to its language. A language the site does not have is refused with
 `language_not_on_site`.

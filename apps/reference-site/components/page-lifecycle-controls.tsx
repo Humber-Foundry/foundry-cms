@@ -12,7 +12,11 @@ import {
   editorPagePublishedStateLabels,
   editorPagePublishedStateTones,
 } from "@/src/editor-page-selection";
-import type { PageActionSummary } from "@/src/page-lifecycle-view";
+import { listOfLanguageNames } from "@/src/editor-language";
+import {
+  pageLanguageCountLine,
+  type PageActionSummary,
+} from "@/src/page-lifecycle-view";
 import {
   DashboardActionMenu,
   type DashboardAction,
@@ -29,10 +33,27 @@ type OpenDialog = Readonly<{
 type FormState = Readonly<{
   title: string;
   slug: string;
+  /** The languages the page is shown in ("This page in", #300). */
+  languages: ReadonlyArray<string>;
 }>;
 
 /** The form before a dialog fills it in. It is never shown like this. */
-const noPageChosen: FormState = { title: "", slug: "" };
+const noPageChosen: FormState = { title: "", slug: "", languages: [] };
+
+/**
+ * Whether the page settings dialog shows "This page in: English, French".
+ * Only a site with more than one language has it (spec #291 section 4.5).
+ */
+function hasLanguageChoice(page: PageActionSummary): boolean {
+  return page.languages.length > 1;
+}
+
+/** The dialog's heading: "Page settings" once it holds the page's languages. */
+function dialogTitle(current: OpenDialog): string {
+  return current.kind === "rename" && hasLanguageChoice(current.page)
+    ? "Page settings"
+    : dialogShapes[current.kind].title;
+}
 
 /**
  * How one dialog is drawn: its heading, its submit button, and the boxes it
@@ -58,7 +79,7 @@ const dialogShapes: Readonly<
   rename: {
     title: "Rename this page",
     submitLabel: "Save changes",
-    fields: ["title", "slug"],
+    fields: ["title", "slug", "languages"],
   },
   duplicate: {
     title: "Duplicate this page",
@@ -123,10 +144,17 @@ export function PageLifecycleList({
     setMessage(null);
     setFieldErrors({});
     setBusy(false);
+    const languages = next.page.languages
+      .filter(({ shown }) => shown)
+      .map(({ tag }) => tag);
     setForm(
       next.kind === "duplicate"
-        ? { title: next.page.duplicateTitle, slug: next.page.duplicateSlug }
-        : { title: next.page.title, slug: next.page.slug },
+        ? {
+            title: next.page.duplicateTitle,
+            slug: next.page.duplicateSlug,
+            languages,
+          }
+        : { title: next.page.title, slug: next.page.slug, languages },
     );
     setOpen(next);
   }
@@ -162,6 +190,9 @@ export function PageLifecycleList({
       pageId: current.page.id,
       title: form.title,
       slug: form.slug,
+      ...(current.kind === "rename" && hasLanguageChoice(current.page)
+        ? { languages: form.languages }
+        : {}),
     });
   }
 
@@ -251,7 +282,7 @@ export function PageLifecycleList({
             key={page.id}
             href={editorPageHref(workspaceUrl, page.id)}
             title={page.title}
-            note={`Address: ${page.path}`}
+            note={<PageRowNote page={page} />}
             state={
               <DashboardStateLabel
                 tone={editorPagePublishedStateTones[page.publishedState]}
@@ -284,7 +315,7 @@ export function PageLifecycleList({
               void submit(current);
             }}
           >
-            <h2 id="page-lifecycle-title">{dialogShapes[current.kind].title}</h2>
+            <h2 id="page-lifecycle-title">{dialogTitle(current)}</h2>
             {current.kind === "delete" ? (
               <DeleteExplanation page={current.page} />
             ) : null}
@@ -347,6 +378,16 @@ export function PageLifecycleList({
                     </span>
                   )}
                 </p>
+                {current.kind === "rename" && hasLanguageChoice(current.page) ? (
+                  <PageLanguagesField
+                    page={current.page}
+                    chosen={form.languages}
+                    error={fieldErrors.languages}
+                    onChange={(languages) =>
+                      setForm((state) => ({ ...state, languages }))
+                    }
+                  />
+                ) : null}
               </>
             ) : null}
             {slugChangeWarning ? (
@@ -397,7 +438,7 @@ function rowActions(
   const actions: DashboardAction[] = [
     {
       id: "rename",
-      label: "Rename",
+      label: hasLanguageChoice(page) ? "Page settings" : "Rename",
       onSelect: () => start({ kind: "rename", page }),
     },
     {
@@ -448,5 +489,100 @@ function DeleteExplanation({ page }: { page: PageActionSummary }) {
         ? "It stays on your live site until you publish this change, and an earlier version can still be restored."
         : "It was never published, so nothing on your live site changes."}
     </p>
+  );
+}
+
+/**
+ * The supporting lines of one page row: its address and, on a site with
+ * more than one language, the languages it is shown in and one count line
+ * for each other language, for example "French: 12 to write, 2 to check"
+ * (spec #291 section 4.1). The page is listed once, whatever its languages.
+ */
+function PageRowNote({ page }: { page: PageActionSummary }) {
+  if (page.languages.length < 2) return <>Address: {page.path}</>;
+  const shownIn = page.languages.filter(({ shown }) => shown);
+  return (
+    <>
+      Address: {page.path} · In{" "}
+      {listOfLanguageNames(shownIn.map(({ tag }) => tag))}
+      {page.languages
+        .filter(({ tag }) => tag !== page.languages[0]!.tag)
+        .map((language) => (
+          <span
+            key={language.tag}
+            className="page-language-count"
+            data-work={
+              (language.missing ?? 0) + (language.outOfDate ?? 0) > 0 ? "true" : "false"
+            }
+          >
+            {pageLanguageCountLine(language)}
+          </span>
+        ))}
+    </>
+  );
+}
+
+/**
+ * "This page in: English, French" (spec #291 section 4.5). The page is shown
+ * in each language that is ticked. The home page is shown in every language,
+ * because each language needs a home page, so its boxes cannot change.
+ */
+function PageLanguagesField({
+  page,
+  chosen,
+  error,
+  onChange,
+}: {
+  page: PageActionSummary;
+  chosen: ReadonlyArray<string>;
+  error: string | undefined;
+  onChange(languages: ReadonlyArray<string>): void;
+}) {
+  return (
+    <fieldset
+      className="page-lifecycle-field page-languages-field"
+      aria-describedby={
+        error === undefined
+          ? page.isHome
+            ? "page-languages-hint"
+            : undefined
+          : "page-languages-error"
+      }
+    >
+      <legend>This page in</legend>
+      <span className="page-languages-choices">
+        {page.languages.map(({ tag, name }) => (
+          <label key={tag}>
+            <input
+              type="checkbox"
+              name="languages"
+              value={tag}
+              checked={chosen.includes(tag)}
+              disabled={page.isHome}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? page.languages
+                        .map((language) => language.tag)
+                        .filter((candidate) => candidate === tag || chosen.includes(candidate))
+                    : chosen.filter((candidate) => candidate !== tag),
+                )
+              }
+            />{" "}
+            {name}
+          </label>
+        ))}
+      </span>
+      {page.isHome ? (
+        <span id="page-languages-hint">
+          The home page is shown in every language.
+        </span>
+      ) : null}
+      {error === undefined ? null : (
+        <span id="page-languages-error" role="alert">
+          {error}
+        </span>
+      )}
+    </fieldset>
   );
 }

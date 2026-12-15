@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  editorLanguageView,
+  findTranslation,
+  referenceSiteDefinition,
+  setTranslation,
+  updateEditableSiteField,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
   createContentEditorOutboxController,
   outboxRecordEdits,
   type ContentEditorOutboxRecord,
 } from "./content-editor-outbox";
+import {
+  applyRecoveryEdit,
+  comparableRecoveryBaseValue,
+  draftRecoveryEdits,
+  recoveryEditKey,
+  recoveryFieldValues,
+} from "./content-editor-recovery";
 
 function memoryDriver() {
   const records = new Map<string, ContentEditorOutboxRecord>();
@@ -645,3 +662,117 @@ describe("a browser recovery record at the size limit (#343)", () => {
   });
 });
 
+describe("a check made while a save runs (#300)", () => {
+  it("keeps a newer 'Still correct' whose French text is the text before the save", () => {
+    const sent = {
+      path: "section_hero.title",
+      language: "fr",
+      value: "Nouveau titre",
+      baseValue: "Titre",
+    };
+    const newer = {
+      path: "section_hero.title",
+      language: "fr",
+      value: "Titre",
+      baseValue: "Nouveau titre",
+      basis: "English B",
+    };
+
+    expect(outboxRecordEdits({ edits: [sent], newerEdits: [newer] })).toEqual([
+      { ...newer, baseValue: "Titre" },
+    ]);
+  });
+
+  it("keeps two closed tabs apart when they checked one French text against different English", async () => {
+    const { driver, records } = memoryDriver();
+    const checked = {
+      path: "section_hero.title",
+      language: "fr",
+      baseValue: "Titre",
+      value: "Titre",
+    };
+    await createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_first",
+    ).snapshot(2, [{ ...checked, basis: "English B" }]);
+    await createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_second",
+    ).snapshot(2, [{ ...checked, basis: "English C" }]);
+
+    const reopened = createContentEditorOutboxController(
+      "workspace_two_checks",
+      driver,
+      "tab_reopened",
+    );
+    await expect(reopened.read(async () => false)).resolves.toEqual({
+      workspaceId: "workspace_two_checks",
+      baseRevision: 2,
+      edits: [{ ...checked, basis: "English B" }],
+    });
+    expect(records.get("workspace_two_checks::tab_second")?.edits).toEqual([
+      { ...checked, basis: "English C" },
+    ]);
+  });
+});
+
+describe("a French text changed after 'Still correct', kept in the outbox (#300)", () => {
+  it("keeps the mark when another tab saves new English before the reload", async () => {
+    const registry = installedPageComponentRegistry;
+    const titlePath = "section_hero.title";
+    const withEnglish = (definition: SiteDefinition, value: string) =>
+      updateEditableSiteField(definition, { path: titlePath, value }, registry)!;
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    // English B is stored, and the French was written against English A.
+    const stored = withEnglish(
+      setTranslation(withEnglish(twoLanguages, "English A"), "fr", titlePath, "Titre", registry),
+      "English B",
+    );
+    // "Still correct" against B, then a French change, then the tab closes.
+    const working = setTranslation(
+      setTranslation(stored, "fr", titlePath, "Titre", registry),
+      "fr",
+      titlePath,
+      "Titre Y",
+      registry,
+    );
+    const { driver } = memoryDriver();
+    await createContentEditorOutboxController(
+      "workspace_checked_then_changed",
+      driver,
+      "tab_closed",
+    ).snapshot(4, draftRecoveryEdits(stored, working));
+    // Another tab saved English C before this tab came back.
+    const destination = withEnglish(stored, "English C");
+
+    const record = await createContentEditorOutboxController(
+      "workspace_checked_then_changed",
+      driver,
+      "tab_reopened",
+    ).read(async () => false);
+    const current = new Map(recoveryFieldValues(destination));
+    let restored = destination;
+    for (const recovered of outboxRecordEdits(record!)) {
+      expect(current.get(recoveryEditKey(recovered))).toBe(
+        comparableRecoveryBaseValue(recovered),
+      );
+      restored = applyRecoveryEdit(restored, recovered)!;
+    }
+
+    expect(findTranslation(restored, "fr", titlePath, registry)).toEqual({
+      value: "Titre Y",
+      basis: "English B",
+    });
+    expect(
+      editorLanguageView(restored, "fr", registry).outOfDate.has(titlePath),
+    ).toBe(true);
+  });
+});

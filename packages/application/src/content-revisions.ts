@@ -9,6 +9,7 @@ import {
   findPageById,
   mintedPageId,
   removePageFromDefinition,
+  setPageLanguages,
   SiteMediaOccurrencePageError,
   PageLifecycleError,
   changeSiteLanguages,
@@ -347,7 +348,16 @@ export type CreatePageCommand = PageMutationCommand &
   }>;
 
 export type RenamePageCommand = PageMutationCommand &
-  Readonly<{ pageId: string; title: string; slug: string }>;
+  Readonly<{
+    pageId: string;
+    title: string;
+    slug: string;
+    /**
+     * The languages the page is shown in, from the page settings ("This page
+     * in: English, French", #300). Absent keeps the page's languages.
+     */
+    languages?: ReadonlyArray<string>;
+  }>;
 
 export type DuplicatePageCommand = PageMutationCommand &
   Readonly<{
@@ -1542,7 +1552,9 @@ export function createContentRevisionApplication({
       isDefinition,
     );
     if (edited.ok) {
-      return edited.definition;
+      return command.languages === undefined
+        ? edited.definition
+        : setPageLanguages(edited.definition, command.pageId, command.languages);
     }
     // Report each refusal against the name the caller used for it, so a
     // dashboard dialog and an MCP tool can both show it beside the right box.
@@ -1708,6 +1720,9 @@ export function createContentRevisionApplication({
             pageId: command.pageId,
             title: command.title,
             slug: command.slug,
+            ...(command.languages === undefined
+              ? {}
+              : { languages: command.languages }),
           },
           (base) => renamePageDefinition(base, command),
         );

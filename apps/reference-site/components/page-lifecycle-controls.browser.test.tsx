@@ -29,6 +29,7 @@ const homeRow: PageActionSummary = {
   blockedBy: [],
   duplicateTitle: "Foundry Reference copy",
   duplicateSlug: "foundry-reference-copy",
+  languages: [{ tag: "en", name: "English", shown: true }],
 };
 
 const publishedRow: PageActionSummary = {
@@ -43,6 +44,7 @@ const publishedRow: PageActionSummary = {
   blockedBy: [],
   duplicateTitle: "About us copy",
   duplicateSlug: "about-us-copy",
+  languages: [{ tag: "en", name: "English", shown: true }],
 };
 
 const linkedRow: PageActionSummary = {

@@ -2589,6 +2589,170 @@
   cursor: default;
 }
 
+/* "English changed — check this" (#300). The warning pair, not the draft
+ * amber of "needs French": the translation exists, but its default-language
+ * text moved under it. In the field list it is a button that opens the old
+ * and the new text; on the canvas it is a plain mark. The canvas frame has no
+ * dashboard tokens, so each has its value. */
+.check-translation-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dash-space-1, 0.25rem);
+  margin-inline-start: var(--dash-space-1, 0.25rem);
+  border: 0;
+  padding: 0 var(--dash-space-2, 0.5rem);
+  border-radius: 999px;
+  background: var(--dash-warn-tint, #fbe4e1);
+  color: var(--dash-warn-ink, #8a352f);
+  font-family: inherit;
+  font-size: var(--dash-text-small, 0.875rem);
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.5;
+  text-transform: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+button.check-translation-mark {
+  cursor: pointer;
+}
+
+button.check-translation-mark[aria-expanded="true"] {
+  outline: 1px solid currentColor;
+}
+
+/* The old and the new default-language text side by side (decision 14).
+ * Two equal columns, each a short measure, so the eye can compare line by
+ * line. On a narrow panel they stack, old above new. */
+.translation-check {
+  display: grid;
+  gap: var(--dash-space-2);
+  margin-block: var(--dash-space-2);
+  padding: var(--dash-space-3);
+  border: 1px solid var(--dash-line);
+  border-radius: var(--dash-field-radius);
+  background: var(--dash-canvas);
+}
+
+.translation-check-texts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--dash-space-3);
+}
+
+.translation-check-side {
+  min-width: 0;
+}
+
+.translation-check-label {
+  margin: 0 0 var(--dash-space-1);
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+}
+
+.translation-check-text {
+  max-width: 36em;
+  margin: 0;
+  color: var(--dash-ink);
+  font-size: var(--dash-text-small);
+  /* The check can sit inside a field's label, which is bold. The texts
+   * compared are body text. */
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.translation-check-rich p {
+  margin: 0 0 var(--dash-space-2);
+}
+
+.translation-check-confirm {
+  justify-self: start;
+}
+
+/* On the strip, the check of the text the caret is in takes the whole row
+ * under the counts. */
+.language-strip-check {
+  flex-basis: 100%;
+}
+
+.language-strip-check .translation-check {
+  background: var(--dash-surface);
+}
+
+.language-strip-note {
+  margin: 0;
+  color: var(--dash-ink-soft);
+}
+
+/* The section menu's language control: the tags of the languages the
+ * section is shown in. A hidden language is struck through, so the state
+ * does not rest on colour alone. */
+.section-language-menu summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dash-space-1);
+  min-height: 2.4rem;
+  border: 1px solid #cbd2cd;
+  border-radius: var(--dash-field-radius);
+  padding: 0.3rem 0.6rem;
+  background: var(--white);
+  font-size: var(--dash-text-small);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.section-language-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.section-language-menu summary:hover {
+  border-color: var(--moss);
+}
+
+.section-language-tag[data-shown="false"] {
+  color: var(--dash-ink-soft);
+  text-decoration: line-through;
+}
+
+.section-language-menu > div {
+  display: grid;
+  gap: var(--dash-space-1);
+  padding-top: var(--dash-space-2);
+}
+
+/* A section hidden in the language shown: dimmed, with one line above it
+ * that says where it is shown and offers to show it here. */
+.section-hidden-note {
+  margin: 0;
+  padding: var(--dash-space-1, 0.25rem) var(--dash-space-3, 0.75rem);
+  background: var(--dash-draft-tint, #fff0c8);
+  color: var(--dash-draft-ink, #72540c);
+  font-family: system-ui, sans-serif;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.section-hidden-note button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.section-hidden-body {
+  opacity: 0.45;
+}
+
 .editor-conflict-language {
   font-size: var(--dash-text-small);
   font-weight: 600;
@@ -5473,6 +5637,17 @@ ul.media-photo-uses {
 /* The one sentence that says where new pages come from. It reads at the
  * small size in the soft ink, so the list below it stays the thing the eye
  * lands on. See ADR-0041. */
+/* One line per language under a page's address on the Pages list:
+ * "French: 12 to write, 2 to check" (#300). A language with work left is in
+ * the ink colour, so it reads before one that is all written. */
+.page-language-count {
+  display: block;
+}
+
+.page-language-count[data-work="true"] {
+  color: var(--dash-ink);
+}
+
 .pages-list-intro {
   margin: 0;
   color: var(--dash-ink-soft);
@@ -5753,6 +5928,31 @@ ul.media-photo-uses {
 
 .page-lifecycle-field span[role="alert"] {
   color: #8a352f;
+}
+
+/* "This page in: English, French" in the page settings dialog (#300). */
+.page-languages-field {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.page-languages-field legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.page-languages-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dash-space-2) var(--dash-space-4);
+}
+
+.page-languages-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dash-space-1);
+  min-height: 2.75rem;
 }
 
 .page-lifecycle-blockers {
