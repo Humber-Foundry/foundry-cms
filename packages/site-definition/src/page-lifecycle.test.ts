@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applySiteDefinitionEdits,
   addPageToDefinition,
   DuplicateEditableSiteFieldPathError,
   duplicatePageInDefinition,
@@ -85,6 +86,24 @@ describe("a definition that gives one field path twice", () => {
         new RegExp(`^${callToAction.id}\\.`, "u"),
       );
     }
+  });
+});
+
+describe("one save with two edits on one page's web address", () => {
+  it("shows the error of the first edit, not of the later one", () => {
+    const slugPath = `${firstPageId}.slug`;
+
+    const result = applySiteDefinitionEdits(create(referenceSiteDefinition), [
+      { path: slugPath, value: "UPPER" },
+      { path: slugPath, value: "api" },
+    ]);
+
+    expect(result).toEqual({
+      ok: false,
+      errors: {
+        [slugPath]: "Use lowercase letters, numbers and single hyphens, like about-us.",
+      },
+    });
   });
 });
 

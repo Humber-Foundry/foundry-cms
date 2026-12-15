@@ -1660,6 +1660,9 @@ export function applySiteDefinitionEdits(
       : [],
   );
   for (const edit of edits) {
+    // The first error at a path is the one shown. A later edit at the same
+    // path does not replace it.
+    if (errors[edit.path] !== undefined) continue;
     if (
       isTranslationEdit(definition, edit) &&
       !isTranslationLanguage(languages, edit.language)
