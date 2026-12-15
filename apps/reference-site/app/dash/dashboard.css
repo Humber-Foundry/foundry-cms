@@ -5971,25 +5971,25 @@ ul.media-photo-uses {
   color: #8a352f;
 }
 
-/* "This page in: English, French" in the page settings dialog (#300). */
-.page-languages-field {
+/* "This page in" and "This post in": English, French (#300, #398). */
+.languages-field {
   margin: 0;
   border: 0;
   padding: 0;
 }
 
-.page-languages-field legend {
+.languages-field legend {
   padding: 0;
   font-weight: 600;
 }
 
-.page-languages-choices {
+.languages-field-choices {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dash-space-2) var(--dash-space-4);
 }
 
-.page-languages-choices label {
+.languages-field-choices label {
   display: inline-flex;
   align-items: center;
   gap: var(--dash-space-1);
