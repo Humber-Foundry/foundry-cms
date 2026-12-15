@@ -522,6 +522,207 @@ describe("content revision application", () => {
     });
   });
 
+  describe("a save that sets or clears a post translation (#389)", () => {
+    // Any save that sets or clears a translation of a post raises that
+    // post's revision, as a field edit of the post does, and once per save.
+    // So an expected-revision check never passes on an older post revision.
+    const postA = createBlogPostId("00000000-0000-4000-8000-000000000389");
+    const postB = createBlogPostId("00000000-0000-4000-8000-000000000390");
+    const content = (slug: string, title: string) => ({
+      slug,
+      title,
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    });
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id === homePage(referenceSiteDefinition).id
+          ? {
+              ...page,
+              translations: {
+                fr: {
+                  "section_hero.title": {
+                    value: "Une bonne idée.",
+                    basis: "Turn a good idea into something people can use.",
+                  },
+                },
+              },
+            }
+          : page,
+      ),
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postA,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("open-day", "Open day"),
+          },
+          {
+            id: postB,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("other-post", "Other post"),
+            translations: {
+              fr: {
+                [`${postB}.title`]: { value: "Autre article", basis: "Other post" },
+                [`${postB}.excerpt`]: { value: "À quoi s'attendre.", basis: "What to expect." },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    async function opened(key: string) {
+      const store = createInMemoryContentRevisionStore();
+      const transitions: Array<{ postId: string; commandType: string }> = [];
+      const application = createContentRevisionApplication({
+        siteDefinition: twoLanguages,
+        store: {
+          ...store,
+          persist(command) {
+            transitions.push(
+              ...(command.blogTransitions ?? []).map(({ postId, commandType }) => ({
+                postId,
+                commandType,
+              })),
+            );
+            return store.persist(command);
+          },
+        },
+        ...applicationInputs,
+      });
+      await createWorkspace(application, key);
+      return { application, transitions };
+    }
+
+    const revisionOf = (definition: SiteDefinition, postId: string) =>
+      definition.blog.posts.find(({ id }) => id === postId)!.revision;
+
+    it("raises post B once when a save edits a page and clears B's French title", async () => {
+      const { application, transitions } = await opened("clear-389-page-and-post");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [{ path: "section_hero.title", value: "A new headline." }],
+        clearedTranslations: [{ language: "fr", path: `${postB}.title` }],
+        idempotencyKey: "clear-389-page-and-post-save",
+      });
+      const savedB = saved.definition.blog.posts.find(({ id }) => id === postB)!;
+      expect(savedB.translations?.fr?.[`${postB}.title`]).toBeUndefined();
+      expect(revisionOf(saved.definition, postB)).toBe(2);
+      expect(revisionOf(saved.definition, postA)).toBe(1);
+      expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("raises post B once when a save only clears B's French title", async () => {
+      const { application, transitions } = await opened("clear-389-clear-only");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [{ language: "fr", path: `${postB}.title` }],
+        idempotencyKey: "clear-389-only-save",
+      });
+      expect(revisionOf(saved.definition, postB)).toBe(2);
+      expect(revisionOf(saved.definition, postA)).toBe(1);
+      expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("raises post B once when a save edits a page and sets B's French title", async () => {
+      const { application, transitions } = await opened("set-389-page-and-post");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [
+          { path: "section_hero.title", value: "A new headline." },
+          { path: `${postB}.title`, value: "Un autre article", language: "fr" },
+        ],
+        idempotencyKey: "set-389-page-and-post-save",
+      });
+      expect(revisionOf(saved.definition, postB)).toBe(2);
+      expect(revisionOf(saved.definition, postA)).toBe(1);
+      expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("raises post B once when one save edits B and clears a B translation", async () => {
+      const { application, transitions } = await opened("clear-389-edit-and-clear");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [{ path: `${postB}.title`, value: "Other post, renamed" }],
+        clearedTranslations: [{ language: "fr", path: `${postB}.excerpt` }],
+        idempotencyKey: "clear-389-edit-and-clear-save",
+      });
+      expect(revisionOf(saved.definition, postB)).toBe(2);
+      expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("raises post B once when one save clears two B translations", async () => {
+      const { application, transitions } = await opened("clear-389-two-clears");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [
+          { language: "fr", path: `${postB}.title` },
+          { language: "fr", path: `${postB}.excerpt` },
+        ],
+        idempotencyKey: "clear-389-two-clears-save",
+      });
+      expect(
+        saved.definition.blog.posts.find(({ id }) => id === postB)!.translations,
+      ).toBeUndefined();
+      expect(revisionOf(saved.definition, postB)).toBe(2);
+      expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("changes no post when a save clears a post translation that is not stored", async () => {
+      const { application, transitions } = await opened("clear-389-not-stored");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [{ language: "fr", path: `${postA}.title` }],
+        idempotencyKey: "clear-389-not-stored-save",
+      });
+      expect(saved.definition.blog.posts).toEqual(twoLanguages.blog.posts);
+      expect(transitions).toEqual([]);
+    });
+
+    it("changes no post when a save clears a page translation", async () => {
+      const { application, transitions } = await opened("clear-389-page-only");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [{ language: "fr", path: "section_hero.title" }],
+        idempotencyKey: "clear-389-page-only-save",
+      });
+      expect(homePage(saved.definition).translations).toBeUndefined();
+      expect(saved.definition.blog.posts).toEqual(twoLanguages.blog.posts);
+      expect(transitions).toEqual([]);
+    });
+  });
+
   it("creates and edits a first-class post through immutable site revisions", async () => {
     const store = createInMemoryContentRevisionStore();
     const application = createContentRevisionApplication({

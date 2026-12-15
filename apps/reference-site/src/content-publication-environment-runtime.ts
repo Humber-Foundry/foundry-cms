@@ -11,6 +11,7 @@ import {
   type ContentPublicationDraftRestorer,
   type ContentPublicationRevisionRepository,
   type ContentPublishedRevisionReader,
+  type ContentRevision,
   type ContentPublisher,
   type ContentWorkspaceId,
 } from "@humber-foundry/application";
@@ -72,21 +73,8 @@ export function createD1ContentPublicationApplication(input: {
             pages: (JSON.parse(row.definition_json) as { pages?: Array<{ id: string }> }).pages ?? [],
           }));
         },
-        postRevisionCreatedAt: async (postId, postRevision) => {
-          const row = await input.database.prepare(
-            `SELECT selected.created_at
-             FROM blog_post_render_artifacts AS artifact
-             JOIN blog_post_revisions AS selected
-               ON selected.revision_id = artifact.post_revision_id
-             WHERE artifact.workspace_id = ?1
-               AND artifact.content_revision = ?2
-               AND artifact.post_id = ?3
-               AND artifact.post_revision = ?4
-               AND selected.site_id = ?5`,
-          ).bind(revision.workspaceId, revision.revision, postId, postRevision,
-            revision.definition.site.id).first<{ created_at: string }>();
-          return row?.created_at ?? null;
-        },
+        postRevisionCreatedAt: (postId, postRevision) =>
+          d1PostRevisionCreatedAt(input.database, revision, postId, postRevision),
       }),
     }),
     ...(input.publishedRevisions === undefined
@@ -119,6 +107,32 @@ export function createD1ContentPublicationApplication(input: {
       );
     },
   });
+}
+
+/**
+ * When the post revision a draft revision holds was saved, from its stored
+ * render artifact and post revision row. `null` when there is no such row.
+ * The published date of a changed post comes from this.
+ */
+export async function d1PostRevisionCreatedAt(
+  database: NonNullable<HumanAccessEnvironment["FOUNDRY_DB"]>,
+  revision: ContentRevision,
+  postId: string,
+  postRevision: number,
+): Promise<string | null> {
+  const row = await database.prepare(
+            `SELECT selected.created_at
+             FROM blog_post_render_artifacts AS artifact
+             JOIN blog_post_revisions AS selected
+               ON selected.revision_id = artifact.post_revision_id
+             WHERE artifact.workspace_id = ?1
+               AND artifact.content_revision = ?2
+               AND artifact.post_id = ?3
+               AND artifact.post_revision = ?4
+               AND selected.site_id = ?5`,
+  ).bind(revision.workspaceId, revision.revision, postId, postRevision,
+    revision.definition.site.id).first<{ created_at: string }>();
+  return row?.created_at ?? null;
 }
 
 export async function validateContentApprovalProductionAuthority(

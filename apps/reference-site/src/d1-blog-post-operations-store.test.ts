@@ -150,11 +150,15 @@ describe("D1 blog post operations store", () => {
     });
   });
 
-  async function approveCurrent() {
-    const revision = await revisionApplication.queries.getCurrent();
+  async function approveCurrent(
+    application = revisionApplication,
+    approvalWorkspaceId = workspaceId,
+    approvalIdDigit = "4",
+  ) {
+    const revision = await application.queries.getCurrent();
     const approval = {
-      id: createContentApprovalId(`approval_${"4".repeat(32)}`),
-      workspaceId,
+      id: createContentApprovalId(`approval_${approvalIdDigit.repeat(32)}`),
+      workspaceId: approvalWorkspaceId,
       revision: revision.revision,
       fingerprint: await createContentApprovalFingerprint(
         revision,
@@ -3632,6 +3636,175 @@ describe("D1 blog post operations store", () => {
       reason_code: "revision_changed",
     });
   });
+
+  it.each([
+    ["an English edit of the post title", "field"],
+    ["a save that only clears the post's French title (#389)", "clear"],
+  ] as const)(
+    "cancels the active schedule of a post after %s",
+    async (_name, write) => {
+      const translatedWorkspaceId = createContentWorkspaceId(
+        `workspace_scheduled_translated_${write}`,
+      );
+      const translatedPostId = createBlogPostId(
+        write === "field"
+          ? "00000000-0000-4000-8000-000000000392"
+          : "00000000-0000-4000-8000-000000000393",
+      );
+      const twoLanguages = {
+        ...referenceSiteDefinition,
+        site: {
+          ...referenceSiteDefinition.site,
+          languages: {
+            default: "en",
+            available: ["en", "fr"],
+            addressMode: "single" as const,
+          },
+        },
+      };
+      const translatedApplication = createContentRevisionApplication({
+        siteDefinition: twoLanguages,
+        store: createD1ContentRevisionStore(
+          database,
+          referenceSiteDefinition.site.id,
+          translatedWorkspaceId,
+        ),
+        workspaceId: translatedWorkspaceId,
+        actorId,
+        rendererVersion: "renderer-v1",
+        productionBase:
+          `git:${"a".repeat(40)}@content:${"b".repeat(64)}`,
+        now: () => operationTime,
+      });
+      await translatedApplication.commands.create({
+        actorId,
+        workspaceId: translatedWorkspaceId,
+        idempotencyKey: `create-translated-workspace-${write}`,
+      });
+      await translatedApplication.commands.createBlogPost({
+        actorId,
+        workspaceId: translatedWorkspaceId,
+        siteId: referenceSiteDefinition.site.id,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 0,
+        post: {
+          id: translatedPostId,
+          slug: `translated-post-${write}`,
+          title: "Translated post",
+          excerpt: "A post with a French title.",
+          seo: {
+            title: "",
+            description: "",
+            keywords: [],
+            shareImage: null,
+          },
+          mainImage: null,
+          body: createRichTextDocumentFromPlainText("Translated body."),
+        },
+        translations: {
+          edits: [
+            {
+              path: `${translatedPostId}.title`,
+              value: "Article traduit",
+              language: "fr",
+            },
+          ],
+          cleared: [],
+        },
+        idempotencyKey: `create-translated-blog-post-${write}`,
+      });
+      const approval = await approveCurrent(
+        translatedApplication,
+        translatedWorkspaceId,
+        write === "field" ? "5" : "6",
+      );
+      const app = createBlogPostOperationsApplication({
+        store: createD1BlogPostOperationsStore(database),
+        now: () => operationTime,
+        createId: (kind) => `${kind}_translated_${write}`,
+        timeZoneDatabaseVersion: () => "2026a",
+      });
+      const schedule = await app.commands.activateSchedule({
+        actorId,
+        siteId: referenceSiteDefinition.site.id,
+        postId: translatedPostId,
+        approvalId: approval.id,
+        resolvedTime: {
+          localDateTime: "2026-11-01T01:30:00",
+          ianaTimeZone: "America/Vancouver",
+          utcOffsetChoice: "-07:00",
+          executeAtUtc: "2026-11-01T08:30:00.000Z",
+        },
+        idempotencyKey: `activate-translated-${write}`,
+      });
+
+      const saved = await translatedApplication.commands.save({
+        actorId,
+        workspaceId: translatedWorkspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 1,
+        edits:
+          write === "field"
+            ? [{ path: `${translatedPostId}.title`, value: "Edited title" }]
+            : [],
+        ...(write === "clear"
+          ? {
+              clearedTranslations: [
+                { language: "fr", path: `${translatedPostId}.title` },
+              ],
+            }
+          : {}),
+        idempotencyKey: `translated-write-${write}`,
+      });
+
+      expect(saved.definition.blog.posts[0]!.revision).toBe(2);
+      await expect(app.commands.activateSchedule({
+        actorId,
+        siteId: referenceSiteDefinition.site.id,
+        postId: translatedPostId,
+        approvalId: approval.id,
+        resolvedTime: {
+          localDateTime: "2026-11-01T01:45:00",
+          ianaTimeZone: "America/Vancouver",
+          utcOffsetChoice: "-07:00",
+          executeAtUtc: "2026-11-01T08:45:00.000Z",
+        },
+        idempotencyKey: `reactivate-translated-${write}`,
+      })).rejects.toMatchObject({ code: "approval_stale" });
+      expect(await app.queries.getSchedule(
+        referenceSiteDefinition.site.id,
+        schedule.id,
+      )).toMatchObject({
+        state: "cancelled",
+        detail: "revision_changed",
+      });
+      expect(
+        await database
+          .prepare(
+            `SELECT actor_id, outcome, reason_code
+             FROM blog_post_operation_audit_events
+             WHERE command_type = 'blog.post.schedule.invalidate'
+               AND post_id = ?1`,
+          )
+          .bind(translatedPostId)
+          .first(),
+      ).toEqual({
+        actor_id: actorId,
+        outcome: "accepted",
+        reason_code: "revision_changed",
+      });
+      expect(
+        await database
+          .prepare(
+            `SELECT command_type, outcome
+             FROM blog_post_transition_audit_events
+             WHERE post_id = ?1 AND revision = 2`,
+          )
+          .bind(translatedPostId)
+          .first(),
+      ).toEqual({ command_type: "blog.post.edit", outcome: "accepted" });
+    },
+  );
 
   it("creates the bound withdrawal revision after a live archive enters archiving", async () => {
     await database
