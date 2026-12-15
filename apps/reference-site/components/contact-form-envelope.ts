@@ -15,6 +15,11 @@ export type ContactFormEnvelopeInput = Readonly<{
   turnstileToken: string;
   /** When the visitor first saw the form, as an ISO-8601 instant. */
   startedAt: string;
+  /**
+   * The language of the page the form is on. The inbox shows it with the
+   * message.
+   */
+  language: string;
 }>;
 
 export type ContactFormEnvelope = Readonly<{
@@ -24,6 +29,7 @@ export type ContactFormEnvelope = Readonly<{
   turnstileToken: string;
   honeypot: "";
   startedAt: string;
+  language: string;
 }>;
 
 export function contactFormEnvelope(
@@ -41,5 +47,6 @@ export function contactFormEnvelope(
     turnstileToken: input.turnstileToken,
     honeypot: "",
     startedAt: input.startedAt,
+    language: input.language,
   };
 }

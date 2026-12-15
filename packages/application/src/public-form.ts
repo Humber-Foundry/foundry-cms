@@ -1,5 +1,7 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
+import { isLanguageTag } from "./language-tag";
+
 declare const publicFormIdBrand: unique symbol;
 
 export type PublicFormId = string & {
@@ -179,6 +181,11 @@ export type PublicFormAcceptance = Readonly<{
   receiptId: PublicFormReceiptId;
   requestHash: PublicFormRequestHash;
   fields: Readonly<Record<string, string>>;
+  /**
+   * The language of the page the message was sent from, or null when the
+   * page sent none. Null means "not known".
+   */
+  pageLanguage: string | null;
   classification: "accepted" | "suspected_spam";
   deliveryStatus: "pending" | "held";
   classificationId: PublicFormClassificationId;
@@ -228,6 +235,12 @@ export type AcceptPublicFormCommand = Readonly<{
   abuseKey: string;
   honeypot: string;
   startedAt: string;
+  /**
+   * The language of the page the message was sent from. The caller checks it
+   * against the site languages. A page cached from before page languages sends
+   * none, and the message is then stored without one.
+   */
+  pageLanguage?: string;
 }>;
 
 export type PublicFormApplication = Readonly<{
@@ -365,7 +378,9 @@ export function createPublicFormApplication({
           command.honeypot !== "" ||
           typeof command.turnstileToken !== "string" ||
           command.turnstileToken.length < 1 ||
-          command.turnstileToken.length > 2_048
+          command.turnstileToken.length > 2_048 ||
+          (command.pageLanguage !== undefined &&
+            !isLanguageTag(command.pageLanguage))
         ) {
           reject();
         }
@@ -380,6 +395,12 @@ export function createPublicFormApplication({
             formId: definition.id,
             schemaVersion: command.schemaVersion,
             fields,
+            // The key is left out when there is no page language. A message
+            // sent without one therefore hashes exactly as it did before page
+            // languages existed, and a retry from an old page still replays.
+            ...(command.pageLanguage === undefined
+              ? {}
+              : { pageLanguage: command.pageLanguage }),
           }),
         );
         let withinRateCapacity: boolean;
@@ -443,6 +464,7 @@ export function createPublicFormApplication({
             receiptId: createPublicFormReceiptId(createId("receipt")),
             requestHash,
             fields,
+            pageLanguage: command.pageLanguage ?? null,
             classification: suspectedSpam ? "suspected_spam" : "accepted",
             deliveryStatus: suspectedSpam ? "held" : "pending",
             classificationId: createPublicFormClassificationId(

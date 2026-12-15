@@ -22,11 +22,16 @@ import { createD1PublicFormPrivacyStore } from "./d1-public-form-privacy-store";
 import { createD1PublicFormAcceptanceStore } from "./d1-public-form-store";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
+// 0041 adds the page language. It also changes the newsletter and subscriber
+// tables, so 0002 and 0029 run first.
 const { database } = useMigratedTestDatabase([
+  "0002_subscriber_ledger.sql",
   "0003_public_forms.sql",
   "0004_public_form_notifications.sql",
   "0006_public_form_privacy.sql",
   "0026_public_form_inbox.sql",
+  "0029_newsletter_signup.sql",
+  "0041_form_and_newsletter_languages.sql",
 ]);
 
 const siteId = createSiteId("site_reference");
@@ -42,6 +47,7 @@ const accepted: PublicFormAcceptance = {
   receiptId: createPublicFormReceiptId("receipt-47"),
   requestHash: createPublicFormRequestHash("hash-47"),
   fields: { name: "Ada", message: "Private full submission" },
+  pageLanguage: null,
   classification: "accepted",
   deliveryStatus: "pending",
   classificationId: createPublicFormClassificationId("classification-47"),
@@ -99,7 +105,7 @@ function submissionAt(
 }
 
 describe("D1 public form inbox", () => {
-  it("lists received messages newest first and leaves held spam out", async () => {
+  it("lists received messages newest first, with the language of each page, and leaves held spam out", async () => {
     const acceptanceStore = createD1PublicFormAcceptanceStore(database);
     await acceptanceStore.accept(
       submissionAt(1, {
@@ -111,7 +117,10 @@ describe("D1 public form inbox", () => {
       }),
     );
     await acceptanceStore.accept(
-      submissionAt(2, { fields: { name: "Grace", message: "Second message" } }),
+      submissionAt(2, {
+        fields: { name: "Grace", message: "Second message" },
+        pageLanguage: "fr",
+      }),
     );
     await acceptanceStore.accept(
       submissionAt(3, {
@@ -138,6 +147,7 @@ describe("D1 public form inbox", () => {
         replyAddress: null,
         preview: "Second message",
         payloadDeleted: false,
+        pageLanguage: "fr",
       },
       {
         formId: accepted.identity.formId,
@@ -148,6 +158,8 @@ describe("D1 public form inbox", () => {
         replyAddress: "ada@example.com",
         preview: "Please call me back.",
         payloadDeleted: false,
+        // Sent from a page that named no language.
+        pageLanguage: null,
       },
     ]);
     expect(page.olderCursor).toBeNull();

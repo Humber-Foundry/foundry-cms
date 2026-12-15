@@ -39,6 +39,12 @@ export type PublicFormInboxMessage = PublicFormInboxSummary &
     acceptedAt: string;
     read: boolean;
     payloadDeleted: boolean;
+    /**
+     * The language of the page the message was sent from, as a BCP 47 tag.
+     * Null when it is not known: the message arrived before page languages,
+     * or its page named none.
+     */
+    pageLanguage: string | null;
   }>;
 
 export type PublicFormInboxPage = Readonly<{

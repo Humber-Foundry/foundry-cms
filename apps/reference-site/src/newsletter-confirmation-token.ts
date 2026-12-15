@@ -121,7 +121,7 @@ export function createSignedNewsletterConfirmationLinks({
 }): NewsletterConfirmationLinkFactory {
   const base = newsletterConfirmationUrl(canonicalOrigin);
   const links: NewsletterConfirmationLinkFactory = {
-    async createConfirmationUrl({ requestId, identityKey, expiresAt }) {
+    async createConfirmationUrl({ requestId, identityKey, expiresAt, language }) {
       const token = await createNewsletterConfirmationToken({
         requestId,
         identityKey,
@@ -130,6 +130,9 @@ export function createSignedNewsletterConfirmationLinks({
       });
       const url = new URL(base);
       url.searchParams.set("token", token);
+      // The language of the confirmation page. It is outside the signed
+      // token, so the page uses it for its words only (#303).
+      if (language !== null) url.searchParams.set("lang", language);
       return url.toString();
     },
     async consumeConfirmationToken(token: string) {

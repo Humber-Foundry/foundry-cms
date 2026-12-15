@@ -44,6 +44,14 @@ export type ConsentEvidence = Readonly<{
   source: ConsentSource;
   occurredAt: string;
   disclosureVersion: string;
+  /**
+   * The exact sentence the person agreed to. `disclosureVersion` is its
+   * fingerprint. Absent on evidence written before #303 and on evidence that
+   * did not come from the public signup form.
+   */
+  disclosureWording?: string;
+  /** The language `disclosureWording` is written in. */
+  disclosureLanguage?: string;
   collectionSurface: string;
   evidenceReference: string;
 }>;
@@ -54,6 +62,12 @@ export type Subscriber = Readonly<{
   identityKey: string;
   email: string | null;
   state: SubscriberState;
+  /**
+   * The language the subscriber gets mail in. Only a confirmed public signup
+   * sets it, to the language of that signup's page. Absent means the default
+   * language of the site (spec #291 decision 9).
+   */
+  preferredLanguage?: string;
   createdAt: string;
   updatedAt: string;
 }>;

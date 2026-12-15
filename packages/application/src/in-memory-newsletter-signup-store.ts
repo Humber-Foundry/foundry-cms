@@ -27,6 +27,11 @@ type JobRow = NewsletterConfirmationJob & {
 export function createInMemoryNewsletterSignupStore(): NewsletterSignupStore & {
   listSignups(): ReadonlyArray<PendingNewsletterSignup>;
   listJobs(): ReadonlyArray<JobRow>;
+  /**
+   * Puts a stored request in place as it is, for a test that needs a row
+   * written by an older version, such as one with no consent sentence.
+   */
+  replaceSignupForTest(signup: PendingNewsletterSignup): Promise<void>;
 } {
   const signups = new Map<string, PendingNewsletterSignup>();
   const jobs = new Map<string, JobRow>();
@@ -37,6 +42,9 @@ export function createInMemoryNewsletterSignupStore(): NewsletterSignupStore & {
     },
     listJobs() {
       return [...jobs.values()];
+    },
+    async replaceSignupForTest(signup) {
+      signups.set(signup.id, signup);
     },
     async savePendingSignup({ pending, job }) {
       const replayed = [...signups.values()].some(
@@ -185,6 +193,9 @@ export function createInMemoryNewsletterSignupStore(): NewsletterSignupStore & {
           expiresAt: next.expiresAt,
           attempts: job.attempts,
           firstAvailableAt: next.firstAvailableAt,
+          // Read from the request, as the D1 store does: the job table has
+          // no language of its own.
+          language: signups.get(id)?.signupLanguage ?? null,
         });
       }
       return claimed;

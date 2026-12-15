@@ -78,7 +78,7 @@ function confirmationSender(
   return createBrevoNewsletterConfirmationSender({
     apiKey,
     senders,
-    language: newsletterLanguage,
+    defaultLanguage: newsletterLanguage,
     ...(fetcher === undefined ? {} : { fetcher }),
   });
 }

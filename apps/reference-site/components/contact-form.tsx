@@ -268,6 +268,7 @@ export function ContactForm({
             message,
             turnstileToken: token.current,
             startedAt: startedAt.current,
+            language,
           }),
         ),
       });

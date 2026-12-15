@@ -134,6 +134,9 @@ export const newsletterSignupComponent = createRegisteredPageComponent({
     consentNote: {
       control: "text",
       label: "Consent sentence",
+      // A page language with no translation of this sentence asks for consent
+      // in the default language. The translation warning says so (#303).
+      consent: true,
       defaultValue:
         "We send you the newsletter and nothing else. Unsubscribe from any message.",
     },
@@ -579,6 +582,7 @@ const installedRegistrations = Object.freeze([
           actionLabel={props.actionLabel}
           consentNote={props.consentNote}
           titleId={`${section.id}_title`}
+          block={section.id}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, newsletterSignupTexts)}

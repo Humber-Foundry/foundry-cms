@@ -7,6 +7,7 @@ import {
   addressLanguage,
   documentLanguage,
   languageHomeSegments,
+  publicPageAddress,
   singleLanguageSite,
   siteLanguages,
   type SiteLanguages,
@@ -74,5 +75,44 @@ describe("site languages", () => {
     expect(
       documentLanguage({ ...prefixed, default: "fr" }, undefined),
     ).toBe("fr");
+  });
+});
+
+describe("publicPageAddress (#303)", () => {
+  const single: SiteLanguages = { default: "en", available: ["en"], addressMode: "single" };
+
+  it("reads a prefixed address only with a language first", () => {
+    expect(publicPageAddress(prefixed, [])).toEqual({ kind: "chooser" });
+    expect(publicPageAddress(prefixed, ["fr"])).toEqual({
+      kind: "page",
+      language: "fr",
+      slug: "",
+      prefixed: true,
+    });
+    expect(publicPageAddress(prefixed, ["en", "about"])).toEqual({
+      kind: "page",
+      language: "en",
+      slug: "about",
+      prefixed: true,
+    });
+    for (const segments of [["about"], ["de", "about"], ["en", "about", "x"]]) {
+      expect(publicPageAddress(prefixed, segments)).toBeNull();
+    }
+  });
+
+  it("reads a single address as a page in the default language", () => {
+    expect(publicPageAddress(single, [])).toEqual({
+      kind: "page",
+      language: "en",
+      slug: "",
+      prefixed: false,
+    });
+    expect(publicPageAddress(single, ["about"])).toEqual({
+      kind: "page",
+      language: "en",
+      slug: "about",
+      prefixed: false,
+    });
+    expect(publicPageAddress(single, ["about", "team"])).toBeNull();
   });
 });
