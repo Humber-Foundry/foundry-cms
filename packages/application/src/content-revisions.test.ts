@@ -12,17 +12,13 @@ import {
   createSiteId,
   referenceSiteDefinition,
   toPageComposition,
+  repeatedSectionIdSentence,
   type PageComposition,
   type PageSection,
-  type SiteDefinitionEdit,
-  repeatedSectionIdSentence,
-  listTranslatableSiteFields,
-  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import {
-  ContentPageOperationError,
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
   ContentRevisionStaleError,
@@ -1547,106 +1543,116 @@ describe("content revision application", () => {
     });
   });
 
-  describe("a draft that already repeats a section id (#434)", () => {
+  describe("a stored draft that repeats a section id takes no write (#434)", () => {
+    // Nothing repairs such a draft until #445. A write that removed a copy
+    // would also take other content with it, or keep content from the wrong
+    // copy, so every revision write is refused and nothing is written.
     const home = homePage(referenceSiteDefinition);
+    const hero = home.sections[0]!;
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
     )!;
     const aboutProof = createDefaultPageSection("proof", "about_proof");
-    /** One id on three pages: home, About and Team. */
-    const stored = {
+    const about = {
+      id: "page_about",
+      slug: "about",
+      title: "About",
+      seo: structuredClone(home.seo),
+      sections: [structuredClone(hero), aboutProof],
+    };
+    const acrossPages = {
       ...referenceSiteDefinition,
-      site: {
-        ...referenceSiteDefinition.site,
-        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
-      },
+      pages: [home, about],
+    } as typeof referenceSiteDefinition;
+    const onOnePage = {
+      ...referenceSiteDefinition,
       pages: [
-        home,
-        ...[
-          ["page_about", "about", [callToAction, aboutProof]],
-          ["page_team", "team", [callToAction]],
-        ].map(([id, slug, sections]) => ({
-          id,
-          slug,
-          title: slug,
-          seo: structuredClone(home.seo),
-          sections: structuredClone(sections),
-        })),
+        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
       ],
     } as typeof referenceSiteDefinition;
-    const open = async () => {
+    const open = async (definition: typeof referenceSiteDefinition) => {
       const application = createContentRevisionApplication({
-        siteDefinition: stored,
+        siteDefinition: definition,
         store: createInMemoryContentRevisionStore(),
         ...applicationInputs,
       });
-      await createWorkspace(application, "create-workspace-repeat-0001");
+      await createWorkspace(application, "create-workspace-no-write-01");
       return application;
     };
-    const refusal = (run: Promise<unknown>) =>
-      run.then(
-        () => {
-          throw new Error("expected_a_refusal");
-        },
-        (error: unknown) => error,
+    const refused = async (
+      definition: typeof referenceSiteDefinition,
+      write: (application: Awaited<ReturnType<typeof open>>) => Promise<unknown>,
+    ) => {
+      const application = await open(definition);
+      const error = await write(application).then(
+        () => new Error("expected_a_refusal"),
+        (caught: unknown) => caught,
       );
-
-    it("refuses a page save, also one that only removes a copy, and stores nothing", async () => {
-      const application = await open();
-      const aboutComposition = (components: ReadonlyArray<PageSection>) => ({
-        ...toPageComposition(stored.pages[1]!),
-        components,
+      expect(error).toBeInstanceOf(ContentRevisionValidationError);
+      expect((error as ContentRevisionValidationError).fields).toStrictEqual({
+        sections: repeatedSectionIdSentence(definition),
       });
-
-      for (const components of [
-        [aboutProof, createDefaultPageSection("hero", "about_hero")],
-        [aboutProof],
-      ]) {
-        const error = await refusal(
-          application.commands.save({
-            actorId: editorActorId,
-            ...commandInputs,
-            baseRevision: 0,
-            edits: [],
-            compositions: [aboutComposition(components)] as never,
-            idempotencyKey: `save-three-pages-${components.length}`,
-          }),
-        );
-        expect(error).toBeInstanceOf(ContentRevisionValidationError);
-        expect((error as ContentRevisionValidationError).fields).toEqual({
-          sections: repeatedSectionIdSentence(stored),
-        });
-      }
       expect((await application.queries.getCurrent()).revision).toBe(0);
+    };
+
+    it("refuses a page save that removes the copy on one page", async () => {
+      await refused(acrossPages, (application) =>
+        application.commands.save({
+          actorId: editorActorId,
+          ...commandInputs,
+          baseRevision: 0,
+          edits: [],
+          compositions: [{ ...toPageComposition(about), components: [aboutProof] }],
+          idempotencyKey: "save-remove-copy-0001",
+        }),
+      );
     });
 
-    it("refuses a save that writes or clears a translation, and stores nothing", async () => {
-      const application = await open();
+    it("refuses a page save that keeps one of two copies on one page", async () => {
+      await refused(onOnePage, (application) =>
+        application.commands.save({
+          actorId: editorActorId,
+          ...commandInputs,
+          baseRevision: 0,
+          edits: [],
+          compositions: [{ ...toPageComposition(home), components: home.sections }],
+          idempotencyKey: "save-keep-one-copy-0001",
+        }),
+      );
+    });
 
-      for (const [name, change] of [
-        [
-          "write",
-          { edits: [{ path: "section_hero.title", value: "Un titre.", language: "fr" }] },
-        ],
-        [
-          "clear",
-          { edits: [], clearedTranslations: [{ language: "fr", path: "section_hero.title" }] },
-        ],
-      ] as const) {
-        const error = await refusal(
-          application.commands.save({
-            actorId: editorActorId,
-            ...commandInputs,
-            baseRevision: 0,
-            ...change,
-            idempotencyKey: `save-translation-${name}-0001`,
-          }),
-        );
-        expect((error as ContentRevisionValidationError).fields).toEqual({
-          sections: repeatedSectionIdSentence(stored),
-        });
-      }
-      expect((await application.queries.getCurrent()).revision).toBe(0);
+    it("refuses to delete a page that holds a copy", async () => {
+      await refused(acrossPages, (application) =>
+        application.commands.deletePage({
+          actorId: editorActorId,
+          ...commandInputs,
+          baseRevision: 0,
+          pageId: about.id,
+          idempotencyKey: "delete-page-with-copy-01",
+        }),
+      );
+    });
+
+    it("refuses to place a photo", async () => {
+      await refused(acrossPages, (application) =>
+        application.commands.saveMediaOccurrence({
+          actorId: editorActorId,
+          ...commandInputs,
+          baseRevision: 0,
+          occurrence: {
+            occurrenceId: "occurrence_home_hero",
+            revision: 1,
+            asset: {
+              assetId: "asset_hero",
+              width: 1600,
+              height: 900,
+              contentType: "image/png",
+            },
+            crop: null,
+          },
+          idempotencyKey: "place-photo-with-copy-01",
+        }),
+      );
     });
   });
 

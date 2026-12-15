@@ -81,24 +81,13 @@ describe("/__foundry/published-photos.json", () => {
   it("stops the build with the field path when a language view cannot be made", () => {
     const site = publishedSite();
     const home = site.pages[0]!;
-    // Two list items with one id give one field path twice.
+    const contact = home.sections.find(({ id }) => id === "section_contact")!;
+    // Two shown calls to action with one id give one field path twice.
     installed.definition = {
       ...site,
-      pages: [
-        {
-          ...home,
-          sections: home.sections.map((section) =>
-            section.type !== "services"
-              ? section
-              : {
-                  ...section,
-                  items: [section.items[0]!, { ...section.items[1]!, id: section.items[0]!.id }],
-                },
-          ),
-        },
-      ],
+      pages: [{ ...home, sections: [...home.sections, contact] }],
     };
 
-    expect(() => GET()).toThrow(/field path service_shape\.[a-z]+ twice/u);
+    expect(() => GET()).toThrow(/field path section_contact\.[a-z]+ twice/u);
   });
 });

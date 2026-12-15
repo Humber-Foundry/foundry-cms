@@ -414,18 +414,7 @@ describe("content change summary", () => {
       ...twoPages,
       pages: [
         ...twoPages.pages,
-        // A section id is unique across the whole site (ADR-0072), so the
-        // Contact page's copy of the About hero gets its own id.
-        {
-          ...aboutPage(base),
-          id: "page_contact",
-          slug: "contact",
-          title: "Contact",
-          sections: aboutPage(base).sections.map((section) => ({
-            ...section,
-            id: section.id.replace("section_about_", "section_contact_page_"),
-          })),
-        },
+        { ...aboutPage(base), id: "page_contact", slug: "contact", title: "Contact" },
       ],
     };
     const draft: SiteDefinition = {

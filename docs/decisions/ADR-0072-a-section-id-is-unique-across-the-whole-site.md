@@ -91,9 +91,9 @@ on one page or across pages, and names the id and every page that holds it.**
      counted the ids already taken would give a new id on every save.
    - There is no paste, and no copy between pages.
 6. **No migration, and no automatic rewrite of a stored id.** There are no
-   releases yet. A stored draft that already repeats an id still opens: the
-   draft is not checked when it is read. Every write on it is refused with
-   the sentence above, as listed under Consequences.
+   releases yet. On a draft that already repeats a section id, every save and publish is refused (nothing is written), and there is no repair until #445. Some write paths may give a different message; #445 covers them. No installation is known to hold such a draft.
+   The follow-up is
+   [#445](https://github.com/Humber-Foundry/foundry-cms/issues/445).
    `npm run check:section-ids -- <file>` reads one site definition file,
    changes nothing, and names every repeat, so an installation can check its
    file before it upgrades.
@@ -108,16 +108,10 @@ on one page or across pages, and names the id and every page that holds it.**
   refused first as a repeated section id, which names the cause. The field
   path check still runs after it, for a repeat with another cause, such as
   two list items with one item id.
-- A stored draft that repeats a section id still opens in the editor. The
-  editor shows the sentence, and the copies of the repeated id list no fields,
-  so no field path has to guess a copy.
-- Every write is refused while the stored draft repeats an id, with the
-  sentence: saves, field edits, translations, page operations (also a page
-  delete that would leave one copy), language changes, blog posts and
-  publish. The check reads the stored draft before the write, so a write
-  that removes a copy cannot take other content with it.
-- Repairing such a draft is not part of this decision. It is
-  [#445](https://github.com/Humber-Foundry/foundry-cms/issues/445).
+- Every revision write checks the stored draft before it changes anything.
+  Only two functions write a revision, `persistDefinitionMutationWithReplay`
+  and `saveMediaOccurrence`, and a scan test fails when a write appears
+  anywhere else.
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last

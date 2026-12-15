@@ -205,56 +205,34 @@ describe("page-scoped editable field paths", () => {
 });
 
 describe("the duplicate field path guard", () => {
-  it("lists no fields for the sections two pages share, and the site definition check refuses them", () => {
-    // A section id is unique across the whole site (ADR-0072). The page id
-    // would keep the two pages' paths apart (ADR-0017), but a path still
-    // names a section by its id, so neither copy is listed until the Owner
-    // removes one. The site definition check refuses the repeat.
+  it("gives two pages that share a section id two paths, and the site definition check refuses them", () => {
+    // The page id keeps the two pages' field paths apart (ADR-0017), so the
+    // field path guard has nothing to refuse. A section id is still unique
+    // across the whole site, and the site definition check refuses the
+    // repeat (ADR-0072).
     const sharing = withSecondPage({
       sections: structuredClone(homePage(referenceSiteDefinition).sections),
     });
-    const paths = listEditableSiteFields(sharing).map(({ path }) => path);
-    expect(paths.filter((path) => path.includes("section_hero."))).toEqual([]);
-    expect(paths).toContain("page_about.title");
+    expect(() => listEditableSiteFields(sharing)).not.toThrow();
     expect(isSiteDefinition(sharing)).toBe(false);
   });
 
-  it("lists no fields for either copy of a section id repeated on one page, so no path has to guess a copy (#434)", () => {
+  it("refuses a repeated section id inside a second page", () => {
     const home = homePage(referenceSiteDefinition);
     const definition = withSecondPage({
       sections: [home.sections[0]!, home.sections[0]!],
     });
 
-    const paths = listEditableSiteFields(definition).map(({ path }) => path);
-    expect(paths.filter((path) => path.includes("section_hero."))).toEqual([]);
-    expect(new Set(paths).size).toBe(paths.length);
-  });
-
-  it("still refuses one field path given twice by two list items with one id (#434)", () => {
-    const home = homePage(referenceSiteDefinition);
-    const services = home.sections.find(({ type }) => type === "services")!;
-    if (services.type !== "services") throw new Error("services_missing");
-    const [first, second] = services.items;
-    const definition = {
-      ...referenceSiteDefinition,
-      pages: [
-        {
-          ...home,
-          sections: home.sections.map((section) =>
-            section.id === services.id
-              ? {
-                  ...services,
-                  items: [first!, { ...second!, id: first!.id }],
-                }
-              : section,
-          ),
-        },
-      ],
-    } as SiteDefinition;
-
     expect(() => listEditableSiteFields(definition)).toThrow(
       DuplicateEditableSiteFieldPathError,
     );
+    try {
+      listEditableSiteFields(definition);
+    } catch (error) {
+      expect((error as DuplicateEditableSiteFieldPathError).path).toBe(
+        "page_about.section_hero.variant",
+      );
+    }
   });
 });
 

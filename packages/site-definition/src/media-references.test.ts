@@ -411,15 +411,10 @@ describe("siteDefinitionMediaAssetIds", () => {
     });
 
     it("stops with the reason when a language view cannot be made", () => {
-      // Two list items with one id give one field path twice.
-      const twice = structuredClone(site([{}])) as unknown as Record<string, any>;
-      const services = twice.pages[0].sections.find(
-        ({ type }: { type: string }) => type === "services",
+      // Two calls to action with one id, both shown, give one field path twice.
+      expect(() => siteDefinitionMediaAssetIds(site([{}, {}]))).toThrow(
+        "duplicate_editable_site_field_path",
       );
-      services.items[1].id = services.items[0].id;
-      expect(() =>
-        siteDefinitionMediaAssetIds(twice as unknown as SiteDefinition),
-      ).toThrow("duplicate_editable_site_field_path");
     });
   });
 

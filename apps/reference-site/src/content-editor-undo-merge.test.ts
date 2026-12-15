@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DuplicateEditableSiteFieldPathError,
   findTranslation,
   listEditableSiteFields,
   findPageById,
@@ -943,24 +944,22 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       ).toBe(false);
     });
 
-    it("reaches the languages rule, because a repeated section id lists no fields (#434)", () => {
-      // The copies of a repeated section id have no fields, so the draft
-      // opens and the Owner can remove a copy (ADR-0072). Another tab's
-      // languages change on a copy then clears the history, as on any
-      // section.
+    it("is refused by the field-path check before the languages rule runs (today's behaviour)", () => {
+      // Such a draft cannot reach the history rule through the reducer:
+      // listing its fields finds two fields with one path. #434 makes a
+      // repeated section id a refused shape on the site.
       const start = createContentEditorState({ definition: withCopies([], []), revision: 1 });
       const saved = autosave(
         contentEditorReducer(start, { type: "compose", definition: withCopies(["fr"], []) }),
         2,
       );
-      const merged = contentEditorReducer(saved, {
-        type: "externalRevision",
-        definition: withCopies(["fr", "es"], []),
-        revision: 3,
-      });
-      expect(merged.workingDefinition).toEqual(withCopies(["fr", "es"], []));
-      expect(merged.past).toEqual([]);
-      expect(merged.historyNotice).toEqual(expect.any(String));
+      expect(() =>
+        contentEditorReducer(saved, {
+          type: "externalRevision",
+          definition: withCopies(["fr", "es"], []),
+          revision: 3,
+        }),
+      ).toThrow(DuplicateEditableSiteFieldPathError);
     });
   });
 });
