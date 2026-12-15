@@ -299,17 +299,23 @@ function sameImage(
  * address. A change to one of them is refused, because it would change the
  * email of every language (`campaign_shared_field_changed`). Each written
  * translation keeps the current default text as its `basis`.
+ *
+ * `hrefAsSaved` gives the stored call-to-action address as the save will
+ * write it. A stored revision can hold an address that starts with `/`,
+ * while the edit already holds the full address, so the two are compared
+ * as saved.
  */
 export function campaignTranslationsWithLanguageEdit(
   current: CampaignRevision,
   language: string,
   authored: CampaignAuthoringInput,
+  hrefAsSaved: (href: string) => string = (href) => href,
 ): CampaignTranslations {
   const view = campaignLanguageView(current, language);
   if (
     !sameImageAddress(authored.headerImage, current.headerImage) ||
     !sameImage(authored.shareImage, current.shareImage) ||
-    authored.callToAction.href !== view.callToAction.href
+    authored.callToAction.href !== hrefAsSaved(view.callToAction.href)
   ) {
     throw new CampaignValidationError("campaign_shared_field_changed");
   }

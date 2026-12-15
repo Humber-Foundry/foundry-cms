@@ -2312,6 +2312,149 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     ).rejects.toThrow("campaign_link_needs_site_address");
   });
 
+  it("keeps the edited language's basis equal to the default text as saved", async () => {
+    siteIn("en", "fr");
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    // The stored default text holds "/en/update" and "/en/notice".
+    const saved = await campaignApplication.commands.edit({
+      ...frenchEdit(created.campaign.id),
+      input: {
+        ...frenchEdit(created.campaign.id).input,
+        callToAction: { label: "Lire la suite", href: "/en/update" },
+      },
+    });
+
+    expect(saved.revision.translations?.fr?.emailContent?.basis).toEqual(
+      saved.revision.emailContent,
+    );
+  });
+
+  /** A body with one link, as a stored translation can hold it. */
+  function bodyWithLink(text: string, href: string) {
+    return {
+      version: "1.0.0",
+      type: "document",
+      children: [
+        {
+          type: "paragraph",
+          children: [{ type: "text", text, marks: [{ type: "link", href }] }],
+        },
+      ],
+    } as CampaignRevision["emailContent"];
+  }
+
+  /**
+   * Revision 1 with full addresses in the default text and the given body
+   * for each other language, as a stored revision can hold it.
+   */
+  function storeTranslatedBodies(bodies: Readonly<Record<string, string>>) {
+    storedRevisionOne = (revision) => ({
+      ...revision,
+      translations: Object.fromEntries(
+        Object.entries(bodies).map(([language, href]) => [
+          language,
+          {
+            subject: { value: `Sujet ${language}`, basis: revision.subject },
+            previewText: {
+              value: `Aperçu ${language}`,
+              basis: revision.previewText,
+            },
+            "callToAction.label": {
+              value: `Lire ${language}`,
+              basis: revision.callToAction.label,
+            },
+            emailContent: {
+              value: bodyWithLink("la note", href),
+              basis: revision.emailContent,
+            },
+          },
+        ]),
+      ),
+    });
+  }
+
+  function siteIn(...available: string[]) {
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available, addressMode: "prefixed" },
+      },
+    };
+  }
+
+  /** A French edit with a full address in its body. */
+  function frenchEdit(campaignId: CampaignRevision["campaignId"]) {
+    return {
+      actor,
+      requestId: "site-path-link-fr-body",
+      campaignId,
+      expectedVersion: 1,
+      language: "fr",
+      input: {
+        ...input,
+        subject: "Une campagne de test exacte",
+        previewText: "Relisez cet envoi exact.",
+        callToAction: { label: "Lire la suite", href: input.callToAction.href },
+        emailContent: bodyWithLink(
+          "la note",
+          "https://example.test/fr/notice",
+        ),
+      },
+    };
+  }
+
+  it("lets an MCP save in another language replace that language's stored link", async () => {
+    siteOrigin = "";
+    siteIn("en", "fr");
+    storeTranslatedBodies({ fr: "/fr/notice" });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit(
+      frenchEdit(created.campaign.id),
+    );
+
+    expect(
+      JSON.stringify(saved.revision.translations?.fr?.emailContent?.value),
+    ).toContain('"href":"https://example.test/fr/notice"');
+  });
+
+  it("refuses an MCP save in another language while a language it keeps has a stored link", async () => {
+    siteOrigin = "";
+    siteIn("en", "fr", "de");
+    storeTranslatedBodies({
+      fr: "https://example.test/fr/notice",
+      de: "/de/notice",
+    });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    await expect(
+      campaignApplication.commands.edit(frenchEdit(created.campaign.id)),
+    ).rejects.toThrow("campaign_link_needs_site_address");
+  });
+
+  it("makes a stored link absolute in a language the save keeps, when the site has an address", async () => {
+    siteIn("en", "fr", "de");
+    storeTranslatedBodies({
+      fr: "https://example.test/fr/notice",
+      de: "/de/notice",
+    });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit(
+      frenchEdit(created.campaign.id),
+    );
+
+    expect(
+      JSON.stringify(saved.revision.translations?.de?.emailContent?.value),
+    ).toContain('"href":"https://example.test/de/notice"');
+  });
+
   it("refuses an MCP save in another language while the default text keeps a stored link", async () => {
     siteOrigin = "";
     publishedSite = {

@@ -351,9 +351,31 @@ export function campaignRevisionHasLinkThatCannotOpen(
 }
 
 /**
- * The stored revision with every link that starts with `/` made absolute, in
- * the default text and in each language. A save uses it, so that saving a
- * campaign fixes a link that cannot open. Other values are not changed.
+ * The call-to-action address as a save writes it: a link that starts with `/`
+ * made absolute, any other link as written. Without the site's address a link
+ * that starts with `/` is refused (`campaign_link_needs_site_address`).
+ */
+export function campaignCallToActionHrefAsSaved(
+  href: string,
+  siteCanonicalOrigin: string,
+): string {
+  return absoluteCampaignLink(
+    href,
+    siteCanonicalOrigin,
+    callToActionHrefMaxLength,
+  );
+}
+
+/**
+ * The text a save keeps, with every link that starts with `/` made absolute,
+ * in the default text and in each language. A save calls it once, on the
+ * text it writes, so that saving a campaign fixes a link that cannot open.
+ * Other values are not changed.
+ *
+ * A translation's `basis` is the default text it was translated from. Its
+ * links are made absolute the same way when the site has an address, so the
+ * basis still matches the default text. Without the address a basis is kept
+ * as it is: it is never sent, so it cannot refuse a save.
  */
 export function campaignRevisionWithAbsoluteLinks<
   Revision extends CampaignRevisionLinks,
@@ -361,8 +383,54 @@ export function campaignRevisionWithAbsoluteLinks<
   if (!campaignRevisionHasLinkThatCannotOpen(revision)) {
     return revision;
   }
-  return mapCampaignRevisionLinks(revision, (href, maximum) =>
+  const linked = mapCampaignRevisionLinks(revision, (href, maximum) =>
     absoluteCampaignLink(href, siteCanonicalOrigin, maximum),
+  );
+  return linked.translations === undefined
+    ? linked
+    : {
+        ...linked,
+        translations: basisWithAbsoluteLinks(
+          linked.translations,
+          siteCanonicalOrigin,
+        ),
+      };
+}
+
+/** Each translation's basis with its `/` links made absolute when possible. */
+function basisWithAbsoluteLinks(
+  translations: NonNullable<CampaignRevision["translations"]>,
+  siteCanonicalOrigin: string,
+): NonNullable<CampaignRevision["translations"]> {
+  const link = (href: string) =>
+    isSitePathLink(href)
+      ? (absoluteSiteUrl(siteCanonicalOrigin, href as `/${string}`) ?? href)
+      : href;
+  return Object.fromEntries(
+    Object.entries(translations).map(([language, fields]) => {
+      const href = fields["callToAction.href"];
+      const content = fields.emailContent;
+      return [
+        language,
+        {
+          ...fields,
+          ...(typeof href?.basis !== "string"
+            ? {}
+            : { "callToAction.href": { ...href, basis: link(href.basis) } }),
+          ...(content?.basis === undefined || typeof content.basis === "string"
+            ? {}
+            : {
+                emailContent: {
+                  ...content,
+                  basis: mapEmailContentAddresses(content.basis, {
+                    link,
+                    image: (src) => src,
+                  }),
+                },
+              }),
+        },
+      ];
+    }),
   );
 }
 

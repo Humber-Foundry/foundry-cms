@@ -1,6 +1,7 @@
 import { blogPostPath } from "@humber-foundry/site-definition";
 
 import {
+  campaignCallToActionHrefAsSaved,
   campaignRevisionWithAbsoluteLinks,
   campaignShareImageFromPost,
   renderCampaignRevision,
@@ -880,38 +881,21 @@ export function createCampaignApplication({
             ? (candidate) => kept.available.includes(candidate)
             : undefined,
         );
-        // A save makes every link that starts with `/` absolute, in the
-        // default text and in each language, so saving a campaign fixes a
-        // link that cannot open in an email (ADR-0071). It runs on the text
-        // the save keeps. So a save that replaces a stored link with a full
-        // address needs no site address, as over MCP.
         if (language === undefined || language === written.default) {
-          const saved = campaignRevisionWithAbsoluteLinks(
-            {
-              callToAction: authored.callToAction,
-              emailContent: authored.emailContent,
-              translations: currentRevision.translations,
-            },
-            siteCanonicalOrigin,
-          );
-          languageWrite = languageParts(written, saved.translations);
+          languageWrite = languageParts(written, currentRevision.translations);
         } else {
           if (!written.available.includes(language)) {
             throw new CampaignValidationError("campaign_language_unknown");
           }
-          // A language edit keeps the default text, so the stored default
-          // links are made absolute first. The edit then compares the shared
-          // address with the address it is saved as.
-          const withAbsoluteLinks = campaignRevisionWithAbsoluteLinks(
-            currentRevision,
-            siteCanonicalOrigin,
-          );
+          // The shared address is compared as the save will write it.
           languageWrite = languageParts(
             written,
             campaignTranslationsWithLanguageEdit(
-              withAbsoluteLinks,
+              currentRevision,
               language,
               authored,
+              (href) =>
+                campaignCallToActionHrefAsSaved(href, siteCanonicalOrigin),
             ),
           );
           // A language edit writes only that language's text. The default
@@ -922,10 +906,34 @@ export function createCampaignApplication({
             previewText: currentRevision.previewText,
             headerImage: currentRevision.headerImage ?? null,
             shareImage: currentRevision.shareImage ?? null,
-            callToAction: withAbsoluteLinks.callToAction,
-            emailContent: withAbsoluteLinks.emailContent,
+            callToAction: currentRevision.callToAction,
+            emailContent: currentRevision.emailContent,
           });
         }
+        // Every save, in any language, makes each link that starts with `/`
+        // absolute here, once, on the text it writes (ADR-0071). A stored
+        // link the edit replaces is gone by now, so replacing it with a full
+        // address needs no site address, as over MCP. A stored link the save
+        // keeps still needs the address (`campaign_link_needs_site_address`).
+        const saved = campaignRevisionWithAbsoluteLinks(
+          {
+            callToAction: authored.callToAction,
+            emailContent: authored.emailContent,
+            translations: languageWrite.translations,
+          },
+          siteCanonicalOrigin,
+        );
+        authored = Object.freeze({
+          ...authored,
+          callToAction: saved.callToAction,
+          emailContent: saved.emailContent,
+        });
+        languageWrite = Object.freeze({
+          ...languageWrite,
+          ...(saved.translations === undefined
+            ? {}
+            : { translations: saved.translations }),
+        });
       } catch (error) {
         return rejectCommand({
           command,
