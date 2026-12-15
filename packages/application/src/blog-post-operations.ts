@@ -1628,6 +1628,8 @@ export function createInMemoryBlogPostOperationsStore(seed: {
   >();
   const withdrawalPublications = new Map<string, string>();
   const archiveRequestIdByPost = new Map<string, string>();
+  // When each post was archived, as D1 keeps `archived_at` (#429).
+  const archivedAtByPost = new Map<string, string>();
   const revisionHistory = new Map<string, Set<string>>();
   const restoreProvenance: Array<Parameters<
     BlogPostOperationsStore["recordRestoreProvenance"]
@@ -1716,13 +1718,25 @@ export function createInMemoryBlogPostOperationsStore(seed: {
             title: post.title ?? "",
             slug: post.slug ?? "",
             excerpt: post.excerpt ?? "",
-            archivedAt: null,
+            archivedAt:
+              archivedAtByPost.get(postKey(post.siteId, post.postId)) ??
+              null,
             archiveRequestId:
               archiveRequestIdByPost.get(
                 postKey(post.siteId, post.postId),
               ) ?? null,
           })
-        );
+        )
+        // Newest first, as D1 orders by `archived_at DESC, post_id ASC`.
+        // SQLite puts a missing time last in a descending order.
+        .sort((left, right) => {
+          if (left.archivedAt !== right.archivedAt) {
+            if (left.archivedAt === null) return 1;
+            if (right.archivedAt === null) return -1;
+            return left.archivedAt < right.archivedAt ? 1 : -1;
+          }
+          return String(left.postId) < String(right.postId) ? -1 : 1;
+        });
     },
     async findApproval(approvalId) {
       return approvals.get(approvalId) ?? null;
@@ -2369,6 +2383,7 @@ export function createInMemoryBlogPostOperationsStore(seed: {
       };
       posts.set(key, updated);
       archiveRequestIdByPost.set(key, input.idempotencyKey);
+      archivedAtByPost.set(key, input.occurredAt);
       const result = Object.freeze({
         ...updated,
         selectedPostRevisionId: input.selectedPostRevisionId,
@@ -2532,6 +2547,7 @@ export function createInMemoryBlogPostOperationsStore(seed: {
       });
       posts.set(key, restored);
       archiveRequestIdByPost.delete(key);
+      archivedAtByPost.delete(key);
       const history = revisionHistory.get(key) ?? new Set<string>();
       history.add(input.provenance.restoredPostRevisionId);
       revisionHistory.set(key, history);

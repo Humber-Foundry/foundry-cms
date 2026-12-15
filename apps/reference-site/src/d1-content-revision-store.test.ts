@@ -90,7 +90,9 @@ describe("D1 content revision store", () => {
     });
   }
 
-  it("persists immutable revisions and replays a completed key", async () => {
+  // The store-neutral asserts of this case are in the shared suite
+  // (store-contracts/content-revision-store.contract.test.ts, #429).
+  it("writes one revision row, one audit event and the owner row for a save and its replay", async () => {
     const application = createApplication();
     await createWorkspace(application, "d1-content-create-save-0001");
     const command = {
@@ -102,26 +104,9 @@ describe("D1 content revision store", () => {
       idempotencyKey: "d1-content-save-0001",
     } as const;
 
-    const first = await application.commands.save(command);
-    const replay = await application.commands.save(command);
-    const stored = await application.queries.getRevision(1, first.bookmark);
+    await application.commands.save(command);
+    await application.commands.save(command);
 
-    expect(replay).toEqual(
-      expect.objectContaining({
-        workspaceId: first.workspaceId,
-        revision: first.revision,
-        definition: first.definition,
-        inputs: first.inputs,
-      }),
-    );
-    expect(first.bookmark).not.toBe("");
-    expect(stored).toEqual(
-      expect.objectContaining({
-        workspaceId,
-        revision: first.revision,
-        definition: first.definition,
-      }),
-    );
     expect(
       await database
         .prepare("SELECT COUNT(*) AS count FROM content_revisions")
@@ -2409,19 +2394,14 @@ describe("D1 content revision store", () => {
     },
   );
 
-  it("allows explicit collaborators and rejects outsiders", async () => {
+  // The access asserts of this case are in the shared suite
+  // (store-contracts/content-revision-store.contract.test.ts, #429).
+  it("writes no blog transition audit row for a refused outsider", async () => {
     const owner = createApplication();
     await createWorkspace(owner, "d1-content-create-collaborator");
     await owner.commands.addCollaborator(collaboratorActorId);
-    const collaborator = createApplication(collaboratorActorId);
-    await expect(collaborator.queries.getCurrent()).resolves.toEqual(
-      expect.objectContaining({ workspaceId }),
-    );
 
     const outsider = createApplication(outsiderActorId);
-    await expect(outsider.queries.getCurrent()).rejects.toThrow(
-      "content_workspace_access_denied",
-    );
     await expect(
       outsider.commands.createBlogPost({
         actorId: outsiderActorId,
@@ -2469,7 +2449,9 @@ describe("D1 content revision store", () => {
     ).toEqual({ count: 0 });
   });
 
-  it("does not create a missing workspace during an access check", async () => {
+  // The refusal is also checked in the shared suite
+  // (store-contracts/content-revision-store.contract.test.ts, #429).
+  it("writes no workspace row during an access check of a missing workspace", async () => {
     const missingWorkspaceId = createContentWorkspaceId("workspace_missing");
     const store = createD1ContentRevisionStore(
       database,
@@ -2531,30 +2513,6 @@ describe("D1 content revision store", () => {
         outsiderActorId,
       ),
     ).resolves.toBeNull();
-  });
-
-  it("returns the current revision when optimistic concurrency fails", async () => {
-    const application = createApplication();
-    await createWorkspace(application, "d1-content-create-conflict");
-    await application.commands.save({
-      actorId: editorActorId,
-      workspaceId,
-      schemaVersion: referenceSiteDefinition.schemaVersion,
-      baseRevision: 0,
-      edits: [{ path: "section_hero.title", value: "Current revision" }],
-      idempotencyKey: "d1-content-save-0002",
-    });
-
-    await expect(
-      application.commands.save({
-        actorId: editorActorId,
-        workspaceId,
-        schemaVersion: referenceSiteDefinition.schemaVersion,
-        baseRevision: 0,
-        edits: [{ path: "section_hero.title", value: "Stale revision" }],
-        idempotencyKey: "d1-content-save-0003",
-      }),
-    ).rejects.toEqual(new ContentRevisionConflictError(1));
   });
 
   it("never acknowledges the losing definition in a concurrent save", async () => {
@@ -2730,31 +2688,9 @@ describe("D1 content revision store", () => {
     ).rejects.toBeInstanceOf(ContentRevisionIdempotencyError);
   });
 
-  it("rejects a key reused for different mutation input", async () => {
-    const application = createApplication();
-    await createWorkspace(application, "d1-content-create-idempotency");
-    await application.commands.save({
-      actorId: editorActorId,
-      workspaceId,
-      schemaVersion: referenceSiteDefinition.schemaVersion,
-      baseRevision: 0,
-      edits: [{ path: "section_hero.title", value: "First input" }],
-      idempotencyKey: "d1-content-save-0004",
-    });
-
-    await expect(
-      application.commands.save({
-        actorId: editorActorId,
-        workspaceId,
-        schemaVersion: referenceSiteDefinition.schemaVersion,
-        baseRevision: 0,
-        edits: [{ path: "section_hero.title", value: "Different input" }],
-        idempotencyKey: "d1-content-save-0004",
-      }),
-    ).rejects.toBeInstanceOf(ContentRevisionIdempotencyError);
-  });
-
-  it("scopes idempotency keys to one workspace", async () => {
+  // The result asserts of this case are in the shared suite
+  // (store-contracts/content-revision-store.contract.test.ts, #429).
+  it("stores one receipt per workspace for an idempotency key two workspaces share", async () => {
     const otherWorkspaceId = createContentWorkspaceId("workspace_other");
     const first = createApplication();
     const second = createApplication(editorActorId, otherWorkspaceId);
@@ -2770,21 +2706,14 @@ describe("D1 content revision store", () => {
       edits: [{ path: "section_hero.title", value: "First workspace" }],
       idempotencyKey: sharedKey,
     });
-    await expect(
-      second.commands.save({
-        actorId: editorActorId,
-        workspaceId: otherWorkspaceId,
-        schemaVersion: referenceSiteDefinition.schemaVersion,
-        baseRevision: 0,
-        edits: [{ path: "section_hero.title", value: "Second workspace" }],
-        idempotencyKey: sharedKey,
-      }),
-    ).resolves.toEqual(
-      expect.objectContaining({
-        workspaceId: otherWorkspaceId,
-        revision: 1,
-      }),
-    );
+    await second.commands.save({
+      actorId: editorActorId,
+      workspaceId: otherWorkspaceId,
+      schemaVersion: referenceSiteDefinition.schemaVersion,
+      baseRevision: 0,
+      edits: [{ path: "section_hero.title", value: "Second workspace" }],
+      idempotencyKey: sharedKey,
+    });
     expect(
       await database
         .prepare(
