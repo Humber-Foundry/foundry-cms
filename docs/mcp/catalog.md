@@ -102,6 +102,29 @@ every campaign tool reports while an installation has not set the sender
 details a campaign email's footer needs (ADR-0030). It is `null` for a
 refusal that carries no named reason beyond its `code`.
 
+A draft write returns `STALE_REVISION` in two cases. They differ only in
+`reason` and in the sentence:
+
+- `reason: null`, "The workspace revision changed.": another write to the same
+  draft came first. Read the latest revision, and send the change again with a
+  new key.
+- `reason: "draft_base_outdated"`, "The site changed since this draft started.
+  Open a new draft with foundry.workspace.open and make the change there.": the
+  draft started from an older published site. A publish, or a new release,
+  moved the production base, the schema or the renderer since the draft
+  opened. This draft can no longer change. Its content stays as it is (#382).
+
+A write that names a language the published site does not have says so in
+plain words, with the language's English name: "French is not on in the
+published site yet. Ask the owner to publish the language change." An MCP
+draft starts from the published site, so a language the owner added in their
+own draft is not on for MCP until it is published. The name comes from the
+runtime's language data, never from the request; a tag it cannot name is
+written as "That language". The refusal keeps its own `reason`:
+`translation_language_invalid`, `page_language_unknown`,
+`page_section_language_unknown`, or the blog's `schema_invalid` for a post's
+`languages`.
+
 Stable error codes:
 
 | Code | Meaning | Retry |
@@ -110,7 +133,7 @@ Stable error codes:
 | `INSUFFICIENT_SCOPE` | Current grant lacks scope; HTTP `403` challenge includes scope | Step-up once |
 | `OBJECT_NOT_FOUND` | Object absent or intentionally concealed | No |
 | `VALIDATION_FAILED` | Domain/schema validation failed; includes field issues | Correct input |
-| `STALE_REVISION` | Workspace compare-and-swap failed | Read/merge, new key |
+| `STALE_REVISION` | Workspace compare-and-swap failed, or (`draft_base_outdated`) the draft started from an older published site | Read/merge, new key; for `draft_base_outdated`, open a new draft |
 | `IDEMPOTENCY_KEY_REUSED` | Same key used for different canonical input | New key |
 | `APPROVAL_REQUIRED` | No exact human approval exists | Human review |
 | `APPROVAL_STALE` | Approval fingerprint no longer matches | New preview/review |

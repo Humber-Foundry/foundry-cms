@@ -20,10 +20,11 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  *    still there. In English, the page title is the same as before.
  * 5. The public home page still shows English, because the draft is not
  *    published.
- * 6. Known limit (#382): an MCP client opens a new draft workspace. That
- *    draft has the published site's languages only, so
- *    `foundry.translation.list` refuses French. When #382 changes this rule,
- *    this step must change to expect French.
+ * 6. An MCP client opens a new draft workspace. That draft starts from the
+ *    published site, which has English only, so `foundry.translation.list`
+ *    refuses French. The refusal names French in plain words and says the
+ *    owner must publish the language change (#382). The name comes from
+ *    `Intl.DisplayNames`, so this step proves that lookup in workerd.
  *
  * `verify-mcp-tool-call-whole-path.mjs` checks the other MCP draft writes
  * on the built Worker. The browser test
@@ -251,7 +252,9 @@ try {
           throw new Error("settings_languages_unpublished_french_is_public");
         }
 
-        // 6. Known limit (#382).
+        // 6. An MCP draft starts from the published site, so French is not
+        // on for it yet. The Worker names the language in plain words
+        // (#382). This proves the language name lookup in workerd.
         const send = await connectMcp(harness, visitor.context().request, {
           scope: "site.read content.draft",
         });
@@ -267,13 +270,15 @@ try {
           name: "foundry.translation.list",
           arguments: { workspaceId, language: "fr" },
         });
-        const knownLimitMcpDraftHasPublishedLanguagesOnly =
+        const mcpDraftNamesTheLanguageThatIsNotOn =
           listed?.result?.isError === true &&
           listed.result.structuredContent?.error?.reason ===
-            "translation_language_invalid";
-        if (!knownLimitMcpDraftHasPublishedLanguagesOnly) {
+            "translation_language_invalid" &&
+          listed.result.structuredContent?.error?.message ===
+            "French is not on in the published site yet. Ask the owner to publish the language change.";
+        if (!mcpDraftNamesTheLanguageThatIsNotOn) {
           throw new Error(
-            `known_limit_382_mcp_draft_languages_changed:${JSON.stringify(listed)}`,
+            `mcp_language_not_on_refusal_changed:${JSON.stringify(listed)}`,
           );
         }
 
