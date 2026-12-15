@@ -22,7 +22,6 @@ import { chromium } from "playwright";
 import { dashboardPolicyShortfall } from "./lib/content-security-policy.mjs";
 import { startBrowserTestDevServer } from "./lib/browser-test-dev-server.mjs";
 
-
 /** Hosts a component would try. `.invalid` never resolves (RFC 2606). */
 const thirdPartyFrame = "https://embed.third-party.invalid/newsletter";
 const thirdPartyScript = "https://script.third-party.invalid/embed.js";

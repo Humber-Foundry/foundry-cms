@@ -14,7 +14,6 @@ import { chromium } from "playwright";
 
 import { startBrowserTestDevServer } from "./lib/browser-test-dev-server.mjs";
 
-
 async function availablePort() {
   return new Promise((resolvePort, reject) => {
     const server = createServer();

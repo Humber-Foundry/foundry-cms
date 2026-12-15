@@ -4,7 +4,6 @@ import { chromium } from "playwright";
 
 import { startBrowserTestDevServer } from "./lib/browser-test-dev-server.mjs";
 
-
 /** The minimum plain reading the owner's acceptance criteria set for #173:
  * no text closer than 8px to a border it sits inside, or to a sibling
  * control; no phone tap target under 44px high. #226 adds one more check to
