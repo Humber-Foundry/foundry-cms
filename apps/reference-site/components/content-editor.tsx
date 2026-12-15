@@ -46,7 +46,9 @@ import {
   loadContentPublication,
   ownerOnlyRefusal,
   refreshContentPublication,
+  releaseMarkerRefusal,
   sendContentPublicationAttempt,
+  type OwnerMessageWithDetail,
 } from "../src/content-publication-client";
 import { sendContentRevisionAttempt } from "../src/content-revision-client";
 import {
@@ -265,6 +267,18 @@ export function ContentEditor({
       ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
       : "",
   );
+  // Technical detail for the current message, shown behind "Technical
+  // details" (ADR-0046 section 2). It belongs to one message only, so it
+  // shows only while that message is the one on screen.
+  const [messageDetail, setMessageDetail] =
+    useState<OwnerMessageWithDetail | null>(null);
+  const technicalDetails =
+    messageDetail !== null && messageDetail.message === message ? (
+      <details className="connection-status-details">
+        <summary>Technical details</summary>
+        <p>{messageDetail.technicalDetail}</p>
+      </details>
+    ) : null;
   // The page opens in browse mode: the site reads and scrolls as itself, with
   // no editing chrome, until the owner deliberately switches to editing.
   const [editorMode, setEditorMode] = useState<"browse" | "edit">("browse");
@@ -1770,6 +1784,16 @@ export function ContentEditor({
         mutationToken,
       });
       setMutationToken(result.mutationToken);
+      const notBuilt = releaseMarkerRefusal(result.body);
+      if (notBuilt !== null) {
+        // The check before the claim found no release marker on the live
+        // site, so nothing was published (#386). A later publish sends a new
+        // request.
+        pendingPublicationAttempt.current = null;
+        setMessage(notBuilt.message);
+        setMessageDetail(notBuilt);
+        return;
+      }
       if (
         !result.response.ok ||
         typeof result.body !== "object" ||
@@ -2287,6 +2311,7 @@ export function ContentEditor({
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
+        {technicalDetails}
         {state.status === "stale" ? (
           <p className="editor-message">
             This draft was made against an older version of the site. Start a
@@ -2812,6 +2837,7 @@ export function ContentEditor({
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
+          {technicalDetails}
           {state.status === "stale" ? (
             <p className="editor-message">
               This draft was made against an older version of the site. Start a

@@ -52,6 +52,9 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
   contentWorkspaceIdForMutation: mocks.workspaceIdForMutation,
 }));
 
+import { ContentPublicationReleaseCheckFailedError } from "@humber-foundry/application";
+
+import { ReleaseMarkerUnavailableError } from "../../../../src/github-content-publisher";
 import { GET, POST } from "./route";
 
 describe("content publication endpoint", () => {
@@ -214,6 +217,71 @@ describe("content publication endpoint", () => {
       error: "production_head_moved",
     });
   });
+
+  it("refuses a publish with a stable answer when the check before the claim finds no release marker (#386)", async () => {
+    // A build with no release marker is never reported live, so the publish
+    // is refused before it claims a row. The dashboard shows the owner what
+    // to do.
+    mocks.publish.mockRejectedValue(
+      new ContentPublicationReleaseCheckFailedError(
+        new ReleaseMarkerUnavailableError(),
+      ),
+    );
+    const response = await POST(
+      request({
+        operation: "publish",
+        workspaceId: "workspace_publish",
+        approvalId: `approval_${"1".repeat(32)}`,
+      }),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "release_marker_unavailable",
+    });
+  });
+
+  it.each([
+    [
+      "the same answer after the claim",
+      () => new ReleaseMarkerUnavailableError(),
+    ],
+    [
+      "another failed check before the claim",
+      () =>
+        new ContentPublicationReleaseCheckFailedError(
+          new Error("release_marker_unavailable"),
+        ),
+    ],
+  ])(
+    "keeps a publish resumable for %s (#386)",
+    async (_case, failure) => {
+      mocks.publish.mockRejectedValue(failure());
+      let resumable = false;
+      mocks.executeMutation.mockImplementation(
+        async ({ execute }: { execute(): Promise<Response> }) => {
+          try {
+            return await execute();
+          } catch (error) {
+            resumable =
+              (error as Error).name === "HumanMutationExecutionResumableError";
+            return Response.json({ error: "retryable" }, { status: 503 });
+          }
+        },
+      );
+
+      const response = await POST(
+        request({
+          operation: "publish",
+          workspaceId: "workspace_publish",
+          approvalId: `approval_${"1".repeat(32)}`,
+        }),
+      );
+
+      expect(resumable).toBe(true);
+      expect(response.status).toBe(503);
+    },
+  );
 
   it("marks transient command failures resumable for the outer receipt", async () => {
     mocks.publish.mockRejectedValue(new Error("github_temporarily_unavailable"));
@@ -406,6 +474,45 @@ describe("content publication endpoint", () => {
       existing.id,
       "membership-editor",
     );
+  });
+
+  it("keeps a deployment retry that meets no release marker resumable, not refused (#386)", async () => {
+    // Only a new publish is refused for a missing release marker. A retry
+    // belongs to a publication that already has a commit, so it keeps the
+    // resumable path.
+    const existing = {
+      id: `publish_${"2".repeat(32)}`,
+      workspaceId: "workspace_publish",
+      status: "failed",
+      commitSha: "c".repeat(40),
+    };
+    mocks.get.mockResolvedValue(existing);
+    mocks.retryDeployment.mockRejectedValue(
+      new ReleaseMarkerUnavailableError(),
+    );
+    let resumable = false;
+    mocks.executeMutation.mockImplementation(
+      async ({ execute }: { execute(): Promise<Response> }) => {
+        try {
+          return await execute();
+        } catch (error) {
+          resumable =
+            (error as Error).name === "HumanMutationExecutionResumableError";
+          return Response.json({ error: "retryable" }, { status: 503 });
+        }
+      },
+    );
+
+    const response = await POST(
+      request({
+        operation: "retry_deployment",
+        workspaceId: "workspace_publish",
+        publicationId: existing.id,
+      }),
+    );
+
+    expect(resumable).toBe(true);
+    expect(response.status).toBe(503);
   });
 
   it("does not expose a workspace publication to an unauthorized actor", async () => {

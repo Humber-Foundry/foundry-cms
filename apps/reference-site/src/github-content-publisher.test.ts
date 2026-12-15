@@ -11,6 +11,7 @@ import {
 
 import {
   GitHubContentPublisherConfigurationError,
+  ReleaseMarkerUnavailableError,
   createGitHubContentPublisher,
   readGitHubContentPublisherConfiguration,
 } from "./github-content-publisher";
@@ -2130,9 +2131,34 @@ describe("GitHub content publisher", () => {
       fetch: fetchMock,
     });
 
-    await expect(publisher.isReleaseLive(expected)).rejects.toThrow(
-      "release_marker_unavailable",
+    const probe = publisher.isReleaseLive(expected);
+    await expect(probe).rejects.toThrow("release_marker_unavailable");
+    // A short failure on a built site is not the "no release marker" answer,
+    // so the dashboard can still retry it (#386).
+    await expect(probe).rejects.not.toBeInstanceOf(
+      ReleaseMarkerUnavailableError,
     );
+  });
+
+  it("names a build with no release marker only from the site's own 503 answer (#386)", async () => {
+    const expected = {
+      commitSha: "c".repeat(40),
+      contentHash: "d".repeat(64),
+      schemaVersion: "1.2.0" as const,
+    };
+    // `/.well-known/foundry-release.json` gives exactly this answer when the
+    // build has no release marker.
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ error: "release_marker_unavailable" }, 503));
+    const publisher = createGitHubContentPublisher({
+      configuration: { ...configurationInputs, privateKey },
+      fetch: fetchMock,
+    });
+
+    const probe = publisher.isReleaseLive(expected);
+    await expect(probe).rejects.toBeInstanceOf(ReleaseMarkerUnavailableError);
+    await expect(probe).rejects.toThrow("release_marker_unavailable");
   });
 
   it("uses only the configured Cloudflare check to report build state", async () => {
