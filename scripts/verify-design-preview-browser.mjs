@@ -201,6 +201,8 @@ async function main() {
       detached: true,
       env: {
         ...process.env,
+        // Start with no saved Turbopack dev cache (#404).
+        FOUNDRY_BROWSER_TEST_DEV_CACHE: "off",
         FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin,
         NEXT_TELEMETRY_DISABLED: "1",
       },

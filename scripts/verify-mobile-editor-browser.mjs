@@ -85,7 +85,7 @@ const server = spawn(
   ["run", "dev", "--workspace", "@humber-foundry/reference-site", "--",
    "--hostname", "127.0.0.1", "--port", String(port)],
   { cwd: repositoryRoot, detached: true,
-    env: { ...process.env, FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, FOUNDRY_BROWSER_TEST_DEV_CACHE: "off", FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "pipe", "pipe"] },
 );
 const capture = (chunk) => {
