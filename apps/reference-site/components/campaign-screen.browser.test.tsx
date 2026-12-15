@@ -1089,6 +1089,27 @@ describe("one campaign's screen, browser acceptance", () => {
     ).toEqual(["In English: 0 people.", "In French: 412 people."]);
   });
 
+  it("says 1 person for one and people for any other count, 0 included (ADR-0071)", async () => {
+    const server = fakeNewsletterServer({
+      bilingual: true,
+      recipientCountByLanguage: { fr: 1 },
+    });
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.querySelector(".send-review-languages")).not.toBeNull(),
+    );
+    const review = host.querySelector(".send-review")!;
+    expect(
+      [...review.querySelectorAll(".send-review-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["In English: 0 people.", "In French: 1 person."]);
+  });
+
   it("adds no language line to a campaign in one language", async () => {
     const server = fakeNewsletterServer();
     server.state.testedFingerprint = "fingerprint-one";
