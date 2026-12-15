@@ -8,7 +8,6 @@ import {
 } from "./deterministic-hash";
 import {
   campaignLinkCannotOpenReason,
-  campaignLinkCannotOpenSentence,
   campaignRevisionHasLinkThatCannotOpen,
   renderCampaignRevision,
 } from "./campaign-renderer";
@@ -500,7 +499,7 @@ export type CampaignBulkStateStore = Readonly<{
    */
   recordPreparationRefusal(input: {
     operation: CampaignBulkSendOperation;
-    reason: typeof campaignLinkCannotOpenReason;
+    reason: typeof bulkSendLinkCannotOpenReason;
     now: string;
   }): Promise<CampaignBulkSendOperation>;
   beginProviderAttempt(input: {
@@ -640,8 +639,8 @@ export function campaignBulkStateReport(
             ),
             // A refusal this module records carries the Owner's words.
             detail:
-              state.operation.detail === campaignLinkCannotOpenReason
-                ? campaignLinkCannotOpenSentence
+              state.operation.detail === bulkSendLinkCannotOpenReason
+                ? bulkSendLinkCannotOpenSentence
                 : state.operation.detail,
             updatedAt: state.operation.updatedAt,
           }),
@@ -950,6 +949,21 @@ async function requireExactAuthorizationSource(
   }
   return evidence;
 }
+
+/**
+ * The reason a bulk send ends `blocked` when its stored revision holds a link
+ * that cannot open in an email. It has its own code, because its words differ
+ * from the refusals the Owner gets while present (ADR-0071).
+ */
+export const bulkSendLinkCannotOpenReason = "bulk_send_link_cannot_open";
+
+/**
+ * What the Owner reads for a bulk send that ended `blocked` by the link check.
+ * One send operation is allowed per campaign, so this campaign cannot be sent
+ * again (#440).
+ */
+export const bulkSendLinkCannotOpenSentence =
+  "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
 
 /**
  * Refuse a stored revision that still holds a link that starts with `/`.
@@ -1569,7 +1583,7 @@ export function createCampaignBulkDeliveryApplication({
         ) {
           return store.recordPreparationRefusal({
             operation,
-            reason: campaignLinkCannotOpenReason,
+            reason: bulkSendLinkCannotOpenReason,
             now: clock().toISOString(),
           });
         }

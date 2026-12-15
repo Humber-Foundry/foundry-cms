@@ -207,14 +207,33 @@ reads:
 The bulk send runs the same check as its last step before anything is
 published to Git or sent to the provider, for a campaign scheduled before
 this change. On a refusal it ends the send operation as `blocked`, the
-existing state for a send stopped before any provider request. Its `detail`
-holds `campaign_link_cannot_open`, and the send status shows the sentence
-above in the dashboard and in `foundry.campaign.status`. The dashboard shows
-a `blocked` send as a failed send. It is never a silent skip. A send whose
-provider attempt has opened is never ended this way. It is refused, and it
-sends nothing. The guard changes no stored data and no fingerprint. Saving the
-campaign writes a new revision, and the Owner sends a new test and approves
-again, as after any edit.
+existing state for a send stopped before any provider request. The
+dashboard shows a `blocked` send as a failed send. It is never a silent
+skip. Its `detail` holds its own reason, `bulk_send_link_cannot_open`, and
+the send status shows this text in the dashboard and in
+`foundry.campaign.status`:
+
+> This campaign was not sent, because it has a link that cannot open in an
+> email. It cannot be sent again. Make a new campaign to send this text.
+
+The text differs from the one above because a campaign has at most one send
+operation (`campaign_bulk_send_one_logical_operation`, migration 0023), and
+that operation stays bound to the old revision. After a save, the blocked
+operation can never be claimed again, and no new one can be made. The same
+dead end already exists for an operation blocked by an edit
+(`campaign_revision_changed`). Foundry has no command that copies a
+campaign. [#440](https://github.com/Humber-Foundry/foundry-cms/issues/440)
+tracks a way to send such a campaign again.
+
+The check never stops a reconcile. A test or a bulk send whose provider
+attempt has opened is reconciled with the provider first. The check refuses
+only a new provider request, and that request then sends nothing. One gap
+is known: a bulk attempt that opened before this change, and that the
+provider never got, stays `ambiguous` with no reason shown (#440).
+
+The guard changes no stored data and no fingerprint. Saving the campaign
+writes a new revision, and the Owner sends a new test and approves again,
+as after any edit.
 
 ## Consequences
 

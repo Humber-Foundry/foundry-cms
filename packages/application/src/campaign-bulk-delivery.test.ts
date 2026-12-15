@@ -2079,8 +2079,8 @@ describe("the bulk state report counts recipients per language (ADR-0071)", () =
 });
 
 describe("a stored revision with a link that cannot open in an email (ADR-0071)", () => {
-  const sentence =
-    "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+  const notSentSentence =
+    "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
   const resolvedTime = {
     localDateTime: "2026-08-01T00:10:00",
     ianaTimeZone: "UTC",
@@ -2285,7 +2285,7 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
 
     expect(executed).toMatchObject({
       state: "blocked",
-      detail: "campaign_link_cannot_open",
+      detail: "bulk_send_link_cannot_open",
       leaseToken: null,
       audienceSnapshot: null,
       sendArtifact: null,
@@ -2298,7 +2298,7 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     });
     expect(state.sendOperation).toMatchObject({
       state: "blocked",
-      detail: sentence,
+      detail: notSentSentence,
     });
 
     // A retry of the same revision is refused the same way and sends nothing.
@@ -2310,7 +2310,7 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     });
     expect(retried).toMatchObject({
       state: "blocked",
-      detail: "campaign_link_cannot_open",
+      detail: "bulk_send_link_cannot_open",
     });
     expect(providerRequests).toHaveLength(0);
     expect(published).toHaveLength(0);

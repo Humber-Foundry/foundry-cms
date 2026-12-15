@@ -361,13 +361,13 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
 
     const refused = await store.recordPreparationRefusal({
       operation: claimed,
-      reason: "campaign_link_cannot_open",
+      reason: "bulk_send_link_cannot_open",
       now: "2026-08-01T00:04:02.000Z",
     });
 
     expect(refused).toMatchObject({
       state: "blocked",
-      detail: "campaign_link_cannot_open",
+      detail: "bulk_send_link_cannot_open",
       leaseToken: null,
       leaseExpiresAt: null,
       audienceSnapshot: null,
@@ -387,7 +387,7 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
     await expect(
       store.recordPreparationRefusal({
         operation: { ...claimed, leaseToken: "another-lease" },
-        reason: "campaign_link_cannot_open",
+        reason: "bulk_send_link_cannot_open",
         now: "2026-08-01T00:04:02.000Z",
       }),
     ).rejects.toThrow("bulk_execution_lease_lost");
@@ -420,7 +420,7 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
     await expect(
       store.recordPreparationRefusal({
         operation: attempting!,
-        reason: "campaign_link_cannot_open",
+        reason: "bulk_send_link_cannot_open",
         now: "2026-08-01T00:04:05.000Z",
       }),
     ).rejects.toThrow("bulk_execution_lease_lost");

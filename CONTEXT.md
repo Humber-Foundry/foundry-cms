@@ -366,8 +366,10 @@ ADR-0014.
 A link to a page on the site is stored as a full address, because a link that
 starts with `/` cannot open in an email. A save makes such a link absolute
 against the site's canonical origin. A stored revision that still holds one is
-refused at the test send, the approval, scheduling and the bulk send
-(`campaign_link_cannot_open`) until the campaign is saved again. See ADR-0071.
+refused at the test send, the approval and scheduling
+(`campaign_link_cannot_open`) until the campaign is saved again. A bulk send
+that meets one ends `blocked` (`bulk_send_link_cannot_open`) and cannot be
+sent again. See ADR-0071.
 
 **Derived campaign** — A campaign initially copied from one post revision. The
 source relationship records provenance only; later post edits never mutate the
