@@ -5,6 +5,7 @@ import {
 
 import type { ContentActorId, ContentWorkspaceId, InMemoryMediaContentCoordinator } from "./content-revisions";
 import { sha256CanonicalJson } from "./deterministic-hash";
+import { brandErrorClass } from "./error-brand";
 
 declare const mediaAssetIdBrand: unique symbol;
 export type MediaAssetId = string & {
@@ -187,6 +188,12 @@ export class MediaAssetReferencedError extends Error {
   }
 }
 
+/** True for a MediaAssetReferencedError from any module copy (ADR-0067). */
+export const isMediaAssetReferencedError = brandErrorClass(
+  MediaAssetReferencedError,
+  "MediaAssetReferencedError",
+);
+
 export type MediaAssetUsage = Readonly<
   | { kind: "published" }
   | { kind: "draft"; workspaceId?: ContentWorkspaceId; owner?: "you" | "another_member" }
@@ -211,12 +218,24 @@ export class MediaSiteAccessError extends Error {
   }
 }
 
+/** True for a MediaSiteAccessError from any module copy (ADR-0067). */
+export const isMediaSiteAccessError = brandErrorClass(
+  MediaSiteAccessError,
+  "MediaSiteAccessError",
+);
+
 export class MediaOccurrenceConflictError extends Error {
   constructor(readonly currentRevision: number) {
     super("media_occurrence_conflict");
     this.name = "MediaOccurrenceConflictError";
   }
 }
+
+/** True for a MediaOccurrenceConflictError from any module copy (ADR-0067). */
+export const isMediaOccurrenceConflictError = brandErrorClass(
+  MediaOccurrenceConflictError,
+  "MediaOccurrenceConflictError",
+);
 
 export class MediaMutationInProgressError extends Error {
   constructor() {
@@ -231,6 +250,12 @@ export class MediaValidationError extends Error {
     this.name = "MediaValidationError";
   }
 }
+
+/** True for a MediaValidationError from any module copy (ADR-0067). */
+export const isMediaValidationError = brandErrorClass(
+  MediaValidationError,
+  "MediaValidationError",
+);
 
 export type MediaSourceStore = Readonly<{
   put(
@@ -835,7 +860,7 @@ export function createMediaAssetApplication({
               try {
                 return await assets.beginAssetDeletion(siteId, command.assetId, context);
               } catch (error) {
-                if (error instanceof MediaAssetReferencedError) {
+                if (isMediaAssetReferencedError(error)) {
                   const currentUsages = await findAssetUsages(command.assetId);
                   if (currentUsages.length > 0) {
                     throw new MediaAssetReferencedError(

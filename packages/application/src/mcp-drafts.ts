@@ -34,9 +34,10 @@ import {
 
 import {
   ContentPageOperationError,
-  ContentRevisionConflictError,
+  isContentRevisionConflictError,
   ContentRevisionStaleError,
   ContentRevisionValidationError,
+  isContentRevisionValidationError,
   createContentActorId,
   mintedContentBlogPostId,
   mintedContentPageId,
@@ -1424,15 +1425,15 @@ export function createMcpDraftApplication({
             }),
           );
         } catch (error) {
-          if (error instanceof ContentRevisionValidationError) {
+          if (isContentRevisionValidationError(error)) {
             throw namedRefusal(error) ?? pageRefusal(error, refusalReason);
           }
           if (
-            error instanceof ContentRevisionConflictError ||
+            isContentRevisionConflictError(error) ||
             error instanceof ContentRevisionStaleError
           ) {
             const latest =
-              error instanceof ContentRevisionConflictError
+              isContentRevisionConflictError(error)
                 ? error.currentRevision
                 : (
                     await execution.run(() =>
@@ -1798,11 +1799,11 @@ export function createMcpDraftApplication({
             );
           } catch (error) {
             if (
-              error instanceof ContentRevisionConflictError ||
+              isContentRevisionConflictError(error) ||
               error instanceof ContentRevisionStaleError
             ) {
               const latest =
-                error instanceof ContentRevisionConflictError
+                isContentRevisionConflictError(error)
                   ? error.currentRevision
                   : (
                       await execution.run(() =>
@@ -1905,11 +1906,11 @@ export function createMcpDraftApplication({
             );
           } catch (error) {
             if (
-              error instanceof ContentRevisionConflictError ||
+              isContentRevisionConflictError(error) ||
               error instanceof ContentRevisionStaleError
             ) {
               const latest =
-                error instanceof ContentRevisionConflictError
+                isContentRevisionConflictError(error)
                   ? error.currentRevision
                   : (
                       await execution.run(() =>

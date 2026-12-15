@@ -20,6 +20,7 @@ import {
 } from "./deterministic-hash";
 import {
   CampaignValidationError,
+  isCampaignValidationError,
   campaignAudienceDefinition,
   type CampaignAuthoringInput,
   type CampaignChannelConfiguration,
@@ -237,7 +238,7 @@ export function validateCampaignInput(
       ...channelConfiguration,
     });
   } catch (error) {
-    if (error instanceof CampaignValidationError) throw error;
+    if (isCampaignValidationError(error)) throw error;
     throw new CampaignValidationError();
   }
 }

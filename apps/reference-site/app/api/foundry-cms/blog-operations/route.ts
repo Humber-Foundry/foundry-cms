@@ -1,6 +1,6 @@
 import {
   AccessDeniedError,
-  BlogPostOperationError,
+  isBlogPostOperationError,
   createContentActorId,
   createContentApprovalId,
 } from "@humber-foundry/application";
@@ -484,7 +484,7 @@ export async function POST(request: Request) {
             }
           }
         } catch (error) {
-          if (error instanceof BlogPostOperationError) {
+          if (isBlogPostOperationError(error)) {
             return Response.json(
               {
                 error: error.code,
@@ -504,7 +504,7 @@ export async function POST(request: Request) {
     if (error instanceof AccessDeniedError) {
       return Response.json({ error: "request_check_failed" }, { status: 403 });
     }
-    if (error instanceof BlogPostOperationError) {
+    if (isBlogPostOperationError(error)) {
       return Response.json(
         {
           error: error.code,

@@ -21,6 +21,7 @@ import type {
   CampaignTestDeliveryEvidence,
   CampaignTestReceiptConfirmation,
 } from "./campaign";
+import { brandErrorClass } from "./error-brand";
 
 const requestIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{15,199}$/u;
 /**
@@ -660,6 +661,12 @@ export class CampaignBulkDeliveryError extends Error {
   }
 }
 
+/** True for a CampaignBulkDeliveryError from any module copy (ADR-0067). */
+export const isCampaignBulkDeliveryError = brandErrorClass(
+  CampaignBulkDeliveryError,
+  "CampaignBulkDeliveryError",
+);
+
 function requireRequestId(value: string) {
   if (!requestIdPattern.test(value)) {
     throw new CampaignBulkDeliveryError("bulk_idempotency_key_invalid");
@@ -761,7 +768,7 @@ export function requireResolvedFutureTime(
       throw new CampaignBulkDeliveryError("bulk_schedule_time_mismatch");
     }
   } catch (error) {
-    if (error instanceof CampaignBulkDeliveryError) throw error;
+    if (isCampaignBulkDeliveryError(error)) throw error;
     throw new CampaignBulkDeliveryError("bulk_schedule_time_invalid");
   }
 }
@@ -1008,7 +1015,7 @@ export function createCampaignBulkDeliveryApplication({
       return await execute();
     } catch (error) {
       const reason =
-        error instanceof CampaignBulkDeliveryError
+        isCampaignBulkDeliveryError(error)
           ? error.code
           : error instanceof Error && /^[a-z][a-z0-9_]+$/u.test(error.message)
             ? error.message

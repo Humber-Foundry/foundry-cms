@@ -14,11 +14,11 @@ import {
 
 import type { SiteApplication } from "./index";
 import {
-  ContentRevisionConflictError,
-  ContentRevisionIdempotencyError,
+  isContentRevisionConflictError,
+  isContentRevisionIdempotencyError,
   ContentRevisionStaleError,
-  ContentRevisionValidationError,
-  ContentWorkspaceAccessError,
+  isContentRevisionValidationError,
+  isContentWorkspaceAccessError,
 } from "./content-revisions";
 import { sha256CanonicalJson } from "./deterministic-hash";
 
@@ -758,12 +758,12 @@ export function createMcpReadApplication({
                 "OBJECT_NOT_FOUND",
                 "The requested object was not found.",
               )
-          : error instanceof ContentRevisionConflictError
+          : isContentRevisionConflictError(error)
             ? new McpReadError(
                 "STALE_REVISION",
                 "The workspace revision changed.",
               )
-          : error instanceof ContentRevisionIdempotencyError
+          : isContentRevisionIdempotencyError(error)
             ? new McpReadError(
                 "IDEMPOTENCY_KEY_REUSED",
                 "The idempotency key was already used for different input.",
@@ -776,12 +776,12 @@ export function createMcpReadApplication({
                   ? null
                   : { latestRevision: error.acknowledgedRevision },
               )
-          : error instanceof ContentRevisionValidationError
+          : isContentRevisionValidationError(error)
             ? new McpReadError(
                 "VALIDATION_FAILED",
                 "The draft command failed validation.",
               )
-          : error instanceof ContentWorkspaceAccessError
+          : isContentWorkspaceAccessError(error)
             ? new McpReadError(
                 "OBJECT_NOT_FOUND",
                 "The requested object was not found.",

@@ -6,6 +6,7 @@ import {
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   createContentActorId,
   createContentApprovalId,
   createContentPublicationId,
@@ -161,7 +162,7 @@ function domainErrorResponse(error: unknown): Response | null {
       { status: 422 },
     );
   }
-  if (error instanceof ContentWorkspaceAccessError) {
+  if (isContentWorkspaceAccessError(error)) {
     return Response.json({ error: "workspace_access_denied" }, { status: 403 });
   }
   return null;

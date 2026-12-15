@@ -1,5 +1,6 @@
 import {
   CampaignBulkDeliveryError,
+  isCampaignBulkDeliveryError,
   createCampaignId,
   createCampaignRevisionId,
   sha256CanonicalJson,
@@ -260,7 +261,7 @@ async function guarded<T>(execute: () => Promise<T>): Promise<T> {
   try {
     return await execute();
   } catch (error) {
-    if (error instanceof CampaignBulkDeliveryError) throw error;
+    if (isCampaignBulkDeliveryError(error)) throw error;
     const message = error instanceof Error ? error.message : "";
     for (const [token, reason] of Object.entries(abortReasons)) {
       if (message.includes(token)) {
