@@ -111,6 +111,7 @@ describe("a bulk send reaches confirmed subscribers only", () => {
     ).toStrictEqual([]);
     expect(await resolver(audienceDefinition)).toStrictEqual({
       eligibleSubscriberCount: 0,
+      eligibleByPreferredLanguage: [],
     });
 
     const token = new URL(sent[0]!.confirmationUrl).searchParams.get("token")!;
@@ -121,6 +122,7 @@ describe("a bulk send reaches confirmed subscribers only", () => {
     expect(recipients[0]!.address).toBe(address);
     expect(await resolver(audienceDefinition)).toStrictEqual({
       eligibleSubscriberCount: 1,
+      eligibleByPreferredLanguage: [{ preferredLanguage: null, count: 1 }],
     });
   });
 
@@ -260,7 +262,10 @@ describe("agents see counts, never identities", () => {
       store: ledgerStore,
     });
     const result = await resolver(audienceDefinition);
-    expect(result).toStrictEqual({ eligibleSubscriberCount: 1 });
+    expect(result).toStrictEqual({
+      eligibleSubscriberCount: 1,
+      eligibleByPreferredLanguage: [{ preferredLanguage: null, count: 1 }],
+    });
     expect(JSON.stringify(result)).not.toContain(address);
     expect(JSON.stringify(result)).not.toContain("@");
   });
@@ -324,7 +329,12 @@ describe("no address ever reaches a log or a report", () => {
       siteId,
       store: ledgerStore,
     })(audienceDefinition);
-    expect(Object.keys(counted)).toStrictEqual(["eligibleSubscriberCount"]);
+    // A count per language holds a language code and a number, never an
+    // address (ADR-0071).
+    expect(Object.keys(counted)).toStrictEqual([
+      "eligibleSubscriberCount",
+      "eligibleByPreferredLanguage",
+    ]);
     expect(JSON.stringify(counted)).not.toContain("@");
   });
 });

@@ -16,11 +16,15 @@ vi.mock("./newsletter-unsubscribe-token", () => ({
 
 import {
   NewsletterConfirmationExpiredError,
+  createCampaignId,
+  createCampaignRevisionId,
   createNewsletterSignupRequestId,
+  renderCampaignRevision,
 } from "@humber-foundry/application";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  createSiteId,
   homePage,
   referenceSiteDefinition,
   type SiteDefinition,
@@ -32,6 +36,7 @@ import { SiteRenderer } from "../components/site-renderer";
 import { SiteNotFoundPage } from "../components/site-not-found";
 import { BlogFooter, SiteHeader } from "../foundry/site-shell";
 import { newsletterConfirmationEmail } from "./brevo-newsletter-confirmation-sender";
+import { campaignStringsFor } from "./campaign-strings";
 import {
   newsletterConfirmAction,
   newsletterConfirmPage,
@@ -125,6 +130,50 @@ describe("the French confirmation email", () => {
   });
 });
 
+describe("the French campaign email", () => {
+  it("carries every campaign email string of the catalogue", async () => {
+    const strings = campaignStringsFor("fr");
+    const rendered = await renderCampaignRevision(
+      {
+        id: createCampaignRevisionId("30000000-0000-4000-8000-000000000304"),
+        siteId: createSiteId("site_reference"),
+        campaignId: createCampaignId("20000000-0000-4000-8000-000000000304"),
+        revisionNumber: 1,
+        provenance: { kind: "standalone" },
+        subject: "Nouvelles du port",
+        previewText: "Ce qui a changé.",
+        headerImage: null,
+        shareImage: null,
+        // A campaign derived from a post takes `readMore` as its link label.
+        callToAction: {
+          label: strings.readMore,
+          href: "https://example.test/fr/blogue/port",
+        },
+        emailContent: createRichTextDocumentFromPlainText("Le texte."),
+        senderIdentityId: "primary",
+        complianceFooter: {
+          version: "footer-v1",
+          content: "Studio · 1 rue, Ville",
+          unsubscribePlaceholder:
+            "https://example.test/unsubscribe?token={{foundry.unsubscribe.token}}",
+        },
+        audienceDefinition: {
+          id: "canonical-consent-and-suppression",
+          version: 1,
+        },
+        languages: { default: "fr", available: ["fr"] },
+        emailStrings: { fr: strings },
+        schemaVersion: "1.8.0",
+        rendererVersion: "1".repeat(40),
+        createdAt: "2026-12-15T00:00:00.000Z",
+        createdByActorId: "membership-editor",
+      },
+      2,
+    );
+    expectEveryString("campaignEmail", rendered.html.bytes);
+  });
+});
+
 describe("each product string, rendered in fr", () => {
   it("covers every group of the catalogue in this file or the browser test", () => {
     const groupsRenderedHere = [
@@ -137,6 +186,7 @@ describe("each product string, rendered in fr", () => {
       "newsletterConfirmPage",
       "newsletterUnsubscribePage",
       "newsletterConfirmationEmail",
+      "campaignEmail",
     ];
     expect([...groupsRenderedHere, ...groupsRenderedInTheBrowser].sort()).toEqual(
       Object.keys(fr).sort(),
