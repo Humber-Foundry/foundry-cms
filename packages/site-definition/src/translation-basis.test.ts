@@ -448,6 +448,47 @@ describe("a translation with no basis (#391)", () => {
     expect(editorLanguageView(result.definition, "fr").outOfDate.has(path)).toBe(true);
   });
 
+  it("keeps no basis when a save changes other fields and not the translation", () => {
+    const persisted = setTranslationEntry(twoLanguageSite(), "fr", path, {
+      value: "Titre",
+    });
+    const working = withEnglish(persisted, "A new English title");
+
+    const { edits } = translationSaveChanges(persisted, working, undefined);
+    expect(edits).toEqual([]);
+
+    const result = apply(persisted, [{ path, value: "A new English title" }, ...edits]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)).toEqual({ value: "Titre" });
+    expect(editorLanguageView(result.definition, "fr").outOfDate.has(path)).toBe(true);
+  });
+
+  it("gets the current English as its basis when the editor writes new text", () => {
+    const persisted = setTranslationEntry(withEnglish(twoLanguageSite(), "English now"), "fr", path, {
+      value: "Titre",
+    });
+    const working = updateEditableSiteField(persisted, {
+      path,
+      value: "Nouveau titre",
+      language: "fr",
+    });
+    expect(working).not.toBeNull();
+
+    const { edits } = translationSaveChanges(persisted, working!, undefined);
+    expect(edits).toEqual([
+      { path, format: "plainText", value: "Nouveau titre", language: "fr" },
+    ]);
+    const result = apply(persisted, edits);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)).toEqual({
+      value: "Nouveau titre",
+      basis: "English now",
+    });
+    expect(editorLanguageView(result.definition, "fr").outOfDate.has(path)).toBe(false);
+  });
+
   it("refuses basis null on an edit of the default-language text", () => {
     const result = apply(twoLanguageSite(), [{ path, value: "English", basis: null }]);
 

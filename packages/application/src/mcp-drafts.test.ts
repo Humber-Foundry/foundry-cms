@@ -7,6 +7,7 @@ import {
   createRichTextDocumentFromPlainText,
   createSiteId,
   findPageById,
+  findTranslation,
   foundationPageComponentRegistry,
   homePage,
   isMintedPageId,
@@ -3700,6 +3701,48 @@ describe("MCP writes in one language", () => {
     );
     expect(item).toMatchObject({ status: "outOfDate", value: "Une bonne idée." });
     expect(item).not.toHaveProperty("basis");
+  });
+
+  it("gives new French text written through MCP the current English as its basis (#391)", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: setTranslationEntry(twoLanguages, "fr", "section_hero.title", {
+        value: "Une bonne idée.",
+      }),
+    });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-language-no-basis-0002" },
+        context,
+      ),
+    );
+    const english = listTranslatableSiteFields(
+      await definitionOf(fixtureValue, opened.workspaceId),
+    ).find(({ path }) => path === "section_hero.title")!.value;
+
+    resultOf(
+      await fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-language-no-basis-0002",
+          operations: [
+            { op: "set", field: "section_hero.title", value: "Une meilleure idée.", language: "fr" },
+          ] as never,
+        },
+        context,
+      ),
+    );
+
+    const after = await definitionOf(fixtureValue, opened.workspaceId);
+    expect(findTranslation(after, "fr", "section_hero.title")).toEqual({
+      value: "Une meilleure idée.",
+      basis: english,
+    });
+    expect(
+      (await listed(fixtureValue, opened.workspaceId)).items.map(({ path }) => path),
+    ).not.toContain("section_hero.title");
   });
 
   it("lists the missing French texts, writes them, and the list becomes empty", async () => {

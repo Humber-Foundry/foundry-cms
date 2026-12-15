@@ -4,6 +4,7 @@ import {
   applySiteDefinitionEdits,
   clearTranslation,
   createDefaultPageSection,
+  editorLanguageView,
   findTranslation,
   setTranslation,
   homePage,
@@ -1136,17 +1137,42 @@ describe("stale edit recovery", () => {
       });
 
       expect(recovered).not.toBeNull();
-      const translation = findTranslation(recovered!, "fr", seoTitle);
-      expect(translation?.value).toBe("Titre en français");
-      expect(translation?.basis).not.toBe("a".repeat(301));
+      // The dropped basis leaves the translation with no basis, so it shows
+      // as out of date (#391).
+      expect(findTranslation(recovered!, "fr", seoTitle)).toEqual({
+        value: "Titre en français",
+      });
       expect(
-        applySiteDefinitionEdits(
-          twoLanguages,
-          translationSaveChanges(twoLanguages, recovered!, installedPageComponentRegistry).edits,
-          undefined,
-          installedPageComponentRegistry,
-        ).ok,
+        editorLanguageView(recovered!, "fr", installedPageComponentRegistry).outOfDate.has(
+          seoTitle,
+        ),
       ).toBe(true);
+      // The save sends basis null, so the server stores it with no basis.
+      const { edits } = translationSaveChanges(
+        twoLanguages,
+        recovered!,
+        installedPageComponentRegistry,
+      );
+      expect(edits).toEqual([
+        {
+          path: seoTitle,
+          format: "plainText",
+          value: "Titre en français",
+          language: "fr",
+          basis: null,
+        },
+      ]);
+      const saved = applySiteDefinitionEdits(
+        twoLanguages,
+        edits,
+        undefined,
+        installedPageComponentRegistry,
+      );
+      expect(saved.ok).toBe(true);
+      if (!saved.ok) return;
+      expect(findTranslation(saved.definition, "fr", seoTitle)).toEqual({
+        value: "Titre en français",
+      });
     });
   });
 });
