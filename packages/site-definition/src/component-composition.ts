@@ -1,3 +1,4 @@
+import { repeatedSectionIdSentence } from "./section-ids-core.mjs";
 import { registeredArrayItems } from "./site-definition-projection.mjs";
 import type {
   PageSection,
@@ -359,6 +360,27 @@ function validateEditableProps(
 }
 
 /**
+ * The sentence for a save that gives this page a section id another page
+ * already holds. It names the id and every page that would hold it, in the
+ * words of every other repeated section id refusal (ADR-0072).
+ */
+function sectionIdOnOtherPageSentence(
+  definition: SiteDefinition,
+  page: SitePage,
+  sectionId: string,
+): string {
+  return repeatedSectionIdSentence({
+    pages: definition.pages.map((candidate) => ({
+      ...candidate,
+      sections:
+        candidate.id === page.id
+          ? [{ id: sectionId }]
+          : candidate.sections.filter(({ id }) => id === sectionId),
+    })),
+  })!;
+}
+
+/**
  * The submitted sections written onto one page.
  *
  * `page` is the page the composition belongs to, and the submitted `slotId`
@@ -464,8 +486,7 @@ export function applyPageComposition(
       continue;
     }
     if (otherPagesSectionIds.has(id)) {
-      errors[`${id}.id`] =
-        "Another page already holds a section with this identifier.";
+      errors[`${id}.id`] = sectionIdOnOtherPageSentence(definition, page, id);
       continue;
     }
     ids.add(id);

@@ -6,6 +6,7 @@ import {
   blogPostIdsForSiteDefinitionEdits,
   DuplicateEditableSiteFieldPathError,
   RepeatedSectionIdError,
+  repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
   duplicatePageInDefinition,
   findPageById,
@@ -635,9 +636,11 @@ function postsWithClearedTranslations(
 function fieldPathConflictAsValidationError(error: unknown): unknown {
   // A section id used more than once is refused with one sentence that names
   // the id and its pages (ADR-0072). It names no single field, so it is
-  // given under `sections`.
+  // given under its own key.
   if (error instanceof RepeatedSectionIdError) {
-    return new ContentRevisionValidationError({ sections: error.sentence });
+    return new ContentRevisionValidationError({
+      [repeatedSectionIdRefusalKey]: error.sentence,
+    });
   }
   if (!(error instanceof DuplicateEditableSiteFieldPathError)) return error;
   return new ContentRevisionValidationError({
@@ -663,7 +666,9 @@ function blogPostIdsOfEdits(
         ? repeatedSectionIdSentence(definition)
         : null;
     if (sentence !== null) {
-      throw new ContentRevisionValidationError({ sections: sentence });
+      throw new ContentRevisionValidationError({
+        [repeatedSectionIdRefusalKey]: sentence,
+      });
     }
     throw error;
   }

@@ -333,6 +333,8 @@ export function editorSectionId(
     : `${pageId}_${sectionIdWord(componentKey)}_${suffix}`;
 }
 
+// The same pattern as `$defs.id` in the Site Definition schema (index.ts) and
+// the id check of `applyPageComposition`. Change one and change the others.
 const sectionIdPattern = /^[a-z][a-z0-9_]*$/u;
 
 /**

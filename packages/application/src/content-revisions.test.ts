@@ -1413,7 +1413,8 @@ describe("content revision application", () => {
     expect(error).toBeInstanceOf(ContentRevisionValidationError);
     // The map of refusals has no prototype, so it is compared by its entries.
     expect((error as ContentRevisionValidationError).fields).toEqual({
-      "about_hero.id": "Another page already holds a section with this identifier.",
+      "about_hero.id":
+        'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.',
     });
     const current = await application.queries.getCurrent();
     expect(current.revision).toBe(0);
@@ -1444,6 +1445,61 @@ describe("content revision application", () => {
     expect((error as ContentRevisionValidationError).fields).toStrictEqual({
       sections: repeatedSectionIdText,
     });
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+
+  it("refuses a save on a draft that gives one field path twice through two list items with one id, and names the path", async () => {
+    // Two service rows with one item id give one field path twice, with no
+    // repeated section id. The validator refuses such a definition and no
+    // edit can make one, but a draft written by hand can hold it. A save
+    // then names the path, so the owner knows what to fix (ADR-0056
+    // section 9).
+    const home = homePage(referenceSiteDefinition);
+    const services = home.sections.find(({ type }) => type === "services")!;
+    if (services.type !== "services") throw new Error("services_missing");
+    const [first, second] = services.items;
+    const repeatedRow = {
+      ...services,
+      items: [first!, { ...second!, id: first!.id }, ...services.items.slice(2)],
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: {
+        ...referenceSiteDefinition,
+        pages: [
+          {
+            ...home,
+            sections: home.sections.map((section) =>
+              section.id === services.id ? repeatedRow : section,
+            ),
+          },
+        ],
+      } as typeof referenceSiteDefinition,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-item-twice-0001");
+
+    const error = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [
+          { path: "site.name", value: "Renamed site", format: "plainText" },
+        ],
+        idempotencyKey: "save-item-twice-0001",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    const [[path, message]] = Object.entries(
+      (error as ContentRevisionValidationError).fields,
+    );
+    // A list item's fields are named after its item id.
+    expect(path.startsWith(`${first!.id}.`)).toBe(true);
+    expect(message).toBe(
+      `Two parts of the site use the field ${path}. Give one of them another id.`,
+    );
     expect((await application.queries.getCurrent()).revision).toBe(0);
   });
 

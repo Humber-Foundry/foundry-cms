@@ -54,14 +54,20 @@ const genericPageCompositionFailureSentence =
  * The one plain sentence a site owner reads when the page editor refuses a
  * change. `reason` is the internal message `applyPageComposition` or
  * `puckDataToDefinition` put in their `errors` map — log it for support and
- * developers, but never show it. A reason this table does not know keeps the
- * generic sentence.
+ * developers, but never show it. A repeated section id reason is the one
+ * exception: it is already a sentence for the owner, so it is shown as it is.
+ * Any other reason this table does not know keeps the generic sentence.
  */
 export function pageCompositionFailureMessage(
   reason: string | undefined,
 ): string {
   if (reason === undefined || reason === "") {
     return genericPageCompositionFailureSentence;
+  }
+  // A repeated section id refusal is already a sentence for the owner. It
+  // names the id and its pages (ADR-0072).
+  if (reason.startsWith("Section id ")) {
+    return reason;
   }
   return (
     pageCompositionFailureReasonSentences[reason] ??

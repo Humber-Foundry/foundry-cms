@@ -1,7 +1,7 @@
 import type { SiteDefinition } from "./index";
 import {
-  repeatedSectionIdEntrySentence,
   repeatedSectionIds,
+  repeatedSectionIdSentence,
 } from "./section-ids-core.mjs";
 
 /**
@@ -14,6 +14,13 @@ import {
  * ones.
  */
 export { repeatedSectionIdSentence } from "./section-ids-core.mjs";
+
+/**
+ * The key a save refusal puts a repeated section id sentence under. The
+ * sentence names no single field, so it has a key of its own, and the editor
+ * shows it as the message of the save.
+ */
+export const repeatedSectionIdRefusalKey = "sections";
 
 export class RepeatedSectionIdError extends Error {
   /** The first section id that is used more than once. */
@@ -35,13 +42,11 @@ export class RepeatedSectionIdError extends Error {
  * check, so the Owner reads which id and which pages to fix.
  */
 export function requireUniqueSectionIds(definition: SiteDefinition): void {
-  const repeated = repeatedSectionIds(definition);
-  if (repeated.length === 0) return;
+  const sentence = repeatedSectionIdSentence(definition);
+  if (sentence === null) return;
   throw new RepeatedSectionIdError(
-    repeated[0]!.sectionId,
-    repeated
-      .map((entry) => repeatedSectionIdEntrySentence(entry, false))
-      .join(" "),
+    repeatedSectionIds(definition)[0]!.sectionId,
+    sentence,
   );
 }
 
@@ -54,13 +59,9 @@ export function requireUniqueSectionIds(definition: SiteDefinition): void {
 export function installedSiteDefinitionError(value: unknown): TypeError {
   let sentence: string | null = null;
   try {
-    const repeated = repeatedSectionIds(value as SiteDefinition);
-    sentence =
-      repeated.length === 0
-        ? null
-        : repeated
-            .map((entry) => repeatedSectionIdEntrySentence(entry, true))
-            .join(" ");
+    sentence = repeatedSectionIdSentence(value as SiteDefinition, {
+      installed: true,
+    });
   } catch {
     // A definition this malformed has no sections to name.
   }

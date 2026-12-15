@@ -16,11 +16,6 @@ export function repeatedSectionIds<Page extends PageLike>(
   definition: Readonly<{ pages: ReadonlyArray<Page> }>,
 ): ReadonlyArray<RepeatedSectionId<Page>>;
 
-export function repeatedSectionIdEntrySentence(
-  repeated: RepeatedSectionId,
-  installed: boolean,
-): string;
-
 export function repeatedSectionIdSentence(
   definition: DefinitionLike,
   options?: Readonly<{ installed?: boolean }>,

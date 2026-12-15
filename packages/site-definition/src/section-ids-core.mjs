@@ -62,7 +62,7 @@ function listed(items) {
 }
 
 /** The sentence for one repeated section id. */
-export function repeatedSectionIdEntrySentence(repeated, installed) {
+function repeatedSectionIdEntrySentence(repeated, installed) {
   const where = listed(
     repeated.pages.map(
       ({ page, copies }) => `${pageLabel(page, installed)}${copiesWord(copies)}`,

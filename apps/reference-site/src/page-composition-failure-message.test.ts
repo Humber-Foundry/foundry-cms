@@ -38,10 +38,6 @@ describe("page composition failure sentences", () => {
         "Two sections on this page ended up with the same identifier. Reload the page and try again.",
       ],
       [
-        "Another page already holds a section with this identifier.",
-        "Another page already has a section with this identifier. Reload the page and try again.",
-      ],
-      [
         "This component is not registered for the page slot.",
         "That kind of section is not available on this page.",
       ],
@@ -81,6 +77,12 @@ describe("page composition failure sentences", () => {
     for (const [reason, sentence] of cases) {
       expect(pageCompositionFailureMessage(reason)).toBe(sentence);
     }
+  });
+
+  it("shows a repeated section id sentence as it is, because it is already written for the owner (#434)", () => {
+    const sentence =
+      'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    expect(pageCompositionFailureMessage(sentence)).toBe(sentence);
   });
 
   it("falls back to a generic sentence for a reason it does not know", () => {

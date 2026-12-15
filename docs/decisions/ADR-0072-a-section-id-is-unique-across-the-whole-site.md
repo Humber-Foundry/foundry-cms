@@ -73,8 +73,9 @@ on one page or across pages, and names the id and every page that holds it.**
    build and CI before any deploy.
 4. **The save boundary refuses an id another page holds.**
    `applyPageComposition`, which the editor save and MCP restructure both
-   go through, refuses a submitted section id that another page holds. It
-   never makes a new id there: a changed id would cut the section off from
+   go through, refuses a submitted section id that another page holds, with
+   the same sentence, which names the id and every page that would hold it.
+   It never makes a new id there: a changed id would cut the section off from
    its field paths and translations.
 5. **Every flow that creates a section makes a free, page-prefixed id.**
    - Page create, page duplicate and the MCP restructure `add` and
@@ -106,7 +107,8 @@ on one page or across pages, and names the id and every page that holds it.**
   `revision_stale`.
 - A repeat on one page used to be refused as a repeated field path. It is now
   refused first as a repeated section id, which names the cause. The field
-  path check still runs after it, for a repeat with another cause.
+  path check still runs after it, for a repeat with another cause, such as
+  two list items with one item id.
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last

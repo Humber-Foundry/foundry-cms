@@ -271,6 +271,8 @@ function EditableTypedSection({
       path.split("."),
       next,
     ) as Record<string, unknown>;
+    // The page id builds the id of a registered section only. This section
+    // is a typed one, so its id comes from its props as it is.
     const nextSection = puckPropsToSection(
       registration,
       section,

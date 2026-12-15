@@ -850,7 +850,7 @@ describe("a section id another page already holds (#434)", () => {
       ok: false,
       errors: {
         [`${otherHero.id}.id`]:
-          "Another page already holds a section with this identifier.",
+          `Section id ${otherHero.id} is on the home page and page "About us" (/about-us). Remove one of these sections, then save again.`,
       },
     });
   });
