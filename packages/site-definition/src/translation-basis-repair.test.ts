@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,6 +13,7 @@ import {
   withoutRefusedTranslationBases,
   type SiteDefinition,
 } from "./index";
+import { projectSiteDefinitionSchema } from "./site-definition-projection.mjs";
 
 /**
  * #391: load and upgrade check each stored `basis` with the field's own
@@ -120,5 +122,56 @@ describe("a stored definition where every basis is accepted (#391)", () => {
     const stored = storedWithBasis(referenceSiteDefinition.site.name);
 
     expect(withoutRefusedTranslationBases(stored)).toBe(stored);
+  });
+});
+
+/**
+ * Codex round 1 on #391, finding 2: the upgrade from an older schema runs the
+ * same repair. The stored definition is 1.7.0, so the projection to 1.8.0
+ * runs first. A translation with a refused basis loses that basis and keeps
+ * its text. A translation with an accepted basis keeps both.
+ */
+describe("an upgrade from schema 1.7.0 (#391)", () => {
+  const heroTitle = "section_hero.title";
+
+  /** A stored 1.7.0 definition with two French translations. */
+  function stored170(seoTitleBasis: string): unknown {
+    const definition = setTranslationEntry(
+      storedWithBasis(seoTitleBasis),
+      "fr",
+      heroTitle,
+      { value: "Une bonne idée.", basis: "An older English title" },
+    );
+    return {
+      ...JSON.parse(JSON.stringify(definition)),
+      definitionVersion: "1.7.0",
+      schemaVersion: "1.7.0",
+    };
+  }
+
+  const sha256 = (value: unknown) =>
+    createHash("sha256").update(canonical(value)).digest("hex");
+
+  it("takes out the refused basis, keeps both texts, and keeps the accepted basis", () => {
+    const upgraded = upgradeSiteDefinition(stored170("a".repeat(301)));
+
+    expect(upgraded.schemaVersion).toBe("1.8.0");
+    expect(findTranslation(upgraded, "fr", seoTitle)).toEqual({ value: french });
+    expect(findTranslation(upgraded, "fr", heroTitle)).toEqual({
+      value: "Une bonne idée.",
+      basis: "An older English title",
+    });
+  });
+
+  it("gives the projected definition unchanged when every basis is accepted", () => {
+    const valid = stored170(referenceSiteDefinition.site.name);
+    // Before #391 the upgrade returned the projection as it is.
+    const projected = projectSiteDefinitionSchema(structuredClone(valid));
+
+    const upgraded = upgradeSiteDefinition(structuredClone(valid));
+
+    expect(upgraded.schemaVersion).toBe("1.8.0");
+    expect(canonical(upgraded)).toBe(canonical(projected));
+    expect(sha256(upgraded)).toBe(sha256(projected));
   });
 });
