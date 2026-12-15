@@ -5,6 +5,9 @@
  * free of runtime imports, so the script can load it in plain Node.
  */
 
+/** The words every repeated section id sentence starts with. */
+const sentenceStart = "Section id ";
+
 /** The slug of the home page. The same value as `homePageSlug` in pages.ts. */
 const homePageSlug = "";
 
@@ -76,7 +79,7 @@ function repeatedSectionIdEntrySentence(repeated, installed) {
   const next = installed
     ? `${remove}. Fix the installed site definition before you deploy.`
     : `${remove}, then save again.`;
-  return `Section id ${repeated.sectionId} is on ${where}. ${next}`;
+  return `${sentenceStart}${repeated.sectionId} is on ${where}. ${next}`;
 }
 
 /**
@@ -91,4 +94,12 @@ export function repeatedSectionIdSentence(definition, { installed = false } = {}
   return repeated
     .map((entry) => repeatedSectionIdEntrySentence(entry, installed))
     .join(" ");
+}
+
+/**
+ * Whether a refusal text is a repeated section id sentence. Such a sentence
+ * is already written for the Owner, so the editor shows it as it is.
+ */
+export function isRepeatedSectionIdSentence(text) {
+  return typeof text === "string" && text.startsWith(sentenceStart);
 }

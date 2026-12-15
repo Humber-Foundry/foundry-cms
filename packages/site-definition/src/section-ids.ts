@@ -13,7 +13,10 @@ import {
  * `section-ids-core.mjs`, so `scripts/check-section-ids.mjs` uses the same
  * ones.
  */
-export { repeatedSectionIdSentence } from "./section-ids-core.mjs";
+export {
+  isRepeatedSectionIdSentence,
+  repeatedSectionIdSentence,
+} from "./section-ids-core.mjs";
 
 /**
  * The key a save refusal puts a repeated section id sentence under. The

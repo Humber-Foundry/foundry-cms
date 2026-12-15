@@ -1,4 +1,7 @@
-import { pageCompositionContract } from "@humber-foundry/site-definition";
+import {
+  isRepeatedSectionIdSentence,
+  pageCompositionContract,
+} from "@humber-foundry/site-definition";
 
 /**
  * One plain sentence per refusal reason `applyPageComposition` and
@@ -25,8 +28,6 @@ const pageCompositionFailureReasonSentences: Readonly<Record<string, string>> = 
     "This section could not be saved with a valid identifier. Reload the page and try again.",
   "Component identifiers must be unique in the slot.":
     "Two sections on this page ended up with the same identifier. Reload the page and try again.",
-  "Another page already holds a section with this identifier.":
-    "Another page already has a section with this identifier. Reload the page and try again.",
   "This component is not registered for the page slot.":
     "That kind of section is not available on this page.",
   "An existing component cannot change its registered type.":
@@ -66,7 +67,7 @@ export function pageCompositionFailureMessage(
   }
   // A repeated section id refusal is already a sentence for the owner. It
   // names the id and its pages (ADR-0072).
-  if (reason.startsWith("Section id ")) {
+  if (isRepeatedSectionIdSentence(reason)) {
     return reason;
   }
   return (

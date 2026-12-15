@@ -1,4 +1,4 @@
-import { repeatedSectionIdRefusalKey } from "@humber-foundry/site-definition";
+import { isRepeatedSectionIdSentence } from "@humber-foundry/site-definition";
 
 export type ContentRevisionAttempt = Readonly<{
   body: string;
@@ -91,18 +91,18 @@ export async function sendContentRevisionAttempt({
 }
 
 /**
- * What the editor says when a save is refused field by field. A refusal under
- * `repeatedSectionIdRefusalKey` names no single field: it is a section id
- * used more than once, and its sentence names the id and the pages
- * (ADR-0072). Any other refusal is shown beside its field.
+ * What the editor says when a save is refused field by field. A repeated
+ * section id refusal names no field the editor can highlight, so its
+ * sentence, which names the id and the pages (ADR-0072), is the message.
+ * Any other refusal is shown beside its field.
  */
 export function saveRefusalMessage(
   fields: Readonly<Record<string, string>>,
 ): string {
-  const sentence = fields[repeatedSectionIdRefusalKey];
-  return typeof sentence === "string"
-    ? sentence
-    : "Review the highlighted fields.";
+  return (
+    Object.values(fields).find(isRepeatedSectionIdSentence) ??
+    "Review the highlighted fields."
+  );
 }
 
 /** One sentence for a refusal that names no single box. */

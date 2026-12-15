@@ -4,6 +4,7 @@ import {
   addPageToDefinition,
   homePage,
   installedSiteDefinitionError,
+  isRepeatedSectionIdSentence,
   isBaseSiteDefinition,
   mintedPageId,
   referenceSiteDefinition,
@@ -157,5 +158,16 @@ describe("a section id used more than once on a site (#434)", () => {
     ).toBe(
       `Section id shared is on page /about-us (${aboutId}) and page "Our work" (/our-work, ${workId}). Remove one of these sections. Fix the installed site definition before you deploy.`,
     );
+  });
+
+  it("recognises its own sentence and no other text", () => {
+    expect(
+      isRepeatedSectionIdSentence(
+        repeatedSectionIdSentence(sharing(withPages, aboutId, workId))!,
+      ),
+    ).toBe(true);
+    expect(
+      isRepeatedSectionIdSentence("Review the highlighted fields."),
+    ).toBe(false);
   });
 });

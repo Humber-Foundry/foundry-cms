@@ -20,3 +20,5 @@ export function repeatedSectionIdSentence(
   definition: DefinitionLike,
   options?: Readonly<{ installed?: boolean }>,
 ): string | null;
+
+export function isRepeatedSectionIdSentence(text: unknown): boolean;

@@ -104,6 +104,12 @@ describe("saveRefusalMessage (#434)", () => {
     expect(saveRefusalMessage({ sections: sentence })).toBe(sentence);
   });
 
+  it("shows the sentence when the refusal of a reused section id names the section", () => {
+    const sentence =
+      'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    expect(saveRefusalMessage({ "about_hero.id": sentence })).toBe(sentence);
+  });
+
   it("points at the highlighted fields for any other refusal", () => {
     expect(saveRefusalMessage({ "site.name": "Enter a name." })).toBe(
       "Review the highlighted fields.",
