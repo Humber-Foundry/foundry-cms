@@ -67,7 +67,7 @@ import {
   type CampaignDeliveryReadiness,
   type CampaignSenderReadiness,
 } from "./campaign-delivery-readiness";
-import { resolveContentReleaseInputs } from "./content-revision-runtime";
+import { resolveContentReleaseInputs } from "./content-release-inputs";
 import { installedSite } from "../foundry/site-definition.server";
 import {
   createBrevoNewsletterDeliveryAdapter,

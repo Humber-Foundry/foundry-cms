@@ -108,6 +108,19 @@ preserves the item, its revisions and its history. Archive is not deletion.
 selected published revision. It does not silently republish an old revision;
 published-version restore creates a new draft on the current production base.
 
+**Release marker** — The Git commit id that a build embeds as
+`FOUNDRY_RELEASE_COMMIT_SHA`, taken from `WORKERS_CI_COMMIT_SHA` or
+`FOUNDRY_RELEASE_COMMIT_SHA` at build time. A build with neither embeds an
+empty value. `/.well-known/foundry-release.json` reports the release marker.
+
+**Release commit** — The commit that holds the site's published content, which
+every new revision records in its production base. It is the release marker
+when the build has a valid one. Otherwise it is the installation's
+`FOUNDRY_PRODUCTION_BASE` setting. With neither, editing, publication and blog
+operations refuse to start (#386). A publication also needs the release marker
+itself: a build with no release marker is never reported live, so Foundry
+refuses to publish from it until the first normal build is done.
+
 ## Design
 
 **Design token** — One design decision the owner may change, such as the
