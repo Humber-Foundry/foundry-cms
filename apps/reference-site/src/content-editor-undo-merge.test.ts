@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DuplicateEditableSiteFieldPathError,
   findTranslation,
   listEditableSiteFields,
   findPageById,
@@ -18,6 +19,7 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import {
   contentEditorReducer,
   createContentEditorState,
+  sectionLanguagesChangedElsewhere,
   type ContentEditorState,
 } from "./content-editor-history";
 import { withSecondPage, secondPageId } from "./test-support/two-page-site-definition";
@@ -889,4 +891,75 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     }
   });
 
+  describe("a section id that repeats on one page", () => {
+    // The home page holds "section_proof" twice. Each argument is the
+    // hidden languages of one copy, in page order.
+    const home = homePage(threeLanguages);
+    const proof = home.sections.find(({ id }) => id === "section_proof")!;
+    const withCopies = (...lists: ReadonlyArray<ReadonlyArray<string>>) =>
+      replacePage(threeLanguages, {
+        ...home,
+        sections: [
+          ...home.sections.filter(({ id }) => id !== "section_proof"),
+          ...lists.map((list) =>
+            list.length === 0 ? proof : { ...proof, hiddenIn: [...list] },
+          ),
+        ],
+      });
+    const changedElsewhere = (
+      base: SiteDefinition,
+      incoming: SiteDefinition,
+      sent?: SiteDefinition,
+    ) =>
+      sectionLanguagesChangedElsewhere(
+        createContentEditorState({ definition: base, revision: 1 }),
+        incoming,
+        sent,
+      );
+
+    it("reports a change when the other tab hides one copy in Spanish too", () => {
+      expect(changedElsewhere(withCopies(["fr"], []), withCopies(["fr", "es"], []))).toBe(true);
+    });
+
+    it("reports a change when the two copies are in the other order", () => {
+      expect(changedElsewhere(withCopies([], ["fr"]), withCopies([], ["fr", "es"]))).toBe(true);
+      expect(changedElsewhere(withCopies(["fr"], []), withCopies([], ["fr", "es"]))).toBe(true);
+    });
+
+    it("reports no change when only the order of the two copies changed", () => {
+      // The entries are sorted, so moving the copies is not a languages change.
+      expect(changedElsewhere(withCopies(["fr"], []), withCopies([], ["fr"]))).toBe(false);
+      expect(
+        changedElsewhere(withCopies(["fr"], ["es"]), withCopies(["es"], ["fr"])),
+      ).toBe(false);
+    });
+
+    it("reports no change when the incoming lists are this tab's sent draft", () => {
+      expect(
+        changedElsewhere(
+          withCopies(["fr"], []),
+          withCopies(["fr", "es"], []),
+          withCopies(["fr", "es"], []),
+        ),
+      ).toBe(false);
+    });
+
+    it("is refused by the field-path check before the languages rule runs (today's behaviour)", () => {
+      // Such a draft cannot reach the history rule through the reducer:
+      // listing its fields finds two fields with one path. #434 makes a
+      // repeated section id a refused shape on the site.
+      const start = createContentEditorState({ definition: withCopies([], []), revision: 1 });
+      const saved = autosave(
+        contentEditorReducer(start, { type: "compose", definition: withCopies(["fr"], []) }),
+        2,
+      );
+      expect(() =>
+        contentEditorReducer(saved, {
+          type: "externalRevision",
+          definition: withCopies(["fr", "es"], []),
+          revision: 3,
+        }),
+      ).toThrow(DuplicateEditableSiteFieldPathError);
+    });
+  });
 });

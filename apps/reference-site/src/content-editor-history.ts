@@ -533,8 +533,12 @@ function hiddenSectionsByPage(
  * stored, before languages removed from the site are taken out. A change
  * this rule cannot place clears more history than it must; that is
  * accepted, because it never keeps a step that would undo the change.
+ *
+ * Exported for tests only: a draft with a repeated section id on one page
+ * cannot reach this rule through the reducer, because the field-path check
+ * refuses it first, so its tests call this function directly.
  */
-function sectionLanguagesChangedElsewhere(
+export function sectionLanguagesChangedElsewhere(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent: SiteDefinition | undefined,
