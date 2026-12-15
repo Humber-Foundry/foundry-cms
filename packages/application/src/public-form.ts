@@ -1,6 +1,6 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
-import { isLanguageTag } from "./language-tag";
+import { readInputLanguageTag } from "./input-language";
 
 declare const publicFormIdBrand: unique symbol;
 
@@ -362,6 +362,11 @@ export function createPublicFormApplication({
         const definition = definitions.find(
           (candidate) => candidate.id === command.formId,
         );
+        // The page language is input. It is kept in its stored case (#424).
+        const pageLanguage =
+          command.pageLanguage === undefined
+            ? undefined
+            : readInputLanguageTag(command.pageLanguage);
         if (
           definition === undefined ||
           command.schemaVersion !== definition.schemaVersion ||
@@ -379,8 +384,7 @@ export function createPublicFormApplication({
           typeof command.turnstileToken !== "string" ||
           command.turnstileToken.length < 1 ||
           command.turnstileToken.length > 2_048 ||
-          (command.pageLanguage !== undefined &&
-            !isLanguageTag(command.pageLanguage))
+          pageLanguage === null
         ) {
           reject();
         }
@@ -398,9 +402,7 @@ export function createPublicFormApplication({
             // The key is left out when there is no page language. A message
             // sent without one therefore hashes exactly as it did before page
             // languages existed, and a retry from an old page still replays.
-            ...(command.pageLanguage === undefined
-              ? {}
-              : { pageLanguage: command.pageLanguage }),
+            ...(pageLanguage === undefined ? {} : { pageLanguage }),
           }),
         );
         let withinRateCapacity: boolean;
@@ -464,7 +466,7 @@ export function createPublicFormApplication({
             receiptId: createPublicFormReceiptId(createId("receipt")),
             requestHash,
             fields,
-            pageLanguage: command.pageLanguage ?? null,
+            pageLanguage: pageLanguage ?? null,
             classification: suspectedSpam ? "suspected_spam" : "accepted",
             deliveryStatus: suspectedSpam ? "held" : "pending",
             classificationId: createPublicFormClassificationId(

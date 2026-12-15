@@ -1,7 +1,7 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import { sha256Text } from "./deterministic-hash";
-import { isLanguageTag } from "./language-tag";
+import { readInputLanguageTag } from "./input-language";
 
 import {
   InvalidSubscriberEmailError,
@@ -307,16 +307,23 @@ function validateDisclosure(disclosure: NewsletterSignupDisclosure) {
     disclosure.wording.length > maximumWordingLength ||
     typeof disclosure.surface !== "string" ||
     disclosure.surface.trim() === "" ||
-    disclosure.surface.length > maximumSurfaceLength ||
-    !isOptionalLanguage(disclosure.language)
+    disclosure.surface.length > maximumSurfaceLength
   ) {
     throw new NewsletterSignupRejectedError("invalid_request");
   }
 }
 
-/** Absent, or a language tag. The route checks the site languages. */
-function isOptionalLanguage(value: unknown): value is string | undefined {
-  return value === undefined || isLanguageTag(value);
+/**
+ * An optional language from the form: absent, or a language tag (#424). It
+ * gives the tag in its stored case. The route checks the site languages.
+ */
+function readOptionalLanguage(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const tag = readInputLanguageTag(value);
+  if (tag === null) {
+    throw new NewsletterSignupRejectedError("invalid_request");
+  }
+  return tag;
 }
 
 /**
@@ -385,9 +392,8 @@ export function createNewsletterSignupApplication({
       throw new NewsletterSignupRejectedError("invalid_request");
     }
     validateDisclosure(input.disclosure);
-    if (!isOptionalLanguage(input.language)) {
-      throw new NewsletterSignupRejectedError("invalid_request");
-    }
+    const disclosureLanguage = readOptionalLanguage(input.disclosure.language);
+    const signupLanguage = readOptionalLanguage(input.language);
 
     // Checked before the address is touched. An installation that cannot send
     // a confirmation message must not hold an address it can never confirm.
@@ -450,8 +456,8 @@ export function createNewsletterSignupApplication({
           input.disclosure.wording,
         ),
         disclosureWording: input.disclosure.wording.trim(),
-        disclosureLanguage: input.disclosure.language ?? null,
-        signupLanguage: input.language ?? null,
+        disclosureLanguage: disclosureLanguage ?? null,
+        signupLanguage: signupLanguage ?? null,
         collectionSurface: input.disclosure.surface.trim(),
         requestedAt: requestedAtText,
         expiresAt,
@@ -466,7 +472,7 @@ export function createNewsletterSignupApplication({
         expiresAt,
         attempts: 0,
         firstAvailableAt: requestedAtText,
-        language: input.language ?? null,
+        language: signupLanguage ?? null,
       }),
     });
     return Object.freeze({ outcome: "check_your_inbox" as const });

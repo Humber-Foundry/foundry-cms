@@ -246,6 +246,13 @@ not set one, and the renderer then emits no address rather than a wrong one.
 `fr` or `fr-CA`. ADR-0052 decides how a site with more than one language
 stores its text.
 
+**Stored form** (of a language tag) — The form in which the Site Definition
+and every stored row hold a language tag: a language of two or three
+lowercase letters, an optional script in title case (`Hant`) and an optional
+region in upper case or three digits (`CA`, `419`). `isLanguageTag` checks it.
+Public input is put in this form with `normalizeLanguageTag` before the check
+(ADR-0056, ADR-0070).
+
 **Default language** — The site language whose text is stored in the existing
 fields.
 
