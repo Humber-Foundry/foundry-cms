@@ -6,8 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * except for the changes named in `deliberateChanges`, each with its reason.
  *
  * `before424` is what each call site did on main before #424 (c55264b1).
- * Commit 17403c4f ran this table against that code, with no deliberate
- * changes, and it passed.
  */
 
 vi.mock("./newsletter-signup-runtime", async (importOriginal) => ({
@@ -106,7 +104,6 @@ type Outcome = "refused" | { kept: string };
 const refused = "refused" as const;
 const kept = (value: string): Outcome => ({ kept: value });
 
-
 const callSites = [
   "form service",
   "newsletter service",
@@ -144,9 +141,9 @@ function bySchemaRule(value: Value): Outcome {
  * (`en` or `fr` here), and the newsletter route only the language of the page.
  */
 const before424: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
-  "form service": (value) => byRule303(value),
-  "newsletter service": (value) => byRule303(value),
-  "newsletter service disclosure": (value) => byRule303(value),
+  "form service": byRule303,
+  "newsletter service": byRule303,
+  "newsletter service disclosure": byRule303,
   "analytics language dimension": (value) =>
     [
       "en",
@@ -162,10 +159,10 @@ const before424: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
     ].includes(value)
       ? kept(value)
       : refused,
-  "MCP input schema": (value) => bySchemaRule(value),
-  "MCP handler": (value) => bySchemaRule(value),
-  "MCP handler, translation operation": (value) => bySchemaRule(value),
-  "MCP handler, page language list": (value) => bySchemaRule(value),
+  "MCP input schema": bySchemaRule,
+  "MCP handler": bySchemaRule,
+  "MCP handler, translation operation": bySchemaRule,
+  "MCP handler, page language list": bySchemaRule,
   "public form route": (value) =>
     value === "en" || value === "fr" ? kept(value) : refused,
   "public newsletter route, English page": (value) =>
