@@ -489,9 +489,37 @@ function rebaseStep(
 ): SiteDefinition | null {
   // The step is merged as if it were the working draft.
   const stepState = { ...state, workingDefinition: step };
-  return concurrentConflicts(stepState, incoming, sent).hasConflict
+  return concurrentConflicts(stepState, incoming, sent).hasConflict ||
+    sectionLanguagesChangedOnBothSides(stepState, incoming, sent)
     ? null
     : mergeExternalRevision(stepState, incoming, sent);
+}
+
+/**
+ * Whether the step and a revision saved elsewhere both changed the languages
+ * one section is hidden in, in different ways. The merge puts the step's
+ * whole list back, so going back to that step would also take back the
+ * other tab's change (#339, Codex round 2). Only history steps use this
+ * check.
+ */
+function sectionLanguagesChangedOnBothSides(
+  stepState: ContentEditorState,
+  incoming: SiteDefinition,
+  sent: SiteDefinition | undefined,
+): boolean {
+  return stepState.workingDefinition.pages.some((page) =>
+    page.sections.some((section) => {
+      const key = (definition: SiteDefinition | undefined) =>
+        sectionLanguagesKey(definition, page.id, section.id);
+      const baseline = key(stepState.persistedDefinition);
+      return changedOnBothSides({
+        baseline,
+        sent: sent === undefined ? baseline : key(sent),
+        working: key(stepState.workingDefinition),
+        incoming: key(incoming),
+      });
+    }),
+  );
 }
 
 /**
