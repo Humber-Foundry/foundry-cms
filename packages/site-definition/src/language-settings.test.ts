@@ -652,10 +652,12 @@ describe("changing the address mode", () => {
       "a-propos",
     );
 
-    // `/` itself becomes the language chooser. The home page moves.
+    // `/` itself becomes the language chooser. The home page moves, and so
+    // does the blog (#302).
     expect(addressModeChanges(translated, "prefixed")).toEqual([
       { from: "/", to: "/en/" },
       { from: "/about-us", to: "/en/about-us" },
+      { from: "/blog", to: "/en/blog" },
     ]);
   });
 
@@ -680,6 +682,8 @@ describe("changing the address mode", () => {
       { from: "/en/about-us", to: "/about-us" },
       { from: "/fr/", to: null },
       { from: "/fr/a-propos", to: null },
+      { from: "/en/blog", to: "/blog" },
+      { from: "/fr/blog", to: null },
     ]);
   });
 });
@@ -742,3 +746,161 @@ describe("sameLanguageSettings (#376)", () => {
     ).toBe(false);
   });
 });
+
+describe("the blog address word of a language (#302)", () => {
+  const prefixed: SiteDefinition = {
+    ...englishAndFrench,
+    site: {
+      ...englishAndFrench.site,
+      languages: { ...englishAndFrench.site.languages, addressMode: "prefixed" },
+    },
+  };
+
+  function setWord(definition: SiteDefinition, language: string, word: string) {
+    return changeSiteLanguages(
+      definition,
+      { kind: "set_blog_word", language, word },
+      isBaseSiteDefinition,
+    );
+  }
+
+  it("stores the word of each language, the default language too", () => {
+    const changed = setWord(setWord(prefixed, "fr", "blogue"), "en", "news");
+    expect(changed.site.languages.blogWords).toEqual({ fr: "blogue", en: "news" });
+  });
+
+  it("lets two languages share a word", () => {
+    const changed = setWord(setWord(prefixed, "fr", "news"), "en", "news");
+    expect(changed.site.languages.blogWords).toEqual({ fr: "news", en: "news" });
+  });
+
+  it("stores no word when the owner chooses blog, the word every language has without one", () => {
+    const changed = setWord(setWord(prefixed, "fr", "blogue"), "fr", "blog");
+    expect(changed.site.languages).not.toHaveProperty("blogWords");
+    expect(setWord(setWord(prefixed, "fr", "blogue"), "en", "blog").site.languages.blogWords).toEqual({
+      fr: "blogue",
+    });
+  });
+
+  it("refuses a language the site is not in", () => {
+    expect(refusal(() => setWord(prefixed, "de", "nachrichten")).code).toBe("language_not_added");
+  });
+
+  it.each([
+    ["", "Write a blog address word, such as “news”."],
+    ["Blogue", "“Blogue” cannot be a blog address word. Use lowercase letters, numbers and single hyphens, such as “news”."],
+    ["mon blogue", "“mon blogue” cannot be a blog address word. Use lowercase letters, numbers and single hyphens, such as “news”."],
+    ["dash", "Foundry uses the address /dash, so “dash” cannot be a blog address word. Choose another word."],
+    ["fr", "“fr” is a language of the site, so it cannot be a blog address word. Choose another word."],
+  ])("refuses the word %j and says why", (word, message) => {
+    const error = refusal(() => setWord(prefixed, "fr", word));
+    expect(error.code).toBe("blog_word_invalid");
+    expect(error.message).toBe(message);
+  });
+
+  it("refuses a word longer than a web address may be", () => {
+    expect(refusal(() => setWord(prefixed, "fr", "a".repeat(121))).code).toBe("blog_word_invalid");
+  });
+
+  it("refuses the web address of a page in the same language, and names the page", () => {
+    const translated = setTranslation(prefixed, "fr", `${otherPage.id}.slug`, "a-propos");
+    const error = refusal(() => setWord(translated, "fr", "a-propos"));
+    expect(error.code).toBe("blog_word_invalid");
+    expect(error.message).toBe(
+      "The page “About us” has the web address /a-propos in French. Choose another word, or give the page another web address.",
+    );
+    expect(refusal(() => setWord(translated, "en", "about-us")).message).toBe(
+      "The page “About us” has the web address /about-us. Choose another word, or give the page another web address.",
+    );
+  });
+
+  it("allows the web address of a page in another language", () => {
+    const translated = setTranslation(prefixed, "fr", `${otherPage.id}.slug`, "a-propos");
+    expect(setWord(translated, "en", "a-propos").site.languages.blogWords).toEqual({ en: "a-propos" });
+  });
+
+  it("is saved on a site without language addresses too, where it waits until they are on", () => {
+    expect(setWord(englishAndFrench, "fr", "blogue").site.languages.blogWords).toEqual({ fr: "blogue" });
+  });
+
+  it("takes out the word of a language that is removed", () => {
+    const changed = changeSiteLanguages(
+      setWord(setWord(prefixed, "fr", "blogue"), "en", "news"),
+      { kind: "remove_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+    expect(changed.site.languages.blogWords).toEqual({ en: "news" });
+    const none = changeSiteLanguages(
+      setWord(prefixed, "fr", "blogue"),
+      { kind: "remove_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+    expect(none.site.languages).not.toHaveProperty("blogWords");
+  });
+
+  it("moves the word to the new language when a one-language site changes its language", () => {
+    const english = setWord(englishOnly, "en", "news");
+    const french = changeSiteLanguages(
+      english,
+      { kind: "set_default_language", language: "fr" },
+      isBaseSiteDefinition,
+    );
+    expect(french.site.languages.blogWords).toEqual({ fr: "news" });
+  });
+
+  it("counts a changed word as a change to the language settings", () => {
+    const languages = prefixed.site.languages;
+    expect(sameLanguageSettings(languages, { ...languages, blogWords: { fr: "blogue" } })).toBe(false);
+    expect(
+      sameLanguageSettings(
+        { ...languages, blogWords: { fr: "blogue", en: "news" } },
+        { ...languages, blogWords: { en: "news", fr: "blogue" } },
+      ),
+    ).toBe(true);
+  });
+
+  it("lists the blog addresses that move when language addresses go on, and go back", () => {
+    const post = postOf("open-day");
+    const withPost: SiteDefinition = {
+      ...englishAndFrench,
+      blog: { ...englishAndFrench.blog, posts: [post] },
+    };
+    const onWithWord = setWord(withPost, "en", "news");
+    expect(addressModeChanges(onWithWord, "prefixed")).toEqual([
+      { from: "/", to: "/en/" },
+      { from: "/about-us", to: "/en/about-us" },
+      { from: "/blog", to: "/en/news" },
+      { from: "/blog/open-day", to: "/en/news/open-day" },
+    ]);
+    const on = changeSiteLanguages(
+      setTranslation(withPost, "fr", `${post.id}.slug`, "portes-ouvertes"),
+      { kind: "set_address_mode", addressMode: "prefixed" },
+      isBaseSiteDefinition,
+    );
+    expect(addressModeChanges(on, "single")).toEqual([
+      { from: "/en/", to: "/" },
+      { from: "/en/about-us", to: "/about-us" },
+      { from: "/fr/", to: null },
+      { from: "/fr/about-us", to: null },
+      { from: "/en/blog", to: "/blog" },
+      { from: "/en/blog/open-day", to: "/blog/open-day" },
+      { from: "/fr/blog", to: null },
+      { from: "/fr/blog/portes-ouvertes", to: null },
+    ]);
+  });
+});
+
+function postOf(slug: string): BlogPost {
+  return {
+    id: createBlogPostId("00000000-0000-4000-8000-000000000302"),
+    revision: 1,
+    collectionState: "active",
+    targetVisibility: "public",
+    slug,
+    title: "Open day",
+    excerpt: "What to expect.",
+    seo: { title: "", description: "", keywords: [], shareImage: null },
+    mainImage: null,
+    body: createRichTextDocumentFromPlainText("Body."),
+  };
+}

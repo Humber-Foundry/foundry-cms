@@ -20,6 +20,8 @@ export type LanguageRow = Readonly<{
   isDefault: boolean;
   /** How many translated texts the site holds in this language. */
   translationCount: number;
+  /** The word of this language's blog address: `/<lang>/<word>` (#302). */
+  blogWord: string;
 }>;
 
 /** A language the owner can add, from the languages the product ships. */
@@ -27,7 +29,9 @@ export type OfferedLanguage = Readonly<{ tag: string; name: string }>;
 
 /**
  * Settings' language controls (#376): add or remove a site language, choose
- * the default language, and turn language addresses on or off.
+ * the default language, and turn language addresses on or off. With
+ * language addresses on, the owner also chooses the blog address word of
+ * each language (#302, ADR-0064).
  *
  * Every change is one request to the revisions route, saved as a new draft
  * revision (ADR-0004). It reaches the live site only when the owner publishes
@@ -167,6 +171,14 @@ export function LanguageSettingsControls({
     }
   }
 
+  function setBlogWord(language: string, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const word = new FormData(event.currentTarget).get("word");
+    if (typeof word === "string") {
+      void send({ kind: "set_blog_word", language, word: word.trim() });
+    }
+  }
+
   function closeConfirm(event?: { preventDefault(): void }) {
     if (busy) {
       event?.preventDefault();
@@ -287,6 +299,32 @@ export function LanguageSettingsControls({
         >
           {addressModeLabel}
         </button>
+        {addressMode === "prefixed" ? (
+          <>
+            <h3>Blog address word</h3>
+            <p>
+              Each language has its own blog, at /language/word, such as
+              /{languages[0]?.tag}/{languages[0]?.blogWord}. A new word
+              changes the address of that language’s blog and its posts.
+              Links to the old addresses stop working.
+            </p>
+            {languages.map((language) => (
+              <form
+                className="language-settings-form"
+                key={language.tag}
+                onSubmit={(event) => setBlogWord(language.tag, event)}
+              >
+                <label>
+                  Blog address word in {language.name}
+                  <input name="word" defaultValue={language.blogWord} />
+                </label>
+                <button className="copy-button" type="submit" disabled={busy}>
+                  Save {language.name} blog address word
+                </button>
+              </form>
+            ))}
+          </>
+        ) : null}
       </section>
 
       <p role="status" aria-live="polite">
