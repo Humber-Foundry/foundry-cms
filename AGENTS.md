@@ -47,6 +47,11 @@ schemas, generated artifacts, executable tests, and runtime behavior remain
 authoritative. The shared graph indexes code only, so agents must still read
 `CONTEXT.md` and relevant ADRs. See `docs/agents/graphify.md`.
 
+### Local checks
+
+Before a push, run the local check for every Product CI step. See
+`docs/agents/local-gates.md`.
+
 ## Delivery policy
 
 Implementation agents work on isolated branches and open pull requests
