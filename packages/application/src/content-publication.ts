@@ -990,6 +990,35 @@ const deploymentProgress: Readonly<
 const deploymentSignalTimeoutMs = 15 * 60 * 1_000;
 const deploymentDispatchTimeoutMs = 60 * 1_000;
 
+/**
+ * True when an update would move a publication back to an earlier state.
+ * The D1 store refuses the same moves in its `updatePublication`.
+ */
+function isPublicationStateRegression(
+  current: ContentPublication,
+  next: ContentPublicationStatus,
+): boolean {
+  switch (current.status) {
+    case "deployed":
+      return (
+        next === "requested" ||
+        next === "committed" ||
+        next === "building" ||
+        next === "unknown"
+      );
+    case "building":
+      return next === "requested" || next === "committed" || next === "unknown";
+    case "committed":
+      return (
+        next === "requested" ||
+        (next === "unknown" &&
+          current.detail !== "deployment_retry_dispatching")
+      );
+    default:
+      return false;
+  }
+}
+
 export function createInMemoryContentPublicationStore(): ContentPublicationStore {
   const approvals = new Map<ContentApprovalId, ContentApproval>();
   const publications = new Map<ContentPublicationId, ContentPublication>();
@@ -1138,11 +1167,15 @@ export function createInMemoryContentPublicationStore(): ContentPublicationStore
     },
     async updatePublication(publication, options) {
       const current = publications.get(publication.id);
+      // As D1 does: an update names a claimed publication (#429).
+      if (current === undefined) {
+        throw new Error("content_publication_not_found");
+      }
       if (
         options?.expectedLeaseToken !== undefined &&
         (!(
-          current?.status === "requested" ||
-          (current?.status === "committed" &&
+          current.status === "requested" ||
+          (current.status === "committed" &&
             current.detail === "deployment_retry_dispatching")
         ) ||
           current.leaseToken !== options.expectedLeaseToken ||
@@ -1150,24 +1183,28 @@ export function createInMemoryContentPublicationStore(): ContentPublicationStore
             (current.leaseExpiresAt === null ||
               current.leaseExpiresAt <= options.expectedLeaseValidAt)))
       ) {
-        return current ?? publication;
-      }
-      if (
-        (options?.expectedStatus !== undefined &&
-          current?.status !== options.expectedStatus) ||
-        (options?.expectedUpdatedAt !== undefined &&
-          current?.updatedAt !== options.expectedUpdatedAt)
-      ) {
-        return current ?? publication;
-      }
-      if (current?.status === "verified-live") {
         return current;
       }
       if (
-        current !== undefined &&
-        current.commitSha !== null &&
-        publication.commitSha === null
+        (options?.expectedStatus !== undefined &&
+          current.status !== options.expectedStatus) ||
+        (options?.expectedUpdatedAt !== undefined &&
+          current.updatedAt !== options.expectedUpdatedAt)
       ) {
+        return current;
+      }
+      if (current.status === "verified-live") {
+        return current;
+      }
+      // As D1 does: a commit is never replaced, and a publication never
+      // goes back to an earlier state (#429).
+      if (
+        current.commitSha !== null &&
+        publication.commitSha !== current.commitSha
+      ) {
+        return current;
+      }
+      if (isPublicationStateRegression(current, publication.status)) {
         return current;
       }
       publications.set(publication.id, Object.freeze({ ...publication }));

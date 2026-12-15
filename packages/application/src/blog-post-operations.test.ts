@@ -1672,7 +1672,8 @@ describe("blog post operations", () => {
       title: "",
       slug: "",
       excerpt: "",
-      archivedAt: null,
+      // The archive time, as the D1 store records it (#429).
+      archivedAt: beforeNow,
       archiveRequestId: "archive-for-summary-0001",
     });
 

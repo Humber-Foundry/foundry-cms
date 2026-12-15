@@ -792,16 +792,36 @@ export function createInMemoryMediaContentCoordinator(): InMemoryMediaContentCoo
   });
 }
 
+/**
+ * The blog post state that the in-memory content revision stores of one site
+ * share: each post's aggregate and the id of every post revision written.
+ *
+ * In D1 these are site rows (`blog_posts`, `blog_post_revisions`), so a post
+ * id belongs to the whole site, not to one workspace. Give the stores of one
+ * site the same state to get that behaviour in memory (#429).
+ */
+export type InMemoryBlogPostSiteState = Readonly<{
+  aggregates: Map<BlogPostId, BlogPostAggregateState>;
+  postRevisionIds: Set<string>;
+}>;
+
+export function createInMemoryBlogPostSiteState(): InMemoryBlogPostSiteState {
+  return { aggregates: new Map(), postRevisionIds: new Set() };
+}
+
 export function createInMemoryContentRevisionStore({
   isMediaOccurrenceCurrent = async () => true,
   isMediaAssetAvailable = async () => true,
   mediaContentCoordinator,
+  blogPostSiteState = createInMemoryBlogPostSiteState(),
 }: {
   isMediaOccurrenceCurrent?: (
     occurrence: NonNullable<PersistContentRevisionCommand["mediaOccurrence"]>,
   ) => Promise<boolean>;
   isMediaAssetAvailable?: (assetId: string) => Promise<boolean>;
   mediaContentCoordinator?: InMemoryMediaContentCoordinator;
+  /** Share one site state between the stores of one site. */
+  blogPostSiteState?: InMemoryBlogPostSiteState;
 } = {}): ContentRevisionStore {
   const revisions = new Map<number, ContentRevision>();
   const receipts = new Map<
@@ -811,16 +831,37 @@ export function createInMemoryContentRevisionStore({
   let currentRevision = 0;
   let ownerActorId: ContentActorId | undefined;
   const collaborators = new Set<ContentActorId>();
-  const blogPosts = new Map<BlogPostId, BlogPostAggregateState>();
+  const blogPosts = blogPostSiteState.aggregates;
+  const postRevisionIds = blogPostSiteState.postRevisionIds;
 
   return {
     async initialize(initialRevision, initialOwnerActorId) {
       if (revisions.size === 0) {
+        // As D1 does, write a post revision for each post of revision 0.
+        const initialArtifacts = await Promise.all(
+          initialRevision.definition.blog.posts.map((post) =>
+            createBlogPostArtifactFingerprint({
+              definition: initialRevision.definition,
+              post,
+              schemaVersion: initialRevision.definition.schemaVersion,
+              rendererVersion: initialRevision.inputs.rendererVersion,
+            }),
+          ),
+        );
+        if (revisions.size !== 0) {
+          return false;
+        }
         const immutable = immutableRevision(initialRevision);
         revisions.set(immutable.revision, immutable);
         currentRevision = immutable.revision;
         ownerActorId = initialOwnerActorId;
+        for (const artifact of initialArtifacts) {
+          postRevisionIds.add(artifact.postRevisionId);
+        }
         for (const post of initialRevision.definition.blog.posts) {
+          if (blogPosts.has(post.id)) {
+            continue;
+          }
           blogPosts.set(post.id, {
             currentRevision: post.revision,
             liveRevision:
@@ -923,6 +964,19 @@ export function createInMemoryContentRevisionStore({
             throw new ContentRevisionConflictError(currentRevision);
           }
         }
+        // D1 refuses a render artifact whose post revision was never written
+        // (`blog_post_render_artifacts.post_revision_id` is a foreign key, #389).
+        const writtenPostRevisionIds = new Set(
+          (command.blogTransitions ?? []).map(({ revisionId }) => revisionId),
+        );
+        for (const artifact of command.blogArtifacts) {
+          if (
+            !postRevisionIds.has(artifact.postRevisionId) &&
+            !writtenPostRevisionIds.has(artifact.postRevisionId)
+          ) {
+            throw new Error("blog_post_render_artifact_revision_missing");
+          }
+        }
         const revision = immutableRevision(command.revision);
         const saved = deepFreeze(
           withContentRevisionBookmark(
@@ -937,6 +991,7 @@ export function createInMemoryContentRevisionStore({
           revision: saved,
         });
         for (const transition of command.blogTransitions ?? []) {
+          postRevisionIds.add(transition.revisionId);
           if (transition.beforeState === null) {
             blogPosts.set(transition.postId, {
               currentRevision: transition.afterState!.revision,

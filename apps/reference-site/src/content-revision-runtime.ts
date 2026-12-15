@@ -8,6 +8,7 @@ import {
   type ContentRevision,
   createContentRevisionApplication,
   createContentWorkspaceId,
+  createInMemoryBlogPostSiteState,
   createInMemoryContentRevisionStore,
   createMediaOccurrenceId,
   createMediaAssetId,
@@ -48,9 +49,15 @@ type LocalContentRevisionStore = ReturnType<
 
 const localRuntime = globalThis as typeof globalThis & {
   __foundryContentRevisionStores?: Map<string, LocalContentRevisionStore>;
+  __foundryBlogPostSiteState?: ReturnType<
+    typeof createInMemoryBlogPostSiteState
+  >;
   __foundryLocalRendererVersion?: string;
 };
 localRuntime.__foundryContentRevisionStores ??= new Map();
+// The local workspaces share one site's blog post state, as the D1 stores
+// share the site rows (#429).
+localRuntime.__foundryBlogPostSiteState ??= createInMemoryBlogPostSiteState();
 localRuntime.__foundryLocalRendererVersion ??=
   `local-runtime:${crypto.randomUUID()}`;
 
@@ -234,6 +241,7 @@ export async function loadContentRevisionApplication(
     if (store === undefined) {
       const mediaAssets = localMediaAssetStore();
       store = createInMemoryContentRevisionStore({
+        blogPostSiteState: localRuntime.__foundryBlogPostSiteState!,
         mediaContentCoordinator: localMediaContentCoordinator(),
         isMediaAssetAvailable: async (assetId) => {
           try {
@@ -308,7 +316,9 @@ export async function loadRestoredContentRevisionApplication(
     let store =
       localRuntime.__foundryContentRevisionStores!.get(workspaceId);
     if (store === undefined) {
-      store = createInMemoryContentRevisionStore();
+      store = createInMemoryContentRevisionStore({
+        blogPostSiteState: localRuntime.__foundryBlogPostSiteState!,
+      });
       localRuntime.__foundryContentRevisionStores!.set(workspaceId, store);
     }
     return applicationFor({
