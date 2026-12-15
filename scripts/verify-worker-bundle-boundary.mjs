@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  cloudflareContextImporters,
   forbiddenWorkerModuleChains,
   reachableOwnWorkerModules,
   serverOnlyThrowText,
@@ -21,9 +22,19 @@ import { run, siteRoot } from "./lib/worker-harness.mjs";
  * 2. It also fails if the bundle holds the text that `server-only` throws.
  *    OpenNext's own output does not hold that text, so a correct bundle
  *    passes.
+ * 3. It fails if a module the entry reaches imports `getCloudflareContext`
+ *    from `@opennextjs/cloudflare`, unless the module is on the list below
+ *    with its reason.
  *
  * `--list` also prints every repository module the entry reaches.
  */
+
+const cloudflareContextAllowed = new Map([
+  [
+    "src/newsletter-signup-runtime.ts",
+    "only loadNewsletterSignupEnvironment calls it, and no Worker path calls that function",
+  ],
+]);
 
 const directory = await mkdtemp(join(tmpdir(), "foundry-worker-boundary-"));
 try {
@@ -49,6 +60,11 @@ try {
   const failures = forbiddenWorkerModuleChains(metafile).map(
     (chain) => `the Worker entry reaches ${chain.at(-1)}: ${chain.join(" -> ")}`,
   );
+  for (const path of cloudflareContextImporters(metafile)) {
+    if (!cloudflareContextAllowed.has(path)) {
+      failures.push(`${path} imports getCloudflareContext, which the Worker's own routes cannot use`);
+    }
+  }
   const bundles = (await readdir(directory)).filter((name) =>
     name.endsWith(".js"),
   );
@@ -64,7 +80,7 @@ try {
     throw new Error(`worker_bundle_boundary_failed:\n${failures.join("\n")}`);
   }
   process.stdout.write(
-    "Worker bundle boundary: the custom Worker entry reaches no server-only module and no site-definition.server.ts.\n",
+    "Worker bundle boundary: the custom Worker entry reaches no server-only module, no site-definition.server.ts, and getCloudflareContext only in the allowed modules.\n",
   );
 } catch (error) {
   process.stderr.write(`${error?.stack ?? String(error)}\n`);

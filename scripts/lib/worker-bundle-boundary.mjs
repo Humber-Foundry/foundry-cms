@@ -15,16 +15,14 @@ export const serverOnlyThrowText =
 const forbiddenModulePattern =
   /(^|\/)node_modules\/server-only\/|(^|\/)foundry\/site-definition\.server\.tsx?$/u;
 
-function isOpenNextOutput(path) {
-  return /(^|\/)\.open-next\//u.test(path);
-}
+const openNextOutputPattern = /(^|\/)\.open-next\//u;
 
 const workerEntryPattern = /(^|\/)custom-worker\.ts$/u;
 
-/**
- * Every input the entry reaches, with the input that first imported it. It
- * does not go into OpenNext's output or past external imports.
- */
+const cloudflareContextPackagePattern =
+  /(^|\/)node_modules\/@opennextjs\/cloudflare\//u;
+
+/** Every input the entry reaches, with the input that first imported it. */
 function walkFromEntry(metafile) {
   const inputs = metafile?.inputs ?? {};
   const entry = Object.keys(inputs).find((path) =>
@@ -42,7 +40,7 @@ function walkFromEntry(metafile) {
       if (
         imported.external === true ||
         reached.has(imported.path) ||
-        isOpenNextOutput(imported.path)
+        openNextOutputPattern.test(imported.path)
       ) {
         continue;
       }
@@ -75,4 +73,19 @@ export function reachableOwnWorkerModules(metafile) {
   return [...walkFromEntry(metafile).reached]
     .filter((path) => !path.includes("node_modules/"))
     .sort();
+}
+
+/**
+ * The repository's own modules that the entry reaches and that import
+ * `@opennextjs/cloudflare`, the package of `getCloudflareContext`. That
+ * function needs a request that OpenNext set up, which the custom Worker's
+ * own routes do not have.
+ */
+export function cloudflareContextImporters(metafile) {
+  const inputs = metafile?.inputs ?? {};
+  return reachableOwnWorkerModules(metafile).filter((path) =>
+    (inputs[path]?.imports ?? []).some((imported) =>
+      cloudflareContextPackagePattern.test(imported.path),
+    ),
+  );
 }

@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { connectMcp } from "./lib/mcp-client.mjs";
 import { withWorkerHarness } from "./lib/worker-harness.mjs";
 
 /**
@@ -18,9 +20,13 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  *    still there. In English, the page title is the same as before.
  * 5. The public home page still shows English, because the draft is not
  *    published.
+ * 6. Known limit (#382): an MCP client opens a new draft workspace. That
+ *    draft has the published site's languages only, so
+ *    `foundry.translation.list` refuses French. When #382 changes this rule,
+ *    this step must change to expect French.
  *
- * This script does not check MCP. `verify-mcp-tool-call-whole-path.mjs`
- * checks MCP draft writes on the built Worker. The browser test
+ * `verify-mcp-tool-call-whole-path.mjs` checks the other MCP draft writes
+ * on the built Worker. The browser test
  * `apps/reference-site/components/mcp-language-write.browser.test.tsx`
  * (#298) proves the MCP-plus-editor language path on the dev path.
  *
@@ -243,6 +249,32 @@ try {
         const publicText = await visitor.locator("body").innerText();
         if (publicText.includes(frenchTitle)) {
           throw new Error("settings_languages_unpublished_french_is_public");
+        }
+
+        // 6. Known limit (#382).
+        const send = await connectMcp(harness, visitor.context().request, {
+          scope: "site.read content.draft",
+        });
+        const opened = await send(2, "tools/call", {
+          name: "foundry.workspace.open",
+          arguments: { expectedRevision: 0, idempotencyKey: randomUUID() },
+        });
+        const workspaceId = opened?.result?.structuredContent?.result?.workspaceId;
+        if (opened?.result?.isError !== false || typeof workspaceId !== "string") {
+          throw new Error(`mcp_workspace_open_failed:${JSON.stringify(opened)}`);
+        }
+        const listed = await send(3, "tools/call", {
+          name: "foundry.translation.list",
+          arguments: { workspaceId, language: "fr" },
+        });
+        const knownLimitMcpDraftHasPublishedLanguagesOnly =
+          listed?.result?.isError === true &&
+          listed.result.structuredContent?.error?.reason ===
+            "translation_language_invalid";
+        if (!knownLimitMcpDraftHasPublishedLanguagesOnly) {
+          throw new Error(
+            `known_limit_382_mcp_draft_languages_changed:${JSON.stringify(listed)}`,
+          );
         }
 
         await visitor.context().close();

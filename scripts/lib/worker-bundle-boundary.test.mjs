@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cloudflareContextImporters,
   forbiddenWorkerModuleChains,
   reachableOwnWorkerModules,
 } from "./worker-bundle-boundary.mjs";
@@ -67,6 +68,21 @@ describe("the custom Worker bundle boundary (#387)", () => {
       "custom-worker.ts",
       "src/public.ts",
     ]);
+  });
+
+  it("names the Worker's own modules that import getCloudflareContext's package", () => {
+    const meta = metafile({
+      "custom-worker.ts": ["src/newsletter.ts", ".open-next/worker.js"],
+      "src/newsletter.ts": [
+        "../../node_modules/@opennextjs/cloudflare/dist/api/index.js",
+      ],
+      ".open-next/worker.js": [
+        "../../node_modules/@opennextjs/cloudflare/dist/api/index.js",
+      ],
+      "../../node_modules/@opennextjs/cloudflare/dist/api/index.js": [],
+    });
+
+    expect(cloudflareContextImporters(meta)).toEqual(["src/newsletter.ts"]);
   });
 
   it("refuses a metafile without the Worker entry", () => {

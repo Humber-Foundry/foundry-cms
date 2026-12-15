@@ -376,25 +376,25 @@ export function logUnexpectedMcpFailure(failure: McpUnexpectedFailure) {
  * nothing here may import a `server-only` module or read the Cloudflare
  * context through `getCloudflareContext` (#387).
  */
-export function createMcpWorkspaceApplications(
+export function createMcpWorkerApplications(
   environment: HumanAccessEnvironment,
 ) {
   return {
-    async openRevisions(actorId: ContentActorId, idempotencyKey: string) {
+    async openDraftRevisions(actorId: ContentActorId, idempotencyKey: string) {
       return createContentRevisionApplicationForEnvironment(
         environment,
         await contentWorkspaceIdForMutation(actorId, idempotencyKey),
         actorId,
       );
     },
-    revisions(workspaceId: ContentWorkspaceId, actorId: ContentActorId) {
+    draftRevisions(workspaceId: ContentWorkspaceId, actorId: ContentActorId) {
       return createContentRevisionApplicationForEnvironment(
         environment,
         workspaceId,
         actorId,
       );
     },
-    media(actorId: ContentActorId) {
+    mediaLibrary(actorId: ContentActorId) {
       return createMediaAssetApplicationForEnvironment(environment, actorId);
     },
   };
@@ -418,7 +418,7 @@ export function createProductionMcpRuntime(
     throw new HumanAccessConfigurationError();
   }
   const store = createD1McpConnectionStore(database);
-  const workspaces = createMcpWorkspaceApplications(environment);
+  const applications = createMcpWorkerApplications(environment);
   const cursors = createSignedMcpCursorCodec({ secret: signingSecret });
   const site = createSiteApplication({
     siteId: installedSiteDefinition.site.id,
@@ -449,10 +449,10 @@ export function createProductionMcpRuntime(
     runtime: {
       ...createD1McpPreviewStore(database),
       open({ actorId, idempotencyKey }) {
-        return workspaces.openRevisions(actorId, idempotencyKey);
+        return applications.openDraftRevisions(actorId, idempotencyKey);
       },
       load({ actorId, workspaceId }) {
-        return workspaces.revisions(workspaceId, actorId);
+        return applications.draftRevisions(workspaceId, actorId);
       },
       async mediaLibraryHoldsAsset({ assetId }) {
         // An address can name anything after `/api/media/`. A name this
@@ -501,7 +501,7 @@ export function createProductionMcpRuntime(
             "This site stores JPEG, PNG and WebP photos only.",
           );
         }
-        const application = workspaces.media(
+        const application = applications.mediaLibrary(
           createMcpContentActorId(principal),
         );
         try {
@@ -533,7 +533,7 @@ export function createProductionMcpRuntime(
         idempotencyKey,
       }) {
         const actorId = createMcpContentActorId(principal);
-        const application = workspaces.media(actorId);
+        const application = applications.mediaLibrary(actorId);
         const asset = await application.queries.getAsset(
           createMediaAssetId(assetId),
         );
@@ -591,7 +591,7 @@ export function createProductionMcpRuntime(
         });
       },
       loadRevision({ principal, workspaceId }) {
-        return workspaces.revisions(
+        return applications.draftRevisions(
           workspaceId,
           createMcpContentActorId(principal),
         );

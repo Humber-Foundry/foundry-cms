@@ -8,7 +8,7 @@ import {
 import { installedSiteDefinition } from "../foundry/site-definition";
 import { contentWorkspaceIdForMutation } from "./content-workspace-ids";
 import type { PrivateMediaBucket } from "./r2-media-source-store";
-import { createMcpWorkspaceApplications } from "./mcp-production-runtime";
+import { createMcpWorkerApplications } from "./mcp-production-runtime";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
 // The custom Worker runs the MCP endpoint outside Next (#387). There,
@@ -106,7 +106,7 @@ describe("the MCP draft and media applications on the custom Worker (#387)", () 
   });
 
   it("opens and loads a draft workspace from the Worker's own environment", async () => {
-    const workspaces = createMcpWorkspaceApplications({
+    const applications = createMcpWorkerApplications({
       FOUNDRY_DB: database,
       FOUNDRY_MEDIA: bucket,
     });
@@ -115,13 +115,13 @@ describe("the MCP draft and media applications on the custom Worker (#387)", () 
       "open-on-the-worker",
     );
 
-    const opened = await workspaces.openRevisions(actorId, "open-on-the-worker");
+    const opened = await applications.openDraftRevisions(actorId, "open-on-the-worker");
     await opened.commands.create({
       actorId,
       workspaceId,
       idempotencyKey: "open-on-the-worker",
     });
-    const loaded = await workspaces.revisions(workspaceId, actorId);
+    const loaded = await applications.draftRevisions(workspaceId, actorId);
 
     await expect(loaded.queries.getCurrent()).resolves.toMatchObject({
       workspaceId,
@@ -131,14 +131,14 @@ describe("the MCP draft and media applications on the custom Worker (#387)", () 
   });
 
   it("builds the media library from the Worker's own environment", async () => {
-    const workspaces = createMcpWorkspaceApplications({
+    const applications = createMcpWorkerApplications({
       FOUNDRY_DB: database,
       FOUNDRY_MEDIA: bucket,
     });
 
     await expect(
-      workspaces
-        .media(actorId)
+      applications
+        .mediaLibrary(actorId)
         .queries.getAsset(
           createMediaAssetId("asset_00000000000000000000000000000387"),
         ),

@@ -24,7 +24,6 @@ import { contentWorkspaceIdForActor } from "./content-workspace-ids";
 import {
   createD1ContentRevisionStore,
   findLatestContentWorkspaceIdForActor,
-  hydrateManagedBlogPosts,
 } from "./d1-content-revision-store";
 import {
   upgradeSiteDefinitionForCurrentSchema,
@@ -34,10 +33,9 @@ import {
   type HumanAccessEnvironment,
 } from "./human-access-environment";
 import {
-  gitContentProductionBase,
-  isGitObjectId,
-  resolveContentReleaseInputs,
-} from "./content-release-inputs";
+  createContentRevisionApplicationForEnvironment,
+  createRestoredContentRevisionApplicationForEnvironment,
+} from "./content-revision-environment-runtime";
 import {
   localMediaAssetStore,
   localMediaContentCoordinator,
@@ -154,6 +152,10 @@ export async function latestContentWorkspaceIdForActor(
   );
 }
 
+/**
+ * The application for local development, on the in-memory stores. The
+ * production path uses `content-revision-environment-runtime.ts`.
+ */
 function applicationFor({
   workspaceId,
   actorId,
@@ -185,9 +187,7 @@ function applicationFor({
     actorId,
     rendererVersion,
     productionBase: (contentHash) =>
-      isGitObjectId(productionBaseCommit)
-        ? gitContentProductionBase(productionBaseCommit, contentHash)
-        : `${productionBaseCommit}@content:${contentHash}`,
+      `${productionBaseCommit}@content:${contentHash}`,
   });
 }
 
@@ -271,30 +271,12 @@ export async function loadContentRevisionApplication(
     });
   }
 
-  const environment =
-    environmentOverride ?? await loadHumanAccessEnvironment();
-  if (environment.FOUNDRY_DB === undefined) {
-    throw new ContentRevisionConfigurationError();
-  }
-  const { rendererVersion, productionBaseCommit } =
-    resolveContentReleaseInputs(environment);
-  const initialDefinition = await hydrateManagedBlogPosts(
-    environment.FOUNDRY_DB,
-    installedSiteDefinition,
-  );
-  return applicationFor({
+  return createContentRevisionApplicationForEnvironment(
+    environmentOverride ?? await loadHumanAccessEnvironment(),
     workspaceId,
     actorId,
-    store: createD1ContentRevisionStore(
-      environment.FOUNDRY_DB,
-      installedSiteDefinition.site.id,
-      workspaceId,
-    ),
-    rendererVersion,
-    productionBaseCommit,
-    initialDefinition,
-    authorizeLanguageSettings,
-  });
+    { authorizeLanguageSettings },
+  );
 }
 
 export async function loadRestoredContentRevisionApplication(
@@ -339,26 +321,12 @@ export async function loadRestoredContentRevisionApplication(
       initialCreatedBy: actorId,
     });
   }
-  const environment =
-    environmentOverride ?? await loadHumanAccessEnvironment();
-  if (environment.FOUNDRY_DB === undefined) {
-    throw new ContentRevisionConfigurationError();
-  }
-  const { rendererVersion, productionBaseCommit } =
-    resolveContentReleaseInputs(environment);
-  return applicationFor({
+  return createRestoredContentRevisionApplicationForEnvironment(
+    environmentOverride ?? await loadHumanAccessEnvironment(),
     workspaceId,
     actorId,
-    store: createD1ContentRevisionStore(
-      environment.FOUNDRY_DB,
-      installedSiteDefinition.site.id,
-      workspaceId,
-    ),
-    rendererVersion,
-    productionBaseCommit,
-    initialDefinition: currentDefinition,
-    initialCreatedBy: actorId,
-  });
+    currentDefinition,
+  );
 }
 
 export async function requireExistingContentWorkspaceAccess(

@@ -49,76 +49,63 @@ async function writeThroughMcp(harness, visitor) {
   const send = await connectMcp(harness, visitor.context().request, {
     scope: "site.read content.draft",
   });
-  const opened = toolResult(
-    await send(2, "tools/call", {
-      name: "foundry.workspace.open",
-      arguments: { expectedRevision: 0, idempotencyKey: randomUUID() },
-    }),
-    "foundry.workspace.open",
-  );
+  let requestId = 1;
+  const callTool = async (name, toolArguments) =>
+    toolResult(
+      await send((requestId += 1), "tools/call", {
+        name,
+        arguments: toolArguments,
+      }),
+      name,
+    );
+  const run = randomUUID();
+  const opened = await callTool("foundry.workspace.open", {
+    expectedRevision: 0,
+    idempotencyKey: randomUUID(),
+  });
   if (typeof opened.workspaceId !== "string") {
     throw new Error(`mcp_workspace_open_id:${JSON.stringify(opened)}`);
   }
-  const patched = toolResult(
-    await send(3, "tools/call", {
-      name: "foundry.content.patch",
-      arguments: {
-        workspaceId: opened.workspaceId,
-        expectedRevision: opened.revision,
-        idempotencyKey: randomUUID(),
-        operations: [
-          {
-            op: "set",
-            field: "section_hero.title",
-            value: "A title written through MCP",
-          },
-        ],
+  const patched = await callTool("foundry.content.patch", {
+    workspaceId: opened.workspaceId,
+    expectedRevision: opened.revision,
+    idempotencyKey: randomUUID(),
+    operations: [
+      {
+        op: "set",
+        field: "section_hero.title",
+        value: `A title written through MCP ${run}`,
       },
-    }),
-    "foundry.content.patch",
-  );
+    ],
+  });
   if (!(patched.revision > opened.revision)) {
     throw new Error(`mcp_content_patch_revision:${JSON.stringify(patched)}`);
   }
-  const uploaded = toolResult(
-    await send(4, "tools/call", {
-      name: "foundry.media.upload",
-      arguments: {
-        fileName: "whole-path.png",
-        bytesBase64: await drawnPhotoBase64(visitor),
-        idempotencyKey: randomUUID(),
-      },
-    }),
-    "foundry.media.upload",
-  );
+  const uploaded = await callTool("foundry.media.upload", {
+    fileName: `whole-path-${run}.png`,
+    bytesBase64: await drawnPhotoBase64(visitor),
+    idempotencyKey: randomUUID(),
+  });
   if (uploaded.width !== 640 || uploaded.height !== 480) {
     throw new Error(`mcp_media_upload_size:${JSON.stringify(uploaded)}`);
   }
-  const pages = toolResult(
-    await send(5, "tools/call", {
-      name: "foundry.content.list",
-      arguments: { kind: "page", limit: 20, cursor: null },
-    }),
-    "foundry.content.list",
-  );
+  const pages = await callTool("foundry.content.list", {
+    kind: "page",
+    limit: 20,
+    cursor: null,
+  });
   const page = pages.items?.[0];
   if (typeof page?.id !== "string") {
     throw new Error(`mcp_content_list_pages:${JSON.stringify(pages)}`);
   }
-  const placed = toolResult(
-    await send(6, "tools/call", {
-      name: "foundry.media.place",
-      arguments: {
-        workspaceId: opened.workspaceId,
-        expectedRevision: patched.revision,
-        idempotencyKey: randomUUID(),
-        pageId: page.id,
-        slot: "hero",
-        assetId: uploaded.assetId,
-      },
-    }),
-    "foundry.media.place",
-  );
+  const placed = await callTool("foundry.media.place", {
+    workspaceId: opened.workspaceId,
+    expectedRevision: patched.revision,
+    idempotencyKey: randomUUID(),
+    pageId: page.id,
+    slot: "hero",
+    assetId: uploaded.assetId,
+  });
   if (!(placed.revision > patched.revision)) {
     throw new Error(`mcp_media_place_revision:${JSON.stringify(placed)}`);
   }
