@@ -42,3 +42,31 @@ export function assertBlogWordsValid(
     if (pageSlugsIn(language).has(word)) refuse("site_blog_word_page");
   }
 }
+
+/**
+ * The address of the blog index in `language`. A `single` site has one blog,
+ * at `/blog`. A `prefixed` site has one in each language, at
+ * `/<language>/<word>`, with no trailing slash, the same as a page at
+ * `/<language>/<slug>` (ADR-0061, ADR-0064).
+ */
+export function blogIndexPath(
+  definition: SiteDefinition,
+  language: string,
+): `/${string}` {
+  return definition.site.languages.addressMode === "prefixed"
+    ? `/${language}/${blogWord(definition, language)}`
+    : "/blog";
+}
+
+/**
+ * The address of a post in `language`, with `slug`, its web address in that
+ * language: `/blog/<slug>` on a `single` site, else
+ * `/<language>/<word>/<slug>`.
+ */
+export function blogPostPath(
+  definition: SiteDefinition,
+  language: string,
+  slug: string,
+): `/${string}` {
+  return `${blogIndexPath(definition, language)}/${slug}`;
+}

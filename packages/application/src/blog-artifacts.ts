@@ -1,5 +1,6 @@
 import {
   createBlogPostRenderModel,
+  createBlogPostRenderModels,
   type BlogPost,
   type BlogPostId,
   type SiteDefinition,
@@ -114,8 +115,16 @@ export async function createBlogPostArtifactFingerprint(input: {
     input.post.revision,
     contentHash,
   );
+  // A one-language site hashes its one model, exactly as before #302, so its
+  // fingerprints and approvals do not change. A site with more languages
+  // hashes the model of each one, so a change in any language changes the
+  // fingerprint (spec #291 section 5.5, decision D4 on #302).
   const renderedBytesHash = await sha256Text(
-    canonicalJson(createBlogPostRenderModel(input.definition, input.post)),
+    canonicalJson(
+      input.definition.site.languages.available.length === 1
+        ? createBlogPostRenderModel(input.definition, input.post)
+        : createBlogPostRenderModels(input.definition, input.post),
+    ),
   );
   const value = await sha256Text(
     lengthDelimitedText([

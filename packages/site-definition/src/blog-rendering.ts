@@ -1,13 +1,25 @@
+import { blogPostPath } from "./blog-words";
 import { siteDesignAttributes } from "./design-tokens";
 import type { BlogPost, SiteDefinition } from "./index";
+import { isShownInLanguage, languageView } from "./languages";
 
+/**
+ * What a post page shows in one language. The default-language model of a
+ * one-language site is the same as before #302, byte for byte, so its
+ * artifact fingerprint does not change (decision D4 on #302).
+ *
+ * A model in another language than the default also names that language and
+ * the field paths that show default-language text, because they have no
+ * translation. The public page marks those with the default language's
+ * `lang` (decision 6).
+ */
 export type BlogPostRenderModel =
   | Readonly<{
-      route: `/blog/${string}`;
+      route: `/${string}`;
       absent: true;
     }>
   | Readonly<{
-      route: `/blog/${string}`;
+      route: `/${string}`;
       metadata: BlogPost["seo"];
       mainImage: BlogPost["mainImage"];
       designAttributes: ReturnType<typeof siteDesignAttributes>;
@@ -25,32 +37,79 @@ export type BlogPostRenderModel =
       body: BlogPost["body"];
       footer: string;
       definitionVersion: SiteDefinition["definitionVersion"];
+      language?: string;
+      defaultTextPaths?: ReadonlyArray<string>;
     }>;
 
+/**
+ * The render model of `post` in `language`, which defaults to the site's
+ * default language. In another language it is drawn from the language view
+ * (spec #291 section 5.5): the post's translations, the translated site name
+ * and footer, and the post's web address in that language.
+ */
 export function createBlogPostRenderModel(
   definition: SiteDefinition,
   post: BlogPost,
+  language: string = definition.site.languages.default,
 ): BlogPostRenderModel {
-  const route = `/blog/${post.slug}` as const;
-  if (post.targetVisibility === "unpublished") {
+  const isDefault = language === definition.site.languages.default;
+  const view = isDefault ? null : languageView(definition, language);
+  const shown = view?.definition.blog.posts.find(({ id }) => id === post.id);
+  const viewPost = isDefault ? post : shown;
+  const viewDefinition = view?.definition ?? definition;
+  const route = blogPostPath(
+    definition,
+    language,
+    (viewPost ?? post).slug,
+  );
+  if (
+    post.targetVisibility === "unpublished" ||
+    viewPost === undefined ||
+    !isShownInLanguage(post, language)
+  ) {
     return { route, absent: true };
   }
-  return {
+  const model = {
     route,
-    metadata: post.seo,
-    mainImage: post.mainImage,
-    designAttributes: siteDesignAttributes(definition.design),
+    metadata: viewPost.seo,
+    mainImage: viewPost.mainImage,
+    designAttributes: siteDesignAttributes(viewDefinition.design),
     wordmark: {
-      label: `${definition.site.name} home`,
-      mark: "F",
-      name: definition.site.name,
+      label: `${viewDefinition.site.name} home`,
+      mark: "F" as const,
+      name: viewDefinition.site.name,
     },
-    navigation: [{ href: "/", label: "Home" }],
-    eyebrow: "Journal",
-    title: post.title,
-    excerpt: post.excerpt,
-    body: post.body,
-    footer: definition.site.footer,
-    definitionVersion: definition.definitionVersion,
+    navigation: [{ href: "/" as const, label: "Home" as const }],
+    eyebrow: "Journal" as const,
+    title: viewPost.title,
+    excerpt: viewPost.excerpt,
+    body: viewPost.body,
+    footer: viewDefinition.site.footer,
+    definitionVersion: viewDefinition.definitionVersion,
   };
+  if (view === null) return model;
+  const { site } = definition;
+  const shownPaths = new Set([`${site.id}.name`, `${site.id}.footer`]);
+  return {
+    ...model,
+    language,
+    defaultTextPaths: [...view.defaultTextPaths]
+      .filter((path) => path.startsWith(`${post.id}.`) || shownPaths.has(path))
+      .sort(),
+  };
+}
+
+/**
+ * The render models of `post` in every site language, in site order. The
+ * post artifact fingerprint hashes all of them (spec #291 section 5.5), so a
+ * change to the text of any language changes it.
+ */
+export function createBlogPostRenderModels(
+  definition: SiteDefinition,
+  post: BlogPost,
+): ReadonlyArray<Readonly<{ language: string; model: BlogPostRenderModel }>> {
+  return definition.site.languages.available.map((language) => ({
+    language,
+    model: createBlogPostRenderModel(definition, post, language),
+  }));
 }
