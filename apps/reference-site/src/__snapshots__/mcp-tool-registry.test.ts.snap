@@ -410,7 +410,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "bd0576409eecddf4cda2050bba7222709d2dcd86f3773908affc493df4f11d2a",
+    "inputSchemaSha256": "2632fabb662fe21616d542e83ddd6e42c30d12046777e03095ce47c66d5e105d",
     "name": "foundry.campaign.create",
     "outputSchemaSha256": "f51f7bde0c74d64f2506229b3ca13852dd3573a17e65025ad7e957dec06594d9",
   },
@@ -425,7 +425,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "08b61f2586230efd4738ad12941b6366bc641e629b7dd361acd0077c9ac35b90",
+    "inputSchemaSha256": "09e4737fa4e53d78ec0dedd7c848c77da1d713a956f56d76b61973ca7710c3bd",
     "name": "foundry.campaign.edit",
     "outputSchemaSha256": "f51f7bde0c74d64f2506229b3ca13852dd3573a17e65025ad7e957dec06594d9",
   },
@@ -435,13 +435,13 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
       "openWorldHint": false,
       "readOnlyHint": true,
     },
-    "description": "Read a campaign's editable content and metadata, without audience or recipient data.",
+    "description": "Read a campaign's editable content and metadata in one of its languages, without audience or recipient data.",
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
+    "inputSchemaSha256": "1de20cbfbdacca6881fc206be801df436e96c503a5f834c8b8bbd240534050e4",
     "name": "foundry.campaign.get",
-    "outputSchemaSha256": "69db5b7413bf4c9a24e3c03d53f5bc6021e804a48338e5d1d33f4c3d7966789d",
+    "outputSchemaSha256": "93e95fa1e653c23dc5abb0ea3602d877d6b4f62ddca2396081ae2934c38b41d0",
   },
   {
     "annotations": {
@@ -498,7 +498,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
     "name": "foundry.campaign.status",
-    "outputSchemaSha256": "cdff647c65f50be6d3df74789b716ae3e54d8e6e7e7eb2de95d583be42312e19",
+    "outputSchemaSha256": "14a53290bb389877877cd64a04328052dae34ffb96692cb740061093a8321c0c",
   },
   {
     "annotations": {

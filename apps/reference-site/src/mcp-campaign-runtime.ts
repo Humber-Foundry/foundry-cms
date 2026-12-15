@@ -327,7 +327,7 @@ export function createMcpCampaignRuntime({
   }
 
   return {
-    async createStandalone({ principal, requestId, editable }) {
+    async createStandalone({ principal, requestId, editable, language }) {
       const installation = await load();
       const { application } = bindApplications(
         installation,
@@ -337,9 +337,17 @@ export function createMcpCampaignRuntime({
         actor: mcpUnusedCampaignActor,
         requestId,
         input: editable,
+        ...(language === undefined ? {} : { language }),
       });
     },
-    async edit({ principal, requestId, campaignId, expectedVersion, editable }) {
+    async edit({
+      principal,
+      requestId,
+      campaignId,
+      expectedVersion,
+      editable,
+      language,
+    }) {
       const installation = await load();
       const { application } = bindApplications(
         installation,
@@ -351,6 +359,7 @@ export function createMcpCampaignRuntime({
         campaignId,
         expectedVersion,
         input: editable,
+        ...(language === undefined ? {} : { language }),
       });
     },
     async getCampaign({ principal, campaignId }) {

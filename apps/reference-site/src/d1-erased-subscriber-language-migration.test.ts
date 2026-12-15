@@ -48,7 +48,7 @@ async function subscribers() {
          created_at, updated_at
        FROM subscribers ORDER BY id`,
     )
-    .all();
+    .all<Record<string, unknown>>();
   return results;
 }
 
@@ -71,14 +71,16 @@ describe("migration 0043: the language of a subscriber erased before #304", () =
 
     const after = await subscribers();
     expect(after).toEqual(
-      before.map((row) =>
-        (row as { state: string }).state === "erased"
+      before.map((row: Record<string, unknown>) =>
+        row.state === "erased"
           ? { ...row, preferred_language: null }
           : row,
       ),
     );
     expect(
-      after.find((row) => (row as { id: string }).id === "erased-fr"),
+      after.find(
+        (row: Record<string, unknown>) => row.id === "erased-fr",
+      ),
     ).toMatchObject({ preferred_language: null, email: null });
     expect(await schema()).toEqual(schemaBefore);
   });

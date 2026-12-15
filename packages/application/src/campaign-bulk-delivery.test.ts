@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createRichTextDocumentFromPlainText,
@@ -7,6 +7,7 @@ import {
 
 import { createInMemoryCampaignBulkStateStore } from "./in-memory-campaign-bulk-state-store";
 import {
+  campaignBulkStateReport,
   CampaignBulkDeliveryError,
   createCampaignBulkDeliveryApplication,
   type CampaignBulkAudienceRecipient,
@@ -14,6 +15,7 @@ import {
   type CampaignBulkAuditEvent,
   type CampaignBulkDeliveryAdapter,
   type CampaignBulkProviderRequest,
+  type CampaignBulkSendOperation,
   type CampaignBulkSource,
 } from "./campaign-bulk-delivery";
 import { renderCampaignRevision } from "./campaign-renderer";
@@ -1936,6 +1938,70 @@ describe("a bulk send in more than one language (ADR-0071)", () => {
     expect(artifact.languages![0]!.htmlContent).toContain('<html lang="fr">');
   });
 
+  it("keeps a recipient's language on the snapshot recipient only: not in the Git artifact, an audit event or a log line", async () => {
+    const committed: string[] = [];
+    const audience = [recipient, french, german];
+    const { application, activeSubscribers, audits } = fixture({
+      knownRecipients: audience,
+      resolveAudience: () => audience,
+      loadSource: () => bilingualSource(),
+      artifactPublisher: {
+        async publish({ bytes }) {
+          committed.push(bytes);
+          return { outcome: "committed", commitSha: "b".repeat(40) };
+        },
+        async reconcile() {
+          return { outcome: "not_found" };
+        },
+      },
+    });
+    activeSubscribers.add(french.subscriberId);
+    activeSubscribers.add(german.subscriberId);
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map(
+      (method) => vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      const authorized = await authorize(application);
+      const requested = await application.commands.sendNow({
+        actor: owner,
+        requestId: "bulk-bilingual-language-places",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+      });
+      const sent = await application.scheduler.execute(requested.operation.id);
+
+      // The snapshot recipient is the one place the language is stored.
+      expect(
+        sent.audienceSnapshot!.recipients.map(({ subscriberId, language }) => ({
+          subscriberId,
+          language,
+        })),
+      ).toEqual([
+        { subscriberId: recipient.subscriberId, language: "en" },
+        { subscriberId: french.subscriberId, language: "fr" },
+        { subscriberId: german.subscriberId, language: "en" },
+      ]);
+
+      // The Git artifact holds each language's email and the total count. It
+      // names no recipient, so it cannot pair a person with a language.
+      expect(committed).toHaveLength(1);
+      expect(JSON.parse(committed[0]!)).toEqual(sent.sendArtifact);
+      for (const person of audience) {
+        expect(committed[0]).not.toContain(person.address);
+        expect(committed[0]).not.toContain(person.subscriberId);
+        expect(committed[0]).not.toContain(person.identityKey);
+      }
+      expect(committed[0]).not.toContain("recipients");
+      expect(committed[0]).not.toContain("preferredLanguage");
+
+      // No audit event and no log line is written on a send that succeeds.
+      expect(audits).toEqual([]);
+      for (const log of logs) expect(log).not.toHaveBeenCalled();
+    } finally {
+      for (const log of logs) log.mockRestore();
+    }
+  });
+
   it("sends the default email to a language that is not complete", async () => {
     const { providerRequests, sent } = await sendToEveryone(() =>
       bilingualSource(false),
@@ -1954,5 +2020,60 @@ describe("a bulk send in more than one language (ADR-0071)", () => {
       providerRequests[0]!.recipients.map(({ language }) => language),
     ).toEqual(["en", "en", "en"]);
     expect(sent.sendArtifact!.languages).toEqual([]);
+  });
+});
+
+describe("the bulk state report counts recipients per language (ADR-0071)", () => {
+  function operationWith(
+    recipients: ReadonlyArray<Readonly<{ language?: string }>>,
+    defaultLanguage?: string,
+  ) {
+    return {
+      id: "operation-304",
+      state: "sent",
+      attempt: 1,
+      scheduledInstant: null,
+      detail: null,
+      updatedAt: "2026-12-15T07:00:00.000Z",
+      audienceSnapshot: {
+        recipientCount: recipients.length,
+        recipients: recipients.map((recipient, index) => ({
+          subscriberId: `subscriber-${index}`,
+          identityKey: index.toString(16).padStart(64, "0"),
+          address: `reader-${index}@example.test`,
+          ...recipient,
+        })),
+      },
+      sendArtifact:
+        defaultLanguage === undefined ? null : { defaultLanguage },
+    } as unknown as CampaignBulkSendOperation;
+  }
+
+  it("gives the exact count of each language, and no address", () => {
+    const report = campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: operationWith(
+        [{ language: "en" }, { language: "fr" }, { language: "fr" }],
+        "en",
+      ),
+    });
+
+    expect(report.sendOperation?.recipientCount).toBe(3);
+    expect(report.sendOperation?.recipientCountByLanguage).toEqual({
+      en: 1,
+      fr: 2,
+    });
+    expect(JSON.stringify(report)).not.toContain("@example.test");
+  });
+
+  it("counts a recipient saved before #304 in the default language", () => {
+    const report = campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: operationWith([{}, {}]),
+    });
+
+    expect(report.sendOperation?.recipientCountByLanguage).toEqual({ en: 2 });
   });
 });

@@ -128,17 +128,11 @@ export function campaignLanguageCompleteness(
   incomplete: ReadonlyArray<string>;
 }> {
   const languages = campaignRevisionLanguages(revision);
-  const needed = readerTextFields.filter((field) =>
-    hasText(campaignDefaultValue(revision, field)),
-  );
   const complete: string[] = [];
   const incomplete: string[] = [];
   for (const language of languages.available) {
     if (language === languages.default) continue;
-    const translations = revision.translations?.[language] ?? {};
-    if (
-      needed.every((field) => isCampaignTranslationWritten(translations[field]))
-    ) {
+    if (campaignMissingFields(revision, language).length === 0) {
       complete.push(language);
     } else {
       incomplete.push(language);
@@ -148,6 +142,28 @@ export function campaignLanguageCompleteness(
     complete: Object.freeze(complete),
     incomplete: Object.freeze(incomplete),
   });
+}
+
+/**
+ * The fields a language still needs before it is complete: each field that
+ * holds text in the default language and has no translation yet. The default
+ * language needs none.
+ */
+export function campaignMissingFields(
+  revision: CampaignRevision,
+  language: string,
+): ReadonlyArray<CampaignTranslatableField> {
+  if (language === campaignRevisionLanguages(revision).default) {
+    return Object.freeze([]);
+  }
+  const translations = revision.translations?.[language] ?? {};
+  return Object.freeze(
+    readerTextFields.filter(
+      (field) =>
+        hasText(campaignDefaultValue(revision, field)) &&
+        !isCampaignTranslationWritten(translations[field]),
+    ),
+  );
 }
 
 function translatedText(

@@ -7,7 +7,10 @@ import {
   sha256Text,
 } from "./deterministic-hash";
 import { renderCampaignRevision } from "./campaign-renderer";
-import { recipientCampaignLanguage } from "./campaign-languages";
+import {
+  campaignLegacyLanguage,
+  recipientCampaignLanguage,
+} from "./campaign-languages";
 import {
   campaignSenderDetailsNotConfiguredReason,
   refuseCommandsExcept,
@@ -558,6 +561,11 @@ export type CampaignBulkStateReport = Readonly<{
     attempt: number;
     scheduledInstant: string | null;
     recipientCount: number | null;
+    /**
+     * How many recipients get each language's email (ADR-0071). Only Owner
+     * surfaces show it. The committed send artifact holds the total only.
+     */
+    recipientCountByLanguage: Readonly<Record<string, number>> | null;
     detail: string | null;
     updatedAt: string;
   }> | null;
@@ -609,10 +617,32 @@ export function campaignBulkStateReport(
             // A count, never who is in it.
             recipientCount:
               state.operation.audienceSnapshot?.recipientCount ?? null,
+            recipientCountByLanguage: recipientCountByLanguage(
+              state.operation,
+            ),
             detail: state.operation.detail,
             updatedAt: state.operation.updatedAt,
           }),
   });
+}
+
+/**
+ * Count the snapshot's recipients by the language of the email each one gets.
+ * A recipient saved before #304 has no language and gets the default email.
+ */
+function recipientCountByLanguage(
+  operation: CampaignBulkSendOperation,
+): Readonly<Record<string, number>> | null {
+  const snapshot = operation.audienceSnapshot;
+  if (snapshot === null) return null;
+  const defaultLanguage =
+    operation.sendArtifact?.defaultLanguage ?? campaignLegacyLanguage;
+  const counts: Record<string, number> = {};
+  for (const recipient of snapshot.recipients) {
+    const language = recipient.language ?? defaultLanguage;
+    counts[language] = (counts[language] ?? 0) + 1;
+  }
+  return Object.freeze(counts);
 }
 
 export type CampaignBulkSource = Readonly<{
