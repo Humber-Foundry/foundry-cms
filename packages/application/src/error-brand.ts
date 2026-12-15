@@ -14,6 +14,9 @@
  *
  * The stable name is a literal string, not `Class.name`, because a minified
  * build can rename a class. Each stable name is used by one class only.
+ *
+ * The brand identifies the class across module copies. It is not an
+ * authenticity check: an object that copies the symbol key passes the guard.
  */
 export function brandErrorClass<T extends Error>(
   // Any constructor arguments: the guard only reads the prototype.

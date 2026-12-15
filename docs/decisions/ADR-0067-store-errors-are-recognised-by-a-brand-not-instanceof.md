@@ -43,8 +43,10 @@ copy.
 - Each stable name belongs to one class.
 - The key is on the prototype, so a subclass carries its parent's brand. The
   guard matches a subclass, the same as `instanceof` does.
-- The guard is false for `null`, `undefined`, a primitive, a plain object and
-  an error of another class.
+- The guard is false for `null`, `undefined`, a primitive and an unbranded
+  object.
+- The brand identifies the class across module copies. It is not an
+  authenticity check: an object that copies the symbol key passes the guard.
 
 ### 2. One exported guard per class, next to the class
 
@@ -76,7 +78,9 @@ Every check of a branded class, in `apps/reference-site` and in
 `packages/application`, uses its guard. A source test
 (`packages/application/src/error-brand.test.ts`) fails when a non-test file
 checks a branded class with `instanceof`, when two classes share a stable
-name, or when the branded classes differ from the list above.
+name, or when the branded classes differ from the list above. The
+`instanceof` scan uses the TypeScript checker, so it also finds a check
+through an aliased import, a renamed re-export or a namespace import.
 
 A class that a development store starts to throw later is added to the list,
 branded, and checked by its guard.
