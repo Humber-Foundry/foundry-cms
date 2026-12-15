@@ -175,11 +175,16 @@ async function waitFor<Value>(read: () => Value | undefined): Promise<Value> {
 describe.each(forms)("the $name status note after a send", (form) => {
   let root: Root | undefined;
   let sends: Request[] = [];
+  let statusRequests: Request[] = [];
+  /** Every request that is not a status request or a send of this form. */
+  let otherRequests: string[] = [];
   const harnessLanguage = document.documentElement.lang;
 
   beforeEach(() => {
     vi.restoreAllMocks();
     sends = [];
+    statusRequests = [];
+    otherRequests = [];
     // The check passes at once, so the form has a token to send.
     window.turnstile = {
       render: (_element, options) => {
@@ -198,17 +203,27 @@ describe.each(forms)("the $name status note after a send", (form) => {
     document.documentElement.lang = harnessLanguage;
   });
 
-  /** Puts the server markup of the page on screen, then hydrates it. */
+  /**
+   * Puts the server markup of the page on screen, then hydrates it. The
+   * fetch stub answers only a status GET and a send POST to the form's own
+   * endpoint. It records every other request and answers it with 404.
+   */
   function showPage(language: string, send: () => Promise<Response>) {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const request = new Request(input as RequestInfo, init);
-      if (request.method === "GET") {
+      const path = new URL(request.url).pathname;
+      if (request.method === "GET" && path === form.endpoint) {
+        statusRequests.push(request);
         return new Response(JSON.stringify(form.status), {
           headers: { "content-type": "application/json" },
         });
       }
-      sends.push(request);
-      return send();
+      if (request.method === "POST" && path === form.endpoint) {
+        sends.push(request);
+        return send();
+      }
+      otherRequests.push(`${request.method} ${path}`);
+      return new Response(null, { status: 404 });
     });
     // The root layout of a language route sets `<html lang>` to the page
     // language (ADR-0053). The test page does the same.
@@ -247,8 +262,13 @@ describe.each(forms)("the $name status note after a send", (form) => {
     });
   }
 
-  /** Checks that the form's own handler made exactly one send. */
+  /**
+   * Checks that the form asked its own status endpoint once, that its own
+   * handler made exactly one send, and that nothing else was requested.
+   */
   async function expectOneSend(language: string) {
+    expect(otherRequests).toEqual([]);
+    expect(statusRequests).toHaveLength(1);
     expect(sends).toHaveLength(1);
     const [request] = sends;
     expect(new URL(request!.url).pathname).toBe(form.endpoint);
