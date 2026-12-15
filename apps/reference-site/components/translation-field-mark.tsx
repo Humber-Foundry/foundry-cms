@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 
 import type { OutOfDateTranslation } from "@humber-foundry/site-definition";
 
-import { TranslationCheck } from "./translation-check";
+import { notCheckedLabel, TranslationCheck } from "./translation-check";
 
 /**
  * The language marks of one form field in a language that is not the
@@ -38,7 +38,11 @@ export function TranslationFieldMarks({
   /** Whether the old and the new default-language text are open. */
   checkOpen: boolean;
   onToggleCheck(): void;
-  /** The out-of-date mark, such as "English changed — check this". */
+  /**
+   * The out-of-date mark, such as "English changed — check this". A
+   * translation with no basis shows "Not checked yet — check this" in its
+   * place, because no default-language text changed (#391).
+   */
   outOfDateMark: string;
   /** Whether the field has no translation in the language shown. */
   missing: boolean;
@@ -64,7 +68,8 @@ export function TranslationFieldMarks({
               onToggleCheck();
             }}
           >
-            <span aria-hidden="true">↻</span> {outOfDateMark}
+            <span aria-hidden="true">↻</span>{" "}
+            {check.basis === undefined ? notCheckedLabel : outOfDateMark}
           </button>
         </span>
       )}

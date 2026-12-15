@@ -3,6 +3,8 @@ import {
   clearTranslation,
   findTranslation,
   listTranslatableSiteFields,
+  parseSerializedRichTextDocument,
+  translationBasisRefusal,
   translationChanges,
   updateEditableSiteField,
   createRichTextDocumentFromPlainText,
@@ -81,14 +83,64 @@ export function parseRecoveryEditKey(
 }
 
 /**
+ * A recovered translation edit with its `basis` checked by the same field
+ * checks as the save (`translationBasisRefusal`, #391). A basis the field
+ * refuses becomes `null`: the translation text is kept, and it is stored
+ * with no basis, so the editor shows it as not checked yet. Any other edit
+ * is returned as it is.
+ */
+export function withFieldCheckedBasis(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): StaleRecoveryEdit {
+  if (
+    typeof edit.basis !== "string" ||
+    edit.language === undefined ||
+    edit.language === definition.site.languages.default
+  ) {
+    return edit;
+  }
+  let refused: boolean;
+  try {
+    refused =
+      translationBasisRefusal(
+        definition,
+        edit.language,
+        edit.path,
+        edit.format === "richText"
+          ? parseSerializedRichTextDocument(edit.basis)
+          : edit.basis,
+        undefined,
+        installedPageComponentRegistry,
+      ) !== null;
+  } catch {
+    // A rich-text basis that does not parse is refused too.
+    refused = true;
+  }
+  return refused ? { ...edit, basis: null } : edit;
+}
+
+/**
+ * The sentence the recovery message adds when recovery took out a basis
+ * the field refused (#391). Empty when it took out none.
+ */
+export function translationsToCheckNote(basisTakenOut: boolean): string {
+  return basisTakenOut
+    ? " One or more translations need checking: the text they were checked against no longer fits its field."
+    : "";
+}
+
+/**
  * Put one recovered edit back into a draft, or `null` when it no longer fits.
  * A translation edit writes or takes out a translation and never changes the
- * default-language text.
+ * default-language text. A basis the field refuses is taken out first
+ * (`withFieldCheckedBasis`).
  */
 export function applyRecoveryEdit(
   definition: SiteDefinition,
   edit: StaleRecoveryEdit,
 ): SiteDefinition | null {
+  edit = withFieldCheckedBasis(definition, edit);
   if (
     edit.language !== undefined &&
     edit.language !== definition.site.languages.default &&
@@ -126,7 +178,11 @@ export function recoveryBasisApplied(
     edit.path,
     installedPageComponentRegistry,
   );
-  return translation !== undefined && translationText(translation.basis) === edit.basis;
+  if (translation === undefined) return false;
+  // `null`: the translation has no basis (#391).
+  return translation.basis === undefined
+    ? edit.basis === null
+    : translationText(translation.basis) === edit.basis;
 }
 
 /**
@@ -231,9 +287,14 @@ export function translationRecoveryEdits(
   const recordedBasis = (
     language: string,
     path: string,
-  ): Readonly<{ basis?: string }> => {
+  ): Readonly<{ basis?: string | null }> => {
     const entry = findTranslation(working, language, path, installedPageComponentRegistry);
-    return entry === undefined ? {} : { basis: translationText(entry.basis) };
+    if (entry === undefined) return {};
+    // A translation with no basis is recorded with `null`, so it stays out
+    // of date after recovery (#391).
+    return {
+      basis: entry.basis === undefined ? null : translationText(entry.basis),
+    };
   };
   return [
     ...written.flatMap(({ language, path, value }): StaleRecoveryEdit[] => {
@@ -1030,8 +1091,11 @@ function isStaleRecoveryEdit(value: unknown): value is StaleRecoveryEdit {
     typeof value.baseValue === "string" &&
     (!("language" in value) || typeof value.language === "string") &&
     // The English a French text was checked against (#300). A record
-    // written before #300 has none.
-    (!("basis" in value) || typeof value.basis === "string")
+    // written before #300 has none. `null`: the translation has no basis
+    // (#391).
+    (!("basis" in value) ||
+      typeof value.basis === "string" ||
+      value.basis === null)
   );
 }
 

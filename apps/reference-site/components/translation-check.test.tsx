@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import { createRichTextDocumentFromPlainText } from "@humber-foundry/site-definition";
 
-import { TranslationCheck } from "./translation-check";
+import {
+  notCheckedLabel,
+  outOfDateLabel,
+  TranslationCheck,
+  translationCheckLabel,
+} from "./translation-check";
 
 /**
  * Codex round 1 on #300, finding 5: the old and the new default-language text
@@ -50,5 +55,40 @@ describe("the old and the new default-language text of a check", () => {
 
     expect(texts).toHaveLength(2);
     expect(texts.every((tag) => tag.includes('lang="fr"'))).toBe(true);
+  });
+});
+
+/**
+ * #391: a translation with no basis was not checked against any
+ * default-language text. The editor says "Not checked yet" and never shows
+ * it as up to date.
+ */
+describe("a translation with no basis", () => {
+  const markup = renderToStaticMarkup(
+    <TranslationCheck
+      check={{ current: "New title", value: "Titre" }}
+      defaultLanguage="en"
+      disabled={false}
+      onStillCorrect={() => undefined}
+    />,
+  );
+
+  it("shows \"Not checked yet\" in place of the old text", () => {
+    expect(markup).toContain('<p class="translation-check-label">Old English</p>');
+    expect(markup).toContain('<p class="translation-check-text">Not checked yet</p>');
+    expect(markup).toContain("New title");
+  });
+
+  it("has a mark that says \"Not checked yet\"", () => {
+    expect(translationCheckLabel("English", {})).toBe(notCheckedLabel);
+    expect(notCheckedLabel).toBe("Not checked yet — check this");
+    expect(translationCheckLabel("English", { basis: "Old title" })).toBe(
+      outOfDateLabel("English"),
+    );
+  });
+
+  it("is never called up to date", () => {
+    expect(markup.toLowerCase()).not.toContain("up to date");
+    expect(notCheckedLabel.toLowerCase()).not.toContain("up to date");
   });
 });

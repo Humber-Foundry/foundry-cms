@@ -262,7 +262,9 @@ translatable.
 no translation in a site language where it is shown.
 
 **Out-of-date translation** — A translation whose stored copy of the
-default-language text differs from the current default-language text.
+default-language text differs from the current default-language text. A
+translation with no stored copy is out of date too: it was not checked
+against any default-language text (ADR-0069).
 
 **Language view** — The Site Definition as one language sees it: the
 translations put into the fields, and the content hidden in that language
@@ -735,8 +737,10 @@ changed — check this", where "English" is the default language's name. It
 counts them as "to check", and goes to the next one with "Next text to check".
 "Still correct" stores the current default-language text as the translation's
 `basis`. The page list says "French: 12 to write, 2 to check": "to write" is
-the count of missing texts and "to check" the count of out-of-date ones. Code
-says "out of date" (`outOfDate`). Before a publish, the Publish panel and the
+the count of missing texts and "to check" the count of out-of-date ones. A
+translation with no stored `basis` is marked "Not checked yet — check this",
+and its check shows "Not checked yet" in place of the old text (ADR-0069).
+Code says "out of date" (`outOfDate`). Before a publish, the Publish panel and the
 Draft review screen say "French: 2 pages need updating": the count of pages
 with a text to write or to check (ADR-0064).
 

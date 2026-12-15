@@ -22,7 +22,11 @@ import {
 } from "./site-definition-projection.mjs";
 import { assertSiteLanguagesValid } from "./languages";
 import validateSiteDefinition from "./site-definition-validator.mjs";
-import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
+import {
+  isSiteDefinitionWithPageComponents,
+  type PageComponentRegistry,
+} from "./page-component-registry";
+import { withoutRefusedTranslationBases } from "./editable-fields";
 import {
   homePageSlug,
   pageMediaOccurrenceId,
@@ -163,10 +167,15 @@ export type TranslationText = string | RichTextDocument;
  * written or last confirmed. The translation is out of date when the
  * default-language value no longer matches it. It is never published as a
  * rich-text file. See ADR-0052 section 4 (decision 14).
+ *
+ * An absent `basis` means the translation was not checked against any
+ * default-language text, so it is out of date. Load, upgrade, restore and
+ * recovery remove a stored basis that the field would refuse as its text
+ * (#391, ADR-0069).
  */
 export type Translation = Readonly<{
   value: TranslationText;
-  basis: TranslationText;
+  basis?: TranslationText;
 }>;
 
 /**
@@ -383,7 +392,17 @@ function isSiteDefinitionRecord(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function upgradeSiteDefinition(value: unknown): SiteDefinition {
+/**
+ * A stored definition in the current schema. Give `pageComponents` to check
+ * the translations of registered section text too. A stored `basis` the
+ * field would refuse is taken out, and the translation text is kept, so a
+ * stored site always loads (#391, ADR-0069). When no basis is refused, the
+ * definition keeps the same canonical JSON.
+ */
+export function upgradeSiteDefinition(
+  value: unknown,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
   const upgraded = projectSiteDefinitionSchema(value);
   if (
     !isSiteDefinitionRecord(upgraded) ||
@@ -412,7 +431,11 @@ export function upgradeSiteDefinition(value: unknown): SiteDefinition {
     }
     validateRichTextDocument(post.body as RichTextDocument);
   }
-  return upgraded as SiteDefinition;
+  return withoutRefusedTranslationBases(
+    upgraded as SiteDefinition,
+    undefined,
+    pageComponents,
+  );
 }
 
 export const siteDefinitionSchema = {
@@ -613,7 +636,9 @@ export const siteDefinitionSchema = {
         "isBaseSiteDefinition checks that each language is a non-default " +
         "site language, that each path is a translatable field of the owner, " +
         "and that `value` and `basis` have the type of that field. `basis` " +
-        "is a copy of the default-language value (ADR-0052 section 4).",
+        "is a copy of the default-language value (ADR-0052 section 4). " +
+        "An absent `basis` means the translation was not checked against " +
+        "any default-language text (ADR-0069).",
       type: "object",
       propertyNames: { $ref: "#/$defs/languageTag" },
       additionalProperties: {
@@ -622,7 +647,7 @@ export const siteDefinitionSchema = {
         additionalProperties: {
           type: "object",
           additionalProperties: false,
-          required: ["value", "basis"],
+          required: ["value"],
           properties: {
             value: { $ref: "#/$defs/translationText" },
             basis: { $ref: "#/$defs/translationText" },
@@ -1324,9 +1349,11 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
 
 export function createReferenceSiteDefinition(
   published: unknown,
+  pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   const current = upgradeSiteDefinition(
     projectPublishedSiteDefinition(published),
+    pageComponents,
   );
   return {
     ...current,
