@@ -1,3 +1,4 @@
+import { assertBlogWordsValid } from "./blog-words";
 import type {
   BlogPost,
   PageSection,
@@ -552,6 +553,15 @@ export function assertSiteLanguagesValid(
   for (const post of definition.blog.posts) {
     requireSiteLanguages(post.languages ?? [], available);
   }
+  assertBlogWordsValid(
+    definition,
+    (language) =>
+      new Set(
+        translatedDefinition(definition, language)
+          .pages.filter((page) => isShownInLanguage(page, language))
+          .map(({ slug }) => slug),
+      ),
+  );
 
   const fields = new Map(
     listTranslatableSiteFields(definition).map((field) => [field.path, field]),
@@ -628,9 +638,17 @@ export function assertSiteLanguagesValid(
       continue;
     }
     const translated = translatedDefinition(definition, language);
+    // The blog words are checked once, above, against each language's own
+    // page addresses. Here every page holds this language's address, so the
+    // check of another language's word would compare it with the wrong ones.
+    const { blogWords: _checkedAbove, ...plainLanguages } =
+      translated.site.languages;
     const plain = {
       ...translated,
-      site: withoutLanguageFields(translated.site, ["translations"]),
+      site: {
+        ...withoutLanguageFields(translated.site, ["translations"]),
+        languages: plainLanguages,
+      },
       pages: translated.pages.map((page) =>
         withoutLanguageFields(page, ["translations"]),
       ),

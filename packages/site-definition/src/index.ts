@@ -141,11 +141,16 @@ export type SeoMetadata = Readonly<{
  * - `available` lists every site language, the default language included.
  * - `addressMode` is `single` (today's addresses, with no language in them) or
  *   `prefixed` (`/<lang>/`, `/<lang>/<slug>`).
+ * - `blogWords` holds the word of the blog addresses in a language, for
+ *   example `{ "fr": "blogue" }` for `/fr/blogue/<slug>`. A language with no
+ *   word uses `blog`. Only a `prefixed` site uses it: a `single` site always
+ *   serves `/blog` (decision 5, ADR-0064).
  */
 export type SiteLanguages = Readonly<{
   default: string;
   available: ReadonlyArray<string>;
   addressMode: "single" | "prefixed";
+  blogWords?: Readonly<Record<string, string>>;
 }>;
 
 /** The text of a translatable field: a string, or a rich-text document. */
@@ -575,6 +580,28 @@ export const siteDefinitionSchema = {
         default: { $ref: "#/$defs/languageTag" },
         available: { $ref: "#/$defs/languageList" },
         addressMode: { enum: ["single", "prefixed"] },
+        blogWords: {
+          $comment:
+            "The word of the blog addresses in each language: " +
+            "`/<lang>/<word>/<slug>`. Absent means `blog` in every language, " +
+            "so an empty map is not accepted. Two languages may share a word. " +
+            "`blog` itself is allowed; no other reserved route word is. " +
+            "isBaseSiteDefinition checks that each language is a site " +
+            "language, that no word is a site language tag, and that no word " +
+            "is a page web address in its own language. Only a `prefixed` " +
+            "site uses it. See ADR-0064.",
+          type: "object",
+          minProperties: 1,
+          propertyNames: { $ref: "#/$defs/languageTag" },
+          additionalProperties: {
+            type: "string",
+            maxLength: pageSlugMaxLength,
+            pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            not: {
+              enum: reservedPageSlugs.filter((word) => word !== "blog"),
+            },
+          },
+        },
       },
     },
     translationText: {
@@ -1327,6 +1354,7 @@ export * from "./page-lifecycle";
 export * from "./seo";
 export * from "./site-href";
 export * from "./languages";
+export * from "./blog-words";
 export * from "./language-settings";
 export {
   assignRegisteredItemIds,
