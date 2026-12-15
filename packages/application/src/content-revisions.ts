@@ -9,7 +9,6 @@ import {
   repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
   requireUniqueSectionIds,
-  removeRepeatedSectionCopy,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -382,14 +381,6 @@ export type DuplicatePageCommand = PageMutationCommand &
 
 export type DeletePageCommand = PageMutationCommand &
   Readonly<{ pageId: string }>;
-
-/**
- * Take out one copy of a section id the draft uses more than once: the
- * section at `position` on the page `pageId`, which must have the id
- * `sectionId` (ADR-0072).
- */
-export type RemoveRepeatedSectionCommand = PageMutationCommand &
-  Readonly<{ pageId: string; position: number; sectionId: string }>;
 
 /**
  * Change which sections one page holds, in which order, and in which section
@@ -1204,6 +1195,11 @@ export function createContentRevisionApplication({
     );
     let definition: SiteDefinition;
     try {
+      // A draft that uses a section id more than once refuses every write:
+      // saves, page operations, language changes and blog posts. A write that
+      // removed a copy could take other content with it, as a page delete
+      // does (ADR-0072).
+      requireUniqueSectionIds(base.definition);
       definition = await input.mutate(
         base.definition,
         observedBlogAggregates,
@@ -1552,9 +1548,9 @@ export function createContentRevisionApplication({
     edits: ReadonlyArray<SiteDefinitionEdit>,
     clearedTranslations: ReadonlyArray<TranslationClear> = [],
   ): SiteDefinition {
-    // A draft that uses a section id more than once refuses every save. The
-    // one change it accepts is removeRepeatedSection, which takes out one
-    // copy by its position (ADR-0072).
+    // A draft that uses a section id more than once refuses every save
+    // (ADR-0072). It is checked first, so the Owner reads the sentence and
+    // not a refusal that the repeat causes.
     requireUniqueSectionIds(baseDefinition);
     let composedDefinition = baseDefinition;
     for (const composition of compositions) {
@@ -2047,40 +2043,6 @@ export function createContentRevisionApplication({
           revision: persisted.revision,
           replayed: persisted.replayed,
         });
-      },
-      /**
-       * The one change a draft that repeats a section id accepts. It takes
-       * out exactly one copy and changes nothing else. When no section id
-       * repeats after it, the usual translation cleanup runs on the result.
-       * While a repeat stays, the cleanup waits, because the repeated
-       * sections list no fields (ADR-0072).
-       */
-      async removeRepeatedSection(
-        command: RemoveRepeatedSectionCommand,
-      ): Promise<PageMutationResult> {
-        await store.requireAccess(actorId);
-        assertMutationCommand(command);
-        return runPageMutation(
-          command,
-          command.pageId,
-          {
-            ...pageRequestIdentity("remove_repeated_section", command),
-            pageId: command.pageId,
-            position: command.position,
-            sectionId: command.sectionId,
-          },
-          (base) => {
-            const removed = removeRepeatedSectionCopy(
-              base,
-              command.pageId,
-              command.position,
-              command.sectionId,
-            );
-            return repeatedSectionIdSentence(removed) === null
-              ? pruneTranslations(removed, pageComponents)
-              : removed;
-          },
-        );
       },
       async deletePage(command: DeletePageCommand): Promise<PageMutationResult> {
         await store.requireAccess(actorId);

@@ -683,16 +683,13 @@ function PermissionRefresher({ definition }: { definition: SiteDefinition }) {
 function SelectedSectionActions({
   disabled,
   protectedComponentIds,
-  repeatedSectionRemoval,
 }: {
   disabled: boolean;
   protectedComponentIds: ReadonlySet<string>;
-  repeatedSectionRemoval: RepeatedSectionRemoval | undefined;
 }) {
   const dispatch = useVisualPuck((state) => state.dispatch);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const content = useVisualPuck((state) => state.appState.data.content);
-  const canvasChanged = useVisualPuck((state) => state.history.hasPast);
   const barRef = useRef<HTMLDivElement>(null);
 
   // On a phone the panel sits below the canvas, so selecting a section looked
@@ -725,22 +722,6 @@ function SelectedSectionActions({
   const label =
     installedPageComponentRegistry.components[item.type]?.label ?? item.type;
   const id = String(item.props.id);
-  // A protected section may go when another copy with its id stays, so the
-  // Owner can remove a repeated section id (ADR-0072).
-  const removalProtected =
-    protectedComponentIds.has(id) &&
-    content.filter(({ props }) => String(props.id) === id).length < 2;
-  // A copy of a repeated section id is removed from the stored draft by its
-  // own operation, because every save is refused while the id repeats. The
-  // canvas is drawn again after each removal, so a change in its history is
-  // one the stored draft does not have, and the canvas place of a copy may
-  // not be its place in the stored draft.
-  const repair = repeatedSectionRemoval?.repeatedIds.has(id)
-    ? repeatedSectionRemoval
-    : undefined;
-  const repairBlockedHint =
-    repair?.blockedHint ??
-    (canvasChanged ? "Undo your other changes on this page first." : null);
   const moveSelected = (destinationIndex: number) => {
     dispatch({
       type: "move",
@@ -807,19 +788,9 @@ function SelectedSectionActions({
         </button>
         <button
           type="button"
-          disabled={
-            disabled ||
-            removalProtected ||
-            (repair !== undefined &&
-              (repair.busy || repairBlockedHint !== null))
-          }
+          disabled={disabled || protectedComponentIds.has(id)}
           aria-label="Remove section"
-          title={repair === undefined ? undefined : repairBlockedHint ?? undefined}
           onClick={() => {
-            if (repair !== undefined) {
-              repair.remove(index, id);
-              return;
-            }
             dispatch({
               type: "remove",
               index,
@@ -833,9 +804,6 @@ function SelectedSectionActions({
         </button>
         <SectionLanguageMenu sectionId={id} disabled={disabled} />
       </span>
-      {repair !== undefined && repairBlockedHint !== null ? (
-        <p className="section-actions-hint">{repairBlockedHint}</p>
-      ) : null}
     </div>
   );
 }
@@ -1557,23 +1525,10 @@ function PanelSheetHeader({ onClose }: { onClose(): void }) {
   );
 }
 
-/**
- * How the Remove button removes a copy of a section id that repeats on the
- * site (ADR-0072). The host sends the removal to the server; `blockedHint`
- * says why it must wait, or is null.
- */
-export type RepeatedSectionRemoval = Readonly<{
-  repeatedIds: ReadonlySet<string>;
-  busy: boolean;
-  blockedHint: string | null;
-  remove(position: number, sectionId: string): void;
-}>;
-
 export function VisualComponentEditor({
   definition,
   page,
   disabled,
-  repeatedSectionRemoval,
   onChange,
   onValidationChange = ignoreRichTextValidation,
   panelOpen: controlledPanelOpen,
@@ -1601,8 +1556,6 @@ export function VisualComponentEditor({
    */
   page: SitePage;
   disabled: boolean;
-  /** Present while the draft repeats a section id. */
-  repeatedSectionRemoval?: RepeatedSectionRemoval;
   onChange(definition: SiteDefinition): void;
   onValidationChange?(source: string, invalid: boolean): void;
   /**
@@ -1856,7 +1809,6 @@ export function VisualComponentEditor({
                     definition,
                     page,
                   )}
-                  repeatedSectionRemoval={repeatedSectionRemoval}
                 />
                 <PanelFields />
                 <PanelWhenEmpty>{panelWhenEmpty}</PanelWhenEmpty>

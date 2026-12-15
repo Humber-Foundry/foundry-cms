@@ -15,7 +15,6 @@ import {
  */
 export {
   isRepeatedSectionIdSentence,
-  repeatedSectionIds,
   repeatedSectionIdSentence,
 } from "./section-ids-core.mjs";
 

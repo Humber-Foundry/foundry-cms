@@ -26,7 +26,6 @@ import {
   setTranslation,
   pageCompositionSlotId,
   pageTranslationTexts,
-  repeatedSectionIds,
   repeatedSectionIdSentence,
   translationSaveChanges,
   toPageComposition,
@@ -1560,74 +1559,6 @@ export function ContentEditor({
     }
   }
 
-  const [removingRepeatedSection, setRemovingRepeatedSection] =
-    useState(false);
-
-  /**
-   * Removes one copy of a repeated section id from the stored draft (ADR-0072).
-   * Every save is refused while the stored draft repeats an id, so this is a
-   * page operation on the stored draft, not a page save. `position` is the
-   * copy's place on the page; the server refuses it when another section is
-   * there now.
-   */
-  async function removeRepeatedSection(position: number, sectionId: string) {
-    setRemovingRepeatedSection(true);
-    try {
-      const result = await sendContentRevisionAttempt({
-        attempt: {
-          body: JSON.stringify({
-            operation: "remove_repeated_section",
-            workspaceId: initialRevision.workspaceId,
-            schemaVersion: state.persistedDefinition.schemaVersion,
-            baseRevision: state.persistedRevision,
-            pageId: selectedPage.id,
-            position,
-            sectionId,
-          }),
-          idempotencyKey: `remove_repeated_section:${crypto.randomUUID()}`,
-        },
-        mutationToken,
-      });
-      setMutationToken(result.mutationToken);
-      const body = result.body;
-      if (
-        result.response.status === 201 &&
-        typeof body === "object" &&
-        body !== null &&
-        "definition" in body &&
-        "revision" in body &&
-        typeof body.revision === "number"
-      ) {
-        dispatch({
-          type: "repairedRevision",
-          definition: body.definition as SiteDefinition,
-          revision: body.revision,
-        });
-        setMessage("");
-        return;
-      }
-      if (result.response.status === 409) {
-        setMessage(
-          "A newer draft was saved in another tab. Reload the page and try again.",
-        );
-        return;
-      }
-      const fields =
-        typeof body === "object" && body !== null && "fields" in body
-          ? body.fields
-          : null;
-      const sentence =
-        typeof fields === "object" && fields !== null
-          ? Object.values(fields).find((value) => typeof value === "string")
-          : undefined;
-      setMessage(sentence ?? "The section could not be removed. Try again.");
-    } catch {
-      setMessage("The section could not be removed. Try again.");
-    } finally {
-      setRemovingRepeatedSection(false);
-    }
-  }
-
   useContentEditorAutosave({
     enabled:
       !hasInvalidRichText &&
@@ -2462,7 +2393,8 @@ export function ContentEditor({
     );
 
   // A draft that uses a section id more than once still opens. Both screens
-  // name the id and its pages, and the Owner removes a copy (ADR-0072).
+  // name the id and its pages. The copies list no fields, and every save is
+  // refused until the draft is repaired (ADR-0072).
   const repeatedSectionIdNotice = repeatedSectionIdSentence(
     state.workingDefinition,
   );
@@ -2472,32 +2404,6 @@ export function ContentEditor({
         {repeatedSectionIdNotice}
       </p>
     );
-
-  // The repair removes a copy from the stored draft and replaces the working
-  // draft with the result, so it waits until nothing is unsaved.
-  const repeatedSectionRemoval =
-    repeatedSectionIdNotice === null
-      ? undefined
-      : {
-          repeatedIds: new Set(
-            repeatedSectionIds(state.workingDefinition).map(
-              ({ sectionId }) => sectionId,
-            ),
-          ),
-          busy: removingRepeatedSection,
-          blockedHint: definitionsAreEqual(
-            state.workingDefinition,
-            state.persistedDefinition,
-          )
-            ? null
-            : JSON.stringify(selectedPage) ===
-                JSON.stringify(
-                  findPageById(state.persistedDefinition, selectedPage.id),
-                )
-              ? "Undo your changes on the other pages first."
-              : "Undo your other changes on this page first.",
-          remove: removeRepeatedSection,
-        };
 
   const notesNode =
     publicationNote !== "" ||
@@ -3062,9 +2968,7 @@ export function ContentEditor({
             // recovery). Saves advance persistedRevision without touching
             // what the canvas shows, so a save — including the automatic
             // ones — must not remount the editor and destroy the owner's
-            // selection mid-edit. Removing a copy of a repeated section id
-            // also rebuilds it: the copies share one React key, so the
-            // canvas cannot draw the copy that stays (ADR-0072).
+            // selection mid-edit.
             key={`projection:${selectedPage.id}:${state.projectionVersion}`}
             // The canvas draws the view of the language the owner edits in.
             // A language switch is not in the key: the canvas draws the new
@@ -3088,7 +2992,6 @@ export function ContentEditor({
             onTextFocus={setFocusedText}
             missingTextHighlight={highlightControl}
             disabled={editorLocked}
-            repeatedSectionRemoval={repeatedSectionRemoval}
             media={{
               csrfToken: mutationToken,
               workspaceId: initialRevision.workspaceId,

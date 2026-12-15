@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
   findPageById,
   homePage,
   isMintedPageId,
@@ -100,8 +102,8 @@ function siteRepeatingASectionId(): typeof referenceSiteDefinition {
 const repeatedSectionIdText =
   'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
 
-describe("a page operation on a draft that repeats a section id (#434)", () => {
-  it("is refused with a sentence that names the id and the pages, and stores nothing", async () => {
+describe("a write on a draft that repeats a section id (#434)", () => {
+  async function openRepeatingDraft() {
     const application = createContentRevisionApplication({
       siteDefinition: siteRepeatingASectionId(),
       store: createInMemoryContentRevisionStore({}),
@@ -109,17 +111,110 @@ describe("a page operation on a draft that repeats a section id (#434)", () => {
       actorId,
       rendererVersion: "renderer-commit-a",
       productionBase: "published:site_foundry_reference@1.1.0",
+      // The Owner check passes, so the language change reaches the draft.
+      authorizeLanguageSettings: async () => undefined,
     });
     await application.commands.create({
       actorId,
       workspaceId,
       idempotencyKey: "open-the-draft-0000001",
     });
+    return application;
+  }
+  const writes: ReadonlyArray<
+    readonly [string, (application: Awaited<ReturnType<typeof openRepeatingDraft>>) => Promise<unknown>]
+  > = [
+    ["a page create", (application) => createPage(application)],
+    [
+      "a page rename",
+      (application) =>
+        application.commands.renamePage({
+          ...commandInputs,
+          baseRevision: 0,
+          idempotencyKey: "rename-repeating-page-01",
+          pageId: "page_about",
+          title: "Our story",
+          slug: "our-story",
+        }),
+    ],
+    [
+      "a page duplicate",
+      (application) =>
+        application.commands.duplicatePage({
+          ...commandInputs,
+          baseRevision: 0,
+          idempotencyKey: "duplicate-repeating-p01",
+          pageId: "page_about",
+          title: "About copy",
+          slug: "about-copy",
+        }),
+    ],
+    [
+      // Deleting About would leave one copy, but it would also take the rest
+      // of the page with it. Every write waits until the draft is repaired.
+      "a page delete that would leave one copy",
+      (application) =>
+        application.commands.deletePage({
+          ...commandInputs,
+          baseRevision: 0,
+          idempotencyKey: "delete-repeating-page-01",
+          pageId: "page_about",
+        }),
+    ],
+    [
+      "a language settings change",
+      (application) =>
+        application.commands.changeLanguageSettings({
+          ...commandInputs,
+          baseRevision: 0,
+          idempotencyKey: "add-french-repeating-01",
+          change: { kind: "add_language", language: "fr" },
+        }),
+    ],
+    [
+      "a blog post create",
+      (application) =>
+        application.commands.createBlogPost({
+          ...commandInputs,
+          siteId: referenceSiteDefinition.site.id,
+          baseRevision: 0,
+          idempotencyKey: "create-post-repeating-01",
+          post: {
+            id: createBlogPostId("00000000-0000-4000-8000-000000000434"),
+            slug: "open-day",
+            title: "Open day",
+            excerpt: "What to expect.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+            body: createRichTextDocumentFromPlainText("The doors open at ten."),
+          },
+        }),
+    ],
+  ];
 
-    const error = await refusal(() => createPage(application));
+  it.each(writes)("refuses %s with the sentence, and stores nothing", async (_name, write) => {
+    const application = await openRepeatingDraft();
+
+    const error = await refusal(() => write(application));
 
     expect(error.fields).toStrictEqual({ sections: repeatedSectionIdText });
     expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+});
+
+describe("a write on a draft that repeats no section id (#434)", () => {
+  it("deletes a page as before", async () => {
+    const application = await openDraft();
+    const created = await createPage(application);
+
+    const result = await application.commands.deletePage({
+      ...commandInputs,
+      baseRevision: created.revision.revision,
+      idempotencyKey: "delete-clean-page-000001",
+      pageId: created.pageId,
+    });
+
+    expect(findPageById(result.revision.definition, created.pageId)).toBeUndefined();
   });
 });
 

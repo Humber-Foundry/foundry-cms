@@ -1549,147 +1549,52 @@ describe("content revision application", () => {
 
   describe("a draft that already repeats a section id (#434)", () => {
     const home = homePage(referenceSiteDefinition);
-    const services = home.sections.find(({ type }) => type === "services")!;
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
     )!;
-    const hero = home.sections[0]!;
     const aboutProof = createDefaultPageSection("proof", "about_proof");
-    /** A page that is not the home page, holding `sections`. */
-    const otherPage = (
-      id: string,
-      slug: string,
-      sections: ReadonlyArray<PageSection>,
-    ) => ({
-      id,
-      slug,
-      title: slug,
-      seo: structuredClone(home.seo),
-      sections: sections.map((section) => structuredClone(section)),
-    });
-    const about = (sections: ReadonlyArray<PageSection>) =>
-      otherPage("page_about", "about", sections);
-    const draftWith = (pages: ReadonlyArray<unknown>) =>
-      ({ ...referenceSiteDefinition, pages }) as typeof referenceSiteDefinition;
-    /** The home page with `extra` sections after its own. */
-    const homeWith = (...extra: ReadonlyArray<PageSection>) => ({
-      ...home,
-      sections: [...home.sections, ...extra.map((section) => structuredClone(section))],
-    });
-    const open = async (definition: typeof referenceSiteDefinition) => {
+    /** One id on three pages: home, About and Team. */
+    const stored = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [
+        home,
+        ...[
+          ["page_about", "about", [callToAction, aboutProof]],
+          ["page_team", "team", [callToAction]],
+        ].map(([id, slug, sections]) => ({
+          id,
+          slug,
+          title: slug,
+          seo: structuredClone(home.seo),
+          sections: structuredClone(sections),
+        })),
+      ],
+    } as typeof referenceSiteDefinition;
+    const open = async () => {
       const application = createContentRevisionApplication({
-        siteDefinition: definition,
+        siteDefinition: stored,
         store: createInMemoryContentRevisionStore(),
         ...applicationInputs,
       });
-      await createWorkspace(application, "create-workspace-repair-0001");
+      await createWorkspace(application, "create-workspace-repeat-0001");
       return application;
     };
-    /** Removes the copy of `sectionId` at `position` on page `pageId`. */
-    const remove = (
-      application: Awaited<ReturnType<typeof open>>,
-      baseRevision: number,
-      pageId: string,
-      position: number,
-      sectionId: string,
-    ) =>
-      application.commands.removeRepeatedSection({
-        actorId: editorActorId,
-        ...commandInputs,
-        baseRevision,
-        pageId,
-        position,
-        sectionId,
-        idempotencyKey: `remove-repeated-${baseRevision}-${position}-${pageId}`,
-      });
-    const current = async (application: Awaited<ReturnType<typeof open>>) =>
-      application.queries.getCurrent();
-    const rename = {
-      path: "section_hero.title",
-      value: "A new headline.",
-    } as const;
-    const heroTitle = (definition: typeof referenceSiteDefinition) =>
-      (homePage(definition).sections[0] as { title?: string }).title;
-
-    it("removes one copy on the page, and then a normal field edit saves", async () => {
-      const application = await open(draftWith([homeWith(callToAction)]));
-
-      const result = await remove(application, 0, home.id, 4, callToAction.id);
-      expect(result.revision.revision).toBe(1);
-      expect(homePage(result.revision.definition).sections).toEqual(home.sections);
-      expect(repeatedSectionIdSentence(result.revision.definition)).toBeNull();
-
-      await application.commands.save({
-        actorId: editorActorId,
-        ...commandInputs,
-        baseRevision: 1,
-        edits: [rename],
-        idempotencyKey: "save-after-repair-0001",
-      });
-      expect(heroTitle((await current(application)).definition)).toBe(
-        "A new headline.",
-      );
-    });
-
-    it("keeps the item text of the copy that stays when the copies share item ids", async () => {
-      // Two services sections with one id and the same item ids, but other
-      // item descriptions. The copy that stays keeps its own descriptions.
-      if (services.type !== "services") throw new Error("services_missing");
-      const changed = {
-        ...services,
-        items: services.items.map((item) => ({
-          ...item,
-          description: `Changed: ${item.description}`,
-        })),
-      };
-      const application = await open(draftWith([homeWith(changed)]));
-
-      const result = await remove(application, 0, home.id, 1, services.id);
-      expect(homePage(result.revision.definition).sections).toEqual([
-        hero,
-        ...home.sections.slice(2),
-        changed,
-      ]);
-    });
-
-    it("removes a copy of another type that shares the id", async () => {
-      // A proof section that holds the hero's id. Removing it leaves the
-      // hero as it was.
-      const proofWithHeroId = createDefaultPageSection("proof", hero.id);
-      const application = await open(draftWith([homeWith(proofWithHeroId)]));
-
-      const result = await remove(application, 0, home.id, 4, hero.id);
-      expect(homePage(result.revision.definition).sections).toEqual(home.sections);
-    });
-
-    it("removes one of three copies that share item ids, and the other two stay", async () => {
-      const application = await open(draftWith([homeWith(services, services)]));
-
-      const first = await remove(application, 0, home.id, 4, services.id);
-      const firstPage = homePage(first.revision.definition);
-      expect(firstPage.sections.filter(({ id }) => id === services.id)).toEqual([
-        services,
-        services,
-      ]);
-      expect(repeatedSectionIdSentence(first.revision.definition)).toBe(
-        `Section id ${services.id} is on the home page twice. Remove one of these sections, then save again.`,
+    const refusal = (run: Promise<unknown>) =>
+      run.then(
+        () => {
+          throw new Error("expected_a_refusal");
+        },
+        (error: unknown) => error,
       );
 
-      const second = await remove(application, 1, home.id, 4, services.id);
-      expect(homePage(second.revision.definition).sections).toEqual(home.sections);
-    });
-
-    it("refuses every save while the stored draft repeats an id, also one that removes a copy", async () => {
-      // One id on three pages. A save that removes the About copy and adds
-      // a new section is refused, and so is a save that only removes it.
-      const stored = draftWith([
-        home,
-        about([callToAction, aboutProof]),
-        otherPage("page_team", "team", [callToAction]),
-      ]);
-      const application = await open(stored);
+    it("refuses a page save, also one that only removes a copy, and stores nothing", async () => {
+      const application = await open();
       const aboutComposition = (components: ReadonlyArray<PageSection>) => ({
-        ...toPageComposition(about([])),
+        ...toPageComposition(stored.pages[1]!),
         components,
       });
 
@@ -1697,175 +1602,51 @@ describe("content revision application", () => {
         [aboutProof, createDefaultPageSection("hero", "about_hero")],
         [aboutProof],
       ]) {
-        const error = await application.commands
-          .save({
+        const error = await refusal(
+          application.commands.save({
             actorId: editorActorId,
             ...commandInputs,
             baseRevision: 0,
             edits: [],
             compositions: [aboutComposition(components)] as never,
             idempotencyKey: `save-three-pages-${components.length}`,
-          })
-          .catch((caught: unknown) => caught);
+          }),
+        );
         expect(error).toBeInstanceOf(ContentRevisionValidationError);
         expect((error as ContentRevisionValidationError).fields).toEqual({
           sections: repeatedSectionIdSentence(stored),
         });
       }
-      expect((await current(application)).revision).toBe(0);
+      expect((await application.queries.getCurrent()).revision).toBe(0);
     });
 
-    it("gives a conflict when the draft changed since the Owner read it", async () => {
-      const application = await open(draftWith([homeWith(callToAction, callToAction)]));
-      await remove(application, 0, home.id, 5, callToAction.id);
+    it("refuses a save that writes or clears a translation, and stores nothing", async () => {
+      const application = await open();
 
-      const error = await remove(application, 0, home.id, 4, callToAction.id).catch(
-        (caught: unknown) => caught,
-      );
-      expect(error).toBeInstanceOf(ContentRevisionConflictError);
-      expect((await current(application)).revision).toBe(1);
-    });
-
-    it("refuses a position that holds another section, and stores nothing", async () => {
-      const application = await open(draftWith([homeWith(callToAction)]));
-
-      const error = await remove(application, 0, home.id, 0, callToAction.id).catch(
-        (caught: unknown) => caught,
-      );
-      expect(error).toBeInstanceOf(ContentPageOperationError);
-      expect((error as ContentPageOperationError).code).toBe(
-        "page_section_not_found",
-      );
-      expect((error as ContentPageOperationError).fields).toEqual({
-        [`${callToAction.id}.id`]:
-          "This section is no longer at that place on the page. Reload the page and try again.",
-      });
-      expect((await current(application)).revision).toBe(0);
-    });
-
-    it("refuses a section whose id is used once on the site", async () => {
-      const application = await open(draftWith([homeWith(callToAction)]));
-
-      const error = await remove(application, 0, home.id, 0, hero.id).catch(
-        (caught: unknown) => caught,
-      );
-      expect((error as ContentPageOperationError).code).toBe(
-        "page_section_not_repeated",
-      );
-    });
-
-    it("refuses to remove the last copy on a page that still links to it", async () => {
-      // The hero links to #section_contact. The other copy is on About, so
-      // the link on the home page would point at nothing.
-      const application = await open(
-        draftWith([home, about([callToAction, aboutProof])]),
-      );
-
-      const error = await remove(application, 0, home.id, 3, callToAction.id).catch(
-        (caught: unknown) => caught,
-      );
-      expect((error as ContentPageOperationError).code).toBe("page_section_linked");
-      expect((error as ContentPageOperationError).fields).toEqual({
-        [`${callToAction.id}.id`]:
-          "This section cannot be removed. Another part of the page still links to it.",
-      });
-      expect((await current(application)).revision).toBe(0);
-    });
-
-    describe("keeps the translations of the copy that stays", () => {
-      const bilingual = (pages: ReadonlyArray<unknown>) =>
-        ({
-          ...draftWith(pages),
-          site: {
-            ...referenceSiteDefinition.site,
-            languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
-          },
-        }) as typeof referenceSiteDefinition;
-      /**
-       * `definition` with a French value for every translatable field of the
-       * section `sectionId` on `pageId`. Its fields are the ones the page
-       * lists only while it holds the section.
-       */
-      const withFrench = (
-        definition: typeof referenceSiteDefinition,
-        pageId: string,
-        sectionId: string,
-      ) => {
-        const paths = (candidate: typeof referenceSiteDefinition) =>
-          new Set(listTranslatableSiteFields(candidate).map(({ path }) => path));
-        const without = paths({
-          ...definition,
-          pages: definition.pages.map((page) =>
-            page.id !== pageId
-              ? page
-              : { ...page, sections: page.sections.filter(({ id }) => id !== sectionId) },
-          ),
+      for (const [name, change] of [
+        [
+          "write",
+          { edits: [{ path: "section_hero.title", value: "Un titre.", language: "fr" }] },
+        ],
+        [
+          "clear",
+          { edits: [], clearedTranslations: [{ language: "fr", path: "section_hero.title" }] },
+        ],
+      ] as const) {
+        const error = await refusal(
+          application.commands.save({
+            actorId: editorActorId,
+            ...commandInputs,
+            baseRevision: 0,
+            ...change,
+            idempotencyKey: `save-translation-${name}-0001`,
+          }),
+        );
+        expect((error as ContentRevisionValidationError).fields).toEqual({
+          sections: repeatedSectionIdSentence(stored),
         });
-        const fields = listTranslatableSiteFields(definition).filter(
-          ({ path, role }) => !without.has(path) && role === "text",
-        );
-        expect(fields.length).toBeGreaterThan(1);
-        return fields.reduce(
-          (translated, { path, format }) =>
-            setTranslation(
-              translated,
-              "fr",
-              path,
-              format === "plainText"
-                ? `FR ${path}`
-                : createRichTextDocumentFromPlainText(`FR ${path}`),
-            ) as typeof referenceSiteDefinition,
-          definition,
-        );
-      };
-
-      it("after one removal, in English and French", async () => {
-        const clean = withFrench(
-          bilingual([home, about([createDefaultPageSection("hero", "about_hero")])]),
-          home.id,
-          callToAction.id,
-        );
-        const translated = homePage(clean);
-        const application = await open({
-          ...clean,
-          pages: [
-            {
-              ...translated,
-              sections: [...translated.sections, structuredClone(callToAction)],
-            },
-            clean.pages[1]!,
-          ],
-        } as typeof referenceSiteDefinition);
-
-        await remove(application, 0, home.id, 4, callToAction.id);
-        const repaired = homePage((await current(application)).definition);
-        expect(repaired.sections.filter(({ id }) => id === callToAction.id)).toEqual([
-          callToAction,
-        ]);
-        expect(repaired.translations).toEqual(translated.translations);
-      });
-
-      it("after the second removal of an id on two pages, in English and French", async () => {
-        const clean = withFrench(
-          bilingual([home, about([aboutProof])]),
-          home.id,
-          hero.id,
-        );
-        const translated = homePage(clean);
-        const application = await open({
-          ...clean,
-          pages: [
-            { ...translated, sections: [...translated.sections, structuredClone(hero)] },
-            about([hero, aboutProof]),
-          ],
-        } as typeof referenceSiteDefinition);
-
-        await remove(application, 0, home.id, 4, hero.id);
-        await remove(application, 1, "page_about", 0, hero.id);
-        const repaired = homePage((await current(application)).definition);
-        expect(repaired.sections.filter(({ id }) => id === hero.id)).toEqual([hero]);
-        expect(repaired.translations).toEqual(translated.translations);
-      });
+      }
+      expect((await application.queries.getCurrent()).revision).toBe(0);
     });
   });
 
