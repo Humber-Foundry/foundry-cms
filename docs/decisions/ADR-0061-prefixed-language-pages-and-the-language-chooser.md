@@ -5,6 +5,10 @@
   [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md)
   (the head of a language page and the sitemap per language; closes the
   known gap below)
+- **Amended:** 2026-12-14 by
+  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  (each language has its own blog; replaces "The Blog link and the post
+  cards" in section 3, and section 5)
 - **Date:** 2026-12-13
 - **Issue:** [#296](https://github.com/Humber-Foundry/foundry-cms/issues/296)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -95,7 +99,8 @@ so the part says `en`. The heading shows each text once.
   default language does not. The link has `hreflang` and shows the name of
   that language after its label, in that language: "Équipe (English)"
   (decision 8). A navigation item to such a page is not shown (ADR-0052).
-- **The Blog link and the post cards.** The blog has no language addresses
+- **The Blog link and the post cards.** Replaced by ADR-0064 section 4. The
+  text below records the rule before #302. The blog has no language addresses
   yet. On a page in a language other than the default, the header Blog link
   goes to the default-language blog at `/blog`, and it is marked in the same
   way. So is the link of each post card in the home page's post list, to
@@ -177,6 +182,10 @@ it with the right voice. A translated text never carries it.
   `aria-label`.
 
 ### 5. No language blog routes yet
+
+Replaced by ADR-0064: each language of a `prefixed` site now has its own
+blog at `/<lang>/<blog word>`, and a `prefixed` site no longer serves
+`/blog`.
 
 `/blog` and `/blog/<slug>` stay in the default language on a `prefixed` site.
 Issue #302 adds the language blog routes and the per-language blog word.

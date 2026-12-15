@@ -1,6 +1,10 @@
 # ADR-0063: Settings change the language settings in the draft, and an address mode change has no redirects
 
 - **Status:** Accepted
+- **Amended:** 2026-12-14 by
+  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  (the language settings hold the blog words, and blog addresses move with
+  the address mode)
 - **Date:** 2026-12-14
 - **Issue:** [#376](https://github.com/Humber-Foundry/foundry-cms/issues/376)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -121,7 +125,9 @@ mode changes, the old page addresses show "page not found":
 - `prefixed` to `single`: `/` shows the home page again, each
   `/<default language>/<slug>` moves to `/<slug>`, and the pages of every
   other language have no address of their own.
-- Blog addresses do not change (ADR-0061 section 5).
+- Blog addresses move too (ADR-0064): `/blog` and `/blog/<slug>` move to
+  `/<default language>/<blog word>`, and back. Before #302 they did not
+  change.
 
 Before the change, Settings shows a confirm that lists this site's own
 addresses, each with what it shows after the change, using
