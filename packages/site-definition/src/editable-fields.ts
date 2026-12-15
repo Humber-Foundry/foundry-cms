@@ -11,6 +11,7 @@ import {
   type SerializedRichTextDocument,
   type SiteDefinition,
   type SiteHref,
+  type Translation,
 } from "./index";
 import {
   designContract,
@@ -21,6 +22,7 @@ import {
   type DesignTokenKey,
 } from "./design-tokens";
 import {
+  imageDescriptionHint,
   normalizeCanonicalOrigin,
   seoFieldHints,
   seoKeywordLimit,
@@ -39,7 +41,11 @@ import type {
   PageComponentRegistry,
 } from "./page-component-registry";
 import { parseSiteHref } from "./site-href";
-import { isTranslationLanguage, setTranslation } from "./languages";
+import {
+  isTranslationLanguage,
+  setTranslation,
+  setTranslationEntry,
+} from "./languages";
 
 /**
  * One field edit. `language` names the site language the text is in. Absent,
@@ -54,12 +60,20 @@ export type SiteDefinitionEdit =
       format?: "plainText";
       value: string;
       language?: string;
+      /**
+       * Only on a translation edit: the default-language text the owner
+       * checked the translation against, in the same format as `value`.
+       * Absent: the translation's `basis` is the text this save leaves in
+       * the field (#300).
+       */
+      basis?: string;
     }>
   | Readonly<{
       path: string;
       format: "richText";
       value: SerializedRichTextDocument;
       language?: string;
+      basis?: SerializedRichTextDocument;
     }>;
 
 /** Whether an edit writes a translation instead of the field itself. */
@@ -78,6 +92,119 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
   return edit.format === "richText"
     ? parseSerializedRichTextDocument(edit.value)
     : edit.value;
+}
+
+/**
+ * Why the text an edit carries is refused by the checks one field makes on
+ * its own text, or `null` when they accept it: the format, a text that may
+ * not be blank, a post's web address, visible rich text, a list of allowed
+ * values, and the field's own rule on plain text. The final schema check of
+ * the whole definition comes after these. A translation's `basis` goes
+ * through the same checks (#300).
+ */
+function textRefusal(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  binding: EditableFieldBinding,
+): string | null {
+  const { field } = binding;
+  if ((edit.format ?? "plainText") !== field.format) {
+    return "The field value format does not match its schema.";
+  }
+  if (field.format === "plainText" && !field.optional && edit.value.trim() === "") {
+    return "Enter at least one visible character.";
+  }
+  if (
+    definition.blog.posts.some(({ id }) => edit.path === `${id}.slug`) &&
+    (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(edit.value) || edit.value.length > 120)
+  ) {
+    return "Use at most 120 lowercase letters, numbers, and single hyphens.";
+  }
+  if (field.format === "richText") {
+    try {
+      if (!richTextDocumentHasVisibleText(parseSerializedRichTextDocument(edit.value))) {
+        return "Enter at least one visible character.";
+      }
+    } catch {
+      return "Rich text is invalid or contains unsupported or unsafe content.";
+    }
+  }
+  if (field.values !== undefined && !field.values.includes(edit.value)) {
+    return `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
+  }
+  return edit.format === "richText" ? null : (binding.validate?.(edit.value) ?? null);
+}
+
+/**
+ * Why the `basis` an edit carries is refused, or `null` when it is accepted
+ * or absent. A basis is accepted only on a translation edit. It is checked
+ * as the field's own text is checked (`textRefusal`), and the final schema
+ * check reads it in the place of the text (`withBasesAsTexts`).
+ */
+function basisRefusal(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  binding: EditableFieldBinding,
+): string | null {
+  if (edit.basis === undefined) return null;
+  if (!isTranslationEdit(definition, edit)) {
+    return "Only a translation keeps the text it was checked against.";
+  }
+  if (typeof edit.basis !== "string") {
+    return "The checked text does not match the field's format.";
+  }
+  // `basis` has the type of `value` in both formats, so the copy is an edit
+  // of the same format. TypeScript cannot follow that through the union.
+  return textRefusal(
+    definition,
+    { ...edit, value: edit.basis } as SiteDefinitionEdit,
+    binding,
+  );
+}
+
+/**
+ * `definition` with the basis of each translation edit in `edits` written
+ * as that translation's text. The final schema check reads this copy too,
+ * so a basis meets every limit the field's text meets (#300).
+ */
+function withBasesAsTexts(
+  definition: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  return edits.reduce((checked, edit) => {
+    if (!isTranslationEdit(definition, edit) || !carriesBasis(edit)) {
+      return checked;
+    }
+    const { basis } = translationEntryOf(edit);
+    return setTranslationEntry(
+      checked,
+      edit.language,
+      edit.path,
+      { value: basis, basis },
+      pageComponents,
+    );
+  }, definition);
+}
+
+/** A translation edit as the translation stores it: its text and basis. */
+function translationEntryOf(
+  edit: SiteDefinitionEdit & Readonly<{ basis: string }>,
+): Translation {
+  return {
+    value: translationValue(edit),
+    basis:
+      edit.format === "richText"
+        ? parseSerializedRichTextDocument(edit.basis)
+        : edit.basis,
+  };
+}
+
+/** Whether an edit carries the basis the owner checked. */
+function carriesBasis(
+  edit: SiteDefinitionEdit,
+): edit is SiteDefinitionEdit & Readonly<{ basis: string }> {
+  return typeof edit.basis === "string";
 }
 
 type EditableSiteFieldBase = Readonly<{
@@ -252,6 +379,30 @@ function draftPageSection(
     string,
     any
   >;
+}
+
+/**
+ * The field path of a post's main image description (#374). The field exists
+ * only while the post has a main image.
+ */
+export function postMainImageAltPath(postId: BlogPostId): string {
+  return `${postId}.mainImage.alt`;
+}
+
+/**
+ * The sentence for a write to the main image description of a post that has
+ * no main image, or `null` when `path` is not such a field. The field is gone
+ * only while the picture is, so "no such field" would mislead the writer.
+ */
+export function postWithoutMainImageRefusal(
+  definition: SiteDefinition,
+  path: string,
+): string | null {
+  return definition.blog.posts.some(
+    ({ id, mainImage }) => mainImage === null && path === postMainImageAltPath(id),
+  )
+    ? "This post has no main image, so it has no main image description. Add the main image first."
+    : null;
 }
 
 /**
@@ -1140,6 +1291,29 @@ function editableFieldBindings(
     // "Summary" is the word the blog composer puts on this field, and the one
     // the SEO description hint names. One field, one word, on both surfaces.
     bindPostField("excerpt", "Post summary", true);
+    // The main image description is text, so it is a field and it is
+    // translatable (spec #291 section 6, issue #374). The main image address
+    // is shared by every language and is not a field. A post with no main
+    // image has no description field, so a save of the post that removes the
+    // picture takes its translations with it (`prunePostTranslations`).
+    const { mainImage } = post;
+    if (mainImage !== null) {
+      fields.push(
+        fieldBinding({
+          path: postMainImageAltPath(post.id),
+          blogPostId: post.id,
+          label: "Post main image description",
+          group: "Blog",
+          value: mainImage.alt,
+          multiline: false,
+          optional: true,
+          hint: imageDescriptionHint,
+          write: (draft, value) => {
+            draft.blog.posts[postIndex]!.mainImage!.alt = value.trim();
+          },
+        }),
+      );
+    }
     fields.push(
       ...seoFieldBindings({
         pathPrefix: post.id,
@@ -1403,6 +1577,22 @@ export function serializeSiteDefinitionRichTextForPublication(
     }));
 }
 
+/**
+ * The paths of every field that belongs to a blog post, text or not (for
+ * example the post's share image address too). A page's translation count
+ * leaves them out (`editorPageFieldPaths`, issue #300).
+ */
+export function blogPostFieldPaths(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): ReadonlySet<string> {
+  return new Set(
+    editableFieldBindings(definition, pageComponents)
+      .filter(({ blogPostId }) => blogPostId !== undefined)
+      .map(({ field }) => field.path),
+  );
+}
+
 export function blogPostIdsForSiteDefinitionEdits(
   definition: SiteDefinition,
   edits: ReadonlyArray<SiteDefinitionEdit>,
@@ -1443,10 +1633,15 @@ export function updateEditableSiteField(
   ) {
     return null;
   }
+  if (basisRefusal(definition, edit, binding) !== null) {
+    return null;
+  }
   if (isTranslationEdit(definition, edit)) {
     // A translation is checked like the field's own text: a required text
     // may not be blank. The language and the field are checked by
-    // `setTranslation`, which refuses a shared field.
+    // `setTranslation` or `setTranslationEntry`, which refuse a shared
+    // field. A recovered check keeps the English the owner checked
+    // (`basis`, #300).
     if (
       edit.format !== "richText" &&
       !binding.field.optional &&
@@ -1455,13 +1650,21 @@ export function updateEditableSiteField(
       return null;
     }
     try {
-      return setTranslation(
-        definition,
-        edit.language,
-        edit.path,
-        translationValue(edit),
-        pageComponents,
-      );
+      return carriesBasis(edit)
+        ? setTranslationEntry(
+            definition,
+            edit.language,
+            edit.path,
+            translationEntryOf(edit),
+            pageComponents,
+          )
+        : setTranslation(
+            definition,
+            edit.language,
+            edit.path,
+            translationValue(edit),
+            pageComponents,
+          );
     } catch {
       return null;
     }
@@ -1505,10 +1708,13 @@ export function applySiteDefinitionEdits(
       : [],
   );
   for (const edit of edits) {
-    const editedPostSlug = definition.blog.posts.some(
-      ({ id }) => edit.path === `${id}.slug`,
-    );
-    if (
+    // The first error at a path is the one shown. A later edit at the same
+    // path does not replace it.
+    if (errors[edit.path] !== undefined) continue;
+    const noMainImage = postWithoutMainImageRefusal(definition, edit.path);
+    if (noMainImage !== null) {
+      errors[edit.path] = noMainImage;
+    } else if (
       isTranslationEdit(definition, edit) &&
       !isTranslationLanguage(languages, edit.language)
     ) {
@@ -1521,43 +1727,11 @@ export function applySiteDefinitionEdits(
     } else if (!bindings.has(edit.path)) {
       errors[edit.path] =
         `This field is not in Site Definition ${definition.definitionVersion}.`;
-    } else if (
-      (edit.format ?? "plainText") !== bindings.get(edit.path)!.field.format
-    ) {
-      errors[edit.path] = "The field value format does not match its schema.";
-    } else if (
-      bindings.get(edit.path)!.field.format === "plainText" &&
-      !bindings.get(edit.path)!.field.optional &&
-      edit.value.trim() === ""
-    ) {
-      errors[edit.path] = "Enter at least one visible character.";
-    } else if (
-      editedPostSlug &&
-      (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(edit.value) ||
-        edit.value.length > 120)
-    ) {
-      errors[edit.path] =
-        "Use at most 120 lowercase letters, numbers, and single hyphens.";
-    } else if (bindings.get(edit.path)!.field.format === "richText") {
-      try {
-        const document = parseSerializedRichTextDocument(edit.value);
-        if (!richTextDocumentHasVisibleText(document)) {
-          errors[edit.path] = "Enter at least one visible character.";
-        }
-      } catch {
-        errors[edit.path] =
-          "Rich text is invalid or contains unsupported or unsafe content.";
-      }
-    }
-    if (errors[edit.path] === undefined) {
-      const values = bindings.get(edit.path)!.field.values;
-      if (values !== undefined && !values.includes(edit.value)) {
-        errors[edit.path] =
-          `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
-      }
-    }
-    if (errors[edit.path] === undefined && edit.format !== "richText") {
-      const failure = bindings.get(edit.path)!.validate?.(edit.value) ?? null;
+    } else {
+      const binding = bindings.get(edit.path)!;
+      const failure =
+        textRefusal(definition, edit, binding) ??
+        basisRefusal(definition, edit, binding);
       if (failure !== null) {
         errors[edit.path] = failure;
       }
@@ -1585,13 +1759,21 @@ export function applySiteDefinitionEdits(
   let translated = draft as unknown as SiteDefinition;
   for (const edit of edits) {
     if (!isTranslationEdit(definition, edit)) continue;
-    translated = setTranslation(
-      translated,
-      edit.language,
-      edit.path,
-      translationValue(edit),
-      pageComponents,
-    );
+    translated = carriesBasis(edit)
+      ? setTranslationEntry(
+          translated,
+          edit.language,
+          edit.path,
+          translationEntryOf(edit),
+          pageComponents,
+        )
+      : setTranslation(
+          translated,
+          edit.language,
+          edit.path,
+          translationValue(edit),
+          pageComponents,
+        );
   }
   if (translated !== (draft as unknown as SiteDefinition)) {
     Object.assign(draft, structuredClone(translated));
@@ -1625,7 +1807,18 @@ export function applySiteDefinitionEdits(
     draft as unknown as SiteDefinition,
     pageComponents,
   );
-  if (!isDefinition(draft)) {
+  // The copy with each basis as a text is the definition itself when no
+  // edit carries a basis, and is then not checked twice.
+  const withBases = withBasesAsTexts(
+    draft as unknown as SiteDefinition,
+    edits,
+    pageComponents,
+  );
+  if (
+    !isDefinition(draft) ||
+    (withBases !== (draft as unknown as SiteDefinition) &&
+      !isDefinition(withBases))
+  ) {
     return {
       ok: false,
       errors: { blog: "The blog post does not match the current schema." },

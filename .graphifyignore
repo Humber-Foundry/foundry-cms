@@ -2,3 +2,4 @@
 /apps/reference-site/foundry/published-site.json
 /docs/mcp/evidence/conformance-manifest.json
 /apps/reference-site/src/test-support/single-language-site-with-posts.json
+/apps/reference-site/src/__fixtures__/

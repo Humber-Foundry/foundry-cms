@@ -301,8 +301,10 @@ Input schema constraints:
   it writes that field's translation. The default-language text does not
   change. The translation stores a copy of the current default-language text
   as its `basis` (ADR-0052 decision 14), so a `set` with the same text
-  confirms a translation that was out of date. A `set` in the default
-  language, or with no `language`, is the ordinary edit.
+  confirms a translation that was out of date. The operations of one patch
+  run in order: a default-language `set` after the translation's `set`
+  marks the translation for checking, as two patches in that order do. A
+  `set` in the default language, or with no `language`, is the ordinary edit.
 - `clear_translation` takes `field` and `language` and takes that
   translation out, so the field shows its default-language text again.
 - A language write is split into translations by `translationSaveChanges`,
@@ -352,10 +354,9 @@ is that language view: translated text, and no page, post or section hidden
 in it. `foundry.site.get` adds `translationCounts`, one entry per page and
 post, and each list item and document adds `translations`, with the count of
 `missing` and `outOfDate` texts. A post counts its own texts. A page counts
-what the page editor counts for it: its own texts, the texts of the whole
-site, and the texts of every post shown in that language. So one missing
-post title counts on every page and on its post. #300 decides whether post
-texts stay in a page's count. A slug with no translation uses the
+what the page editor and the Pages list count for it: its own texts and the
+texts of the whole site. A post's texts are not in a page's count (#300), so
+one missing post title counts on its post only. A slug with no translation uses the
 default-language slug, so it is never counted as missing. A cursor is bound
 to its language. A language the site does not have is refused with
 `language_not_on_site`.
@@ -553,8 +554,12 @@ owns rather than the writer: `id`, `revision`, `collectionState` and
 post, the way the dashboard's editor saves it, so a field the request leaves
 out is cleared rather than kept. An update keeps every translation of the
 post, and its `languages` unless the post names `languages`. A translation
-whose field is gone, such as the share image description of a removed share
-image, is taken out.
+whose field is gone is taken out. The main image description
+(`mainImage.alt`) is a field only while the post has a main image, so an
+update that takes the main image out also takes out the translations of its
+description. An update changes the translations of its own post only. The
+share image description stays a field when the share image is removed, so
+today its translations are kept (#384).
 
 Both tools take an optional `language`, the language the post's text is
 written in. Without it, or in the default language, they write the
@@ -563,13 +568,12 @@ default-language post.
 - `foundry.blog.update` in another language writes only that language's
   text, as translations, through the same split the page editor uses. The
   default-language post does not change. The slug, title, summary, body, SEO
-  texts and share image description (`seo.shareImage.alt`) are translatable.
-  A French slug that another post already has in French is refused with
-  `blog_post_refused`, as a clash in the default language is. A write that
-  changes a shared field — the header image or share image address, the
-  post's `languages`, or the header image description — is refused whole
-  with `post_shared_field_in_language`, and nothing is written. The header
-  image description is not yet a translatable field (#374).
+  texts, share image description (`seo.shareImage.alt`) and main image
+  description (`mainImage.alt`) are translatable. A French slug that another
+  post already has in French is refused with `blog_post_refused`, as a clash
+  in the default language is. A write that changes a shared field — the main
+  image or share image address, or the post's `languages` — is refused whole
+  with `post_shared_field_in_language`, and nothing is written.
 - `foundry.blog.create` in another language makes a post shown in that
   language only. Its default-language fields hold the given text, because the
   post has no other text yet. Each text is also stored as a translation with

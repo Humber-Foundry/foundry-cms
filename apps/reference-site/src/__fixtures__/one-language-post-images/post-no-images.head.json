@@ -1,0 +1,20 @@
+{
+  "title": "Post no-images — Foundry Reference",
+  "description": "Summary of no-images.",
+  "metadataBase": "https://foundry.tinyskiff.xyz/",
+  "alternates": {
+    "canonical": "https://foundry.tinyskiff.xyz/blog/no-images"
+  },
+  "openGraph": {
+    "type": "article",
+    "siteName": "Foundry Reference",
+    "title": "Post no-images — Foundry Reference",
+    "description": "Summary of no-images.",
+    "url": "https://foundry.tinyskiff.xyz/blog/no-images"
+  },
+  "twitter": {
+    "card": "summary",
+    "title": "Post no-images — Foundry Reference",
+    "description": "Summary of no-images."
+  }
+}

@@ -48,6 +48,13 @@ export const seoShareImageUrlMaxLength = 2_000;
 export const campaignShareImageUrlPattern = "^https://[^\\s/?#]+[^\\s]*$";
 
 /**
+ * The hint on every image description field: a share image description and a
+ * post's main image description (#374).
+ */
+export const imageDescriptionHint =
+  "Describe the picture for people who cannot see it.";
+
+/**
  * What the dashboard tells an owner about each SEO field.
  *
  * One copy, read by the field-group editor and by the blog and campaign
@@ -63,7 +70,7 @@ export const seoFieldHints = {
   shareImageUrl:
     "The picture shown when this link is shared. Leave blank to use the " +
     "site's main image.",
-  shareImageAlt: "Describe the picture for people who cannot see it.",
+  shareImageAlt: imageDescriptionHint,
   campaignShareImageUrl:
     "Shown at the top of the email. Use a full https address, because a mail " +
     "app cannot resolve a path on your site.",

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createPageComponentRegistry,
   createRegisteredPageComponent,
+  createBlogPostId,
   createRichTextDocumentFromPlainText,
   createSiteId,
   findPageById,
@@ -3758,6 +3759,48 @@ describe("MCP writes in one language", () => {
     ).not.toContain("section_hero.title");
   });
 
+  it("checks a French text against the English at its place in one patch, as two patches do (#300)", async () => {
+    const { fixtureValue, workspaceId, principalValue } = await openedDraft(
+      "open-language-order-0001",
+    );
+    const oldEnglish = listTranslatableSiteFields(
+      await definitionOf(fixtureValue, workspaceId),
+    ).find(({ path }) => path === "section_hero.title")!.value;
+    const patch = (revision: number, key: string, operations: object[]) =>
+      fixtureValue.application.patchContent(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: revision,
+          idempotencyKey: key,
+          operations: operations as never,
+        },
+        context,
+      );
+    const item = async () =>
+      (await listed(fixtureValue, workspaceId)).items.find(
+        ({ path }) => path === "section_hero.title",
+      );
+
+    // The French comes first: it was written against the old English.
+    await patch(0, "patch-language-order-0001", [
+      { op: "set", field: "section_hero.title", value: "Une bonne idée.", language: "fr" },
+      { op: "set", field: "section_hero.title", value: "A new English title." },
+    ]);
+    expect(await item()).toMatchObject({
+      status: "outOfDate",
+      basis: oldEnglish,
+      defaultValue: "A new English title.",
+    });
+
+    // The French comes after the English: it is checked against it.
+    await patch(1, "patch-language-order-0002", [
+      { op: "set", field: "section_hero.title", value: "Another English title." },
+      { op: "set", field: "section_hero.title", value: "Une autre idée.", language: "fr" },
+    ]);
+    expect(await item()).toBeUndefined();
+  });
+
   it("shows the English text again after clear_translation", async () => {
     const { fixtureValue, workspaceId, principalValue } = await openedDraft(
       "open-language-clear-0001",
@@ -4227,22 +4270,186 @@ describe("MCP blog writes in one language", () => {
     ).toMatchObject({ status: "outOfDate", basis: "Spring open day" });
   });
 
+  it("lists a missing French main image description, and a French update writes it as a translation", async () => {
+    const { fixtureValue, principalValue, workspaceId, postId, current, update } =
+      await draftWithPost("blog-language-main-image");
+    const path = `${postId}.mainImage.alt`;
+    const listed = async () =>
+      resultOf<{ items: ReadonlyArray<Record<string, unknown>> }>(
+        await fixtureValue.application.listTranslations(
+          principalValue,
+          { workspaceId, language: "fr" },
+          context,
+        ),
+      ).items.find((item) => item.path === path);
+
+    expect(await listed()).toEqual({
+      path,
+      label: "Post main image description",
+      owner: { kind: "post", postId },
+      status: "missing",
+      format: "plainText",
+      defaultValue: "The open door",
+    });
+
+    const english = stored(await current(), postId);
+    // An image description is text (spec #291 section 6, issue #374): a
+    // French write may set it. The picture stays the same.
+    await update(1, "fr-main-image", {
+      post: {
+        ...french,
+        mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
+      },
+      language: "fr",
+    });
+
+    const after = stored(await current(), postId);
+    expect(after.mainImage).toEqual(english.mainImage);
+    expect(after.translations?.fr?.[path]).toEqual({
+      value: "La porte",
+      basis: "The open door",
+    });
+    expect(stored(languageView(await current(), "fr").definition, postId).mainImage).toEqual({
+      url: "/api/media/asset_open_day",
+      alt: "La porte",
+    });
+    expect(await listed()).toBeUndefined();
+  });
+
+  it("takes out the French main image description when an update without a language takes the main image out", async () => {
+    const { postId, current, update } = await draftWithPost("blog-language-main-image-removed");
+    const path = `${postId}.mainImage.alt`;
+    await update(1, "fr", {
+      post: {
+        ...french,
+        mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
+      },
+      language: "fr",
+    });
+    expect(stored(await current(), postId).translations?.fr?.[path]).toBeDefined();
+
+    await update(2, "en", { post: { ...post, mainImage: null } });
+
+    const after = stored(await current(), postId);
+    expect(after.mainImage).toBeNull();
+    expect(after.translations?.fr?.[path]).toBeUndefined();
+    // The other French texts stay.
+    expect(after.translations?.fr?.[`${postId}.title`]?.value).toBe(
+      "Journée portes ouvertes",
+    );
+  });
+
+  it("refuses a French main image description for a post with no main image, with a plain sentence", async () => {
+    const { fixtureValue, principalValue, workspaceId, postId, current, update } =
+      await draftWithPost("blog-language-no-main-image");
+    await update(1, "en", { post: { ...post, mainImage: null } });
+    const before = await current();
+
+    for (const language of ["fr", undefined]) {
+      await expect(
+        fixtureValue.application.patchContent(
+          principalValue,
+          {
+            workspaceId,
+            expectedRevision: 2,
+            idempotencyKey: `patch-no-main-image-${language ?? "en"}`,
+            operations: [
+              {
+                op: "set" as const,
+                field: `${postId}.mainImage.alt`,
+                value: "Une porte",
+                ...(language === undefined ? {} : { language }),
+              },
+            ],
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "content_field_not_editable",
+        message:
+          "This post has no main image, so it has no main image description. Add the main image first.",
+      });
+    }
+    expect(await current()).toEqual(before);
+  });
+
+  it("does not bring back a stored French main image description when an update without a language adds a new main image", async () => {
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000376");
+    const stored: SiteDefinition = {
+      ...twoLanguages,
+      blog: {
+        ...twoLanguages.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...post,
+            mainImage: null,
+            translations: {
+              fr: {
+                [`${postId}.mainImage.alt`]: { value: "La vieille porte", basis: "The old door" },
+                [`${postId}.title`]: { value: "Journée portes ouvertes", basis: post.title },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: stored,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-orphan-main-image" },
+        context,
+      ),
+    );
+
+    await fixtureValue.application.updateBlogPost(
+      principalValue,
+      {
+        workspaceId,
+        expectedRevision: 0,
+        idempotencyKey: "update-orphan-main-image",
+        postId,
+        post,
+      },
+      context,
+    );
+
+    const after = (
+      await fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent()
+    ).definition.blog.posts.find(({ id }) => id === postId)!;
+    expect(after.mainImage).toEqual(post.mainImage);
+    expect(after.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: post.title },
+    });
+    const listed = resultOf<{ items: ReadonlyArray<{ path: string; status: string }> }>(
+      await fixtureValue.application.listTranslations(
+        principalValue,
+        { workspaceId, language: "fr" },
+        context,
+      ),
+    ).items.find(({ path }) => path === `${postId}.mainImage.alt`);
+    expect(listed?.status).toBe("missing");
+  });
+
   it("refuses a French write that changes a shared field, and writes nothing", async () => {
     const { postId, current, update } = await draftWithPost("blog-language-03");
     const before = await current();
 
+    // The main image description is translatable (#374), but the main image
+    // itself is shared: taking it out in French is refused whole.
     for (const [suffix, changed] of [
       ["image", { ...french, mainImage: null }],
       [
         "share",
         { ...french, seo: { ...french.seo, shareImage: null } },
-      ],
-      [
-        "alt",
-        {
-          ...french,
-          mainImage: { url: "/api/media/asset_open_day", alt: "La porte" },
-        },
       ],
       ["languages", { ...french, languages: ["fr"] }],
     ] as const) {

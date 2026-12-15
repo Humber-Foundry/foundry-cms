@@ -364,20 +364,69 @@ copies of the text, plus about 45 bytes for each entry's path key and
      summary, body, SEO texts and the share image description
      (`seo.shareImage.alt`). A translated slug must be unique among posts in
      its language (section 2.3), and a slug with no translation is not a
-     missing translation. The header image description is not yet a field,
-     so a change to it in another language is refused the same way; it
-     waits for #374. Rejected: ignoring the shared field without telling the
-     agent.
+     missing translation. The main image description was not yet a field
+     then, so a change to it in another language was refused the same way
+     until #374 (see the update below). Rejected: ignoring the shared field
+     without telling the agent.
   4. The MCP count for a page is the page editor's count, from one function,
      `editorPageFieldPaths`: the page's own texts, the texts of the whole
      site, and the texts of every post shown in the language. Rejected for
      now: leaving post texts out of a page's count, because that changes the
      editor in an MCP ticket. #300 owns the page counts and decides it.
+
+     Update for #300: a post's texts leave a page's count. A page counts its
+     own texts and the texts of the whole site (the site name, the
+     navigation, the footer), because those show on every page. A post
+     counts its own texts. Before, one missing post title counted on every
+     row of the Pages list. The page editor, the Pages list and MCP read one
+     count, `translationCounts`, built on `editorPageFieldPaths`. The Pages
+     editor does not show the post fields (its field groups have no Blog
+     group), so "Next missing text" walks the page's count only. Before
+     #300 it could stop on a post field that was not on screen. The post
+     composer gets its language marks in #302.
+
+     Also for #300: a translation edit in a save may carry `basis`, the
+     default-language text the owner checked the translation against. The
+     server stores it as given. Without it, the server stores the text the
+     save leaves in the field, as before. The editor sends it only when the
+     two differ: the default-language text changed after the check, for
+     example in another tab. A save is applied to the revision the editor
+     read, so the text it leaves is the text the editor had. The server
+     checks a `basis` as it checks the field's own text, with the same
+     limits. A default-language edit may not carry `basis`. No MCP tool
+     takes it. Every browser recovery record of a written translation
+     carries its `basis`, because a record may be applied after another tab
+     saved different default-language text. So an unsaved "Still correct",
+     and a text changed after it, keep their mark through a reload. A record
+     written before #300 has no `basis` and is read as before.
   5. `foundry://site` keeps `locale` for older clients as the default
      language. The installation's locale stays when its language is the
      default language; otherwise `locale` is the default language tag.
      Rejected: always the installation's locale, because a site whose default
      is French would then report an English locale.
+
+  Update for #374: a post's main image description,
+  `<postId>.mainImage.alt`, is an editable and translatable field, owned by
+  its post (spec #291 section 6: image descriptions are translations). No
+  stored path changes (ADR-0017); this adds a path. The field exists only
+  while the post has a main image, because a description with no picture
+  describes nothing. A write to the description of a post with no main
+  image is refused with a sentence that says so. A stored translation of it
+  on a post with no main image still loads: the validator accepts it as
+  text. A refusal there would refuse a read. Only a default-language save of
+  its own post (`editBlogPostDefinition`) takes it out, through
+  `prunePostTranslations`. That save prunes the stored post before it
+  applies the edit. It prunes the new post after the edit. So an old
+  translation cannot come back with a later, different picture. And a save
+  that takes the main image out also takes out its translations. Every other
+  write keeps it: `pruneTranslations` over the whole definition leaves it in
+  place. So a write to another post or to a page changes no post it does not
+  write, and no post's content hash changes without a new revision of that
+  post. The main image address stays shared, so
+  `foundry.blog.update` in another language may change the description and
+  is still refused for a change to the picture. The share image description
+  keeps its field when the share image is removed, so its translation is
+  kept; #384 tracks that difference.
 
 ## Alternatives considered
 

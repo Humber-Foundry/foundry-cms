@@ -31,6 +31,7 @@ import {
   compositionWithStoredSectionStyles,
   isContentRevisionRenderableBy,
 } from "./content-revisions";
+import { sha256CanonicalJson } from "./deterministic-hash";
 
 const editorActorId = createContentActorId("membership-editor");
 const collaboratorActorId = createContentActorId(
@@ -280,6 +281,244 @@ describe("content revision application", () => {
     expect(postOf(both).revision).toBe(4);
     expect(postOf(both).translations?.fr).toEqual({
       [`${postId}.title`]: { value: "Un article", basis: "First post" },
+    });
+  });
+
+  it("takes out a post's French main image description when the composer's save takes the main image out (#374)", async () => {
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: twoLanguages,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "main-image-blog-workspace-0001");
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000374");
+    const post = {
+      slug: "open-day",
+      title: "Open day",
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    };
+    await application.commands.createBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 0,
+      post: { id: postId, ...post },
+      idempotencyKey: "create-main-image-post-0001",
+    });
+    const path = `${postId}.mainImage.alt`;
+    const translated = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 1,
+      postId,
+      translations: {
+        edits: [
+          { path, value: "La porte ouverte", language: "fr" },
+          { path: `${postId}.title`, value: "Journée portes ouvertes", language: "fr" },
+        ],
+        cleared: [],
+      },
+      idempotencyKey: "translate-main-image-post-0001",
+    });
+    expect(
+      translated.definition.blog.posts[0]!.translations?.fr?.[path],
+    ).toEqual({ value: "La porte ouverte", basis: "The open door" });
+
+    // The composer sends the whole default-language post, with no main image.
+    const removed = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: twoLanguages.site.id,
+      baseRevision: 2,
+      postId,
+      post: { ...post, mainImage: null },
+      idempotencyKey: "remove-main-image-post-0001",
+    });
+    expect(removed.definition.blog.posts[0]!.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+    });
+  });
+
+  it("does not bring back a stored French main image description when the composer's save adds a new main image (#374)", async () => {
+    const postId = createBlogPostId("00000000-0000-4000-8000-000000000375");
+    const post = {
+      slug: "open-day",
+      title: "Open day",
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    };
+    // Stored content: the picture is gone, its French description is not.
+    const stored: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...post,
+            translations: {
+              fr: {
+                [`${postId}.mainImage.alt`]: {
+                  value: "La vieille porte",
+                  basis: "The old door",
+                },
+                [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: stored,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "orphan-main-image-workspace-0001");
+
+    const saved = await application.commands.editBlogPost({
+      actorId: editorActorId,
+      ...commandInputs,
+      siteId: stored.site.id,
+      baseRevision: 0,
+      postId,
+      post: {
+        ...post,
+        mainImage: { url: "/api/media/asset_new_picture", alt: "A new picture" },
+      },
+      idempotencyKey: "add-main-image-post-0001",
+    });
+
+    expect(saved.definition.blog.posts[0]!.translations?.fr).toEqual({
+      [`${postId}.title`]: { value: "Journée portes ouvertes", basis: "Open day" },
+    });
+  });
+
+  describe("another post's stored French main image description (#374)", () => {
+    // Post B lost its picture and still holds its French description, which
+    // loads. Only a write to post B may take it out. A write to anything else
+    // must leave B, and so B's content hash, exactly as it is.
+    const postA = createBlogPostId("00000000-0000-4000-8000-000000000378");
+    const postB = createBlogPostId("00000000-0000-4000-8000-000000000379");
+    const content = (slug: string, title: string) => ({
+      slug,
+      title,
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    });
+    const stored: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postA,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("open-day", "Open day"),
+            mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+          },
+          {
+            id: postB,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            ...content("other-post", "Other post"),
+            mainImage: null,
+            translations: {
+              fr: {
+                [`${postB}.mainImage.alt`]: { value: "La vieille porte", basis: "The old door" },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const storedB = stored.blog.posts[1]!;
+
+    async function opened(key: string) {
+      const application = createContentRevisionApplication({
+        siteDefinition: stored,
+        store: createInMemoryContentRevisionStore(),
+        ...applicationInputs,
+      });
+      await createWorkspace(application, key);
+      return application;
+    }
+
+    async function expectBUnchanged(definition: SiteDefinition) {
+      const after = definition.blog.posts.find(({ id }) => id === postB)!;
+      expect(after).toEqual(storedB);
+      await expect(sha256CanonicalJson(after)).resolves.toBe(
+        await sha256CanonicalJson(storedB),
+      );
+    }
+
+    it("is kept when the composer saves another post", async () => {
+      const application = await opened("orphan-other-post-blog-0001");
+      const saved = await application.commands.editBlogPost({
+        actorId: editorActorId,
+        ...commandInputs,
+        siteId: stored.site.id,
+        baseRevision: 0,
+        postId: postA,
+        post: {
+          ...content("open-day", "Open day, moved"),
+          mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+        },
+        idempotencyKey: "orphan-other-post-blog-edit-0001",
+      });
+      expect(saved.definition.blog.posts[0]!.title).toBe("Open day, moved");
+      await expectBUnchanged(saved.definition);
+    });
+
+    it("is kept when a page composition is saved", async () => {
+      const application = await opened("orphan-other-post-compose-0001");
+      const composition = {
+        ...toPageComposition(homePage(stored)),
+        components: [...homePage(stored).sections] as PageSection[],
+      };
+      composition.components.splice(
+        0,
+        1,
+        createDefaultPageSection("proof", "section_new_proof"),
+      );
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        compositions: [composition],
+        idempotencyKey: "orphan-other-post-compose-save-0001",
+      });
+      expect(homePage(saved.definition).sections[0]!.id).toBe("section_new_proof");
+      await expectBUnchanged(saved.definition);
     });
   });
 

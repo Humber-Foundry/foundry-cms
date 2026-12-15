@@ -158,3 +158,91 @@ describe("the translation work of one language", () => {
     expect(translationWork(twoLanguageSite(), "en")).toEqual([]);
   });
 });
+
+/**
+ * Issue #300: the editor marks a translation whose default-language text
+ * changed, and shows the old and the new default-language text side by side.
+ * It reads the same rule as the translation list.
+ */
+describe("the out-of-date translations of the editor language view", () => {
+  it("lists a plain text with its old and its new default-language text", () => {
+    const written = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      "section_hero.title",
+      "Une bonne idée.",
+    );
+    const oldText = listTranslatableSiteFields(written).find(
+      ({ path }) => path === "section_hero.title",
+    )!.value;
+    const definition = changed(written, "section_hero.title", "A new idea.");
+
+    expect(
+      editorLanguageView(definition, "fr").outOfDate.get("section_hero.title"),
+    ).toEqual({ basis: oldText, current: "A new idea.", value: "Une bonne idée." });
+  });
+
+  it("lists a rich text with both documents", () => {
+    const written = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      "section_contact.body",
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+    );
+    const before = listTranslatableSiteFields(written).find(
+      ({ path }) => path === "section_contact.body",
+    )!.value;
+    const definition = changed(
+      written,
+      "section_contact.body",
+      serializeRichTextDocument(createRichTextDocumentFromPlainText("Write to us today.")),
+      "richText",
+    );
+
+    expect(
+      editorLanguageView(definition, "fr").outOfDate.get("section_contact.body"),
+    ).toEqual({
+      basis: before,
+      current: createRichTextDocumentFromPlainText("Write to us today."),
+      value: createRichTextDocumentFromPlainText("Écrivez-nous."),
+    });
+  });
+
+  it("clears the mark when the translation is confirmed with the same text", () => {
+    const written = setTranslation(
+      twoLanguageSite(),
+      "fr",
+      "section_hero.title",
+      "Une bonne idée.",
+    );
+    const definition = changed(written, "section_hero.title", "A new idea.");
+    const confirmed = setTranslation(definition, "fr", "section_hero.title", "Une bonne idée.");
+
+    expect(editorLanguageView(confirmed, "fr").outOfDate.size).toBe(0);
+    expect(
+      findTranslationBasis(confirmed, "section_hero.title"),
+    ).toBe("A new idea.");
+  });
+
+  it("marks nothing in the default language, nor in a hidden section", () => {
+    const written = setTranslation(twoLanguageSite(), "fr", "section_hero.title", "Une idée.");
+    const definition = changed(written, "section_hero.title", "A new idea.");
+    const hidden: SiteDefinition = {
+      ...definition,
+      pages: definition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_hero" ? { ...section, hiddenIn: ["fr"] } : section,
+        ),
+      })),
+    };
+
+    expect(editorLanguageView(definition, "en").outOfDate.size).toBe(0);
+    expect(editorLanguageView(hidden, "fr").outOfDate.size).toBe(0);
+  });
+});
+
+function findTranslationBasis(definition: SiteDefinition, path: string) {
+  return definition.pages.find(({ id }) => id === homeId)?.translations?.fr?.[path]
+    ?.basis;
+}

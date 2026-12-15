@@ -887,9 +887,9 @@ describe("MCP reads in one language", () => {
   })();
   const homeId = homePage(twoLanguages).id;
   const postId = twoLanguages.blog.posts[0]!.id;
-  // A page counts what the page editor counts for it: its own texts, the
-  // texts of the whole site and of every post shown in French (#298; #300
-  // decides whether post texts stay). A post counts its own texts.
+  // A page counts what the page editor counts for it: its own texts and the
+  // texts of the whole site (#300 took post texts out). A post counts its own
+  // texts.
   const counts = (kind: "page" | "post", contentId: string) => {
     const pagePaths = new Set(editorPageFieldPaths(twoLanguages, contentId));
     const work = translationWork(twoLanguages, "fr").filter(({ owner, path }) =>

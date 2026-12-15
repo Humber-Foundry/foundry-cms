@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson } from "@humber-foundry/application";
 import {
   createRichTextDocumentFromPlainText,
+  findTranslation,
   homePage,
   referenceSiteDefinition,
   serializeRichTextDocument,
@@ -390,12 +391,17 @@ describe("content schema recovery", () => {
     );
 
     const edits = durableSchemaRecoveryEdits(base, current);
+    // Each edit keeps the English its French was written against (#300).
+    const basis = (path: string) =>
+      findTranslation(current, "fr", path, installedPageComponentRegistry)!
+        .basis;
     expect(edits).toContainEqual({
       path: "section_newsletter.props.title",
       language: "fr",
       format: "plainText",
       baseValue: "Recevez la lettre",
       value: "Abonnez-vous",
+      basis: basis("section_newsletter.props.title"),
     });
     expect(edits).toContainEqual({
       path: "section_hero.title",
@@ -403,6 +409,7 @@ describe("content schema recovery", () => {
       format: "plainText",
       baseValue: noTranslation,
       value: "Un titre en français",
+      basis: basis("section_hero.title"),
     });
   });
 });

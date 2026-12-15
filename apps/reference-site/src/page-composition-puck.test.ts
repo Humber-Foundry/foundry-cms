@@ -516,6 +516,22 @@ describe("Puck page-composition adapter", () => {
   });
 });
 
+describe("pageCompositionChanged and section languages (#300)", () => {
+  it("is a layout change when a section is hidden in a language or shown again", () => {
+    const home = homePage(referenceSiteDefinition);
+    const hidden = {
+      ...home,
+      sections: home.sections.map((section, index) =>
+        index === 0 ? { ...section, hiddenIn: ["fr"] } : section,
+      ) as PageSection[],
+    };
+
+    expect(pageCompositionChanged(home, hidden)).toBe(true);
+    expect(pageCompositionChanged(hidden, home)).toBe(true);
+    expect(pageCompositionChanged(hidden, hidden)).toBe(false);
+  });
+});
+
 describe("Puck page-composition adapter: registered item ids", () => {
   const cardList = createRegisteredPageComponent({
     type: "cardList",

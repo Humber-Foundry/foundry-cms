@@ -110,6 +110,26 @@ function translationText(value: unknown): string {
 }
 
 /**
+ * Whether `definition` already holds the `basis` a recovery edit carries:
+ * the English the owner checked the French against (#300). An edit with no
+ * basis has nothing more to compare. The comparison uses the stored form,
+ * serialized rich text, never rendered text.
+ */
+export function recoveryBasisApplied(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): boolean {
+  if (edit.basis === undefined || edit.language === undefined) return true;
+  const translation = findTranslation(
+    definition,
+    edit.language,
+    edit.path,
+    installedPageComponentRegistry,
+  );
+  return translation !== undefined && translationText(translation.basis) === edit.basis;
+}
+
+/**
  * The current value of every translation a recovery edit can name: for each
  * non-default language and each translatable field, the translation's text,
  * or `noTranslation`. A field that no longer exists has no entry, so its
@@ -204,25 +224,38 @@ export function translationRecoveryEdits(
       : translationText(translation.value);
   };
   const { written, cleared } = translationChanges(persisted, working);
+  // The English the owner checked the French against (#300). Every record
+  // of a written translation keeps it, because the record may be applied
+  // after another tab saved different English. A record without it, written
+  // before #300, is read against the English it is applied to.
+  const recordedBasis = (
+    language: string,
+    path: string,
+  ): Readonly<{ basis?: string }> => {
+    const entry = findTranslation(working, language, path, installedPageComponentRegistry);
+    return entry === undefined ? {} : { basis: translationText(entry.basis) };
+  };
   return [
     ...written.flatMap(({ language, path, value }): StaleRecoveryEdit[] => {
       const field = fields.get(path);
       if (field === undefined) return [];
       return [
         field.format === "richText"
-          ? {
+          ? ({
               path,
               language,
               format: "richText",
               value: translationText(value) as never,
               baseValue: earlier(language, path),
-            }
+              ...recordedBasis(language, path),
+            } as StaleRecoveryEdit)
           : {
               path,
               language,
               format: "plainText",
               value: value as string,
               baseValue: earlier(language, path),
+              ...recordedBasis(language, path),
             },
       ];
     }),
@@ -433,6 +466,53 @@ export function upgradeLegacyRichTextRecoveryEdit(
   };
 }
 
+/**
+ * The languages a section is hidden in, as the structure of a page compares
+ * it: `{ hiddenIn }` when the list has a language, else nothing. "Hide in
+ * French" changes only this list, so a recovery record must still see it
+ * (#300).
+ */
+function languagesOf(section: object): Readonly<{ hiddenIn?: string[] }> {
+  if (!("hiddenIn" in section) || !Array.isArray(section.hiddenIn)) return {};
+  const languages = section.hiddenIn.filter(
+    (language): language is string => typeof language === "string",
+  );
+  return languages.length === 0 ? {} : { hiddenIn: languages };
+}
+
+/**
+ * `section` with only the hidden languages `available` holds. Another tab
+ * can remove a language from the site (#376), and a section may not be
+ * hidden in a language the site does not have. An empty list is taken out.
+ */
+export function withSiteHiddenLanguages<Section extends object>(
+  section: Section,
+  available: ReadonlyArray<string>,
+): Section {
+  if (!("hiddenIn" in section)) return section;
+  const { hiddenIn: _listed, ...rest } = section as Section & { hiddenIn?: unknown };
+  const kept = (languagesOf(section).hiddenIn ?? []).filter((language) =>
+    available.includes(language),
+  );
+  return (kept.length === 0 ? rest : { ...rest, hiddenIn: kept }) as Section;
+}
+
+/**
+ * One page's structure as browser recovery compares it: each section's id,
+ * type and hidden languages, in order. `comparableRecoveryValue` gives the
+ * same form for a stored structure record.
+ */
+export function recoveryCompositionIdentity(page: SitePage): string {
+  const identity = toPageCompositionIdentity(page, installedPageComponentRegistry);
+  return JSON.stringify({
+    slotId: identity.slotId,
+    components: identity.components.map((component, index) => ({
+      ...component,
+      ...languagesOf(page.sections[index]!),
+    })),
+  });
+}
+
 export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
   if (!isPageCompositionSlotId(edit.path)) {
     return edit.value;
@@ -469,6 +549,7 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
       return {
         id: component.id,
         type: installedPageComponentRegistry.keyFor(component as PageSection),
+        ...languagesOf(component),
       };
     });
     return JSON.stringify({
@@ -585,8 +666,20 @@ export function applyStructuralRecovery(
           ) {
             return candidate;
           }
+          const { available } = definition.site.languages;
           const current = currentById.get(candidate.id);
-          return current?.type === candidate.type ? current : candidate;
+          if (current === undefined || current.type !== candidate.type) {
+            return withSiteHiddenLanguages(candidate, available);
+          }
+          // The current section keeps text saved elsewhere. Its hidden
+          // languages are the record's, because the record holds the
+          // owner's "Hide in French" (#300), less any language the site no
+          // longer has.
+          const { hiddenIn: _current, ...rest } = current;
+          return withSiteHiddenLanguages(
+            { ...rest, ...languagesOf(candidate) },
+            available,
+          );
         }),
         ...(baseIds === null
           ? []
@@ -651,11 +744,7 @@ export function planStructuralFirstRecovery(
     if (page === undefined) {
       continue;
     }
-    if (
-      JSON.stringify(
-        toPageCompositionIdentity(page, installedPageComponentRegistry),
-      ) !== comparableRecoveryBaseValue(edit)
-    ) {
+    if (recoveryCompositionIdentity(page) !== comparableRecoveryBaseValue(edit)) {
       continue;
     }
     const projected = applyStructuralRecovery(projectedDefinition, edit);
@@ -671,12 +760,7 @@ export function planStructuralFirstRecovery(
       ...recoveryFieldValues(projectedDefinition),
       ...definition.pages.map(
         (page) =>
-          [
-            pageCompositionSlotId(page),
-            JSON.stringify(
-              toPageCompositionIdentity(page, installedPageComponentRegistry),
-            ),
-          ] as const,
+          [pageCompositionSlotId(page), recoveryCompositionIdentity(page)] as const,
       ),
     ]),
     projected: projectedDefinition !== definition,
@@ -944,7 +1028,10 @@ function isStaleRecoveryEdit(value: unknown): value is StaleRecoveryEdit {
     typeof value.value === "string" &&
     "baseValue" in value &&
     typeof value.baseValue === "string" &&
-    (!("language" in value) || typeof value.language === "string")
+    (!("language" in value) || typeof value.language === "string") &&
+    // The English a French text was checked against (#300). A record
+    // written before #300 has none.
+    (!("basis" in value) || typeof value.basis === "string")
   );
 }
 
@@ -1017,7 +1104,10 @@ export function recoverStaleEdits(
   destinationValues: ReadonlyMap<string, string>,
   richTextPaths: ReadonlySet<string> = new Set(),
   // The draft the edits are recovered into. With it, a structure record
-  // written before #343 gives a field record for each text it changes.
+  // written before #343 gives a field record for each text it changes, and
+  // a check is "already applied" only when the draft holds its basis
+  // (#300). The editor checks each edit again when it applies it, on the
+  // draft the earlier edits made.
   destination?: SiteDefinition,
 ): Readonly<{
   available: boolean;
@@ -1050,7 +1140,10 @@ export function recoverStaleEdits(
       const currentValue = destinationValues.get(recoveryEditKey(edit));
       if (currentValue === undefined) {
         conflicts.push({ ...edit, currentValue: null, reason: "missing" });
-      } else if (currentValue === comparableRecoveryValue(edit)) {
+      } else if (
+        currentValue === comparableRecoveryValue(edit) &&
+        (destination === undefined || recoveryBasisApplied(destination, edit))
+      ) {
         continue;
       } else if (currentValue === comparableRecoveryBaseValue(edit)) {
         recovered.push(edit);
