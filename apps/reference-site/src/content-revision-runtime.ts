@@ -20,10 +20,10 @@ import {
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import type { SiteDefinition } from "@humber-foundry/site-definition";
 
+import { contentWorkspaceIdForActor } from "./content-workspace-ids";
 import {
   createD1ContentRevisionStore,
   findLatestContentWorkspaceIdForActor,
-  hydrateManagedBlogPosts,
 } from "./d1-content-revision-store";
 import {
   upgradeSiteDefinitionForCurrentSchema,
@@ -33,10 +33,9 @@ import {
   type HumanAccessEnvironment,
 } from "./human-access-environment";
 import {
-  gitContentProductionBase,
-  isGitObjectId,
-  resolveContentReleaseInputs,
-} from "./content-release-inputs";
+  createContentRevisionApplicationForEnvironment,
+  createRestoredContentRevisionApplicationForEnvironment,
+} from "./content-revision-environment-runtime";
 import {
   localMediaAssetStore,
   localMediaContentCoordinator,
@@ -55,19 +54,6 @@ localRuntime.__foundryLocalRendererVersion ??=
   `local-runtime:${crypto.randomUUID()}`;
 
 export { ContentRevisionConfigurationError };
-
-export async function contentWorkspaceIdForActor(
-  actorId: ContentActorId,
-): Promise<ContentWorkspaceId> {
-  return contentWorkspaceIdFromSeed(actorId);
-}
-
-export async function contentWorkspaceIdForMutation(
-  actorId: ContentActorId,
-  idempotencyKey: string,
-): Promise<ContentWorkspaceId> {
-  return contentWorkspaceIdFromSeed(`${actorId}:${idempotencyKey}`);
-}
 
 /**
  * The idempotency key the dashboard uses when it opens the default workspace
@@ -166,22 +152,10 @@ export async function latestContentWorkspaceIdForActor(
   );
 }
 
-async function contentWorkspaceIdFromSeed(
-  seed: string,
-): Promise<ContentWorkspaceId> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(
-      `${installedSiteDefinition.site.id}:${seed}`,
-    ),
-  );
-  const suffix = [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, 24);
-  return createContentWorkspaceId(`workspace_${suffix}`);
-}
-
+/**
+ * The application for local development, on the in-memory stores. The
+ * production path uses `content-revision-environment-runtime.ts`.
+ */
 function applicationFor({
   workspaceId,
   actorId,
@@ -213,9 +187,7 @@ function applicationFor({
     actorId,
     rendererVersion,
     productionBase: (contentHash) =>
-      isGitObjectId(productionBaseCommit)
-        ? gitContentProductionBase(productionBaseCommit, contentHash)
-        : `${productionBaseCommit}@content:${contentHash}`,
+      `${productionBaseCommit}@content:${contentHash}`,
   });
 }
 
@@ -299,30 +271,12 @@ export async function loadContentRevisionApplication(
     });
   }
 
-  const environment =
-    environmentOverride ?? await loadHumanAccessEnvironment();
-  if (environment.FOUNDRY_DB === undefined) {
-    throw new ContentRevisionConfigurationError();
-  }
-  const { rendererVersion, productionBaseCommit } =
-    resolveContentReleaseInputs(environment);
-  const initialDefinition = await hydrateManagedBlogPosts(
-    environment.FOUNDRY_DB,
-    installedSiteDefinition,
-  );
-  return applicationFor({
+  return createContentRevisionApplicationForEnvironment(
+    environmentOverride ?? await loadHumanAccessEnvironment(),
     workspaceId,
     actorId,
-    store: createD1ContentRevisionStore(
-      environment.FOUNDRY_DB,
-      installedSiteDefinition.site.id,
-      workspaceId,
-    ),
-    rendererVersion,
-    productionBaseCommit,
-    initialDefinition,
-    authorizeLanguageSettings,
-  });
+    { authorizeLanguageSettings },
+  );
 }
 
 export async function loadRestoredContentRevisionApplication(
@@ -367,26 +321,12 @@ export async function loadRestoredContentRevisionApplication(
       initialCreatedBy: actorId,
     });
   }
-  const environment =
-    environmentOverride ?? await loadHumanAccessEnvironment();
-  if (environment.FOUNDRY_DB === undefined) {
-    throw new ContentRevisionConfigurationError();
-  }
-  const { rendererVersion, productionBaseCommit } =
-    resolveContentReleaseInputs(environment);
-  return applicationFor({
+  return createRestoredContentRevisionApplicationForEnvironment(
+    environmentOverride ?? await loadHumanAccessEnvironment(),
     workspaceId,
     actorId,
-    store: createD1ContentRevisionStore(
-      environment.FOUNDRY_DB,
-      installedSiteDefinition.site.id,
-      workspaceId,
-    ),
-    rendererVersion,
-    productionBaseCommit,
-    initialDefinition: currentDefinition,
-    initialCreatedBy: actorId,
-  });
+    currentDefinition,
+  );
 }
 
 export async function requireExistingContentWorkspaceAccess(

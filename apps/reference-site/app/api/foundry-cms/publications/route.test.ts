@@ -49,6 +49,8 @@ vi.mock("../../../../src/content-publication-runtime", () => ({
 }));
 vi.mock("../../../../src/content-revision-runtime", () => ({
   requireExistingContentWorkspaceAccess: mocks.requireExistingAccess,
+}));
+vi.mock("../../../../src/content-workspace-ids", () => ({
   contentWorkspaceIdForMutation: mocks.workspaceIdForMutation,
 }));
 

@@ -10,11 +10,13 @@ import {
 
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 import {
-  contentWorkspaceIdForActor,
-  contentWorkspaceIdForMutation,
   openDefaultContentWorkspace,
   openDefaultWorkspaceIdempotencyKey,
 } from "./content-revision-runtime";
+import {
+  contentWorkspaceIdForActor,
+  contentWorkspaceIdForMutation,
+} from "./content-workspace-ids";
 import {
   gitContentProductionBase,
   isGitObjectId,

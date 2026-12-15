@@ -50,10 +50,12 @@ import {
   loadMediaAssetApplication,
 } from "../../../../src/media-asset-runtime";
 import {
-  contentWorkspaceIdForActor,
   loadContentRevisionApplication,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
+import {
+  contentWorkspaceIdForActor,
+} from "../../../../src/content-workspace-ids";
 import { revisionPreviewGatewayUrl } from "../../../../src/content-revision-links";
 import { inspectImageSource } from "../../../../src/image-source-metadata";
 

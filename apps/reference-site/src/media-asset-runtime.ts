@@ -9,25 +9,19 @@ import {
   type InMemoryMediaContentCoordinator,
   type MediaAssetStore,
   type MediaSourceStore,
-  type MediaAssetId,
-  type MediaAssetUsage,
   createContentWorkspaceId,
 } from "@humber-foundry/application";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
 import { siteDefinitionReferencedMediaAssetIds, type SiteDefinition } from "@humber-foundry/site-definition";
 
-import { createD1MediaAssetStore } from "./d1-media-asset-store";
-import { findOpenDraftPhotoUsages } from "./media-asset-usages";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
-import { createR2MediaSourceStore } from "./r2-media-source-store";
+import {
+  createMediaAssetApplicationForEnvironment,
+  publishedMediaAssetUsage,
+} from "./media-asset-environment-runtime";
 
-export class MediaAssetConfigurationError extends Error {
-  constructor() {
-    super("media_assets_not_configured");
-    this.name = "MediaAssetConfigurationError";
-  }
-}
+export { MediaAssetConfigurationError } from "./media-asset-environment-runtime";
 
 const localRuntime = globalThis as typeof globalThis & {
   __foundryMediaAssets?: MediaAssetStore;
@@ -49,10 +43,12 @@ export function localMediaContentCoordinator(): InMemoryMediaContentCoordinator 
   return localRuntime.__foundryMediaContentCoordinator!;
 }
 
+/**
+ * The media library for the Next routes. In development it uses the local
+ * in-memory stores. Otherwise it reads the Cloudflare context and builds the
+ * same application the custom Worker builds from its own environment.
+ */
 export async function loadMediaAssetApplication(actorId: ContentActorId) {
-  const publishedIds = siteDefinitionReferencedMediaAssetIds(installedSiteDefinition);
-  const publishedUsage = (assetId: MediaAssetId): MediaAssetUsage[] =>
-    publishedIds.has(assetId) ? [{ kind: "published" }] : [];
   if (process.env.NODE_ENV === "development") {
     return createMediaAssetApplication({
       siteId: installedSiteDefinition.site.id,
@@ -61,7 +57,7 @@ export async function loadMediaAssetApplication(actorId: ContentActorId) {
       sources: localRuntime.__foundryMediaSources!,
       mediaContentCoordinator: localRuntime.__foundryMediaContentCoordinator!,
       findAssetUsages: async (assetId) => {
-        const usages = publishedUsage(assetId);
+        const usages = publishedMediaAssetUsage(assetId);
         const contentRuntime = globalThis as typeof globalThis & {
           __foundryContentRevisionStores?: Map<string, { getCurrent(): Promise<{ definition: SiteDefinition }> }>;
         };
@@ -74,28 +70,8 @@ export async function loadMediaAssetApplication(actorId: ContentActorId) {
       },
     });
   }
-  const environment = await loadHumanAccessEnvironment();
-  if (
-    environment.FOUNDRY_DB === undefined ||
-    environment.FOUNDRY_MEDIA === undefined
-  ) {
-    throw new MediaAssetConfigurationError();
-  }
-  return createMediaAssetApplication({
-    siteId: installedSiteDefinition.site.id,
+  return createMediaAssetApplicationForEnvironment(
+    await loadHumanAccessEnvironment(),
     actorId,
-    assets: createD1MediaAssetStore(environment.FOUNDRY_DB),
-    sources: createR2MediaSourceStore(environment.FOUNDRY_MEDIA),
-    findAssetUsages: async (assetId) => {
-      return [
-        ...publishedUsage(assetId),
-        ...await findOpenDraftPhotoUsages(
-          environment.FOUNDRY_DB!,
-          installedSiteDefinition.site.id,
-          assetId,
-          actorId,
-        ),
-      ];
-    },
-  });
+  );
 }

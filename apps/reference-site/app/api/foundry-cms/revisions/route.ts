@@ -35,12 +35,14 @@ import {
 
 import { AccessIdentityError } from "../../../../src/access-identity";
 import {
-  contentWorkspaceIdForActor,
-  contentWorkspaceIdForMutation,
   loadContentRevisionApplication,
   openDefaultContentWorkspace,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
+import {
+  contentWorkspaceIdForActor,
+  contentWorkspaceIdForMutation,
+} from "../../../../src/content-workspace-ids";
 import {
   HumanAccessConfigurationError,
 } from "../../../../src/human-access-configuration";

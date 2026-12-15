@@ -33,6 +33,7 @@ function application(input: {
   initialDefinition: SiteDefinition;
   initialCreatedBy?: ContentActorId;
   initializationExtension?: D1ContentRevisionInitializationExtension;
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
   if (input.environment.FOUNDRY_DB === undefined) {
     throw new ContentRevisionConfigurationError();
@@ -41,6 +42,9 @@ function application(input: {
     resolveContentReleaseInputs(input.environment);
   return createContentRevisionApplication({
     siteDefinition: installedSiteDefinition,
+    ...(input.authorizeLanguageSettings === undefined
+      ? {}
+      : { authorizeLanguageSettings: input.authorizeLanguageSettings }),
     pageComponents: installedPageComponentRegistry,
     isDefinition: isInstalledSiteDefinition,
     initialDefinition: input.initialDefinition,
@@ -61,10 +65,20 @@ function application(input: {
   });
 }
 
+/**
+ * The content revision application for one workspace and actor, from the
+ * given environment's D1 database. Give `authorizeLanguageSettings` only
+ * where a person signed in, so the command that changes the site languages
+ * can check that this person is the Owner. Without it, that command refuses
+ * every caller, as for an MCP client.
+ */
 export async function createContentRevisionApplicationForEnvironment(
   environment: HumanAccessEnvironment,
   workspaceId: ContentWorkspaceId,
   actorId: ContentActorId,
+  { authorizeLanguageSettings }: {
+    authorizeLanguageSettings?: () => Promise<unknown>;
+  } = {},
 ) {
   if (environment.FOUNDRY_DB === undefined) {
     throw new ContentRevisionConfigurationError();
@@ -73,6 +87,7 @@ export async function createContentRevisionApplicationForEnvironment(
     environment,
     workspaceId,
     actorId,
+    authorizeLanguageSettings,
     initialDefinition: await hydrateManagedBlogPosts(
       environment.FOUNDRY_DB,
       installedSiteDefinition,

@@ -52,12 +52,14 @@ vi.mock("../../../../src/human-mutation-runtime", () => ({
   verifyHumanMutation: mocks.verifyMutation,
 }));
 vi.mock("../../../../src/content-revision-runtime", () => ({
-  contentWorkspaceIdForActor: async () => "workspace_default",
-  contentWorkspaceIdForMutation: async () => "workspace_created",
   loadContentRevisionApplication: mocks.loadApplication,
   openDefaultContentWorkspace: mocks.openDefaultWorkspace,
   openDefaultWorkspaceIdempotencyKey: "dashboard-open-default-workspace",
   requireExistingContentWorkspaceAccess: mocks.requireExistingAccess,
+}));
+vi.mock("../../../../src/content-workspace-ids", () => ({
+  contentWorkspaceIdForActor: async () => "workspace_default",
+  contentWorkspaceIdForMutation: async () => "workspace_created",
 }));
 vi.mock("../../../../src/media-asset-runtime", () => ({
   MediaAssetConfigurationError: class extends Error {},

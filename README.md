@@ -202,8 +202,15 @@ Build and verify the Cloudflare Workers artifact:
 ```sh
 npm run build
 npm run build:worker
+npm run verify:worker-boundary
 npm run verify:worker
 ```
+
+`verify:worker-boundary` makes the deploy bundle with
+`wrangler deploy --dry-run` and reads its module graph. It fails if
+`custom-worker.ts` reaches a module that imports `server-only`, or
+`foundry/site-definition.server.ts`, by a static or a dynamic import. The
+custom Worker runs outside Next, where `server-only` always throws (#387).
 
 `verify:worker` starts the built artifact in the local `workerd` runtime,
 confirms the public page renders, and confirms an unconfigured production
