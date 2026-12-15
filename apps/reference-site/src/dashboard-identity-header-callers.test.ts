@@ -40,6 +40,12 @@ import { afterEach, describe, expect, it } from "vitest";
  * closed: an import it cannot read or resolve fails the test, except the
  * allowlisted forms below. It fails when any module it reaches, other than
  * the module that defines the loader, names the loader.
+ *
+ * Known limits: the walk reads static source. Code built from a string
+ * (`eval`, `new Function`) and a module path built at run time from data are
+ * out of its scope. The runtime proof is the whole-path step
+ * `scripts/verify-campaign-api-whole-path-browser.mjs`, which sends a
+ * signed-in `create_standalone` to the built Worker.
  */
 
 const siteRoot = resolve(import.meta.dirname, "..");
@@ -65,12 +71,13 @@ const frameworkEntryFile =
 const notSource = /[/\\](node_modules|\.next[^/\\]*|\.open-next)[/\\]/u;
 
 /**
- * Imports the walk may leave unresolved, each with its reason. Every other
- * relative, `@/` or workspace import that does not resolve to a source file
- * makes the test fail, so an import the walk cannot follow is never skipped
- * without a word.
+ * Files the walk may leave unresolved, each with its reason. A path matches
+ * only after it is resolved, and only outside installed packages and built
+ * output. Every other relative, `@/` or workspace import that does not
+ * resolve to a source file makes the test fail, so an import the walk cannot
+ * follow is never skipped without a word.
  */
-const unresolvedImportAllowlist: ReadonlyArray<
+const unresolvedFileAllowlist: ReadonlyArray<
   Readonly<{ pattern: RegExp; reason: string }>
 > = [
   {
@@ -81,11 +88,21 @@ const unresolvedImportAllowlist: ReadonlyArray<
     pattern: /\.json$/u,
     reason: "Data. A JSON file cannot import or call code.",
   },
+];
+
+/**
+ * Built output the walk may leave unresolved, as exact pairs of the
+ * importing file and the file it names, from the repository root.
+ */
+const generatedOutputAllowlist: ReadonlyArray<
+  Readonly<{ from: string; target: string; reason: string }>
+> = [
   {
-    pattern: /^\.\/\.open-next\/worker\.js$/u,
+    from: "apps/reference-site/custom-worker.ts",
+    target: "apps/reference-site/.open-next/worker.js",
     reason:
-      "custom-worker.ts imports the OpenNext build of this same app. Its " +
-      "source is the app/ tree, which the walk already uses as entry points.",
+      "The OpenNext build of this same app. Its source is the app/ tree, " +
+      "which the walk already uses as entry points.",
   },
 ];
 
@@ -94,6 +111,17 @@ const unresolvedImportAllowlist: ReadonlyArray<
  * Empty: no module the walk reaches does this today.
  */
 const computedImportAllowlist: ReadonlyArray<
+  Readonly<{ file: string; reason: string }>
+> = [];
+
+/**
+ * Files that may use a module loader the walk cannot follow: `createRequire`
+ * or anything else from `module`/`node:module`, a property call named
+ * `require` such as `module.require()`, or `require` other than as the direct
+ * callee of `require("literal")`, such as `require.resolve()`. Each needs its
+ * reason. Empty: no module the walk reaches does this today.
+ */
+const moduleLoaderAllowlist: ReadonlyArray<
   Readonly<{ file: string; reason: string }>
 > = [];
 
@@ -207,17 +235,7 @@ function resolveLocalImport(
   specifier: string,
 ) {
   const root = join(repository, siteDirectory);
-  const unresolved = () => {
-    if (
-      unresolvedImportAllowlist.some(({ pattern }) => pattern.test(specifier))
-    ) {
-      return null;
-    }
-    throw new Error(
-      `import_unresolved:${relative(repository, fromFile)}:${specifier}`,
-    );
-  };
-  let base: string;
+  let base: string | null;
   if (specifier.startsWith("@/")) {
     base = join(root, specifier.slice(2));
   } else if (specifier.startsWith(".")) {
@@ -227,12 +245,30 @@ function resolveLocalImport(
     // A package installed from the registry, or a Node or runtime built-in.
     // It cannot import this repository's modules.
     if (packageModule === undefined) return null;
-    if (packageModule === null) return unresolved();
     base = packageModule;
   }
-  const found = sourceCandidates(base).find(isSourceFile);
-  if (found === undefined || notSource.test(found)) return unresolved();
-  return found;
+  if (base !== null) {
+    const found = sourceCandidates(base).find(isSourceFile);
+    if (found !== undefined && !notSource.test(found)) return found;
+    if (
+      !notSource.test(base) &&
+      unresolvedFileAllowlist.some(({ pattern }) => pattern.test(base!))
+    ) {
+      return null;
+    }
+    const from = relative(repository, fromFile);
+    const target = relative(repository, base);
+    if (
+      generatedOutputAllowlist.some(
+        (entry) => entry.from === from && entry.target === target,
+      )
+    ) {
+      return null;
+    }
+  }
+  throw new Error(
+    `import_unresolved:${relative(repository, fromFile)}:${specifier}`,
+  );
 }
 
 const scriptKinds: Readonly<Record<string, ts.ScriptKind>> = {
@@ -248,7 +284,8 @@ const scriptKinds: Readonly<Record<string, ts.ScriptKind>> = {
  * `require()`, `import x = require()` and type imports. It reads the file with
  * the TypeScript parser. A string or a template literal with no expression is
  * a static path. Any other `import()` or `require()` argument throws with the
- * file and line, unless the file is on `computedImportAllowlist`.
+ * file and line, unless the file is on `computedImportAllowlist`. A module
+ * loader the walk cannot follow throws too (see `moduleLoaderAllowlist`).
  */
 function importsOf(repository: string, file: string): string[] {
   const source = readFileSync(file, "utf8");
@@ -266,24 +303,68 @@ function importsOf(repository: string, file: string): string[] {
     (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
       ? node.text
       : null;
+  const name = relative(repository, file);
+  const lineOf = (node: ts.Node) =>
+    parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
+  const refuseLoader = (node: ts.Node) => {
+    if (!moduleLoaderAllowlist.some((entry) => entry.file === name)) {
+      throw new Error(`module_loader_not_allowed:${name}:${lineOf(node)}`);
+    }
+  };
+  const isStaticRequireCallee = (node: ts.Identifier) =>
+    ts.isCallExpression(node.parent) && node.parent.expression === node;
+  /** `require` as the name of a property, not as a value. */
+  const isPropertyName = (node: ts.Identifier) => {
+    const parent = node.parent;
+    return (
+      ((ts.isPropertyAccessExpression(parent) ||
+        ts.isPropertyAssignment(parent) ||
+        ts.isPropertySignature(parent) ||
+        ts.isPropertyDeclaration(parent) ||
+        ts.isMethodDeclaration(parent) ||
+        ts.isMethodSignature(parent)) &&
+        parent.name === node) ||
+      (ts.isBindingElement(parent) && parent.propertyName === node)
+    );
+  };
+  /** Each module path, with `module`/`node:module` refused as a loader. */
+  const use = (text: string, node: ts.Node) => {
+    if (text === "module" || text === "node:module") refuseLoader(node);
+    specifiers.push(text);
+  };
   const visit = (node: ts.Node) => {
+    if (
+      ts.isIdentifier(node) &&
+      node.text === "require" &&
+      !isStaticRequireCallee(node) &&
+      !isPropertyName(node)
+    ) {
+      refuseLoader(node);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "require"
+    ) {
+      refuseLoader(node);
+    }
     if (
       (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier !== undefined
     ) {
       const text = staticText(node.moduleSpecifier);
-      if (text !== null) specifiers.push(text);
+      if (text !== null) use(text, node);
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference)
     ) {
       const text = staticText(node.moduleReference.expression);
-      if (text !== null) specifiers.push(text);
+      if (text !== null) use(text, node);
     } else if (ts.isImportTypeNode(node)) {
       const argument = node.argument;
       if (ts.isLiteralTypeNode(argument)) {
         const text = staticText(argument.literal);
-        if (text !== null) specifiers.push(text);
+        if (text !== null) use(text, node);
       }
     } else if (
       ts.isCallExpression(node) &&
@@ -293,15 +374,11 @@ function importsOf(repository: string, file: string): string[] {
     ) {
       const text = staticText(node.arguments[0]);
       if (text !== null) {
-        specifiers.push(text);
-      } else {
-        const name = relative(repository, file);
-        if (!computedImportAllowlist.some((entry) => entry.file === name)) {
-          const { line } = parsed.getLineAndCharacterOfPosition(
-            node.getStart(parsed),
-          );
-          throw new Error(`import_not_static:${name}:${line + 1}`);
-        }
+        use(text, node);
+      } else if (
+        !computedImportAllowlist.some((entry) => entry.file === name)
+      ) {
+        throw new Error(`import_not_static:${name}:${lineOf(node)}`);
       }
     }
     ts.forEachChild(node, visit);
@@ -599,6 +676,92 @@ describe("the verified dashboard identity header", () => {
         );
         expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
           `import_unresolved:${siteDirectory}/app/api/thing/route.ts:@humber-foundry/helpers`,
+        );
+      });
+
+      // A route that reaches `src/thing.ts`, whose source is `thing`.
+      function siteReaching(thing: string, extra: Record<string, string> = {}) {
+        return fixtureSite({
+          "app/api/thing/route.ts":
+            'import { load } from "../../../src/thing";\n' +
+            "export const GET = load;\n",
+          "src/thing.ts": thing,
+          ...extra,
+        });
+      }
+
+      it("fails on createRequire from node:module", () => {
+        const root = siteReaching(
+          "// Loads a module the walk cannot see.\n" +
+            'import { createRequire } from "node:module";\n' +
+            "const load = createRequire(import.meta.url);\n" +
+            'export { load };\n',
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `module_loader_not_allowed:${siteDirectory}/src/thing.ts:2`,
+        );
+      });
+
+      it("fails on a property call named require", () => {
+        const root = siteReaching(
+          "// Loads a module the walk cannot see.\n" +
+            'export const load = () => module.require("./helper.cjs");\n',
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `module_loader_not_allowed:${siteDirectory}/src/thing.ts:2`,
+        );
+      });
+
+      it("fails on require used other than as require(\"literal\")", () => {
+        const root = siteReaching(
+          "// Loads a module the walk cannot see.\n" +
+            "const loadModule = require;\n" +
+            'export const load = () => loadModule("./helper.cjs");\n',
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `module_loader_not_allowed:${siteDirectory}/src/thing.ts:2`,
+        );
+      });
+
+      it("fails on require.resolve", () => {
+        const root = siteReaching(
+          "// Names a module path the walk cannot follow.\n" +
+            'export const load = () => require.resolve("./helper.cjs");\n',
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `module_loader_not_allowed:${siteDirectory}/src/thing.ts:2`,
+        );
+      });
+
+      it("passes a property that is only named require", () => {
+        // A Cloudflare Access policy has a `require` field. Reading it loads
+        // nothing.
+        const root = siteReaching(
+          "type Policy = { require?: ReadonlyArray<unknown> };\n" +
+            "export const load = (policy: Policy) =>\n" +
+            "  policy.require?.some(Boolean) ?? { require: [] };\n",
+        );
+        expect(headerLoaderUsersOutsideDash(root)).toEqual([]);
+      });
+
+      it("fails when a file other than the custom Worker imports the OpenNext build", () => {
+        const root = siteReaching(
+          'export { load } from "./.open-next/worker.js";\n',
+          { "src/.open-next/worker.js": "export const load = () => null;\n" },
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `import_unresolved:${siteDirectory}/src/thing.ts:./.open-next/worker.js`,
+        );
+      });
+
+      it("fails on a style sheet inside installed packages", () => {
+        const root = siteReaching(
+          'import "../node_modules/theme/site.css";\n' +
+            "export const load = () => null;\n",
+          { "node_modules/theme/site.css": "body {}\n" },
+        );
+        expect(() => headerLoaderUsersOutsideDash(root)).toThrow(
+          `import_unresolved:${siteDirectory}/src/thing.ts:../node_modules/theme/site.css`,
         );
       });
 
