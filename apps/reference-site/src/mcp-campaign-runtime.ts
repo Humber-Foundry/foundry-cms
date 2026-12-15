@@ -33,6 +33,7 @@ import { createD1CampaignScheduleProposalStore } from "./d1-campaign-schedule-pr
 import { createD1CampaignStore } from "./d1-campaign-store";
 import { createD1CampaignTestDeliveryStore } from "./d1-campaign-test-delivery-store";
 import { readBlogPostTimeZoneDatabaseVersion } from "./blog-post-operations-runtime";
+import { resolveContentReleaseInputs } from "./content-release-inputs";
 import { createCampaignScheduleRequests } from "./campaign-schedule-request-application";
 import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
 import {
@@ -107,9 +108,6 @@ async function loadInstallationParts(
     throw new HumanAccessConfigurationError();
   }
   const siteId = installedSiteDefinition.site.id;
-  const { resolveContentReleaseInputs } = await import(
-    "./content-release-inputs"
-  );
   const rendererVersion =
     resolveContentReleaseInputs(environment).rendererVersion;
   // This is read before anything else that needs a campaign setting. The
