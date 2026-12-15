@@ -6,6 +6,7 @@ import {
   contentPublicationPollDelay,
   loadContentPublication,
   loadContentPublicationHistory,
+  ownerOnlyRefusal,
   refreshContentPublication,
   restoreContentPublication,
   sendContentPublicationAttempt,
@@ -242,5 +243,21 @@ describe("content publication client", () => {
         }),
       }),
     );
+  });
+});
+
+describe("ownerOnlyRefusal (#376)", () => {
+  it("gives the route's sentence when only the Owner may change the site languages", () => {
+    expect(
+      ownerOnlyRefusal({
+        error: "language_settings_owner_only",
+        message: "Only the Owner can publish a change to the site languages.",
+      }),
+    ).toBe("Only the Owner can publish a change to the site languages.");
+  });
+
+  it("gives nothing for any other answer", () => {
+    expect(ownerOnlyRefusal({ error: "approval_stale" })).toBeNull();
+    expect(ownerOnlyRefusal(null)).toBeNull();
   });
 });

@@ -260,7 +260,8 @@ the owner still edits the layout every language shares. It is built in the
 browser and never stored (#299).
 
 **Language settings** — The default language, the site languages and the
-address mode of a site, held together.
+address mode of a site, held together. The owner changes them on Settings'
+Languages tab, as a draft change (ADR-0063).
 
 **Address mode** — How the addresses of a site name a language. `single` is
 today's addresses, with no language in them. `prefixed` puts the language

@@ -9,11 +9,11 @@ export const dynamic = "force-dynamic";
 /**
  * Settings' Users tab: who can sign in, and what each of them can do.
  *
- * Settings holds the jobs an owner does rarely, and it is four sections now —
- * Users, Connected agents, Email and Site — each at its own address, so a link
- * can point at one of them and the browser's Back button works between them
- * (#240). This is the first of the four and keeps the `/dash/settings`
- * address, because it is where the sidebar sends the owner.
+ * Settings holds the jobs an owner does rarely, and it is five sections now —
+ * Users, Connected agents, Email, Languages and Site — each at its own
+ * address, so a link can point at one of them and the browser's Back button
+ * works between them (#240). This is the first of the five and keeps the
+ * `/dash/settings` address, because it is where the sidebar sends the owner.
  *
  * This page only loads the server data; `SettingsUsersBody` (a Client
  * Component) lays it out. The Users table and the retry action under it share

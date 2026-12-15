@@ -65,3 +65,4 @@
 | [ADR-0060](ADR-0060-product-strings-are-a-catalogue-an-installation-can-override.md) | Product strings are a catalogue in `en` and `fr`, and an installation overrides single strings in `foundry/` | Accepted | 2026-12-13 |
 | [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md) | A `prefixed` site serves each page at `/<lang>/<slug>` from its language view, and `/` is a language chooser | Accepted, amended 2026-12-13 | 2026-12-13 |
 | [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md) | Each language page has its own head and its own sitemap entry, and a meta tag never shows default-language text | Accepted | 2026-12-13 |
+| [ADR-0063](ADR-0063-settings-change-the-language-settings-in-the-draft.md) | Settings change the language settings in the draft, and an address mode change has no redirects | Accepted | 2026-12-14 |

@@ -1,5 +1,8 @@
 import "server-only";
-import { isInstalledSiteDefinition } from "../foundry/site-definition";
+import {
+  installedSiteDefinition,
+  isInstalledSiteDefinition,
+} from "../foundry/site-definition";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 
 import {
@@ -97,11 +100,20 @@ export async function loadContentPublicationQueries() {
   );
 }
 
+/**
+ * The content publication application for one workspace and actor. Give
+ * `authorizeLanguageSettings` where a person signed in, so an approval or a
+ * restore that changes the site languages can check that this person is the
+ * Owner. Without it, such an approval or restore is refused.
+ */
 export async function loadContentPublicationApplication(
   workspaceId: ContentWorkspaceId,
   actorId: ContentActorId,
   restoreSourcePublication?: ContentPublication,
   environmentOverride?: HumanAccessEnvironment,
+  { authorizeLanguageSettings }: {
+    authorizeLanguageSettings?: () => Promise<unknown>;
+  } = {},
 ) {
   const revisionApplication = await loadContentRevisionApplication(
     workspaceId,
@@ -115,6 +127,10 @@ export async function loadContentPublicationApplication(
     return createContentPublicationApplication({
       isDefinition: isInstalledSiteDefinition,
       pageComponents: installedPageComponentRegistry,
+      publishedSiteLanguages: installedSiteDefinition.site.languages,
+      ...(authorizeLanguageSettings === undefined
+        ? {}
+        : { authorizeLanguageSettings }),
       store: localRuntime.__foundryContentPublicationStore!,
       revisions: {
         async getRevision(targetWorkspaceId, revision) {
@@ -174,6 +190,7 @@ export async function loadContentPublicationApplication(
     publisher,
     publishedRevisions: publisher,
     restoreSourcePublication,
+    authorizeLanguageSettings,
     draftRestorer: {
       async restore(input) {
         const restored = await loadRestoredContentRevisionApplication(
@@ -199,6 +216,7 @@ export async function loadContentPublicationApplication(
 export async function loadContentPublicationRestoreApplication(
   sourcePublicationId: ContentPublicationId,
   actorId: ContentActorId,
+  options: { authorizeLanguageSettings?: () => Promise<unknown> } = {},
 ) {
   const queries = await loadContentPublicationQueries();
   const sourcePublication = await queries.get(sourcePublicationId);
@@ -211,6 +229,8 @@ export async function loadContentPublicationRestoreApplication(
     sourcePublication.workspaceId,
     actorId,
     sourcePublication,
+    undefined,
+    options,
   );
 }
 

@@ -4,6 +4,24 @@ import {
   type ContentPublicationHistoryEntry,
 } from "@humber-foundry/application";
 
+/**
+ * The sentence the publications route sends when only the Owner may make
+ * this change to the site languages (#376), or `null` for any other answer.
+ */
+export function ownerOnlyRefusal(body: unknown): string | null {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "error" in body &&
+    body.error === "language_settings_owner_only" &&
+    "message" in body &&
+    typeof body.message === "string"
+  ) {
+    return body.message;
+  }
+  return null;
+}
+
 export type ContentPublicationAttempt = Readonly<{
   body: string;
   idempotencyKey: string;

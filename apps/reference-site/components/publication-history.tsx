@@ -10,6 +10,7 @@ import type {
 
 import {
   loadContentPublicationHistory,
+  ownerOnlyRefusal,
   restoreContentPublication,
 } from "../src/content-publication-client";
 import { HelpTip } from "./help-tip";
@@ -89,6 +90,15 @@ export function PublicationHistory({
         idempotencyKey,
       });
       onMutationToken(result.mutationToken);
+      const refusal = ownerOnlyRefusal(result.body);
+      if (refusal !== null) {
+        // Only the Owner may restore a version with other site languages
+        // (#376).
+        restoreAttempts.current.delete(publicationId);
+        onMessage(refusal);
+        setRestoringPublicationId(null);
+        return;
+      }
       if (!result.response.ok) {
         restoreAttempts.current.delete(publicationId);
         throw new Error("content_publication_restore_failed");
