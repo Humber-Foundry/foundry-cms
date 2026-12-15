@@ -282,8 +282,9 @@ export function BlogPostComposer({
   const [bodyInvalid, setBodyInvalid] = useState(false);
   const effectiveSlug = slugEdited ? slug : blogPostSlugFromTitle(title);
 
-  // The site languages, when this is a saved post of a site that has more
-  // than one. Otherwise the composer writes the default language only.
+  // The site languages, when the composer has the draft and the site has
+  // more than one. Otherwise the composer writes the default language only,
+  // and draws no language view, no switch and no language name.
   const siteLanguages = draft?.definition.site.languages;
   const languages =
     siteLanguages !== undefined && siteLanguages.available.length > 1
@@ -369,10 +370,10 @@ export function BlogPostComposer({
     };
   }
 
-  const editedLanguageName = languageName(language);
   /** The marks of one text in the language shown, or `undefined`. */
   function marksOf(key: PostTextKey): FieldLanguage | undefined {
     if (view === undefined || draft === undefined) return undefined;
+    const editedLanguageName = languageName(language);
     const path = postTextPath(draft.postId, key);
     const check = view.outOfDate.get(key);
     return {
@@ -445,17 +446,22 @@ export function BlogPostComposer({
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
+        const chosen =
+          siteLanguages?.available.filter((tag) => shownIn.includes(tag)) ?? [];
+        const isNew =
+          draft !== undefined &&
+          !draft.definition.blog.posts.some(({ id }) => id === draft.postId);
         const post: BlogPostDraft = {
           ...defaultLanguagePost(),
           // Sent on every save of a saved post, so ticking every box again
-          // shows the post in every language again.
-          ...(draft === undefined || siteLanguages === undefined
+          // shows the post in every language again. A new post with no
+          // list is shown in every language, so a create sends a list only
+          // when some language is not ticked.
+          ...(draft === undefined ||
+          siteLanguages === undefined ||
+          (isNew && chosen.length === siteLanguages.available.length)
             ? {}
-            : {
-                languages: siteLanguages.available.filter((tag) =>
-                  shownIn.includes(tag),
-                ),
-              }),
+            : { languages: chosen }),
         };
         const saved = trimmedPostTranslations(translations);
         const changes =

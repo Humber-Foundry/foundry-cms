@@ -18,7 +18,9 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { BlogPostComposer } from "./blog-post-composer";
 import { BlogPostScreen } from "./blog-post-screen";
+import { NewBlogPostScreen } from "./new-blog-post-screen";
 
 /**
  * Issue #398: the post composer has the page editor's EN | FR switch, its
@@ -140,6 +142,89 @@ describe("the post composer in each language (#398)", () => {
     };
     return { host, saved };
   }
+
+  it("opens the new-post screen in the default language, and creates the post with its French text", async () => {
+    const submitted: string[] = [];
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      submitted.push(String(init?.body));
+      return Response.json({}, { status: 409 });
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => {
+      root!.render(
+        createElement(NewBlogPostScreen, {
+          revision: revisionOf(site(["en", "fr"])),
+          csrfToken: "csrf-token",
+          siteImages: [],
+        }),
+      );
+    });
+
+    // The screen opens in English, the default language, with the switch
+    // of the site's languages.
+    await expect
+      .element(page.getByRole("button", { name: "English", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByRole("button", { name: "French", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await userEvent.type(page.getByRole("textbox", { name: "Title" }), "Harbour walk");
+
+    // French written before the first save.
+    await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect.element(title).toHaveValue("Harbour walk");
+    await userEvent.clear(title);
+    await userEvent.type(title, "Promenade au port");
+
+    await userEvent.click(page.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => submitted.some((body) => body.includes('"create_blog_post"')));
+    const created = JSON.parse(
+      submitted.find((body) => body.includes('"create_blog_post"'))!,
+    ) as SavedBody & { post: { id: string } };
+
+    expect(created.post).toMatchObject({ title: "Harbour walk", slug: "harbour-walk" });
+    // Every language is ticked, and a new post with no list is shown in
+    // every language, so the create sends no list.
+    expect("languages" in created.post).toBe(false);
+    expect(created.translations?.edits).toEqual([
+      {
+        path: `${created.post.id}.title`,
+        format: "plainText",
+        value: "Promenade au port",
+        language: "fr",
+      },
+    ]);
+  });
+
+  it("writes the default language only when it has no draft", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const saves: unknown[] = [];
+    flushSync(() => {
+      root!.render(
+        createElement(BlogPostComposer, {
+          editorId: "post-body",
+          media: { csrfToken: "csrf-token", workspaceId, siteImages: [] },
+          busy: false,
+          saveLabel: "Save draft",
+          onSave: (post, translations) => saves.push({ post, translations }),
+          onCancel: () => undefined,
+        }),
+      );
+    });
+
+    await userEvent.type(page.getByRole("textbox", { name: "Title" }), "Harbour walk");
+    expect(host.querySelector(".language-switch")).toBeNull();
+    expect(host.textContent).not.toContain("This post in");
+    await userEvent.click(page.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => saves.length > 0);
+    expect(saves[0]).toMatchObject({ post: { title: "Harbour walk" }, translations: undefined });
+    expect("languages" in (saves[0] as { post: object }).post).toBe(false);
+  });
 
   it("has no language switch and no language setting on a one-language site", async () => {
     const { host, saved } = render(site(["en"]));

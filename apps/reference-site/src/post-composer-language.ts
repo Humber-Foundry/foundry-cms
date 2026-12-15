@@ -58,13 +58,32 @@ export type ComposerPost = Omit<
 /**
  * The draft with one post as the composer shows it now: the default-language
  * text of the form, and the translations written so far. Nothing else in
- * the draft changes.
+ * the draft changes. A new post is not in the draft yet, so it is added at
+ * the end, as the create adds it.
  */
 export function withComposerPost(
   definition: SiteDefinition,
   postId: BlogPostId,
   post: ComposerPost,
 ): SiteDefinition {
+  if (!definition.blog.posts.some(({ id }) => id === postId)) {
+    return {
+      ...definition,
+      blog: {
+        ...definition.blog,
+        posts: [
+          ...definition.blog.posts,
+          {
+            ...post,
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+          },
+        ],
+      },
+    };
+  }
   return {
     ...definition,
     blog: {

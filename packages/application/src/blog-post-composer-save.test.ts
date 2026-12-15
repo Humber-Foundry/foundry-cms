@@ -254,6 +254,39 @@ describe("the post composer save (#398)", () => {
     expect(postIn(current.definition, secondId)).toEqual(postIn(saved.definition, secondId));
   });
 
+  it("creates a new post with the French text written before the first save", async () => {
+    const { revisions, saved } = await savedSite();
+    const newId = createBlogPostId("00000000-0000-4000-8000-000000000400");
+    const created = post(newId, "harbour-walk", "Harbour walk");
+    const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _target, ...fields } =
+      created;
+    // The composer's draft holds the new post with its French title.
+    const working = setTranslation(
+      { ...saved.definition, blog: { ...saved.definition.blog, posts: [...saved.definition.blog.posts, created] } },
+      "fr",
+      `${newId}.title`,
+      "Promenade au port",
+    );
+    const result = await revisions.commands.createBlogPost({
+      actorId: editorId,
+      workspaceId,
+      siteId: saved.definition.site.id,
+      schemaVersion: saved.definition.schemaVersion,
+      baseRevision: saved.revision,
+      post: { id: newId, ...fields },
+      translations: translationSaveChanges(saved.definition, working, undefined),
+      idempotencyKey: "post-composer-create-french-1",
+    });
+
+    const stored = postIn(result.definition, newId);
+    expect(stored.revision).toBe(1);
+    expect("languages" in stored).toBe(false);
+    expect(stored.translations?.fr?.[`${newId}.title`]).toEqual({
+      value: "Promenade au port",
+      basis: "Harbour walk",
+    });
+  });
+
   describe("This post in", () => {
     async function savedLanguages(
       languages: ReadonlyArray<string> | undefined,

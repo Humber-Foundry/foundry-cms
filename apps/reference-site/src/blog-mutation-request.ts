@@ -34,6 +34,11 @@ export type BlogMutationBody =
         SiteDefinition["blog"]["posts"][number],
         "revision" | "collectionState" | "targetVisibility"
       >;
+      /**
+       * Text the owner wrote in other languages before the first save
+       * (#398). It is part of the post's first revision.
+       */
+      translations?: TranslationSaveChanges;
     }>
   | Readonly<{
       operation: "edit_blog_post";
@@ -322,10 +327,12 @@ export function parseBlogMutation(value: unknown): BlogMutationBody | null {
     if (typeof post.id !== "string") {
       throw new TypeError("blog_command_invalid");
     }
+    const translations = parsePostTranslations(candidate.translations);
     return {
       operation: candidate.operation,
       ...common,
       post: { id: createBlogPostId(post.id), ...content },
+      ...(translations === undefined ? {} : { translations }),
     };
   }
   if (typeof candidate.postId !== "string") {
@@ -383,6 +390,9 @@ export async function saveBlogMutation(
       return application.commands.createBlogPost({
         ...command,
         post: mutation.post,
+        ...(mutation.translations === undefined
+          ? {}
+          : { translations: mutation.translations }),
       });
     case "edit_blog_post":
       return application.commands.editBlogPost({

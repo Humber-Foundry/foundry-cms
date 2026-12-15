@@ -426,6 +426,88 @@ describe("content revision endpoint", () => {
     );
   });
 
+  it("passes the French text of a new post to the create command (#398)", async () => {
+    const body = createRichTextDocumentFromPlainText("Doors open at ten.");
+    mocks.createBlogPost.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 2,
+      bookmark: "d1-bookmark",
+      definition: {
+        ...referenceSiteDefinition,
+        blog: {
+          id: "blog",
+          posts: [
+            {
+              id: routePostId,
+              revision: 1,
+              collectionState: "active",
+              targetVisibility: "public",
+              slug: "route-post",
+              title: "Route post",
+              excerpt: "Created through the route.",
+              seo: { title: "", description: "", keywords: [], shareImage: null },
+              body,
+            },
+          ],
+        },
+      },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const response = await POST(
+      request(
+        {
+          operation: "create_blog_post",
+          workspaceId: "workspace_home",
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+          baseRevision: 1,
+          post: {
+            id: routePostId,
+            slug: "route-post",
+            title: "Route post",
+            excerpt: "Created through the route.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            body: serializeRichTextDocument(body),
+          },
+          translations: {
+            edits: [
+              {
+                path: `${routePostId}.title`,
+                format: "plainText",
+                value: "Article",
+                language: "fr",
+              },
+            ],
+            cleared: [],
+          },
+        },
+        "create-blog-route-languages-0001",
+      ),
+    );
+
+    expect(response.status).toBeLessThan(300);
+    expect(mocks.createBlogPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        post: expect.objectContaining({ id: routePostId }),
+        translations: {
+          edits: [
+            {
+              path: `${routePostId}.title`,
+              format: "plainText",
+              value: "Article",
+              language: "fr",
+            },
+          ],
+          cleared: [],
+        },
+      }),
+    );
+  });
+
   it("refuses a post save with malformed translations or languages (#398)", async () => {
     const post = {
       slug: "route-post",
