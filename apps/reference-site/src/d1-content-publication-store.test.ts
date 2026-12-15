@@ -137,7 +137,9 @@ describe("D1 content publication store", () => {
     };
   }
 
-  it("persists immutable approval evidence and supersedes it with an invalidation record", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("stores an approval's post artifacts and refuses to change a stored approval", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
     const next = {
@@ -151,12 +153,6 @@ describe("D1 content publication store", () => {
     };
     await store.saveApproval(next);
 
-    await expect(store.findApproval(approval.id)).resolves.toEqual(
-      expect.objectContaining({
-        invalidatedAt: "2026-07-27T10:02:00.000Z",
-      }),
-    );
-    await expect(store.findApproval(next.id)).resolves.toEqual(next);
     await expect(
       database
         .prepare(
@@ -640,22 +636,17 @@ describe("D1 content publication store", () => {
     );
   });
 
-  it("durably invalidates an approval when production changes", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("records the reason when production changes invalidate an approval", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
 
-    await expect(
-      store.invalidateApproval({
-        approvalId: approval.id,
-        invalidatedAt: "2026-07-27T10:02:00.000Z",
-        reason: "production_changed",
-      }),
-    ).resolves.toEqual(
-      expect.objectContaining({
-        id: approval.id,
-        invalidatedAt: "2026-07-27T10:02:00.000Z",
-      }),
-    );
+    await store.invalidateApproval({
+      approvalId: approval.id,
+      invalidatedAt: "2026-07-27T10:02:00.000Z",
+      reason: "production_changed",
+    });
     await expect(
       database
         .prepare(
@@ -683,27 +674,6 @@ describe("D1 content publication store", () => {
       expect.objectContaining({ code: "revision_not_current" }),
     );
     await expect(store.findApproval(approval.id)).resolves.toBeNull();
-  });
-
-  it("claims one active publication globally and records a blocked contender", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const first = publication("1", "publish-d1-first-0001");
-    const second = publication("2", "publish-d1-second-001");
-
-    await expect(store.claimPublication(first)).resolves.toEqual({
-      state: "claimed",
-      publication: first,
-    });
-    await expect(store.findActivePublication()).resolves.toEqual(first);
-    await expect(store.claimPublication(second)).resolves.toEqual({
-      state: "blocked",
-      publication: expect.objectContaining({
-        id: second.id,
-        status: "blocked",
-        detail: "publication_in_progress",
-      }),
-    });
   });
 
   it("does not turn a transient claim failure into a blocked contender", async () => {
@@ -912,18 +882,18 @@ describe("D1 content publication store", () => {
     ).resolves.toEqual(expect.objectContaining({ revision: 1 }));
   });
 
-  it("replays a publication idempotency key without another operation", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("writes one publication row for a replayed idempotency key", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
     const first = publication("1", "publish-d1-replay-0001");
     await store.claimPublication(first);
 
-    await expect(
-      store.claimPublication({
-        ...publication("2", "publish-d1-replay-0001"),
-        approvalId: first.approvalId,
-      }),
-    ).resolves.toEqual({ state: "replayed", publication: first });
+    await store.claimPublication({
+      ...publication("2", "publish-d1-replay-0001"),
+      approvalId: first.approvalId,
+    });
     expect(
       await database
         .prepare("SELECT COUNT(*) AS count FROM content_publications")
@@ -931,30 +901,9 @@ describe("D1 content publication store", () => {
     ).toEqual({ count: 1 });
   });
 
-  it("rejects an idempotency key reused for a different publish command", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const first = publication("1", "publish-command-conflict-1");
-    await store.claimPublication(first);
-
-    await expect(
-      store.claimPublication({
-        ...publication("2", first.idempotencyKey),
-        approvalId: first.approvalId,
-        requestedBy: createHumanMembershipId("membership-other"),
-      }),
-    ).rejects.toEqual(new ContentPublicationIdempotencyError());
-    await expect(
-      store.claimPublication({
-        ...publication("3", first.idempotencyKey),
-        approvalId: first.approvalId,
-        fingerprint: "f".repeat(64),
-      }),
-    ).rejects.toEqual(new ContentPublicationIdempotencyError());
-    await expect(store.findPublication(first.id)).resolves.toEqual(first);
-  });
-
-  it("updates operational state with an append-only audit event", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("writes an append-only audit event for each operational state", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
     const requested = publication("1", "publish-d1-update-0001");
@@ -970,12 +919,7 @@ describe("D1 content publication store", () => {
       updatedAt: "2026-07-27T10:02:00.000Z",
     };
 
-    await expect(store.updatePublication(committed)).resolves.toEqual(
-      committed,
-    );
-    await expect(store.findLatestPublication(workspaceId)).resolves.toEqual(
-      committed,
-    );
+    await store.updatePublication(committed);
     expect(
       await database
         .prepare(
@@ -1168,7 +1112,9 @@ describe("D1 content publication store", () => {
     });
   });
 
-  it("never replaces a publication commit with a different commit", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("writes no audit event for a refused commit replacement", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
     const requested = publication("1", "publish-d1-commit-immutable");
@@ -1184,16 +1130,11 @@ describe("D1 content publication store", () => {
     };
     await store.updatePublication(committed);
 
-    await expect(
-      store.updatePublication({
-        ...committed,
-        commitSha: "d".repeat(40),
-        detail: "fictional-commit-d",
-      }),
-    ).resolves.toEqual(committed);
-    await expect(store.findPublication(requested.id)).resolves.toEqual(
-      committed,
-    );
+    await store.updatePublication({
+      ...committed,
+      commitSha: "d".repeat(40),
+      detail: "fictional-commit-d",
+    });
     expect(
       await database
         .prepare(
@@ -1209,97 +1150,6 @@ describe("D1 content publication store", () => {
       success: true,
       meta: expect.any(Object),
     });
-  });
-
-  it("requires the live unexpired lease token for a holder transition", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const requested = publication("1", "publish-d1-lease-fence-1");
-    await store.claimPublication(requested);
-
-    await expect(
-      store.renewPublicationLease({
-        publicationId: requested.id,
-        leaseToken: "lease-1",
-        now: "2026-07-27T10:10:59.000Z",
-        leaseExpiresAt: "2026-07-27T10:13:00.000Z",
-      }),
-    ).resolves.toBe(true);
-    await expect(
-      store.hasPublicationLease({
-        publicationId: requested.id,
-        leaseToken: "lease-1",
-        now: "2026-07-27T10:11:00.000Z",
-      }),
-    ).resolves.toBe(true);
-    await expect(
-      store.hasPublicationLease({
-        publicationId: requested.id,
-        leaseToken: "lease-1",
-        now: "2026-07-27T10:13:00.000Z",
-      }),
-    ).resolves.toBe(false);
-
-    const renewed = {
-      ...requested,
-      leaseExpiresAt: "2026-07-27T10:13:00.000Z",
-    };
-    const committed = {
-      ...renewed,
-      status: "committed" as const,
-      commitSha: "c".repeat(40),
-      leaseToken: null,
-      leaseExpiresAt: null,
-      updatedAt: "2026-07-27T10:02:00.000Z",
-    };
-    await expect(
-      store.updatePublication(committed, {
-        expectedLeaseToken: "lease-wrong",
-      }),
-    ).resolves.toEqual(renewed);
-    await expect(store.findPublication(requested.id)).resolves.toEqual(
-      renewed,
-    );
-    await expect(
-      store.updatePublication(committed, {
-        expectedLeaseToken: "lease-1",
-        expectedLeaseValidAt: "2026-07-27T10:13:00.000Z",
-      }),
-    ).resolves.toEqual(renewed);
-    await expect(
-      store.updatePublication(committed, {
-        expectedLeaseToken: "lease-1",
-        expectedLeaseValidAt: "2026-07-27T10:12:59.000Z",
-      }),
-    ).resolves.toEqual(committed);
-  });
-
-  it("refuses to renew a lease after its exact approval is invalidated", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const requested = publication("1", "publish-d1-invalid-approval-lease");
-    await store.claimPublication(requested);
-    await store.invalidateApproval({
-      approvalId: approval.id,
-      invalidatedAt: "2026-07-27T10:05:00.000Z",
-      reason: "production_changed",
-    });
-
-    await expect(
-      store.renewPublicationLease({
-        publicationId: requested.id,
-        leaseToken: "lease-1",
-        now: "2026-07-27T10:06:00.000Z",
-        leaseExpiresAt: "2026-07-27T10:15:00.000Z",
-      }),
-    ).resolves.toBe(false);
-    await expect(
-      store.hasPublicationLease({
-        publicationId: requested.id,
-        leaseToken: "lease-1",
-        now: "2026-07-27T10:06:00.000Z",
-      }),
-    ).resolves.toBe(false);
   });
 
   it("renews only the exact claimed deployment retry at the provider boundary", async () => {
@@ -1344,71 +1194,9 @@ describe("D1 content publication store", () => {
     ).resolves.toBe(true);
   });
 
-  it("keeps the meaningful publication discoverable ahead of a blocked contender", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const requested = publication("1", "publish-d1-visible-0001");
-    const contender = {
-      ...publication("2", "publish-d1-contender-01"),
-      requestedAt: "2026-07-27T10:09:00.000Z",
-      updatedAt: "2026-07-27T10:09:00.000Z",
-    };
-    await store.claimPublication(requested);
-    const blockedClaim = await store.claimPublication(contender);
-    expect(blockedClaim).toEqual({
-      state: "blocked",
-      publication: expect.objectContaining({
-        status: "blocked",
-        detail: "publication_in_progress",
-      }),
-    });
-    await store.updatePublication({
-      ...blockedClaim.publication,
-      detail: "approval_stale",
-    });
-
-    await expect(store.findLatestPublication(workspaceId)).resolves.toEqual(
-      requested,
-    );
-  });
-
-  it("does not let a stale refresh erase reconciled commit evidence", async () => {
-    const store = createD1ContentPublicationStore(database);
-    await store.saveApproval(approval);
-    const requested = publication("1", "publish-d1-refresh-cas-1");
-    await store.claimPublication(requested);
-    const committed = {
-      ...requested,
-      status: "committed" as const,
-      commitSha: "c".repeat(40),
-      leaseToken: null,
-      leaseExpiresAt: null,
-      updatedAt: "2026-07-27T10:02:00.000Z",
-    };
-    await store.updatePublication(committed);
-
-    await expect(
-      store.updatePublication(
-        {
-          ...requested,
-          status: "failed",
-          detail: "publication_lease_expired",
-          leaseToken: null,
-          leaseExpiresAt: null,
-          updatedAt: "2026-07-27T10:03:00.000Z",
-        },
-        {
-          expectedStatus: requested.status,
-          expectedUpdatedAt: requested.updatedAt,
-        },
-      ),
-    ).resolves.toEqual(committed);
-    await expect(store.findPublication(requested.id)).resolves.toEqual(
-      committed,
-    );
-  });
-
-  it("prevents stale refreshes from regressing deployed or verified-live state", async () => {
+  // The store-neutral checks of this case are in the shared suite
+  // (store-contracts/content-publication-store.contract.test.ts, #429).
+  it("writes no audit event for a refused state regression", async () => {
     const store = createD1ContentPublicationStore(database);
     await store.saveApproval(approval);
     const requested = publication("1", "publish-d1-monotonic-01");
@@ -1423,13 +1211,11 @@ describe("D1 content publication store", () => {
     };
     await store.updatePublication(deployed);
 
-    await expect(
-      store.updatePublication({
-        ...deployed,
-        status: "building",
-        updatedAt: "2026-07-27T10:04:00.000Z",
-      }),
-    ).resolves.toEqual(deployed);
+    await store.updatePublication({
+      ...deployed,
+      status: "building",
+      updatedAt: "2026-07-27T10:04:00.000Z",
+    });
 
     const live = {
       ...deployed,
@@ -1437,13 +1223,11 @@ describe("D1 content publication store", () => {
       updatedAt: "2026-07-27T10:05:00.000Z",
     };
     await store.updatePublication(live);
-    await expect(
-      store.updatePublication({
-        ...live,
-        status: "unknown",
-        updatedAt: "2026-07-27T10:06:00.000Z",
-      }),
-    ).resolves.toEqual(live);
+    await store.updatePublication({
+      ...live,
+      status: "unknown",
+      updatedAt: "2026-07-27T10:06:00.000Z",
+    });
     expect(
       await database
         .prepare(
