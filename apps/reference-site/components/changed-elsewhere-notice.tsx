@@ -13,23 +13,30 @@ export const changedElsewhereMessage = "Another tab changed this text.";
 export const otherTabTextButtonLabel = "Use the other tab's text";
 
 /**
- * Whether a focus event's other element is a DOM node. The canvas is in a
- * frame, and a node there is not an `instanceof Node` of the editor page,
- * so this checks the node type instead.
+ * Whether the focus goes to one of `elements` or into one of them: a text
+ * and its message's button count as one place. The canvas is in a frame,
+ * and a node there is not an `instanceof Node` of the editor page, so this
+ * checks the node type instead.
  */
-export function isDomNode(target: EventTarget | null): target is Node {
-  return (
-    typeof target === "object" &&
-    target !== null &&
-    typeof (target as Partial<Node>).nodeType === "number"
-  );
+export function focusStaysIn(
+  next: EventTarget | null,
+  ...elements: Array<Node | null | undefined>
+): boolean {
+  if (
+    typeof next !== "object" ||
+    next === null ||
+    typeof (next as Partial<Node>).nodeType !== "number"
+  ) {
+    return false;
+  }
+  return elements.some((element) => element?.contains(next as Node) === true);
 }
 
 /**
  * A polite status region for screen readers, hidden on screen. It is always
  * there and empty while there is nothing to say, so a screen reader reads
- * the message once, when it appears. It goes before the text, so the marks
- * after a text ("needs French") stay next to it.
+ * the message once, when it appears. On the canvas it goes before the
+ * text, so the marks after a text ("needs French") stay next to it.
  */
 export function ChangedElsewhereAnnouncer({ shown }: { shown: boolean }) {
   return (
@@ -49,8 +56,8 @@ export function ChangedElsewhereAnnouncer({ shown }: { shown: boolean }) {
  * from it, and the button is not.
  *
  * A mouse press on the button does not take the focus: the caret stays in
- * the text until the owner chooses. A keyboard owner can move the focus to
- * the button with Tab. `onButtonBlur` tells the text where the focus went
+ * the text until the owner chooses. An owner who uses the keyboard can move
+ * the focus to the button with Tab. `onButtonBlur` tells the text where the focus went
  * from the button.
  */
 export const ChangedElsewhereNotice = forwardRef<

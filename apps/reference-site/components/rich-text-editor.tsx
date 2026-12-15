@@ -22,7 +22,7 @@ import { MediaPicker } from "./media-picker";
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
-  isDomNode,
+  focusStaysIn,
 } from "./changed-elsewhere-notice";
 import type { EditorMediaContext } from "./change-photo-field";
 import {
@@ -203,15 +203,17 @@ export function RichTextEditor({
   }
 
   /**
-   * Whether the owner is still in the text: the caret is in it, or a
-   * keyboard owner moved the focus to the message's button.
+   * Whether the owner is still in the text: the caret is in it, or an
+   * owner who uses the keyboard moved the focus to the message's button.
    */
   function ownerIsHere(): boolean {
     if (editor === null) {
       return false;
     }
-    const active = editor.view.dom.ownerDocument.activeElement;
-    return editor.isFocused || noticeRef.current?.contains(active) === true;
+    return (
+      editor.isFocused ||
+      focusStaysIn(editor.view.dom.ownerDocument.activeElement, noticeRef.current)
+    );
   }
 
   /**
@@ -280,10 +282,7 @@ export function RichTextEditor({
       return;
     }
     const onBlur = ({ event }: { event: FocusEvent }) => {
-      const next = event.relatedTarget;
-      if (isDomNode(next) && noticeRef.current?.contains(next) === true) {
-        return;
-      }
+      if (focusStaysIn(event.relatedTarget, noticeRef.current)) return;
       leave();
     };
     editor.on("blur", onBlur);
@@ -416,10 +415,7 @@ export function RichTextEditor({
           ref={noticeRef}
           onUseOtherTabText={loadOtherTabText}
           onButtonBlur={(event) => {
-            const next = event.relatedTarget;
-            if (isDomNode(next) && editor?.view.dom.contains(next) === true) {
-              return;
-            }
+            if (focusStaysIn(event.relatedTarget, editor?.view.dom)) return;
             leave();
           }}
         />

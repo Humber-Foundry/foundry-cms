@@ -46,7 +46,7 @@ import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field"
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
-  isDomNode,
+  focusStaysIn,
 } from "./changed-elsewhere-notice";
 import { InlineText, MissingTranslationText, OutOfDateMark } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
@@ -248,6 +248,14 @@ function PanelTextField({
 }
 
 /**
+ * How many frames the side-panel button waits for Puck to show the other
+ * tab's text in the field before it puts the caret back. Puck shows it one
+ * or two renders after the field loses the caret. After this many frames,
+ * the caret goes back anyway.
+ */
+const framesToWaitForPuck = 10;
+
+/**
  * Another tab's change to a side-panel text field that has the caret
  * (#427). Puck does not write a new value into a field that has the caret,
  * so the owner's typing stays. A message then says another tab changed the
@@ -264,17 +272,17 @@ function PanelChangedElsewhere({
   onChange(value: unknown): void;
   children: ReactNode;
 }) {
-  const box = useRef<HTMLDivElement>(null);
+  const fieldHolder = useRef<HTMLDivElement>(null);
   const otherTabValue = useRef(value);
   const [changedElsewhere, setChangedElsewhere] = useState(false);
-  const field = () =>
-    box.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+  const panelInput = () =>
+    fieldHolder.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       "input, textarea",
     ) ?? null;
 
   useLayoutEffect(() => {
-    const element = box.current;
-    const input = field();
+    const element = fieldHolder.current;
+    const input = panelInput();
     if (element === null || input === null) return;
     if (!element.contains(element.ownerDocument.activeElement)) {
       setChangedElsewhere(false);
@@ -291,7 +299,7 @@ function PanelChangedElsewhere({
    * puts the caret back at the end when the field shows the text.
    */
   const loadOtherTabText = () => {
-    const input = field();
+    const input = panelInput();
     if (input === null) return;
     const text = otherTabValue.current;
     setChangedElsewhere(false);
@@ -299,7 +307,7 @@ function PanelChangedElsewhere({
     if (value !== text) onChange(text);
     let frames = 0;
     const putCaretBack = () => {
-      if (input.value !== text && frames++ < 10) {
+      if (input.value !== text && frames++ < framesToWaitForPuck) {
         requestAnimationFrame(putCaretBack);
         return;
       }
@@ -311,11 +319,10 @@ function PanelChangedElsewhere({
 
   return (
     <div
-      ref={box}
+      ref={fieldHolder}
       style={{ display: "contents" }}
       onBlur={(event) => {
-        const next = event.relatedTarget;
-        if (isDomNode(next) && box.current?.contains(next) === true) {
+        if (focusStaysIn(event.relatedTarget, fieldHolder.current)) {
           // Between the field and its button, the owner is still in the
           // field: Puck must not load the page's value into it yet.
           event.stopPropagation();
@@ -1330,10 +1337,10 @@ function MergeSync({
   getPage(): SitePage;
 }) {
   const dispatch = useVisualPuck((state) => state.dispatch);
-  const drawn = useRef(mergeVersion);
+  const drawnMergeVersion = useRef(mergeVersion);
   useEffect(() => {
-    if (drawn.current === mergeVersion) return;
-    drawn.current = mergeVersion;
+    if (drawnMergeVersion.current === mergeVersion) return;
+    drawnMergeVersion.current = mergeVersion;
     drawPage(dispatch, getPage());
   }, [dispatch, getPage, mergeVersion]);
   return null;

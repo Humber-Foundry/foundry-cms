@@ -1091,6 +1091,60 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
+    it("puts the other tab's text back as one new undo step when the button is pressed after a keystroke", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_back_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+      await userEvent.keyboard("!");
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === `${typed}!`,
+        "the owner's text to be saved",
+      );
+
+      await userEvent.click(panelLoadButton(editor.host)!);
+      await waitFor(() => field.value === "Title from another tab", "the other tab's title in the field");
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === "Title from another tab",
+        "the other tab's title to be saved",
+      );
+      expect(panelMessage(editor.host)).toBeNull();
+
+      // That was one new undo step: Undo brings the owner's text back.
+      await userEvent.click(undoButton(editor.host));
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === `${typed}!`,
+        "the owner's text after one Undo",
+      );
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    // The Foreman's ruling (option A): every keystroke in the panel is
+    // already saved, so nothing is unsent. With no keystroke after the
+    // message, the other tab's later text stands.
+    it("keeps the other tab's text and saves nothing when the owner leaves with no keystroke after the message", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_leave_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+      expect(field.value).toBe(typed);
+      const revision = route.revision();
+
+      field.blur();
+      await waitFor(() => panelMessage(editor.host) === null, "the message to go on leaving");
+      await waitFor(() => field.value === "Title from another tab", "the other tab's title in the field");
+      await settle();
+      expect(fieldText(route.stored(), newsletterTitle, language)).toBe("Title from another tab");
+      expect(route.revision()).toBe(revision);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
     it("never shows the message when another tab changed another field or saved the same text", async () => {
       const workspaceId = `workspace_canvas_merge_panel_none_${language}`;
       const { route, editor, field, typed } = await typedPanelTitle(

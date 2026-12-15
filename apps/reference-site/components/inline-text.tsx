@@ -6,7 +6,7 @@ import { registerOverlayPortal } from "@puckeditor/core";
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
-  isDomNode,
+  focusStaysIn,
 } from "./changed-elsewhere-notice";
 
 /**
@@ -125,15 +125,18 @@ export function InlineText({
   }, [changedElsewhere]);
 
   /**
-   * Whether the owner is still in this text: the caret is in it, or a
-   * keyboard owner moved the focus to the message's button. In both cases
+   * Whether the owner is still in this text: the caret is in it, or an
+   * owner who uses the keyboard moved the focus to the message's button. In both cases
    * the owner's typing is not sent yet.
    */
   const ownerIsHere = (): boolean => {
     const element = ref.current;
     if (element === null) return false;
-    const active = element.ownerDocument.activeElement;
-    return active === element || messageRef.current?.contains(active) === true;
+    return focusStaysIn(
+      element.ownerDocument.activeElement,
+      element,
+      messageRef.current,
+    );
   };
 
   // The DOM owns the text while it has focus; outside of that, external
@@ -199,14 +202,11 @@ export function InlineText({
 
   /**
    * The focus left the text or its button. It stays "in the text" when it
-   * moves between the two, so a keyboard owner can reach the button without
-   * sending their typing. Anywhere else, the visit ends.
+   * moves between the two, so an owner who uses the keyboard can reach the
+   * button without sending their typing. Anywhere else, the visit ends.
    */
   const leave = (next: EventTarget | null) => {
-    if (isDomNode(next)) {
-      if (next === ref.current || messageRef.current?.contains(next) === true)
-        return;
-    }
+    if (focusStaysIn(next, ref.current, messageRef.current)) return;
     commit();
   };
 
@@ -318,9 +318,7 @@ export function InlineText({
       onFocus={(event) => {
         // Back from the message's button, the visit goes on: the owner's
         // typing is still in the text and is not sent yet.
-        const from = event.relatedTarget;
-        if (isDomNode(from) && messageRef.current?.contains(from) === true)
-          return;
+        if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
         onSelectSection?.();
       }}
