@@ -9,7 +9,7 @@ import {
   AccessDeniedError,
   ContentRevisionBookmarkError,
   ContentRevisionConfigurationError,
-  ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   createContentActorId,
   createContentWorkspaceId,
   type ContentChangeSummary,
@@ -128,7 +128,7 @@ const loadSelectedRevision = cache(async function loadSelectedRevision(
       error instanceof HumanAccessConfigurationError ||
       error instanceof ContentRevisionConfigurationError ||
       error instanceof ContentRevisionBookmarkError ||
-      error instanceof ContentWorkspaceAccessError ||
+      isContentWorkspaceAccessError(error) ||
       error instanceof PreviewCapabilityError
     ) {
       notFound();

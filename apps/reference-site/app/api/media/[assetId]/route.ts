@@ -1,5 +1,5 @@
 import {
-  MediaSiteAccessError,
+  isMediaSiteAccessError,
   createContentActorId,
   createMediaAssetId,
 } from "@humber-foundry/application";
@@ -62,7 +62,7 @@ export async function GET(
         { status: 503, headers: { "cache-control": "no-store" } },
       );
     }
-    if (error instanceof TypeError || error instanceof MediaSiteAccessError) {
+    if (error instanceof TypeError || isMediaSiteAccessError(error)) {
       return new Response(null, { status: 404 });
     }
     if (error instanceof MediaAssetConfigurationError) {

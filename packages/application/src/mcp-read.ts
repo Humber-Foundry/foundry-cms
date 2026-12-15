@@ -14,11 +14,11 @@ import {
 
 import type { SiteApplication } from "./index";
 import {
-  ContentRevisionConflictError,
-  ContentRevisionIdempotencyError,
+  isContentRevisionConflictError,
+  isContentRevisionIdempotencyError,
   ContentRevisionStaleError,
-  ContentRevisionValidationError,
-  ContentWorkspaceAccessError,
+  isContentRevisionValidationError,
+  isContentWorkspaceAccessError,
 } from "./content-revisions";
 import { sha256CanonicalJson } from "./deterministic-hash";
 
@@ -470,6 +470,108 @@ function siteSectionTypes(registry: PageComponentRegistry) {
   });
 }
 
+/** What `reportUnexpectedFailure` gets. */
+export type McpUnexpectedFailure = Readonly<{
+  operation: string;
+  errorName: string;
+  errorMessage: string;
+}>;
+
+/**
+ * The error class names that an unexpected MCP failure report may name
+ * (#387): the built-in error classes, and the named error classes that the
+ * MCP and custom Worker runtime code defines and can throw on the MCP path.
+ * A name is code, not data, only when it is on this list. Every other name is
+ * reported as `name_withheld`, because code can set `error.name` from data.
+ */
+export const reportableMcpErrorNames: ReadonlySet<string> = new Set([
+  // Built-in error classes.
+  "Error",
+  "TypeError",
+  "SyntaxError",
+  "RangeError",
+  "ReferenceError",
+  "URIError",
+  "EvalError",
+  "AggregateError",
+  // packages/application/src/index.ts
+  "SiteNotFoundError",
+  // packages/application/src/content-revisions.ts
+  "ContentRevisionConflictError",
+  "ContentRevisionIdempotencyError",
+  "ContentRevisionValidationError",
+  "ContentPageOperationError",
+  "ContentLanguageSettingsError",
+  "ContentRevisionConfigurationError",
+  "ContentWorkspaceAccessError",
+  "ContentRevisionStaleError",
+  "ContentRevisionBookmarkError",
+  // packages/application/src/content-publication.ts
+  "ContentLanguageSettingsAuthorityError",
+  // packages/application/src/media-assets.ts
+  "MediaAssetReferencedError",
+  "MediaSiteAccessError",
+  "MediaOccurrenceConflictError",
+  "MediaMutationInProgressError",
+  "MediaValidationError",
+  // packages/application/src/mcp-drafts.ts
+  "McpMediaValidationError",
+  // packages/site-definition/src
+  "LanguageSettingsError",
+  "TranslationRefusedError",
+  "PageLifecycleError",
+  "RichTextValidationError",
+  "SiteMediaOccurrencePageError",
+  // apps/reference-site/src/media-asset-environment-runtime.ts
+  "MediaAssetConfigurationError",
+  // apps/reference-site/src/mcp-http-support.ts
+  "RequestDeadlineExceededError",
+  "RequestCancelledError",
+]);
+
+/**
+ * The 32-bit FNV-1a hash of a text, over its UTF-16 code units. The MCP
+ * failure report compares messages by this hash, so the Worker bundle holds
+ * no plaintext of a known message (#387).
+ */
+export function mcpErrorMessageHash(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Known diagnostic messages, as the `mcpErrorMessageHash` of their exact
+ * text, and the fixed code reported for each (#387). Every other message is
+ * reported as `message_withheld`, because a message can quote stored content.
+ * Add an entry only for a fixed string that holds no data.
+ *
+ * The table keeps a hash, not the text, because `npm run
+ * verify:worker-boundary` fails on a Worker bundle that holds the
+ * server-only message. A test checks each hash against the real text.
+ */
+export const reportableMcpErrorMessageHashes: ReadonlyMap<number, string> =
+  new Map([
+    // node_modules/server-only/index.js, outside the react-server build.
+    [0xbce591ef, "server_only_module_reached"],
+  ]);
+
+function reportedErrorName(error: unknown): string {
+  const name = error instanceof Error ? error.name : typeof error;
+  return reportableMcpErrorNames.has(name) ? name : "name_withheld";
+}
+
+function reportedErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  return (
+    reportableMcpErrorMessageHashes.get(mcpErrorMessageHash(error.message)) ??
+    "message_withheld"
+  );
+}
+
 export function createMcpReadApplication({
   site,
   siteMetadata,
@@ -478,6 +580,7 @@ export function createMcpReadApplication({
   pageComponents = foundationPageComponentRegistry,
   createInvocationId = () => crypto.randomUUID(),
   now = () => new Date().toISOString(),
+  reportUnexpectedFailure = () => {},
 }: {
   site: SiteApplication;
   siteMetadata: Readonly<{
@@ -501,7 +604,31 @@ export function createMcpReadApplication({
   pageComponents?: PageComponentRegistry;
   createInvocationId?: () => string;
   now?: () => string;
+  /**
+   * Told when an operation fails with an error the MCP contract does not
+   * name, so the caller only sees TEMPORARILY_UNAVAILABLE. It gets the
+   * operation name, the error's class name and a code for the error's
+   * message, and nothing from the request (#387). An error message can quote
+   * stored content: a JSON.parse SyntaxError quotes the text it read. So the
+   * class name passes only when it is in `reportableMcpErrorNames`, and the
+   * message is reported only as the fixed code that
+   * `reportableMcpErrorMessageHashes` gives for its exact text. Anything else is
+   * reported as `name_withheld` or `message_withheld`.
+   */
+  reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 }) {
+  function reportUnexpectedFailureSafely(operation: string, error: unknown) {
+    try {
+      reportUnexpectedFailure({
+        operation,
+        errorName: reportedErrorName(error),
+        errorMessage: reportedErrorMessage(error),
+      });
+    } catch {
+      // A failing report must not change the answer the caller gets.
+    }
+  }
+
   const uninterruptedContext: McpExecutionContext = {
     throwIfExpired() {},
     run: (operation) => operation(),
@@ -631,12 +758,12 @@ export function createMcpReadApplication({
                 "OBJECT_NOT_FOUND",
                 "The requested object was not found.",
               )
-          : error instanceof ContentRevisionConflictError
+          : isContentRevisionConflictError(error)
             ? new McpReadError(
                 "STALE_REVISION",
                 "The workspace revision changed.",
               )
-          : error instanceof ContentRevisionIdempotencyError
+          : isContentRevisionIdempotencyError(error)
             ? new McpReadError(
                 "IDEMPOTENCY_KEY_REUSED",
                 "The idempotency key was already used for different input.",
@@ -649,12 +776,12 @@ export function createMcpReadApplication({
                   ? null
                   : { latestRevision: error.acknowledgedRevision },
               )
-          : error instanceof ContentRevisionValidationError
+          : isContentRevisionValidationError(error)
             ? new McpReadError(
                 "VALIDATION_FAILED",
                 "The draft command failed validation.",
               )
-          : error instanceof ContentWorkspaceAccessError
+          : isContentWorkspaceAccessError(error)
             ? new McpReadError(
                 "OBJECT_NOT_FOUND",
                 "The requested object was not found.",
@@ -663,6 +790,12 @@ export function createMcpReadApplication({
               "TEMPORARILY_UNAVAILABLE",
               "The request could not be completed safely.",
             );
+      if (
+        !(error instanceof McpReadError) &&
+        safeError.code === "TEMPORARILY_UNAVAILABLE"
+      ) {
+        reportUnexpectedFailureSafely(operation, error);
+      }
       const scopesEvaluated =
         safeError.requiredScopes.length > 0
           ? safeError.requiredScopes

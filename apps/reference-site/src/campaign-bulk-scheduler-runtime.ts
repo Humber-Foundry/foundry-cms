@@ -1,6 +1,6 @@
 import {
   AccessDeniedError,
-  CampaignBulkDeliveryError,
+  isCampaignBulkDeliveryError,
   createCampaignBulkDeliveryApplication,
 } from "@humber-foundry/application";
 
@@ -157,7 +157,7 @@ export async function runScheduledCampaignBulkDeliveries(
         JSON.stringify({
           operationId: claimed.id,
           reason:
-            error instanceof CampaignBulkDeliveryError
+            isCampaignBulkDeliveryError(error)
               ? error.code
               : "bulk_execution_failed",
         }),

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AccessDeniedError } from "@humber-foundry/application";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 
 vi.mock("server-only", () => ({}));
 
@@ -239,6 +240,50 @@ describe("subscriber ledger endpoint", () => {
       actor: identity,
       email: "person@example.com",
       evidence,
+    });
+  });
+
+  describe("an error thrown by another module copy of the application package", () => {
+    // See #409: a development store can throw another copy's error class.
+    function post(action: string, key: string) {
+      return POST(
+        new Request("https://foundry.example/api/foundry-cms/subscribers", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body: JSON.stringify({
+            action,
+            email: "person@example.com",
+            evidence,
+          }),
+        }),
+      );
+    }
+
+    it("answers 409 when the subscriber already exists", async () => {
+      const otherCopy = await loadSecondApplicationCopy();
+      mocks.recordConsent.mockRejectedValue(
+        new otherCopy.SubscriberAlreadyExistsError(),
+      );
+      const response = await post("record_consent", "subscriber-other-copy-1");
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 409,
+        body: { error: "subscriber_already_exists" },
+      });
+    });
+
+    it("answers 409 when an erased subscriber asks to come back", async () => {
+      const otherCopy = await loadSecondApplicationCopy();
+      mocks.resubscribe.mockRejectedValue(
+        new otherCopy.ErasedSubscriberError(),
+      );
+      const response = await post("resubscribe", "subscriber-other-copy-2");
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 409,
+        body: { error: "erased_subscriber_cannot_be_reactivated" },
+      });
     });
   });
 });

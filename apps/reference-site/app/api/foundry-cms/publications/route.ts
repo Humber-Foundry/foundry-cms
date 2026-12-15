@@ -6,6 +6,7 @@ import {
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   createContentActorId,
   createContentApprovalId,
   createContentPublicationId,
@@ -23,9 +24,11 @@ import {
   loadContentPublicationRestoreApplication,
 } from "../../../../src/content-publication-runtime";
 import {
-  contentWorkspaceIdForMutation,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
+import {
+  contentWorkspaceIdForMutation,
+} from "../../../../src/content-workspace-ids";
 import {
   GitHubContentPublisherConfigurationError,
   ReleaseMarkerUnavailableError,
@@ -161,7 +164,7 @@ function domainErrorResponse(error: unknown): Response | null {
       { status: 422 },
     );
   }
-  if (error instanceof ContentWorkspaceAccessError) {
+  if (isContentWorkspaceAccessError(error)) {
     return Response.json({ error: "workspace_access_denied" }, { status: 403 });
   }
   return null;

@@ -9,6 +9,7 @@ import {
   ContentWorkspaceAccessError,
   MediaValidationError,
 } from "@humber-foundry/application";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 import {
   homePage,
   referenceSiteDefinition,
@@ -52,12 +53,14 @@ vi.mock("../../../../src/human-mutation-runtime", () => ({
   verifyHumanMutation: mocks.verifyMutation,
 }));
 vi.mock("../../../../src/content-revision-runtime", () => ({
-  contentWorkspaceIdForActor: async () => "workspace_default",
-  contentWorkspaceIdForMutation: async () => "workspace_created",
   loadContentRevisionApplication: mocks.loadApplication,
   openDefaultContentWorkspace: mocks.openDefaultWorkspace,
   openDefaultWorkspaceIdempotencyKey: "dashboard-open-default-workspace",
   requireExistingContentWorkspaceAccess: mocks.requireExistingAccess,
+}));
+vi.mock("../../../../src/content-workspace-ids", () => ({
+  contentWorkspaceIdForActor: async () => "workspace_default",
+  contentWorkspaceIdForMutation: async () => "workspace_created",
 }));
 vi.mock("../../../../src/media-asset-runtime", () => ({
   MediaAssetConfigurationError: class extends Error {},
@@ -1048,6 +1051,98 @@ describe("content revision endpoint", () => {
     await expect(response.json()).resolves.toEqual({
       error: "revision_conflict",
       currentRevision: 7,
+    });
+  });
+
+  describe("an error thrown by another module copy of the application package", () => {
+    // A development store can throw another module copy's error class
+    // (#409). The route still answers with the error's 4xx and its fields.
+    type OtherCopy = Awaited<ReturnType<typeof loadSecondApplicationCopy>>;
+    it.each<[string, (copy: OtherCopy) => Error, number, unknown]>([
+      [
+        "ContentRevisionValidationError",
+        (copy) =>
+          new copy.ContentRevisionValidationError({
+            "section_hero.title": "Enter at least one visible character.",
+          }),
+        422,
+        {
+          error: "validation_failed",
+          fields: {
+            "section_hero.title": "Enter at least one visible character.",
+          },
+        },
+      ],
+      [
+        "ContentRevisionConflictError",
+        (copy) => new copy.ContentRevisionConflictError(7),
+        409,
+        { error: "revision_conflict", currentRevision: 7 },
+      ],
+      [
+        "ContentRevisionIdempotencyError",
+        (copy) => new copy.ContentRevisionIdempotencyError(),
+        409,
+        { error: "idempotency_key_conflict" },
+      ],
+      [
+        "ContentWorkspaceAccessError",
+        (copy) => new copy.ContentWorkspaceAccessError(),
+        403,
+        { error: "workspace_access_denied" },
+      ],
+      [
+        "MediaSiteAccessError",
+        (copy) => new copy.MediaSiteAccessError(),
+        403,
+        { error: "workspace_access_denied" },
+      ],
+    ])("maps another copy's %s to its answer", async (_name, makeError, status, body) => {
+      const otherCopy = await loadSecondApplicationCopy();
+      mocks.save.mockRejectedValue(makeError(otherCopy));
+
+      const response = await POST(
+        request({
+          workspaceId: "workspace_home",
+          schemaVersion: "1.2.0",
+          baseRevision: 2,
+          edits: [{ path: "section_hero.title", value: "Other copy" }],
+        }),
+      );
+
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status,
+        body,
+      });
+    });
+
+    it("maps another copy's MediaValidationError on a preview grant to 409", async () => {
+      const otherCopy = await loadSecondApplicationCopy();
+      mocks.getRevisionWithBookmark.mockResolvedValue({
+        workspaceId: "workspace_home",
+        revision: 2,
+        bookmark: "historical-bookmark",
+        definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
+      });
+      mocks.grantRevisionAccess.mockRejectedValue(
+        new otherCopy.MediaValidationError("idempotencyKey"),
+      );
+
+      const response = await POST(
+        request(
+          {
+            operation: "open_preview",
+            workspaceId: "workspace_home",
+            revision: 2,
+          },
+          "conflicting-preview-grant-other-copy",
+        ),
+      );
+
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 409,
+        body: { error: "idempotency_key_conflict" },
+      });
     });
   });
 

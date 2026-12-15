@@ -13,8 +13,10 @@ import {
 } from "./campaign-channel-state";
 import {
   CampaignIdempotencyError,
+  isCampaignIdempotencyError,
   CampaignNotFoundError,
   CampaignValidationError,
+  isCampaignValidationError,
   isCampaignRequestId,
   type Campaign,
   type CampaignActor,
@@ -1254,7 +1256,7 @@ export function createCampaignTestDeliveryApplication({
       );
     } catch (error) {
       if (
-        error instanceof CampaignValidationError &&
+        isCampaignValidationError(error) &&
         error.message === "test_recipient_forbidden"
       ) {
         return recordOperation(
@@ -1381,8 +1383,8 @@ export function createCampaignTestDeliveryApplication({
         recordRejectedCommand !== undefined &&
         !commandState.accepted &&
         isCampaignRequestId(input.requestId) &&
-        (error instanceof CampaignValidationError ||
-          error instanceof CampaignIdempotencyError ||
+        (isCampaignValidationError(error) ||
+          isCampaignIdempotencyError(error) ||
           error instanceof CampaignNotFoundError ||
           error instanceof AccessDeniedError)
       ) {
@@ -1436,7 +1438,7 @@ export function createCampaignTestDeliveryApplication({
       assertResolvedRecipients(operation.recipientIds, configuredRecipients);
     } catch (error) {
       if (
-        error instanceof CampaignValidationError &&
+        isCampaignValidationError(error) &&
         error.message === "test_recipient_forbidden"
       ) {
         return null;
@@ -1582,8 +1584,8 @@ export function createCampaignTestDeliveryApplication({
         recordRejectedCommand !== undefined &&
         !accepted &&
         isCampaignRequestId(requestId) &&
-        (error instanceof CampaignValidationError ||
-          error instanceof CampaignIdempotencyError ||
+        (isCampaignValidationError(error) ||
+          isCampaignIdempotencyError(error) ||
           error instanceof CampaignNotFoundError ||
           error instanceof AccessDeniedError)
       ) {

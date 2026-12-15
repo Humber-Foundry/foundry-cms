@@ -71,6 +71,9 @@ jobs:
       - name: Build Cloudflare Workers artifact
         run: npm run build:worker
 
+      - name: Verify the custom Worker bundle reaches no server-only module
+        run: npm run verify:worker-boundary
+
       - name: Verify workerd runtime behavior
         run: npm run verify:worker
 

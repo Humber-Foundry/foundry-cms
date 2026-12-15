@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -24,8 +26,11 @@ import {
   createMcpReadApplication,
   createPublishedSiteBundle,
   createSiteApplication,
+  mcpErrorMessageHash,
+  reportableMcpErrorMessageHashes,
   type McpConnectionGrant,
   type McpReadAuditEvent,
+  type McpUnexpectedFailure,
 } from "./index";
 
 const siteId = referenceSiteDefinition.site.id;
@@ -117,6 +122,7 @@ function fixture(overrides: {
   locale?: string;
   onFind?: () => void;
   resolveConnection?: () => McpConnectionGrant | null;
+  reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 } = {}) {
   const audit: McpReadAuditEvent[] = [];
   const connection = overrides.connection ?? activeConnection();
@@ -162,9 +168,310 @@ function fixture(overrides: {
       },
       createInvocationId: () => "invocation-1",
       now: () => "2026-07-29T18:00:00.000Z",
+      ...(overrides.reportUnexpectedFailure === undefined
+        ? {}
+        : { reportUnexpectedFailure: overrides.reportUnexpectedFailure }),
     }),
   };
 }
+
+const uninterrupted = {
+  throwIfExpired() {},
+  run: <Result>(operation: () => Promise<Result>) => operation(),
+  finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
+};
+
+describe("the report of an unexpected MCP failure (#387)", () => {
+  it("names the real server-only failure by a fixed code, and the answer holds neither", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    // The real package, outside the react-server build, throws on load.
+    let serverOnlyFailure: unknown;
+    try {
+      createRequire(import.meta.url)("server-only");
+    } catch (error) {
+      serverOnlyFailure = error;
+    }
+    expect(serverOnlyFailure).toBeInstanceOf(Error);
+    expect((serverOnlyFailure as Error).message).toContain(
+      "This module cannot be imported from a Client Component module.",
+    );
+
+    const answer = application
+      .executeScoped({
+        principal,
+        operation: "foundry.workspace.open",
+        auditInput: { idempotencyKey: "open-1" },
+        context: uninterrupted,
+        async run() {
+          throw serverOnlyFailure;
+        },
+      })
+      .catch((error: unknown) => error);
+
+    await expect(answer).resolves.toMatchObject({
+      code: "TEMPORARILY_UNAVAILABLE",
+    });
+    expect(reports).toEqual([
+      {
+        operation: "foundry.workspace.open",
+        errorName: "Error",
+        errorMessage: "server_only_module_reached",
+      },
+    ]);
+    const answered = JSON.stringify(await answer);
+    expect(answered).not.toContain("server_only_module_reached");
+    expect(answered).not.toContain("Client Component");
+  });
+
+  it("keeps the hash of the exact message the real server-only package throws", () => {
+    let serverOnlyFailure: unknown;
+    try {
+      createRequire(import.meta.url)("server-only");
+    } catch (error) {
+      serverOnlyFailure = error;
+    }
+    expect(serverOnlyFailure).toBeInstanceOf(Error);
+    const message = (serverOnlyFailure as Error).message;
+
+    expect(reportableMcpErrorMessageHashes.get(mcpErrorMessageHash(message))).toBe(
+      "server_only_module_reached",
+    );
+    expect([...reportableMcpErrorMessageHashes.keys()]).toEqual([
+      mcpErrorMessageHash(message),
+    ]);
+  });
+
+  it("withholds a one-word message, even when it looks like a code", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.patch",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw new Error("private_draft_title");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.patch",
+        errorName: "Error",
+        errorMessage: "message_withheld",
+      },
+    ]);
+  });
+
+  it("withholds a class name that is not on the list, even when it is a plain identifier", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const thrown = new Error("store_read_failed");
+    thrown.name = "PrivateCustomerName";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.get",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw thrown;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.get",
+        errorName: "name_withheld",
+        errorMessage: "message_withheld",
+      },
+    ]);
+  });
+
+  it("names an error class from the runtime's own list", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const thrown = new Error("Stored title: Mk7q");
+    thrown.name = "MediaAssetConfigurationError";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.media.upload",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw thrown;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.media.upload",
+        errorName: "MediaAssetConfigurationError",
+        errorMessage: "message_withheld",
+      },
+    ]);
+  });
+
+  it("does not report request text that an error carries outside its message", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const requestText = "Secret draft title from the request";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.patch",
+        auditInput: { value: requestText },
+        context: uninterrupted,
+        async run() {
+          throw Object.assign(new Error("store_write_failed"), {
+            input: { value: requestText },
+            cause: new Error(requestText),
+          });
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.patch",
+        errorName: "Error",
+        errorMessage: "message_withheld",
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(requestText);
+  });
+
+  it("withholds an error message that may quote stored content", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const marker = "Mk7q";
+    let parseError: unknown;
+    try {
+      JSON.parse(`{"a":${marker}}`);
+    } catch (error) {
+      parseError = error;
+    }
+    expect(String(parseError)).toContain(marker);
+
+    for (const thrown of [parseError, new Error(`Row text: ${marker}`)]) {
+      await expect(
+        application.executeScoped({
+          principal,
+          operation: "foundry.content.get",
+          auditInput: {},
+          context: uninterrupted,
+          async run() {
+            throw thrown;
+          },
+        }),
+      ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+    }
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.get",
+        errorName: "SyntaxError",
+        errorMessage: "message_withheld",
+      },
+      {
+        operation: "foundry.content.get",
+        errorName: "Error",
+        errorMessage: "message_withheld",
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(marker);
+  });
+
+  it("withholds an error class name that is not a plain identifier", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const thrown = new Error("store_read_failed");
+    thrown.name = "Stored title: PrivateNameMarker";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.get",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw thrown;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.get",
+        errorName: "name_withheld",
+        errorMessage: "message_withheld",
+      },
+    ]);
+  });
+
+  it("reports nothing for an error the MCP contract names", async () => {
+    const reportUnexpectedFailure = vi.fn();
+    const { application } = fixture({ reportUnexpectedFailure });
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.patch",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw new McpReadError("STALE_REVISION", "The workspace revision changed.");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "STALE_REVISION" });
+
+    expect(reportUnexpectedFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the answer when the report itself fails", async () => {
+    const { application } = fixture({
+      reportUnexpectedFailure: () => {
+        throw new Error("log_sink_failed");
+      },
+    });
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.workspace.open",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw new Error("store_unavailable");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+  });
+});
 
 describe("site-scoped MCP read application", () => {
   it("returns typed site and schema data through the shared published-site boundary", async () => {

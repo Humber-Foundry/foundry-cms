@@ -1,7 +1,8 @@
 import {
   BlogPostOperationError,
+  isBlogPostOperationError,
   ContentApprovalInvalidError,
-  ContentPublicationIdempotencyError,
+  isContentPublicationIdempotencyError,
   ContentPublicationValidationError,
   createBlogPostOperationsApplication,
   createContentApprovalId,
@@ -308,15 +309,15 @@ export async function advanceScheduledBlogPostExecution(
     const definiteFailure =
       error instanceof ContentApprovalInvalidError ||
       error instanceof ContentPublicationValidationError ||
-      error instanceof ContentPublicationIdempotencyError ||
-      error instanceof BlogPostOperationError;
+      isContentPublicationIdempotencyError(error) ||
+      isBlogPostOperationError(error);
     outcome = definiteFailure ? "blocked" : "unknown";
     detail =
       error instanceof ContentApprovalInvalidError ||
       error instanceof ContentPublicationValidationError ||
-      error instanceof BlogPostOperationError
+      isBlogPostOperationError(error)
         ? error.code
-        : error instanceof ContentPublicationIdempotencyError
+        : isContentPublicationIdempotencyError(error)
           ? error.message
           : "scheduled_publication_result_unknown";
     outcomeId =
@@ -692,7 +693,7 @@ export async function restoreArchivedBlogPostAsDraft(input: {
   } catch (error) {
     if (
       input.environment.FOUNDRY_DB !== undefined &&
-      error instanceof BlogPostOperationError
+      isBlogPostOperationError(error)
     ) {
       const operations = createBlogPostOperationsApplication({
         store: createD1BlogPostOperationsStore(
@@ -975,7 +976,7 @@ async function prepareArchiveWithdrawal(input: {
         idempotencyKey: publicationIdempotencyKey,
       });
     } catch (error) {
-      if (!(error instanceof ContentPublicationIdempotencyError)) {
+      if (!isContentPublicationIdempotencyError(error)) {
         throw error;
       }
       const racedPublication = await findExistingArchivePublication();
@@ -1096,7 +1097,7 @@ export async function recoverArchiveBlogPostWithdrawalAccess(input: {
       occurredAt,
     });
   } catch (error) {
-    if (error instanceof BlogPostOperationError) {
+    if (isBlogPostOperationError(error)) {
       await store.recordAudit({
         siteId: installedSiteDefinition.site.id,
         postId: input.postId,
@@ -1335,7 +1336,7 @@ export async function continueArchiveBlogPostWithdrawal(input: {
     if (
       error instanceof ContentApprovalInvalidError ||
       error instanceof ContentPublicationValidationError ||
-      error instanceof BlogPostOperationError
+      isBlogPostOperationError(error)
     ) {
       const acceptedReplay = await findAcceptedReplay();
       if (acceptedReplay !== null) {
@@ -1359,7 +1360,7 @@ export async function continueArchiveBlogPostWithdrawal(input: {
         afterState: null,
         occurredAt,
       });
-      throw error instanceof BlogPostOperationError
+      throw isBlogPostOperationError(error)
         ? error
         : new BlogPostOperationError(error.code);
     }

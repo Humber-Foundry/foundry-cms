@@ -25,12 +25,13 @@ These need no browser:
 7. `npm run build`
 8. `npm run verify:bundle` (after `build`)
 9. `npm run build:worker`
-10. `npm run verify:worker` (after `build:worker`)
+10. `npm run verify:worker-boundary` (after `build:worker`)
+11. `npm run verify:worker` (after `build:worker`)
 
 These start browsers:
 
-11. `npm run test:browser`
-12. `npm run verify:whole-path`
+12. `npm run test:browser`
+13. `npm run verify:whole-path`
 
 Rules for the browser checks:
 

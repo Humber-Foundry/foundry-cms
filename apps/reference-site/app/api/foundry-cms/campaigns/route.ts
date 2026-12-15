@@ -1,11 +1,12 @@
 import {
   AccessDeniedError,
-  CampaignBulkDeliveryError,
+  isCampaignBulkDeliveryError,
   CampaignConflictError,
-  CampaignIdempotencyError,
+  isCampaignIdempotencyError,
   CampaignNotFoundError,
-  CampaignScheduleProposalError,
+  isCampaignScheduleProposalError,
   CampaignValidationError,
+  isCampaignValidationError,
   createCampaignId,
   isCampaignRequestId,
   type CampaignActor,
@@ -588,7 +589,7 @@ export async function GET(request: Request) {
       return Response.json({ error: "campaign_id_invalid" }, { status: 400 });
     }
     if (
-      error instanceof CampaignValidationError &&
+      isCampaignValidationError(error) &&
       error.message === "campaign_renderer_mismatch"
     ) {
       return Response.json({ error: error.message }, { status: 409 });
@@ -832,7 +833,7 @@ export async function POST(request: Request) {
         { status: 403 },
       );
     }
-    if (error instanceof CampaignValidationError) {
+    if (isCampaignValidationError(error)) {
       const isTestDeliveryReason =
         error.message === "provider_unhealthy" ||
         error.message === "test_recipient_forbidden" ||
@@ -860,7 +861,7 @@ export async function POST(request: Request) {
         },
       );
     }
-    if (error instanceof CampaignScheduleProposalError) {
+    if (isCampaignScheduleProposalError(error)) {
       return Response.json(
         { error: error.code },
         {
@@ -873,7 +874,7 @@ export async function POST(request: Request) {
         },
       );
     }
-    if (error instanceof CampaignBulkDeliveryError) {
+    if (isCampaignBulkDeliveryError(error)) {
       return Response.json(
         { error: error.code },
         { status: bulkRejectionStatus(error.code) },
@@ -885,7 +886,7 @@ export async function POST(request: Request) {
     if (error instanceof CampaignConflictError) {
       return Response.json({ error: error.message }, { status: 409 });
     }
-    if (error instanceof CampaignIdempotencyError) {
+    if (isCampaignIdempotencyError(error)) {
       return Response.json(
         { error: error.message },
         {

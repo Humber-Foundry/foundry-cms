@@ -1,15 +1,18 @@
 import {
   AccessDeniedError,
-  MediaAssetReferencedError,
+  isMediaAssetReferencedError,
   MediaMutationInProgressError,
-  MediaOccurrenceConflictError,
+  isMediaOccurrenceConflictError,
   MediaSiteAccessError,
+  isMediaSiteAccessError,
   MediaValidationError,
+  isMediaValidationError,
   ContentRevisionConflictError,
+  isContentRevisionConflictError,
   ContentRevisionConfigurationError,
   ContentRevisionStaleError,
-  ContentRevisionValidationError,
-  ContentWorkspaceAccessError,
+  isContentRevisionValidationError,
+  isContentWorkspaceAccessError,
   createContentActorId,
   createContentWorkspaceId,
   createMediaAssetId,
@@ -50,10 +53,12 @@ import {
   loadMediaAssetApplication,
 } from "../../../../src/media-asset-runtime";
 import {
-  contentWorkspaceIdForActor,
   loadContentRevisionApplication,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
+import {
+  contentWorkspaceIdForActor,
+} from "../../../../src/content-workspace-ids";
 import { revisionPreviewGatewayUrl } from "../../../../src/content-revision-links";
 import { inspectImageSource } from "../../../../src/image-source-metadata";
 
@@ -340,7 +345,7 @@ async function bindOccurrenceToContentRevision({
         });
       break;
     } catch (error) {
-      if (!(error instanceof ContentRevisionConflictError) || attempt === 2) {
+      if (!isContentRevisionConflictError(error) || attempt === 2) {
         throw error;
       }
       const current = await contentApplication.queries.getCurrent();
@@ -518,7 +523,7 @@ export async function POST(request: Request) {
           ...siteDefinitionReferencedMediaAssetIds(currentContent.definition),
         ];
       } catch (error) {
-        if (!(error instanceof ContentWorkspaceAccessError)) throw error;
+        if (!isContentWorkspaceAccessError(error)) throw error;
         // No revision the caller can read. That is expected only for the
         // caller's own default workspace before a draft exists — the Photos
         // page is reachable then and its gallery must still load. Any other
@@ -680,7 +685,7 @@ function mediaError(error: unknown) {
       { status: 409, headers: { "retry-after": "30" } },
     );
   }
-  if (error instanceof MediaAssetReferencedError) {
+  if (isMediaAssetReferencedError(error)) {
     // A draft can belong to another member. The HTTP response names the
     // usage category without exposing private workspace or occurrence ids.
     const usages = [...new Set(error.usages.map((usage) => {
@@ -695,21 +700,21 @@ function mediaError(error: unknown) {
       { status: 409 },
     );
   }
-  if (error instanceof MediaOccurrenceConflictError) {
+  if (isMediaOccurrenceConflictError(error)) {
     return Response.json(
       { error: "media_revision_conflict", currentRevision: error.currentRevision },
       { status: 409 },
     );
   }
-  if (error instanceof MediaValidationError || error instanceof TypeError) {
+  if (isMediaValidationError(error) || error instanceof TypeError) {
     return Response.json({ error: "validation_failed" }, { status: 422 });
   }
   if (
     error instanceof AccessIdentityError ||
     error instanceof AccessDeniedError ||
-    error instanceof ContentWorkspaceAccessError ||
+    isContentWorkspaceAccessError(error) ||
     error instanceof HumanRequestIntegrityError ||
-    error instanceof MediaSiteAccessError
+    isMediaSiteAccessError(error)
   ) {
     return Response.json({ error: "request_check_failed" }, { status: 403 });
   }
@@ -724,7 +729,7 @@ function mediaError(error: unknown) {
       { status: 503 },
     );
   }
-  if (error instanceof ContentRevisionConflictError) {
+  if (isContentRevisionConflictError(error)) {
     return Response.json(
       {
         error: "content_revision_conflict",
@@ -739,7 +744,7 @@ function mediaError(error: unknown) {
       { status: 409 },
     );
   }
-  if (error instanceof ContentRevisionValidationError) {
+  if (isContentRevisionValidationError(error)) {
     return Response.json(
       { error: "validation_failed", fields: error.fields },
       { status: 422 },

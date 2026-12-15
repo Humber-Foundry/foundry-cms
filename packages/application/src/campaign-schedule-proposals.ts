@@ -6,6 +6,7 @@ import {
   type CampaignBulkResolvedTime,
 } from "./campaign-bulk-delivery";
 import type { Campaign, CampaignId, CampaignRevisionId } from "./campaign-types";
+import { brandErrorClass } from "./error-brand";
 
 /**
  * A campaign schedule request: an app asks a person to send one newsletter at
@@ -71,6 +72,12 @@ export class CampaignScheduleProposalError extends Error {
     this.name = "CampaignScheduleProposalError";
   }
 }
+
+/** True for a CampaignScheduleProposalError from any module copy (ADR-0067). */
+export const isCampaignScheduleProposalError = brandErrorClass(
+  CampaignScheduleProposalError,
+  "CampaignScheduleProposalError",
+);
 
 export type CampaignScheduleProposalStore = Readonly<{
   findByRequest(input: {

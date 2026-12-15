@@ -12,6 +12,7 @@ import {
   CampaignIdempotencyError,
   CampaignNotFoundError,
   CampaignValidationError,
+  isCampaignValidationError,
   createCampaignId,
   createCampaignRevisionId,
   createSourcePostRevisionId,
@@ -48,7 +49,7 @@ export function stableRejectionReason(
 ): string {
   return error instanceof CampaignConflictError ||
     error instanceof CampaignNotFoundError ||
-    error instanceof CampaignValidationError ||
+    isCampaignValidationError(error) ||
     (error instanceof Error && /^[a-z][a-z0-9_]+$/u.test(error.message))
     ? error.message
     : fallback;
