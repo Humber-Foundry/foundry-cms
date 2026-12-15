@@ -2,6 +2,7 @@ import {
   AccessDeniedError,
   ContentApprovalInvalidError,
   ContentLanguageSettingsAuthorityError,
+  ContentPublicationReleaseCheckFailedError,
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
@@ -27,6 +28,7 @@ import {
 } from "../../../../src/content-revision-runtime";
 import {
   GitHubContentPublisherConfigurationError,
+  ReleaseMarkerUnavailableError,
 } from "../../../../src/github-content-publisher";
 import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
 import {
@@ -379,6 +381,20 @@ export async function POST(request: Request) {
           });
           return Response.json({ publication }, { status: 202 });
         } catch (error) {
+          // The check before the claim found that the live site's build has
+          // no release marker, so the new publish was refused. It claimed no
+          // publication row and made no commit (#386). The same answer after
+          // the claim, and every other operation, keep the resumable path.
+          if (
+            command.operation === "publish" &&
+            error instanceof ContentPublicationReleaseCheckFailedError &&
+            error.cause instanceof ReleaseMarkerUnavailableError
+          ) {
+            return Response.json(
+              { error: "release_marker_unavailable" },
+              { status: 409 },
+            );
+          }
           const domain = domainErrorResponse(error);
           if (domain !== null) {
             return domain;
