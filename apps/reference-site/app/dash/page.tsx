@@ -22,6 +22,7 @@ import { loadAnalyticsOverview } from "@/src/analytics-dashboard-runtime";
 import type { ReportingPeriodDays } from "@/src/analytics-reporting-period";
 import { loadContentPublicationQueries } from "@/src/content-publication-runtime";
 import { formatDashboardMoment } from "@/src/dashboard-time";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import {
   loadDashboardWorkspace,
   loadMutationToken,
@@ -199,6 +200,8 @@ export default async function DashboardOverviewPage({
   // named by the app that asked. See ADR-0039.
   const pendingCampaignRequests =
     await loadOverviewCampaignScheduleRequests();
+  // Every time on Overview is written here, in the site's time zone (#390).
+  const siteTimeZone = await loadSiteTimeZone();
 
   // Three stores that know nothing about each other, so they are read at the
   // same time rather than one after another.
@@ -377,7 +380,8 @@ export default async function DashboardOverviewPage({
                 draftSavedAt: contentRevision.createdAt,
                 draftRevision: contentRevision.revision,
                 editorHref: editHref,
-                formatMoment: formatDashboardMoment,
+                formatMoment: (value) =>
+                  formatDashboardMoment(value, siteTimeZone),
               })
         }
       />

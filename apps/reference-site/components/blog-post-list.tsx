@@ -39,7 +39,6 @@ import { DashboardEmptyState } from "./dashboard-empty-state";
 import { DashboardList, DashboardListRow } from "./dashboard-list";
 import { DashboardPageHeader } from "./dashboard-page-header";
 import { DashboardStateLabel } from "./dashboard-state-label";
-import { formatDashboardMoment } from "../src/dashboard-time";
 import { useBlogCommands } from "./use-blog-commands";
 
 /**
@@ -65,6 +64,7 @@ import { useBlogCommands } from "./use-blog-commands";
  */
 export function BlogPostList({
   revision,
+  draftSavedText,
   csrfToken,
   verifiedPublicPostIds,
   postSummaries,
@@ -72,6 +72,13 @@ export function BlogPostList({
   pendingScheduleRequestAgentNames,
 }: {
   revision: ContentRevision;
+  /**
+   * When this draft was last saved, written by the server in the site's time
+   * zone. The list shows this text and does not work the time out again: the
+   * server and the browser can hold different time zone rules, and the
+   * server's answer wins (#390).
+   */
+  draftSavedText: string;
   csrfToken: string;
   verifiedPublicPostIds: ReadonlyArray<BlogPostId>;
   postSummaries: ReadonlyMap<BlogPostId, BlogPostOperationalSummary>;
@@ -102,7 +109,7 @@ export function BlogPostList({
     posts,
     verifiedPublicPosts,
   );
-  const draftSaved = formatDashboardMoment(revision.createdAt);
+  const draftSaved = draftSavedText;
   // A change is on its way to the server. The old screen turned every row
   // button off while that was true, so a second command could not start on
   // top of the first. `DashboardActionMenu` never draws an action turned off,

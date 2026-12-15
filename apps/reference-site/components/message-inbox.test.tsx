@@ -28,7 +28,8 @@ function message(
 describe("message inbox", () => {
   it("shows who wrote, when, which form and a preview", () => {
     const markup = renderToStaticMarkup(
-      <MessageInbox messages={[message()]} olderCursor={null} />,
+      <MessageInbox messages={[message()]} olderCursor={null}
+        timeZone="America/Vancouver" />,
     );
 
     expect(markup).toContain("Ada Lovelace");
@@ -38,11 +39,24 @@ describe("message inbox", () => {
     expect(markup).toContain('href="/dash/forms/receipt-01"');
   });
 
+  it("writes when a message arrived in the site's time zone (#390)", () => {
+    const markup = renderToStaticMarkup(
+      <MessageInbox
+        messages={[message()]}
+        olderCursor={null}
+        timeZone="Europe/London"
+      />,
+    );
+
+    expect(markup).toContain("21 Jul 2026, 9:00 pm");
+  });
+
   it("marks a message nobody has opened yet", () => {
     const markup = renderToStaticMarkup(
       <MessageInbox
         messages={[message(), message({ receiptId: createPublicFormReceiptId("receipt-02"), read: true })]}
         olderCursor={null}
+        timeZone="America/Vancouver"
       />,
     );
 
@@ -52,12 +66,14 @@ describe("message inbox", () => {
 
   it("offers a reply link only when the visitor left an address", () => {
     const withAddress = renderToStaticMarkup(
-      <MessageInbox messages={[message()]} olderCursor={null} />,
+      <MessageInbox messages={[message()]} olderCursor={null}
+        timeZone="America/Vancouver" />,
     );
     const withoutAddress = renderToStaticMarkup(
       <MessageInbox
         messages={[message({ replyAddress: null })]}
         olderCursor={null}
+        timeZone="America/Vancouver"
       />,
     );
 
@@ -74,6 +90,7 @@ describe("message inbox", () => {
           }),
         ]}
         olderCursor={null}
+        timeZone="America/Vancouver"
       />,
     );
 
@@ -85,6 +102,7 @@ describe("message inbox", () => {
       <MessageInbox
         messages={[message({ senderName: null, replyAddress: null })]}
         olderCursor={null}
+        timeZone="America/Vancouver"
       />,
     );
 
@@ -98,6 +116,7 @@ describe("message inbox", () => {
           message({ payloadDeleted: true, preview: "", senderName: null }),
         ]}
         olderCursor={null}
+        timeZone="America/Vancouver"
       />,
     );
 
@@ -106,7 +125,8 @@ describe("message inbox", () => {
 
   it("explains an empty inbox instead of showing an empty table", () => {
     const markup = renderToStaticMarkup(
-      <MessageInbox messages={[]} olderCursor={null} />,
+      <MessageInbox messages={[]} olderCursor={null}
+        timeZone="America/Vancouver" />,
     );
 
     expect(markup).toContain("No messages yet");
@@ -117,10 +137,12 @@ describe("message inbox", () => {
       <MessageInbox
         messages={[message()]}
         olderCursor={createPublicFormReceiptId("receipt-01")}
+        timeZone="America/Vancouver"
       />,
     );
     const withoutOlder = renderToStaticMarkup(
-      <MessageInbox messages={[message()]} olderCursor={null} />,
+      <MessageInbox messages={[message()]} olderCursor={null}
+        timeZone="America/Vancouver" />,
     );
 
     expect(withOlder).toContain('href="/dash/forms?older=receipt-01"');

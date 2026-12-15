@@ -33,6 +33,7 @@ import {
   GitHubContentPublisherConfigurationError,
   ReleaseMarkerUnavailableError,
 } from "../../../../src/github-content-publisher";
+import { formatDashboardMoment } from "../../../../src/dashboard-time";
 import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
 import {
   authorizeAuthenticatedHumanIdentity,
@@ -50,6 +51,7 @@ import {
   recordedHumanMutationResult,
 } from "../../../../src/human-mutation-protocol";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
+import { loadSiteTimeZone } from "../../../../src/site-time-zone";
 
 type ApproveCommand = Readonly<{
   operation: "approve";
@@ -191,8 +193,23 @@ export async function GET(request: Request) {
     const publicationParameter = url.searchParams.get("publicationId");
     if (url.searchParams.get("view") === "history") {
       const queries = await loadContentPublicationQueries();
+      const timeZone = await loadSiteTimeZone();
+      // Each stored time keeps its value, and the server writes it as text
+      // in the site's time zone beside it. The history view shows the text
+      // and does not work the time out again (#390).
+      const history = (await queries.listHistory()).map((entry) => ({
+        ...entry,
+        requestedAtText: formatDashboardMoment(
+          entry.publication.requestedAt,
+          timeZone,
+        ),
+        events: entry.events.map((event) => ({
+          ...event,
+          occurredAtText: formatDashboardMoment(event.occurredAt, timeZone),
+        })),
+      }));
       return Response.json(
-        { history: await queries.listHistory() },
+        { history },
         { headers: { "cache-control": "no-store" } },
       );
     }

@@ -58,6 +58,75 @@ function stopServer(child) {
   }
 }
 
+/**
+ * Records every fault a person would not see but the page still had: an
+ * uncaught error, a console error (React reports a hydration mismatch there),
+ * and any answer of 500 or more, with the request that got it (#390).
+ *
+ * The browser also logs "Failed to load resource" for every 4xx answer. The
+ * decline below names a request the database does not hold, so its right
+ * answer is 404 "schedule_request_not_found". That answer, and its one console
+ * line, are expected only when the decline step has checked that exact
+ * response. So:
+ *
+ * - any 4xx answer at the decline address that the step has not checked is a
+ *   fault, a GET of the list included;
+ * - a "Failed to load resource" line at that address is let through only up
+ *   to the number of checked declines;
+ * - any other "Failed to load resource" line, such as an image 404, is a
+ *   fault.
+ */
+function watchPageFaults(page, declineUrl) {
+  const watch = {
+    faults: [],
+    refusedAtDeclineAddress: [],
+    refusalLinesAtDeclineAddress: 0,
+    checkedDeclines: new Set(),
+  };
+  page.on("pageerror", (error) =>
+    watch.faults.push(`pageerror: ${String(error)}`),
+  );
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    const url = message.location().url;
+    if (text.startsWith("Failed to load resource") && url === declineUrl) {
+      watch.refusalLinesAtDeclineAddress += 1;
+      return;
+    }
+    watch.faults.push(`console: ${text}${url ? ` (${url})` : ""}`);
+  });
+  page.on("response", (response) => {
+    const status = response.status();
+    const method = response.request().method();
+    if (status >= 500) {
+      watch.faults.push(`status ${status}: ${method} ${response.url()}`);
+    } else if (status >= 400 && response.url() === declineUrl) {
+      watch.refusedAtDeclineAddress.push(response.request());
+    }
+  });
+  return watch;
+}
+
+function expectNoPageFaults(watch, step) {
+  const unexpected = [...watch.faults];
+  for (const request of watch.refusedAtDeclineAddress) {
+    if (!watch.checkedDeclines.has(request)) {
+      unexpected.push(
+        `refused: ${request.method()} ${request.url()} was not the checked decline`,
+      );
+    }
+  }
+  if (watch.refusalLinesAtDeclineAddress > watch.checkedDeclines.size) {
+    unexpected.push(
+      `console: ${watch.refusalLinesAtDeclineAddress} "Failed to load resource" lines at the decline address, for ${watch.checkedDeclines.size} checked decline(s)`,
+    );
+  }
+  if (unexpected.length > 0) {
+    throw new Error(`page_faults:${step}\n${unexpected.join("\n")}`);
+  }
+}
+
 const scheduleRequest = {
   proposalId: "schedule_request_1",
   agentName: "client.example",
@@ -114,6 +183,10 @@ async function main() {
         viewport: { width, height: 1400 },
       });
       const page = await context.newPage();
+      const watch = watchPageFaults(
+        page,
+        `${origin}/api/foundry-cms/campaigns`,
+      );
 
       // The Newsletter list read answers with the campaign the composer saves
       // and the one request waiting for a person.
@@ -171,6 +244,10 @@ async function main() {
       await composer.locator(".rich-text-editor [contenteditable]").fill(
         "The new pontoon is finished and the winter berths are open.",
       );
+      // A fault on the way here would leave the dev indicator over the
+      // button, so it is named before the click rather than as a click that
+      // never lands.
+      expectNoPageFaults(watch, `${label}:before-save`);
       await page.getByRole("button", { name: "Save email" }).click();
 
       // The save returns to the list, and the list read above supplies the
@@ -201,10 +278,24 @@ async function main() {
       await page
         .getByRole("menuitem", { name: "Decline the app's send request" })
         .click();
-      const command = JSON.parse((await declined).postData() ?? "{}");
+      const declineRequest = await declined;
+      const command = JSON.parse(declineRequest.postData() ?? "{}");
       if (command.proposalId !== scheduleRequest.proposalId) {
         throw new Error("decline_named_the_wrong_request");
       }
+      // The request was supplied by this script, not stored, so the route
+      // must refuse it as unknown. Any other answer is a fault.
+      const declineResponse = await declineRequest.response();
+      const declineAnswer = await declineResponse?.json().catch(() => null);
+      if (
+        declineResponse?.status() !== 404 ||
+        declineAnswer?.error !== "schedule_request_not_found"
+      ) {
+        throw new Error(
+          `decline_answer_unexpected:${declineResponse?.status()}:${JSON.stringify(declineAnswer)}`,
+        );
+      }
+      watch.checkedDeclines.add(declineRequest);
 
       // Overview, for the "Needs attention" list this change also writes to.
       // Local development holds no request, so this shows the list as it
@@ -217,8 +308,14 @@ async function main() {
         fullPage: true,
       });
 
+      expectNoPageFaults(watch, `${label}:end`);
       await context.close();
     }
+  } catch (error) {
+    // A fault the page saw often has its cause only in the server's own log,
+    // such as the stack behind a 500.
+    console.error(`dev server log (tail):\n${logs.join("")}`);
+    throw error;
   } finally {
     if (browser !== undefined) await browser.close();
     stopServer(server);

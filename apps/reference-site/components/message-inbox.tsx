@@ -14,9 +14,12 @@ import { formatDashboardMoment } from "@/src/dashboard-time";
 export function MessageInbox({
   messages,
   olderCursor,
+  timeZone,
 }: {
   messages: ReadonlyArray<PublicFormInboxMessage>;
   olderCursor: PublicFormReceiptId | null;
+  /** The site's time zone, which each arrival time is written in. */
+  timeZone: string;
 }) {
   if (messages.length === 0) {
     return (
@@ -53,7 +56,7 @@ export function MessageInbox({
                     : message.preview}
               </span>
               <span className="message-meta">
-                {message.formId} form · {formatDashboardMoment(message.acceptedAt)}
+                {message.formId} form · {formatDashboardMoment(message.acceptedAt, timeZone)}
               </span>
             </a>
             {message.replyAddress !== null &&

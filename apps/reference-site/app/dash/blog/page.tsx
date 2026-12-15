@@ -4,6 +4,8 @@ import { ContentDraftRecovery } from "@/components/content-draft-recovery";
 import { DashboardPageHeader } from "@/components/dashboard-page-header";
 import { verifiedPublicBlogPostIds } from "@/components/published-blog-posts";
 import { loadBlogPostOperationalContext } from "@/src/blog-dashboard-context";
+import { formatDashboardMoment } from "@/src/dashboard-time";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import {
   loadDashboardWorkspace,
   loadMutationToken,
@@ -66,6 +68,10 @@ export default async function DashboardBlogPage({
     <main className="dashboard-main" id="main">
       <BlogPostList
         revision={contentRevision}
+        draftSavedText={formatDashboardMoment(
+          contentRevision.createdAt,
+          await loadSiteTimeZone(),
+        )}
         csrfToken={mutationToken}
         verifiedPublicPostIds={verifiedPublicBlogPostIds(definition)}
         postSummaries={summaries}

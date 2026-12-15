@@ -9,10 +9,11 @@ import {
 
 import { SpamReviewList } from "./spam-review-controls";
 
-const held: SuspectedSpamSubmission = {
+const held: SuspectedSpamSubmission & Readonly<{ acceptedAtText: string }> = {
   formId: createPublicFormId("contact"),
   receiptId: createPublicFormReceiptId("receipt-03"),
   acceptedAt: "2026-07-21T20:00:00.000Z",
+  acceptedAtText: "21 Jul 2026, 1:00 pm",
 };
 
 function render(
@@ -39,6 +40,17 @@ describe("spam review controls", () => {
     expect(markup).toContain("21 Jul 2026, 1:00 pm");
     expect(markup).not.toContain("Held submission");
     expect(markup).not.toContain("Release and notify");
+  });
+
+  it("shows when a message arrived as the server wrote it (#390)", () => {
+    // The server wrote the time in a site time zone of Europe/London. The list
+    // shows that text and does not work the time out again.
+    const markup = render({
+      suspectedSpam: [{ ...held, acceptedAtText: "21 Jul 2026, 9:00 pm" }],
+    });
+
+    expect(markup).toContain("21 Jul 2026, 9:00 pm");
+    expect(markup).not.toContain("1:00 pm");
   });
 
   it("keeps held content out of the list", () => {

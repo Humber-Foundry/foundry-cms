@@ -11,6 +11,7 @@ import { DashboardBackLink } from "@/components/dashboard-back-link";
 import { FormSubmissionControls } from "@/components/form-submission-controls";
 import { HelpTip } from "@/components/help-tip";
 import { formatDashboardMoment } from "@/src/dashboard-time";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import { loadHumanAccessRequestContext } from "@/src/human-access-runtime";
 import { createHumanMutationToken } from "@/src/human-mutation-runtime";
 import {
@@ -60,7 +61,8 @@ export default async function FormSubmissionPage({
       <h1>{summary.senderName ?? "Message"}</h1>
       <p>
         {submission.formId} form ·{" "}
-        {formatDashboardMoment(submission.acceptedAt)} · receipt{" "}
+        {formatDashboardMoment(submission.acceptedAt, await loadSiteTimeZone())}{" "}
+        · receipt{" "}
         <HelpTip label="What's a receipt?">
           The code that identifies this one message, so you or support can
           find it again exactly.

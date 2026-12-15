@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { dashboardTimeZone, formatDashboardMoment } from "./dashboard-time";
+import { formatDashboardMoment } from "./dashboard-time";
 
 describe("dashboard moment format", () => {
-  it("reads as a date and time in the site's reporting time zone", () => {
-    expect(formatDashboardMoment("2026-07-21T20:00:00.000Z")).toBe(
-      "21 Jul 2026, 1:00 pm",
-    );
-  });
-
-  it("uses one reporting time zone for the whole dashboard", () => {
-    expect(dashboardTimeZone).toBe("America/Vancouver");
+  it("reads as a date and time in the time zone it is given", () => {
+    expect(
+      formatDashboardMoment("2026-07-21T20:00:00.000Z", "America/Vancouver"),
+    ).toBe("21 Jul 2026, 1:00 pm");
+    expect(
+      formatDashboardMoment("2026-07-21T20:00:00.000Z", "Europe/London"),
+    ).toBe("21 Jul 2026, 9:00 pm");
   });
 
   it("shows an unreadable timestamp as it was stored", () => {
-    expect(formatDashboardMoment("not-a-time")).toBe("not-a-time");
+    expect(formatDashboardMoment("not-a-time", "America/Vancouver")).toBe(
+      "not-a-time",
+    );
   });
 });

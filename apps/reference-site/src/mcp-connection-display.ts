@@ -1,4 +1,7 @@
-import { mcpSupportedScopes } from "@humber-foundry/application";
+import {
+  mcpSupportedScopes,
+  type McpConnectionSummary,
+} from "@humber-foundry/application";
 
 type SupportedMcpScope = (typeof mcpSupportedScopes)[number];
 
@@ -87,4 +90,28 @@ export function mcpRelativeTime(
     }
   }
   return formatter.format(Math.round(diffSeconds / 60), "minute");
+}
+
+/**
+ * One row of the Owner's connection list, as the page sends it. The server
+ * writes when the connection was made and last used as relative phrases, read
+ * against its own clock. The table shows those phrases and does not work them
+ * out again: the browser's clock is a different clock, and a minute boundary
+ * between the server render and hydration would change the text (#390).
+ */
+export type McpConnectionRow = McpConnectionSummary &
+  Readonly<{ createdAtText: string; lastUsedAtText: string | null }>;
+
+export function mcpConnectionRows(
+  connections: ReadonlyArray<McpConnectionSummary>,
+  now: Date = new Date(),
+): ReadonlyArray<McpConnectionRow> {
+  return connections.map((connection) => ({
+    ...connection,
+    createdAtText: mcpRelativeTime(connection.createdAt, now),
+    lastUsedAtText:
+      connection.lastUsedAt === null
+        ? null
+        : mcpRelativeTime(connection.lastUsedAt, now),
+  }));
 }
