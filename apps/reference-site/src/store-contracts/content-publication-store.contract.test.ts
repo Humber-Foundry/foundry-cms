@@ -183,7 +183,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     return { store, approval, publication };
   }
 
-  // Moved from d1-content-publication-store.test.ts:140. The stored column
+  // Moved from d1-content-publication-store.test.ts. The stored column
   // and the immutability trigger stay there.
   it("persists immutable approval evidence and supersedes it with an invalidation record", async () => {
     const { store, approval } = await begin();
@@ -207,7 +207,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     await expect(store.findApproval(next.id)).resolves.toEqual(next);
   });
 
-  // Moved from d1-content-publication-store.test.ts:643. The invalidation
+  // Moved from d1-content-publication-store.test.ts. The invalidation
   // reason row stays there.
   it("durably invalidates an approval when production changes", async () => {
     const { store, approval } = await begin();
@@ -232,7 +232,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     );
   });
 
-  // Moved from d1-content-publication-store.test.ts:688.
+  // Moved from d1-content-publication-store.test.ts.
   it("claims one active publication globally and records a blocked contender", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -254,7 +254,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     });
   });
 
-  // Moved from d1-content-publication-store.test.ts:915. The publication row
+  // Moved from d1-content-publication-store.test.ts. The publication row
   // count stays there.
   it("replays a publication idempotency key without another operation", async () => {
     const { store, approval, publication } = await begin();
@@ -273,7 +273,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     ).resolves.toBeNull();
   });
 
-  // Moved from d1-content-publication-store.test.ts:934.
+  // Moved from d1-content-publication-store.test.ts.
   it("rejects an idempotency key reused for a different publish command", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -297,7 +297,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     await expect(store.findPublication(first.id)).resolves.toEqual(first);
   });
 
-  // Moved from d1-content-publication-store.test.ts:957. The audit event rows
+  // Moved from d1-content-publication-store.test.ts. The audit event rows
   // stay there.
   it("updates operational state", async () => {
     const { store, approval, publication } = await begin();
@@ -323,7 +323,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     );
   });
 
-  // Moved from d1-content-publication-store.test.ts:1171. The audit event
+  // Moved from d1-content-publication-store.test.ts. The audit event
   // rows stay there.
   it("never replaces a publication commit with a different commit", async () => {
     const { store, approval, publication } = await begin();
@@ -353,7 +353,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     );
   });
 
-  // Moved from d1-content-publication-store.test.ts:1214.
+  // Moved from d1-content-publication-store.test.ts.
   it("requires the live unexpired lease token for a holder transition", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -417,7 +417,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     ).resolves.toEqual(committed);
   });
 
-  // Moved from d1-content-publication-store.test.ts:1277.
+  // Moved from d1-content-publication-store.test.ts.
   it("refuses to renew a lease after its exact approval is invalidated", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -446,7 +446,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     ).resolves.toBe(false);
   });
 
-  // Moved from d1-content-publication-store.test.ts:1347.
+  // Moved from d1-content-publication-store.test.ts.
   it("keeps the meaningful publication discoverable ahead of a blocked contender", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -475,7 +475,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     );
   });
 
-  // Moved from d1-content-publication-store.test.ts:1375.
+  // Moved from d1-content-publication-store.test.ts.
   it("does not let a stale refresh erase reconciled commit evidence", async () => {
     const { store, approval, publication } = await begin();
     await store.saveApproval(approval);
@@ -512,7 +512,7 @@ describe.each(storeFactories)("content publication store ($name)", (factory) => 
     );
   });
 
-  // Moved from d1-content-publication-store.test.ts:1411. The audit event
+  // Moved from d1-content-publication-store.test.ts. The audit event
   // rows stay there.
   it("prevents stale refreshes from regressing deployed or verified-live state", async () => {
     const { store, approval, publication } = await begin();

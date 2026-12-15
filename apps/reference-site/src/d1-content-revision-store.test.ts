@@ -90,7 +90,7 @@ describe("D1 content revision store", () => {
     });
   }
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-revision-store.contract.test.ts, #429).
   it("writes one revision row, one audit event and the owner row for a save and its replay", async () => {
     const application = createApplication();
@@ -2394,7 +2394,7 @@ describe("D1 content revision store", () => {
     },
   );
 
-  // The access asserts of this case are in the shared suite
+  // The access checks of this case are in the shared suite
   // (store-contracts/content-revision-store.contract.test.ts, #429).
   it("writes no blog transition audit row for a refused outsider", async () => {
     const owner = createApplication();
@@ -2688,7 +2688,7 @@ describe("D1 content revision store", () => {
     ).rejects.toBeInstanceOf(ContentRevisionIdempotencyError);
   });
 
-  // The result asserts of this case are in the shared suite
+  // The result checks of this case are in the shared suite
   // (store-contracts/content-revision-store.contract.test.ts, #429).
   it("stores one receipt per workspace for an idempotency key two workspaces share", async () => {
     const otherWorkspaceId = createContentWorkspaceId("workspace_other");

@@ -136,7 +136,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     };
   }
 
-  // Moved from d1-content-revision-store.test.ts:93 ("persists immutable
+  // Moved from d1-content-revision-store.test.ts ("persists immutable
   // revisions and replays a completed key"). The row counts stay there.
   it("persists immutable revisions and replays a completed key", async () => {
     const { createApplication } = begin();
@@ -173,7 +173,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     );
   });
 
-  // Moved from d1-content-revision-store.test.ts:2412. The audit row count
+  // Moved from d1-content-revision-store.test.ts. The audit row count
   // stays there.
   it("allows explicit collaborators and rejects outsiders", async () => {
     const { createApplication } = begin();
@@ -216,7 +216,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     ).rejects.toBeInstanceOf(ContentWorkspaceAccessError);
   });
 
-  // Moved from d1-content-revision-store.test.ts:2472. The workspace row
+  // Moved from d1-content-revision-store.test.ts. The workspace row
   // count stays there.
   it("does not create a missing workspace during an access check", async () => {
     const { open } = begin();
@@ -230,7 +230,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     );
   });
 
-  // Moved from d1-content-revision-store.test.ts:2536.
+  // Moved from d1-content-revision-store.test.ts.
   it("returns the current revision when optimistic concurrency fails", async () => {
     const { createApplication } = begin();
     const application = createApplication();
@@ -256,7 +256,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     ).rejects.toEqual(new ContentRevisionConflictError(1));
   });
 
-  // Moved from d1-content-revision-store.test.ts:2733.
+  // Moved from d1-content-revision-store.test.ts.
   it("rejects a key reused for different mutation input", async () => {
     const { createApplication } = begin();
     const application = createApplication();
@@ -282,7 +282,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     ).rejects.toBeInstanceOf(ContentRevisionIdempotencyError);
   });
 
-  // Moved from d1-content-revision-store.test.ts:2757. The receipt row count
+  // Moved from d1-content-revision-store.test.ts. The receipt row count
   // stays there.
   it("scopes idempotency keys to one workspace", async () => {
     const { createApplication } = begin();

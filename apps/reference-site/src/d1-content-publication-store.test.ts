@@ -137,7 +137,7 @@ describe("D1 content publication store", () => {
     };
   }
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("stores an approval's post artifacts and refuses to change a stored approval", async () => {
     const store = createD1ContentPublicationStore(database);
@@ -636,7 +636,7 @@ describe("D1 content publication store", () => {
     );
   });
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("records the reason when production changes invalidate an approval", async () => {
     const store = createD1ContentPublicationStore(database);
@@ -882,7 +882,7 @@ describe("D1 content publication store", () => {
     ).resolves.toEqual(expect.objectContaining({ revision: 1 }));
   });
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("writes one publication row for a replayed idempotency key", async () => {
     const store = createD1ContentPublicationStore(database);
@@ -901,7 +901,7 @@ describe("D1 content publication store", () => {
     ).toEqual({ count: 1 });
   });
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("writes an append-only audit event for each operational state", async () => {
     const store = createD1ContentPublicationStore(database);
@@ -1112,7 +1112,7 @@ describe("D1 content publication store", () => {
     });
   });
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("writes no audit event for a refused commit replacement", async () => {
     const store = createD1ContentPublicationStore(database);
@@ -1194,7 +1194,7 @@ describe("D1 content publication store", () => {
     ).resolves.toBe(true);
   });
 
-  // The store-neutral asserts of this case are in the shared suite
+  // The store-neutral checks of this case are in the shared suite
   // (store-contracts/content-publication-store.contract.test.ts, #429).
   it("writes no audit event for a refused state regression", async () => {
     const store = createD1ContentPublicationStore(database);

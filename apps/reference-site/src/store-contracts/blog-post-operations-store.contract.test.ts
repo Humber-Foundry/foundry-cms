@@ -295,7 +295,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
     ).resolves.toBe(false);
   });
 
-  // Moved from d1-blog-post-operations-store.test.ts:1171. The decline row
+  // Moved from d1-blog-post-operations-store.test.ts. The decline row
   // count and the immutability trigger stay there.
   it("shows a durable schedule request in the post summary until a person declines it", async () => {
     const { app } = await begin([editor], (kind) => `${kind}_attention`);
@@ -339,7 +339,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
     })).resolves.toEqual(proposal);
   });
 
-  // Moved from d1-blog-post-operations-store.test.ts:1251.
+  // Moved from d1-blog-post-operations-store.test.ts.
   it("never resurrects an older undeclined durable request once the newest one is declined", async () => {
     const { app, setTime } = await begin();
     const olderProposal = await app.commands.proposeSchedule({
@@ -389,7 +389,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
     ).toBeNull();
   });
 
-  // Moved from d1-blog-post-operations-store.test.ts:1309.
+  // Moved from d1-blog-post-operations-store.test.ts.
   it("lets an Owner decline the same way the seeded Editor does, and refuses an actor with no active membership", async () => {
     const ownerId = createContentActorId("membership-owner-declines");
     const { app } = await begin([editor, { id: ownerId, role: "owner" }]);
@@ -473,7 +473,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
   });
 
   // The proposal and archive parts of
-  // d1-blog-post-operations-store.test.ts:4206. Cancellation needs an
+  // d1-blog-post-operations-store.test.ts. Cancellation needs an
   // approval and restore needs the D1 runtime, so those stay there.
   it("refuses a schedule request id or an archive request id reused for another post", async () => {
     const { app, store, setTime } = await begin([editor], undefined, true);

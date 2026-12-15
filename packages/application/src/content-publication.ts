@@ -1174,8 +1174,8 @@ export function createInMemoryContentPublicationStore(): ContentPublicationStore
       if (
         options?.expectedLeaseToken !== undefined &&
         (!(
-          current?.status === "requested" ||
-          (current?.status === "committed" &&
+          current.status === "requested" ||
+          (current.status === "committed" &&
             current.detail === "deployment_retry_dispatching")
         ) ||
           current.leaseToken !== options.expectedLeaseToken ||

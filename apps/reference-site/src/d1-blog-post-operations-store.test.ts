@@ -1168,7 +1168,7 @@ describe("D1 blog post operations store", () => {
     ).toEqual({ workflow_state: "editing" });
   });
 
-  // The summary and decline asserts of this case are in the shared suite
+  // The summary and decline checks of this case are in the shared suite
   // (store-contracts/blog-post-operations-store.contract.test.ts, #429).
   it("writes one immutable decline row for a declined schedule request and its retry", async () => {
     const store = createD1BlogPostOperationsStore(database);
