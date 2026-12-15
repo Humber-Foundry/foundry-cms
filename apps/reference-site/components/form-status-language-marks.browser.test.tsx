@@ -183,11 +183,11 @@ describe.each(forms)("the $name status note after a send", (form) => {
     // The check passes at once, so the form has a token to send.
     window.turnstile = {
       render: (_element, options) => {
-        options.callback?.("token");
+        (options.callback as (token: string) => void)("token");
         return "widget_1";
       },
       reset: vi.fn(),
-    } as unknown as typeof window.turnstile;
+    };
   });
 
   afterEach(() => {
