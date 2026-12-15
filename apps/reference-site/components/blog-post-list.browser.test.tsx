@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import {
   createContentActorId,
@@ -20,6 +20,12 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { BlogPostList } from "./blog-post-list";
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    serverDashboardMoment(value: string, timeZone: string): Promise<string>;
+  }
+}
 
 const workspaceId = createContentWorkspaceId("workspace_blog_dashboard");
 
@@ -151,6 +157,7 @@ describe("blog posts list browser acceptance", () => {
       root!.render(
         createElement(BlogPostList, {
           revision,
+          draftSavedText: "1 Sept 2026, 5:00 pm",
           csrfToken: "csrf-token",
           verifiedPublicPostIds: [],
           postSummaries: new Map(),
@@ -451,15 +458,22 @@ describe("blog posts list browser acceptance", () => {
    * the state `blogHasPendingSitePublish` reports as pending, and it also
    * carries a pending schedule proposal, so both banners render together.
    */
-  function renderWithPendingSchedule() {
+  function renderWithPendingSchedule(
+    saved: Readonly<{ createdAt: string; draftSavedText: string }> = {
+      createdAt: revision.createdAt,
+      draftSavedText: "1 Sept 2026, 5:00 pm",
+    },
+  ) {
     const host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     flushSync(() => {
       root!.render(
         createElement(BlogPostList, {
+          draftSavedText: saved.draftSavedText,
           revision: {
             ...revision,
+            createdAt: saved.createdAt,
             definition: {
               ...revision.definition,
               blog: {
@@ -544,6 +558,40 @@ describe("blog posts list browser acceptance", () => {
       document.querySelectorAll<HTMLButtonElement>("p button"),
     ).filter((button) => button.closest("p.connection-status") === null);
     expect(nestedButtons).toHaveLength(0);
+  });
+
+  it("shows when the draft was saved in the site time zone, whatever zone rules this browser holds (#390)", async () => {
+    // This difference does not depend on any time zone database: the site
+    // time zone is Europe/London, and nothing in the browser knows it. The
+    // list must show the server's text.
+    const createdAt = "2026-07-21T20:00:00.000Z";
+    const draftSavedText = await commands.serverDashboardMoment(
+      createdAt,
+      "Europe/London",
+    );
+    expect(draftSavedText).toBe("21 Jul 2026, 9:00 pm");
+    const host = renderWithPendingSchedule({ createdAt, draftSavedText });
+
+    expect(host.querySelector(".dash-list-note")?.textContent).toContain(
+      "You last saved this draft on 21 Jul 2026, 9:00 pm.",
+    );
+  });
+
+  it("shows when the draft was saved as the server wrote it, even where this browser's zone rules differ (#390)", async () => {
+    // From late 2026, Node's time zone data (2026e) and the test browser's
+    // older data disagree about America/Vancouver by one hour. The server's
+    // answer wins, so the list shows the server's text and does not work the
+    // time out again in the browser.
+    const createdAt = "2026-12-15T00:23:00.000Z";
+    const draftSavedText = await commands.serverDashboardMoment(
+      createdAt,
+      "America/Vancouver",
+    );
+    const host = renderWithPendingSchedule({ createdAt, draftSavedText });
+
+    expect(host.querySelector(".dash-list-note")?.textContent).toContain(
+      `You last saved this draft on ${draftSavedText}.`,
+    );
   });
 
   it("shows the empty state and its New post link on a site with no posts", async () => {
@@ -646,6 +694,7 @@ describe("blog posts list browser acceptance", () => {
     flushSync(() => {
       root!.render(
         createElement(BlogPostList, {
+          draftSavedText: "1 Sept 2026, 5:00 pm",
           revision: {
             ...revision,
             definition: {

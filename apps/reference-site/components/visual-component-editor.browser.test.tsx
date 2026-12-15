@@ -1018,6 +1018,9 @@ describe("visual component editor browser acceptance", () => {
                     requestedAt: "2026-07-27T10:00:00.000Z",
                     updatedAt: "2026-07-27T10:02:00.000Z",
                   },
+                  // The server writes each time as text in the site time
+                  // zone (#390).
+                  requestedAtText: "27 Jul 2026, 3:00 am",
                   approval: {
                     id: `approval_${"1".repeat(32)}`,
                     workspaceId: "workspace_history",
@@ -1047,6 +1050,7 @@ describe("visual component editor browser acceptance", () => {
                       deploymentId: null,
                       approvalFingerprint: "f".repeat(64),
                       occurredAt: "2026-07-27T10:01:00.000Z",
+                      occurredAtText: "27 Jul 2026, 3:01 am",
                     },
                     {
                       status: "verified-live",
@@ -1055,6 +1059,7 @@ describe("visual component editor browser acceptance", () => {
                       deploymentId: "build-browser-history",
                       approvalFingerprint: "f".repeat(64),
                       occurredAt: "2026-07-27T10:02:00.000Z",
+                      occurredAtText: "27 Jul 2026, 3:02 am",
                     },
                   ],
                 },
@@ -1092,6 +1097,10 @@ describe("visual component editor browser acceptance", () => {
     expect(host.textContent).toContain("Published history");
     expect(host.textContent).toContain("Revision 7");
     expect(host.textContent).toContain("Live — your site is up to date");
+    // Each time is the server's text, not the stored ISO value (#390).
+    expect(host.textContent).toContain("Revision 7 · 27 Jul 2026, 3:00 am");
+    expect(host.textContent).toContain("27 Jul 2026, 3:02 am");
+    expect(host.textContent).not.toContain("2026-07-27T10:02:00.000Z");
     expect(
       page.getByRole("button", { name: "Restore as new draft" }),
     ).toBeDefined();

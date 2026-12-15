@@ -5,10 +5,17 @@ import type {
   PublicFormDeliveryId,
 } from "@humber-foundry/application";
 
-import { formatDashboardMoment } from "@/src/dashboard-time";
 import { ownerAlertStopReason } from "@/src/owner-alert-status";
 
 import { useFormOperation } from "./use-form-operation";
+
+/**
+ * A stopped alert as the page sends it: `updatedAtText` is when it last
+ * changed, written by the server in the site's time zone. The table shows that
+ * text and does not work the time out again (#390).
+ */
+export type StoppedAlert = FailedPublicFormDelivery &
+  Readonly<{ updatedAtText: string }>;
 
 const outcomeMessages = {
   applied: "Sending again.",
@@ -27,7 +34,7 @@ export function OwnerNotificationTable({
   message,
   onSendAgain,
 }: {
-  failedDeliveries: ReadonlyArray<FailedPublicFormDelivery>;
+  failedDeliveries: ReadonlyArray<StoppedAlert>;
   pending: boolean;
   message: string;
   onSendAgain: (deliveryId: PublicFormDeliveryId) => void;
@@ -65,7 +72,7 @@ export function OwnerNotificationTable({
                   {delivery.formId} form
                 </a>
                 <small>
-                  {formatDashboardMoment(delivery.updatedAt)} ·{" "}
+                  {delivery.updatedAtText} ·{" "}
                   {delivery.attempts} attempt
                   {delivery.attempts === 1 ? "" : "s"}
                 </small>
@@ -99,7 +106,7 @@ export function OwnerNotificationControls({
   failedDeliveries,
 }: {
   csrfToken: string;
-  failedDeliveries: ReadonlyArray<FailedPublicFormDelivery>;
+  failedDeliveries: ReadonlyArray<StoppedAlert>;
 }) {
   const { message, pending, run } = useFormOperation(
     csrfToken,

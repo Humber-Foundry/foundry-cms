@@ -1,5 +1,6 @@
 import { DashboardPageHeader } from "@/components/dashboard-page-header";
 import { McpConnectionControls } from "@/components/mcp-connection-controls";
+import { mcpConnectionRows } from "@/src/mcp-connection-display";
 import { SettingsTabs, settingsTab } from "@/components/settings-tabs";
 import { loadMcpConnectionsForDashboard } from "@/src/mcp-dashboard-runtime";
 import { loadMutationToken } from "@/src/dashboard-page-context";
@@ -40,7 +41,8 @@ export default async function DashboardSettingsAgentsPage() {
           </a>
         </p>
         <McpConnectionControls
-          connections={mcpConnections}
+          // The server writes the relative times once (#390).
+          connections={mcpConnectionRows(mcpConnections)}
           csrfToken={mutationToken}
         />
       </section>

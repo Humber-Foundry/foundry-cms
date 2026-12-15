@@ -5,9 +5,15 @@ import type {
   SuspectedSpamSubmission,
 } from "@humber-foundry/application";
 
-import { formatDashboardMoment } from "@/src/dashboard-time";
-
 import { useFormOperation } from "./use-form-operation";
+
+/**
+ * A held message as the page sends it: `acceptedAtText` is when it arrived,
+ * written by the server in the site's time zone. The list shows that text and
+ * does not work the time out again (#390).
+ */
+export type HeldSubmission = SuspectedSpamSubmission &
+  Readonly<{ acceptedAtText: string }>;
 
 const outcomeMessages = {
   applied: "Accepted. It is in your inbox now.",
@@ -28,7 +34,7 @@ export function SpamReviewList({
   message,
   onAccept,
 }: {
-  suspectedSpam: ReadonlyArray<SuspectedSpamSubmission>;
+  suspectedSpam: ReadonlyArray<HeldSubmission>;
   canAccept: boolean;
   pending: boolean;
   message: string;
@@ -61,7 +67,7 @@ export function SpamReviewList({
                 </span>
                 <span className="message-meta">
                   {submission.formId} form ·{" "}
-                  {formatDashboardMoment(submission.acceptedAt)}
+                  {submission.acceptedAtText}
                 </span>
               </a>
               {canAccept ? (
@@ -95,7 +101,7 @@ export function SpamReviewControls({
 }: {
   csrfToken: string;
   canAccept: boolean;
-  suspectedSpam: ReadonlyArray<SuspectedSpamSubmission>;
+  suspectedSpam: ReadonlyArray<HeldSubmission>;
 }) {
   const { message, pending, run } = useFormOperation(
     csrfToken,

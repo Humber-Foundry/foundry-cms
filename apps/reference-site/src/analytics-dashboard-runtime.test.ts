@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+// The installation's site time zone, as `loadSiteTimeZone` reads it.
+const site = vi.hoisted(() => ({ timeZone: "America/Vancouver" }));
+vi.mock("./site-time-zone", () => ({
+  loadSiteTimeZone: async () => site.timeZone,
+}));
+
 import { AnalyticsPrivacyViolationError } from "@humber-foundry/application";
 import {
   homePage,
@@ -14,6 +20,7 @@ import {
   defaultReportingRange,
   defaultReportingTimeZone,
   loadAnalyticsDashboard,
+  loadAnalyticsOverview,
 } from "./analytics-dashboard-runtime";
 import { resolveReportingPeriodDays } from "./analytics-reporting-period";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -150,6 +157,45 @@ describe("the sample figures a developer sees locally", () => {
 });
 
 describe("loading the dashboard", () => {
+  it("counts days and reads figures in the site time zone (#390)", async () => {
+    site.timeZone = "Europe/London";
+    try {
+      let contextZone: string | undefined;
+      let requested: unknown;
+      const succeeds = contextThatSucceeds();
+      await loadAnalyticsOverview(authorizedContext(), {
+        // 05:00 UTC on 3 July is still 2 July in America/Vancouver, and
+        // already 3 July in Europe/London.
+        now: () => "2026-07-03T05:00:00.000Z",
+        createContext: (async (
+          humanContext: HumanAccessRequestContext,
+          now: () => string,
+          timeZone: string,
+        ) => {
+          contextZone = timeZone;
+          const application = await succeeds(humanContext, now);
+          return {
+            queries: {
+              ...application.queries,
+              overview: async (input: { range: unknown }) => {
+                requested = input.range;
+                return application.queries.overview(input as never);
+              },
+            },
+          };
+        }) as unknown as typeof createAnalyticsDashboardContext,
+      });
+
+      expect(contextZone).toBe("Europe/London");
+      expect(requested).toEqual({
+        fromLocalDate: "2026-06-27",
+        toLocalDate: "2026-07-03",
+      });
+    } finally {
+      site.timeZone = "America/Vancouver";
+    }
+  });
+
   it("shows nothing at all to a caller who is not signed in", async () => {
     expect(await loadAnalyticsDashboard(unauthorizedContext())).toBeNull();
   });

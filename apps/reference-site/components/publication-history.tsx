@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 
 import type {
   ContentPublication,
-  ContentPublicationHistoryEntry,
   ContentPublicationStatus,
 } from "@humber-foundry/application";
 
@@ -12,6 +11,7 @@ import {
   loadContentPublicationHistory,
   ownerOnlyRefusal,
   restoreContentPublication,
+  type PublicationHistoryRow,
 } from "../src/content-publication-client";
 import { HelpTip } from "./help-tip";
 
@@ -47,7 +47,7 @@ export function PublicationHistory({
   refreshKey: string;
 }) {
   const [history, setHistory] = useState<
-    ReadonlyArray<ContentPublicationHistoryEntry>
+    ReadonlyArray<PublicationHistoryRow>
   >([]);
   const [historyState, setHistoryState] = useState<
     "loading" | "loaded" | "unavailable"
@@ -171,7 +171,7 @@ export function PublicationHistory({
                 </strong>
                 <span>
                   Revision {entry.publication.revision ?? "—"} ·{" "}
-                  {entry.publication.requestedAt ?? "Time unavailable"}
+                  {entry.requestedAtText}
                 </span>
               </div>
               <dl>
@@ -201,7 +201,7 @@ export function PublicationHistory({
               <ol aria-label="Release evidence">
                 {entry.events.map((event, index) => (
                   <li key={`${event.occurredAt}:${event.status}:${index}`}>
-                    {publicationLabels[event.status]} · {event.occurredAt}
+                    {publicationLabels[event.status]} · {event.occurredAtText}
                     {event.detail === null ? "" : ` · ${event.detail}`}
                     <span>
                       Commit {event.commitSha ?? "—"} · Build{" "}

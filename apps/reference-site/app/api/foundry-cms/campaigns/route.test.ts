@@ -136,6 +136,11 @@ vi.mock("../../../../src/campaign-runtime", () => ({
   loadCampaignRequestContext: mocks.loadContext,
   readCampaignDeliveryReadiness: mocks.readDeliveryReadiness,
 }));
+// The installation's site time zone. A zone other than the default proves the
+// list writes its times in the setting, not in a fixed zone.
+vi.mock("../../../../src/site-time-zone", () => ({
+  loadSiteTimeZone: async () => "Europe/London",
+}));
 vi.mock("../../../../src/human-mutation-runtime", () => ({
   verifyHumanMutation: mocks.verifyMutation,
   executeIdempotentHumanMutation: async ({
@@ -235,6 +240,59 @@ describe("campaign endpoint", () => {
     expect(mocks.listCampaigns).toHaveBeenCalledWith({ actor: identity });
   });
 
+  it("writes when each listed email was last changed, in the site time zone (#390)", async () => {
+    const listed = {
+      campaign: {
+        id: "20000000-0000-4000-8000-000000000001",
+        lifecycleState: "draft",
+        updatedAt: "2026-07-21T20:00:00.000Z",
+      },
+      revision: { id: "30000000-0000-4000-8000-000000000001" },
+    };
+    mocks.listCampaigns.mockResolvedValue([listed]);
+    const response = await GET(
+      new Request("https://foundry.example/api/foundry-cms/campaigns"),
+    );
+    expect(response.status).toBe(200);
+    // The fields the list already had stay as they were; the text is added.
+    expect((await response.json()).campaigns).toEqual([
+      { ...listed, updatedAtText: "21 Jul 2026, 9:00 pm" },
+    ]);
+  });
+
+  it("writes when a send attempt last changed, in the site time zone (#390)", async () => {
+    mocks.render.mockResolvedValue({
+      campaignId: "20000000-0000-4000-8000-000000000001",
+      campaignFingerprint: "fingerprint-one",
+      revisionNumber: 7,
+      eligibleSubscriberCount: 412,
+    });
+    const sendOperation = {
+      id: "60000000-0000-4000-8000-000000000001",
+      state: "failed",
+      attempt: 1,
+      updatedAt: "2026-07-21T20:00:00.000Z",
+    };
+    mocks.campaignBulkState.mockResolvedValue({
+      authorization: null,
+      schedule: null,
+      sendOperation,
+    });
+
+    const response = await GET(
+      new Request(
+        "https://foundry.example/api/foundry-cms/campaigns" +
+          "?campaignId=20000000-0000-4000-8000-000000000001",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    // The report the screen already read stays as it was; the text is added.
+    expect(body.bulkState.sendOperation).toEqual(sendOperation);
+    expect(body.sendOperationUpdatedAtText).toBe("21 Jul 2026, 9:00 pm");
+  });
+
   it("reports one campaign's send state and its verified test recipients", async () => {
     // The rendered artifact names the revision it came from. The review has
     // to be read from that same revision, never from whatever is current.
@@ -278,6 +336,8 @@ describe("campaign endpoint", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.bulkState.authorization).toMatchObject({ state: "active" });
+    // No send has been tried, so there is no attempt time to write.
+    expect(body.sendOperationUpdatedAtText).toBeNull();
     // Membership ids only. A test address is a person's own mailbox and never
     // leaves the server.
     expect(body.testRecipients).toEqual({

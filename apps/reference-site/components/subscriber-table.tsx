@@ -15,9 +15,12 @@ import { formatDashboardMoment } from "@/src/dashboard-time";
 export function SubscriberTable({
   rows,
   labelledBy,
+  timeZone,
 }: {
   rows: ReadonlyArray<SubscriberDisplayRow>;
   labelledBy: string;
+  /** The site's time zone, which each consent date is written in. */
+  timeZone: string;
 }) {
   if (rows.length === 0) {
     return (
@@ -51,7 +54,7 @@ export function SubscriberTable({
             <td>
               {row.consentDate === null
                 ? "—"
-                : formatDashboardMoment(row.consentDate)}
+                : formatDashboardMoment(row.consentDate, timeZone)}
             </td>
           </tr>
         ))}
