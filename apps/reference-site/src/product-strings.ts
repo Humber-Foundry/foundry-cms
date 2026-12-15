@@ -35,6 +35,14 @@ const en = {
     latestPostsEyebrow: "Journal",
     latestPostsTitle: "Latest posts",
   },
+  /** `components/blog-index.tsx`: the blog index. */
+  blogIndex: {
+    title: "Blog",
+    emptyTitle: "There’s nothing published here yet.",
+    emptyBody:
+      "When the first piece is published, you’ll find it here. In the meantime, head back to the main site.",
+    backLink: "Back to the main site",
+  },
   /** `foundry/page-component-renderers.tsx`: the built-in proof section. */
   proofSection: {
     label: "Foundry principle and outcomes",
@@ -144,6 +152,13 @@ const fr: ProductStrings = {
   siteRenderer: {
     latestPostsEyebrow: "Journal",
     latestPostsTitle: "Derniers articles",
+  },
+  blogIndex: {
+    title: "Blogue",
+    emptyTitle: "Rien n’est encore publié ici.",
+    emptyBody:
+      "Quand le premier article sera publié, vous le trouverez ici. En attendant, retournez au site principal.",
+    backLink: "Retour au site principal",
   },
   proofSection: {
     label: "Principe Foundry et résultats",

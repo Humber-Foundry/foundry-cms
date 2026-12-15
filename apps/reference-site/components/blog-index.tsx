@@ -5,7 +5,11 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
+import { productStringsFor } from "@/src/product-strings";
 import {
+  defaultTextLanguage,
+  pageProductStringMarks,
   postCardTextLanguages,
   type PublicLanguageContext,
 } from "@/src/public-language";
@@ -116,21 +120,45 @@ export function PublicBlogPostList({
   );
 }
 
-export function BlogIndex({ definition }: { definition: SiteDefinition }) {
+/**
+ * The blog index. With no `publicLanguage` it is the `/blog` page of a
+ * `single` site, the same as before #302. With it, it is the blog of one
+ * language of a `prefixed` site, at `/<lang>/<blog word>`: `definition` is the
+ * language view, its texts are in that language, each missing translation
+ * and each product string in another language is marked, and the post links
+ * go to the posts in that language (spec #291 section 5.5, ADR-0064).
+ */
+export function BlogIndex({
+  definition,
+  language = definition.site.languages.default,
+  publicLanguage,
+}: {
+  definition: SiteDefinition;
+  language?: string;
+  publicLanguage?: PublicLanguageContext;
+}) {
   const posts = publicBlogPosts(definition);
+  const strings = productStringsFor(language).blogIndex;
+  const marks = pageProductStringMarks(publicLanguage, "blogIndex");
+  const siteNameLang = defaultTextLanguage(publicLanguage, `${definition.site.id}.name`);
   return (
     <main id="main-content" className="lh-blog-index" tabIndex={-1}>
-      <p className="lh-hand-label">{definition.site.name}</p>
-      <h1>Blog</h1>
+      <p className="lh-hand-label" {...langAttribute(siteNameLang)}>
+        {definition.site.name}
+      </p>
+      <h1 {...langAttribute(marks.title)}>{strings.title}</h1>
       {posts.length === 0 ? (
         <section className="lh-blog-empty" aria-labelledby="empty_blog_title">
-          <h2 id="empty_blog_title">There’s nothing published here yet.</h2>
-          <p>
-            When the first piece is published, you’ll find it here. In the
-            meantime, head back to the main site.
-          </p>
-          <a className="lh-button lh-button-green" href="/">
-            Back to the main site
+          <h2 id="empty_blog_title" {...langAttribute(marks.emptyTitle)}>
+            {strings.emptyTitle}
+          </h2>
+          <p {...langAttribute(marks.emptyBody)}>{strings.emptyBody}</p>
+          <a
+            className="lh-button lh-button-green"
+            href={publicLanguage?.homeHref ?? "/"}
+            {...langAttribute(marks.backLink)}
+          >
+            {strings.backLink}
           </a>
         </section>
       ) : (
@@ -140,8 +168,45 @@ export function BlogIndex({ definition }: { definition: SiteDefinition }) {
           headingTag="h2"
           layout="fullWidth"
           firstPhotoLoading="eager"
+          publicLanguage={publicLanguage}
         />
       )}
     </main>
+  );
+}
+
+/**
+ * The blog of one language of a `prefixed` site, at `/<lang>/<blog word>`,
+ * with the site header (and its language switch) and the blog footer.
+ */
+export function LanguageBlogIndex({
+  definition,
+  language,
+  publicLanguage,
+}: {
+  definition: SiteDefinition;
+  language: string;
+  publicLanguage: PublicLanguageContext;
+}) {
+  return (
+    <>
+      <SiteHeader
+        definition={definition}
+        homeHref={publicLanguage.homeHref}
+        pageHref={publicLanguage.pageHref}
+        language={language}
+        publicLanguage={publicLanguage}
+      />
+      <BlogIndex
+        definition={definition}
+        language={language}
+        publicLanguage={publicLanguage}
+      />
+      <BlogFooter
+        definition={definition}
+        homeHref={publicLanguage.homeHref}
+        language={language}
+      />
+    </>
   );
 }

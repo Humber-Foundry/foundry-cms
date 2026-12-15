@@ -266,6 +266,75 @@ export function publicLanguageContext(
 }
 
 /**
+ * The links of a blog page in `language`: the blog index when `postId` is
+ * `null`, else the post. They are the links of the home page in that
+ * language, with a language switch that opens the same blog page in each
+ * language. A post that is not shown in a language switches to that
+ * language's blog index (#302, as ADR-0061 section 3 does for a page).
+ */
+function publicBlogLanguageContext(
+  definition: SiteDefinition,
+  language: string,
+  postId: string | null,
+): PublicLanguageContext {
+  const links = publicLanguageContext(definition, language, homePage(definition).id);
+  return {
+    ...links,
+    switchLinks: definition.site.languages.available.map((candidate) => {
+      const slug = postId === null ? null : postSlugInLanguage(definition, candidate, postId);
+      return {
+        language: candidate,
+        href:
+          slug === null
+            ? blogIndexPath(definition, candidate)
+            : blogPostPath(definition, candidate, slug),
+        name: languageName(candidate),
+        current: candidate === language,
+      };
+    }),
+  };
+}
+
+/**
+ * What the blog index route of `language` draws at `/<language>/<blog word>`:
+ * the language view and the page's links, or `null` when the site does not
+ * have that language (#302).
+ */
+export function publicLanguageBlogIndex(
+  definition: SiteDefinition,
+  language: string,
+): Readonly<{ definition: SiteDefinition; publicLanguage: PublicLanguageContext }> | null {
+  if (!definition.site.languages.available.includes(language)) return null;
+  return {
+    definition: languageView(definition, language).definition,
+    publicLanguage: publicBlogLanguageContext(definition, language, null),
+  };
+}
+
+/**
+ * What the post route of `language` draws at
+ * `/<language>/<blog word>/<slug>`: the stored post whose web address in
+ * that language is `slug`, and the page's links. `null` when no public post
+ * shown in that language has that web address (#302).
+ */
+export function publicLanguageBlogPost(
+  definition: SiteDefinition,
+  language: string,
+  slug: string,
+): Readonly<{ post: BlogPost; publicLanguage: PublicLanguageContext }> | null {
+  if (!definition.site.languages.available.includes(language)) return null;
+  const shown = languageView(definition, language).definition.blog.posts.find(
+    (candidate) => candidate.slug === slug && candidate.targetVisibility === "public",
+  );
+  const post = definition.blog.posts.find(({ id }) => id === shown?.id);
+  if (post === undefined) return null;
+  return {
+    post,
+    publicLanguage: publicBlogLanguageContext(definition, language, post.id),
+  };
+}
+
+/**
  * The registered sections whose every text field shows default-language
  * text, by `pageFieldPath(page, sectionId)`. A blank field shows no text, so
  * it does not count. A section with no text at all is not here, because it
