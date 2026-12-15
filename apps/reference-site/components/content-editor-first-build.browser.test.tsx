@@ -138,7 +138,7 @@ describe("publishing before the site's first build (#386)", () => {
     await userEvent.click(publish);
 
     const message =
-      "This site has not finished its first build yet. Publishing will work after the first build is done.";
+      "This site's current build is not ready for publishing yet. Publishing will work after the next normal build finishes.";
     expect(
       await waitFor(() =>
         Array.from(host.querySelectorAll(".editor-message")).some(

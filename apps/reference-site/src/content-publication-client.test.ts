@@ -271,7 +271,7 @@ describe("releaseMarkerRefusal (#386)", () => {
 
     expect(refusal).toEqual({
       message:
-        "This site has not finished its first build yet. Publishing will work after the first build is done.",
+        "This site's current build is not ready for publishing yet. Publishing will work after the next normal build finishes.",
       technicalDetail: expect.stringContaining("release_marker_unavailable"),
     });
     expect(refusal!.message).not.toMatch(/release|marker|_|503/iu);

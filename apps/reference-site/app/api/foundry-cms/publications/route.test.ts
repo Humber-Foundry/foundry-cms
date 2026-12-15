@@ -52,6 +52,8 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
   contentWorkspaceIdForMutation: mocks.workspaceIdForMutation,
 }));
 
+import { ContentPublicationReleaseCheckFailedError } from "@humber-foundry/application";
+
 import { ReleaseMarkerUnavailableError } from "../../../../src/github-content-publisher";
 import { GET, POST } from "./route";
 
@@ -216,10 +218,15 @@ describe("content publication endpoint", () => {
     });
   });
 
-  it("refuses a publish with a stable answer when the live site has no release marker (#386)", async () => {
+  it("refuses a publish with a stable answer when the check before the claim finds no release marker (#386)", async () => {
     // A build with no release marker is never reported live, so the publish
-    // is refused before any commit. The dashboard shows the owner what to do.
-    mocks.publish.mockRejectedValue(new ReleaseMarkerUnavailableError());
+    // is refused before it claims a row. The dashboard shows the owner what
+    // to do.
+    mocks.publish.mockRejectedValue(
+      new ContentPublicationReleaseCheckFailedError(
+        new ReleaseMarkerUnavailableError(),
+      ),
+    );
     const response = await POST(
       request({
         operation: "publish",
@@ -233,6 +240,48 @@ describe("content publication endpoint", () => {
       error: "release_marker_unavailable",
     });
   });
+
+  it.each([
+    [
+      "the same answer after the claim",
+      () => new ReleaseMarkerUnavailableError(),
+    ],
+    [
+      "another failed check before the claim",
+      () =>
+        new ContentPublicationReleaseCheckFailedError(
+          new Error("release_marker_unavailable"),
+        ),
+    ],
+  ])(
+    "keeps a publish resumable for %s (#386)",
+    async (_case, failure) => {
+      mocks.publish.mockRejectedValue(failure());
+      let resumable = false;
+      mocks.executeMutation.mockImplementation(
+        async ({ execute }: { execute(): Promise<Response> }) => {
+          try {
+            return await execute();
+          } catch (error) {
+            resumable =
+              (error as Error).name === "HumanMutationExecutionResumableError";
+            return Response.json({ error: "retryable" }, { status: 503 });
+          }
+        },
+      );
+
+      const response = await POST(
+        request({
+          operation: "publish",
+          workspaceId: "workspace_publish",
+          approvalId: `approval_${"1".repeat(32)}`,
+        }),
+      );
+
+      expect(resumable).toBe(true);
+      expect(response.status).toBe(503);
+    },
+  );
 
   it("marks transient command failures resumable for the outer receipt", async () => {
     mocks.publish.mockRejectedValue(new Error("github_temporarily_unavailable"));

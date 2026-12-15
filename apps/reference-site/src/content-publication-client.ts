@@ -30,9 +30,9 @@ export type OwnerMessageWithDetail = Readonly<{
 
 /**
  * What the owner sees when the publications route refuses a publish because
- * the live site has no release marker yet (#386), or `null` for any other
- * answer. A site gets its release marker from its first normal build, so the
- * message says to wait for that build. The code stays in `technicalDetail`,
+ * the check before the claim found no release marker on the live site
+ * (#386), or `null` for any other answer. A site gets its release marker from
+ * a normal build, so the message says to wait for the next one. The code stays in `technicalDetail`,
  * which the dashboard keeps behind "Technical details" (ADR-0046 section 2).
  */
 export function releaseMarkerRefusal(
@@ -46,7 +46,7 @@ export function releaseMarkerRefusal(
   ) {
     return {
       message:
-        "This site has not finished its first build yet. Publishing will work after the first build is done.",
+        "This site's current build is not ready for publishing yet. Publishing will work after the next normal build finishes.",
       technicalDetail:
         "The live site has no release marker: /.well-known/foundry-release.json did not answer with a release (release_marker_unavailable). Nothing was published.",
     };

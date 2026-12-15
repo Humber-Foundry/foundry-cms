@@ -2,6 +2,7 @@ import {
   AccessDeniedError,
   ContentApprovalInvalidError,
   ContentLanguageSettingsAuthorityError,
+  ContentPublicationReleaseCheckFailedError,
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
@@ -380,12 +381,14 @@ export async function POST(request: Request) {
           });
           return Response.json({ publication }, { status: 202 });
         } catch (error) {
-          // The live site's build has no release marker, so the new publish
-          // was refused before any commit (#386). Other operations keep the
-          // resumable path.
+          // The check before the claim found that the live site's build has
+          // no release marker, so the new publish was refused and wrote
+          // nothing (#386). The same answer after the claim, and every other
+          // operation, keep the resumable path.
           if (
             command.operation === "publish" &&
-            error instanceof ReleaseMarkerUnavailableError
+            error instanceof ContentPublicationReleaseCheckFailedError &&
+            error.cause instanceof ReleaseMarkerUnavailableError
           ) {
             return Response.json(
               { error: "release_marker_unavailable" },

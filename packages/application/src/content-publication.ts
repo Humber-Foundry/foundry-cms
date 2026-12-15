@@ -506,6 +506,22 @@ export class ContentPublicationIdempotencyError extends Error {
 }
 
 /**
+ * The check that the approved production base is live failed before the
+ * publish claimed its row (#386). Nothing was written. The message and the
+ * cause are the probe's own, so a caller can tell why the check failed.
+ * The same failure after the claim is not wrapped: it keeps its own handling.
+ */
+export class ContentPublicationReleaseCheckFailedError extends Error {
+  override readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : "release_check_failed");
+    this.name = "ContentPublicationReleaseCheckFailedError";
+    this.cause = cause;
+  }
+}
+
+/**
  * A restore or a publish would change the site languages, the default
  * language or the address mode, and the person is not the Owner (#376).
  */
@@ -2219,7 +2235,9 @@ export function createContentPublicationApplication({
           throw headResult.reason;
         }
         if (baseIsLiveResult.status === "rejected") {
-          throw baseIsLiveResult.reason;
+          throw new ContentPublicationReleaseCheckFailedError(
+            baseIsLiveResult.reason,
+          );
         }
         if (approval.fingerprint.contentHash === base.contentHash) {
           throw new ContentPublicationValidationError(

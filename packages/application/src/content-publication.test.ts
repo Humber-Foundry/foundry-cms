@@ -37,6 +37,7 @@ import {
   ContentApprovalInvalidError,
   ContentLanguageSettingsAuthorityError,
   ContentPublicationIdempotencyError,
+  ContentPublicationReleaseCheckFailedError,
   ContentPublicationValidationError,
   createContentApprovalFingerprint,
   createContentPublicationApplication,
@@ -1081,6 +1082,53 @@ describe("content publication application", () => {
         idempotencyKey: "publish-after-probe-retry",
       }),
     ).resolves.toEqual(expect.objectContaining({ status: "committed" }));
+  });
+
+  it("names a release check that fails before the claim, and writes nothing (#386)", async () => {
+    const { app, approval } = await approve();
+    const probeFailure = new Error("release_marker_unavailable");
+    isReleaseLive.mockRejectedValueOnce(probeFailure);
+
+    const refused = app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-pre-claim-release-check",
+    });
+
+    await expect(refused).rejects.toBeInstanceOf(
+      ContentPublicationReleaseCheckFailedError,
+    );
+    await expect(refused).rejects.toThrow("release_marker_unavailable");
+    await expect(refused).rejects.toHaveProperty("cause", probeFailure);
+    expect(createCommit).not.toHaveBeenCalled();
+    await expect(app.queries.getLatest(workspaceId)).resolves.toBeNull();
+  });
+
+  it("keeps a release check that fails after the claim as it was: the publisher's own error, with the claimed row (#386)", async () => {
+    const { app, approval } = await approve();
+    const probeFailure = new Error("release_marker_unavailable");
+    // Live at the check before the claim, then unavailable when the lease is
+    // renewed after the claim.
+    isReleaseLive
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(probeFailure);
+
+    const failed = app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-post-claim-release-check",
+    });
+
+    await expect(failed).rejects.toBe(probeFailure);
+    await expect(failed).rejects.not.toBeInstanceOf(
+      ContentPublicationReleaseCheckFailedError,
+    );
+    expect(createCommit).not.toHaveBeenCalled();
+    await expect(app.queries.getLatest(workspaceId)).resolves.toEqual(
+      expect.objectContaining({ approvalId: approval.id, commitSha: null }),
+    );
   });
 
   it("invalidates drift observed by either base probe when its sibling is unavailable", async () => {

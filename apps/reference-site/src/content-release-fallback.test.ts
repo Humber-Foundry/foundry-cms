@@ -2,6 +2,7 @@ import { exportPKCS8, generateKeyPair } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ContentPublicationReleaseCheckFailedError,
   ContentRevisionConfigurationError,
   createBlogPostOperationsApplication,
   createContentActorId,
@@ -59,10 +60,14 @@ function publisherSettings() {
  * GitHub, Cloudflare and the live site, as the real publisher sees them on a
  * site whose build has no release marker. The live site answers 503 for its
  * release marker, as `/.well-known/foundry-release.json` does on such a
- * build. Any other request is refused and recorded, so a test can show that
+ * build. With `liveMarkerReads`, the first reads answer with `liveMarker`
+ * instead. A test may set both after the call. Any other request is refused and recorded, so a test can show that
  * nothing was written.
  */
-function providerFetch() {
+function providerFetch(
+  options: { liveMarker?: unknown; liveMarkerReads?: number } = {},
+) {
+  let markerReads = 0;
   const requests: string[] = [];
   const refused: string[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,9 +75,13 @@ function providerFetch() {
     const method = init?.method ?? "GET";
     requests.push(`${method} ${url.origin}${url.pathname}`);
     if (url.origin === publicOrigin) {
-      return url.pathname === "/.well-known/foundry-release.json"
-        ? Response.json({ error: "release_marker_unavailable" }, { status: 503 })
-        : Response.json({ error: "not_found" }, { status: 404 });
+      if (url.pathname !== "/.well-known/foundry-release.json") {
+        return Response.json({ error: "not_found" }, { status: 404 });
+      }
+      markerReads += 1;
+      return markerReads <= (options.liveMarkerReads ?? 0)
+        ? Response.json(options.liveMarker)
+        : Response.json({ error: "release_marker_unavailable" }, { status: 503 });
     }
     if (url.origin === "https://api.cloudflare.com") {
       if (url.pathname.endsWith("/environment_variables")) {
@@ -339,10 +348,15 @@ describe("the release commit when the build has no release marker (#386)", () =>
       idempotencyKey: "publish-release-fallback",
     });
 
+    // Only this check, before the claim, names the refusal that the
+    // dashboard shows to the owner.
     await expect(refused).rejects.toBeInstanceOf(
-      ReleaseMarkerUnavailableError,
+      ContentPublicationReleaseCheckFailedError,
     );
     await expect(refused).rejects.toThrow("release_marker_unavailable");
+    await expect(
+      refused.catch((error: unknown) => (error as Error).cause),
+    ).resolves.toBeInstanceOf(ReleaseMarkerUnavailableError);
     expect(provider.requests).toContain(
       `GET ${publicOrigin}/.well-known/foundry-release.json`,
     );
@@ -360,6 +374,57 @@ describe("the release commit when the build has no release marker (#386)", () =>
         .prepare("SELECT COUNT(*) AS count FROM content_publications")
         .first(),
     ).resolves.toEqual({ count: 0 });
+  });
+
+  it("keeps the same answer after the claim as it was: not the refusal, with the claimed row", async () => {
+    // The marker is live for both reads of the check before the claim. Then
+    // it answers 503 when the lease is renewed after the claim. That failure
+    // keeps the handling it had before #386.
+    const marker: { liveMarker?: unknown; liveMarkerReads?: number } = {};
+    const provider = providerFetch(marker);
+    const { approval, current } = await approvedWorkspace();
+    const base = /^git:([0-9a-f]{40})@content:(.+)$/u.exec(
+      current.inputs.productionBase,
+    )!;
+    marker.liveMarker = {
+      commitSha: base[1],
+      contentHash: base[2],
+      schemaVersion: approval.fingerprint.schemaVersion,
+    };
+    marker.liveMarkerReads = 2;
+
+    const publications =
+      await createContentPublicationApplicationForEnvironment(
+        withFallback(),
+        workspaceId,
+        actorId,
+      );
+    const failed = publications.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-release-fallback-after-claim",
+    });
+
+    await expect(failed).rejects.toBeInstanceOf(ReleaseMarkerUnavailableError);
+    await expect(failed).rejects.not.toBeInstanceOf(
+      ContentPublicationReleaseCheckFailedError,
+    );
+    expect(
+      provider.requests.filter((request) =>
+        request.endsWith("/.well-known/foundry-release.json"),
+      ),
+    ).toHaveLength(3);
+    // The claim wrote its row, and no commit was made.
+    expect(provider.refused).toEqual([]);
+    const rows = await database
+      .prepare(
+        "SELECT approval_id, status, commit_sha FROM content_publications",
+      )
+      .all();
+    expect(rows.results).toEqual([
+      expect.objectContaining({ approval_id: approval.id, commit_sha: null }),
+    ]);
   });
 
   it("restores an archived blog post with FOUNDRY_PRODUCTION_BASE as the release commit", async () => {

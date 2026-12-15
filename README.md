@@ -105,8 +105,9 @@ A new installation becomes ready in this order:
 3. **Publish.** The owner can publish only after the first normal build is
    live. Before that, the site answers `503` for its release marker, so
    Foundry cannot check that a publication is live, and it refuses the
-   publish. The owner sees: "This site has not finished its first build yet.
-   Publishing will work after the first build is done."
+   publish. The owner sees: "This site's current build is not ready for
+   publishing yet. Publishing will work after the next normal build
+   finishes."
 
 To check that the first build is done, make sure the release marker answers
 `200` and names the commit that Workers Builds built:
