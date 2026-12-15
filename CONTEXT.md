@@ -117,7 +117,9 @@ empty value. `/.well-known/foundry-release.json` reports the release marker.
 every new revision records in its production base. It is the release marker
 when the build has a valid one. Otherwise it is the installation's
 `FOUNDRY_PRODUCTION_BASE` setting. With neither, editing, publication and blog
-operations refuse to start (#386).
+operations refuse to start (#386). A publication also needs the release marker
+itself: a build with no release marker is never reported live, so Foundry
+refuses to publish from it until the first normal build is done.
 
 ## Design
 

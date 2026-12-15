@@ -27,6 +27,7 @@ import {
 } from "../../../../src/content-revision-runtime";
 import {
   GitHubContentPublisherConfigurationError,
+  ReleaseMarkerUnavailableError,
 } from "../../../../src/github-content-publisher";
 import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
 import {
@@ -159,6 +160,11 @@ function domainErrorResponse(error: unknown): Response | null {
   }
   if (error instanceof ContentWorkspaceAccessError) {
     return Response.json({ error: "workspace_access_denied" }, { status: 403 });
+  }
+  // The live site has no release marker, so the publish was refused before
+  // any commit. A build with no release marker cannot publish (#386).
+  if (error instanceof ReleaseMarkerUnavailableError) {
+    return Response.json({ error: "release_marker_unavailable" }, { status: 409 });
   }
   return null;
 }

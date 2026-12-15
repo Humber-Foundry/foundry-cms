@@ -52,6 +52,7 @@ vi.mock("../../../../src/content-revision-runtime", () => ({
   contentWorkspaceIdForMutation: mocks.workspaceIdForMutation,
 }));
 
+import { ReleaseMarkerUnavailableError } from "../../../../src/github-content-publisher";
 import { GET, POST } from "./route";
 
 describe("content publication endpoint", () => {
@@ -212,6 +213,24 @@ describe("content publication endpoint", () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
       error: "production_head_moved",
+    });
+  });
+
+  it("refuses a publish with a stable answer when the live site has no release marker (#386)", async () => {
+    // A build with no release marker is never reported live, so the publish
+    // is refused before any commit. The dashboard shows the owner what to do.
+    mocks.publish.mockRejectedValue(new ReleaseMarkerUnavailableError());
+    const response = await POST(
+      request({
+        operation: "publish",
+        workspaceId: "workspace_publish",
+        approvalId: `approval_${"1".repeat(32)}`,
+      }),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: "release_marker_unavailable",
     });
   });
 

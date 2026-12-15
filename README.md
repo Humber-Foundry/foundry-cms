@@ -95,6 +95,30 @@ Before deployment, apply the same migrations to both remote databases:
 npm run db:migrate:remote --workspace @humber-foundry/reference-site
 ```
 
+A new installation becomes ready in this order:
+
+1. **Install.** With `FOUNDRY_PRODUCTION_BASE` set, the owner can open the
+   dashboard, edit drafts and run blog operations. The owner cannot publish
+   yet.
+2. **The first normal build.** Workers Builds builds the production branch
+   with `WORKERS_CI_COMMIT_SHA`. That build embeds the release marker.
+3. **Publish.** The owner can publish only after the first normal build is
+   live. Before that, the site answers `503` for its release marker, so
+   Foundry cannot check that a publication is live, and it refuses the
+   publish. The owner sees: "This site has not finished its first build yet.
+   Publishing will work after the first build is done."
+
+To check that the first build is done, make sure the release marker answers
+`200` and names the commit that Workers Builds built:
+
+```sh
+curl -s -w '\n%{http_code}\n' https://<site-host>/.well-known/foundry-release.json
+```
+
+The answer is the release marker as JSON, then `200`. Its `commitSha` is the
+built commit. A `503` with `release_marker_unavailable` means that the first
+normal build has not finished yet.
+
 Foundry stores no password or login session. Owners can invite Editors or other
 Owners and activate, suspend or revoke memberships from `/dash`. Suspensions
 and revocations take effect in D1 before the member's next protected request;

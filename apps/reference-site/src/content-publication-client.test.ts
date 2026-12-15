@@ -7,6 +7,7 @@ import {
   loadContentPublication,
   loadContentPublicationHistory,
   ownerOnlyRefusal,
+  releaseMarkerRefusal,
   refreshContentPublication,
   restoreContentPublication,
   sendContentPublicationAttempt,
@@ -259,5 +260,25 @@ describe("ownerOnlyRefusal (#376)", () => {
   it("gives nothing for any other answer", () => {
     expect(ownerOnlyRefusal({ error: "approval_stale" })).toBeNull();
     expect(ownerOnlyRefusal(null)).toBeNull();
+  });
+});
+
+describe("releaseMarkerRefusal (#386)", () => {
+  it("tells the owner in plain words to wait for the first build, with the code kept for the technical details", () => {
+    const refusal = releaseMarkerRefusal({
+      error: "release_marker_unavailable",
+    });
+
+    expect(refusal).toEqual({
+      message:
+        "This site has not finished its first build yet. Publishing will work after the first build is done.",
+      technicalDetail: expect.stringContaining("release_marker_unavailable"),
+    });
+    expect(refusal!.message).not.toMatch(/release|marker|_|503/iu);
+  });
+
+  it("gives nothing for any other answer", () => {
+    expect(releaseMarkerRefusal({ error: "approval_stale" })).toBeNull();
+    expect(releaseMarkerRefusal(null)).toBeNull();
   });
 });

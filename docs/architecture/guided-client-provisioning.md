@@ -697,6 +697,14 @@ After the build succeeds, the CLI promotes the verified production deployment
 on the already Access-fronted canonical route. It does not claim success from a
 screenshot or client confirmation alone.
 
+The first build supplies the release marker. Before it, `FOUNDRY_PRODUCTION_BASE`
+lets the owner edit drafts and run blog operations, but Foundry refuses every
+publish, because a build with no release marker answers `503` and can never be
+reported live (#386). So the order is: install, then the first normal build,
+then the owner can publish. The check for this step: the release marker at
+`/.well-known/foundry-release.json` answers `200`, and its `commitSha` is the
+commit that the first build built. The README shows the `curl` command.
+
 The CLI creates or adopts the canonical hostname through Cloudflare's RUM Site
 Info API using the short-lived provisioning token's `Account Settings Write`
 authority. It records the site tag/token as non-secret configuration, enables
