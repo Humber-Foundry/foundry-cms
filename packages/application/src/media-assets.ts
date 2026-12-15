@@ -188,7 +188,7 @@ export class MediaAssetReferencedError extends Error {
   }
 }
 
-/** True for a MediaAssetReferencedError from any module copy (ADR-0066). */
+/** True for a MediaAssetReferencedError from any module copy (ADR-0067). */
 export const isMediaAssetReferencedError = brandErrorClass(
   MediaAssetReferencedError,
   "MediaAssetReferencedError",
@@ -218,7 +218,7 @@ export class MediaSiteAccessError extends Error {
   }
 }
 
-/** True for a MediaSiteAccessError from any module copy (ADR-0066). */
+/** True for a MediaSiteAccessError from any module copy (ADR-0067). */
 export const isMediaSiteAccessError = brandErrorClass(
   MediaSiteAccessError,
   "MediaSiteAccessError",
@@ -231,7 +231,7 @@ export class MediaOccurrenceConflictError extends Error {
   }
 }
 
-/** True for a MediaOccurrenceConflictError from any module copy (ADR-0066). */
+/** True for a MediaOccurrenceConflictError from any module copy (ADR-0067). */
 export const isMediaOccurrenceConflictError = brandErrorClass(
   MediaOccurrenceConflictError,
   "MediaOccurrenceConflictError",
@@ -251,7 +251,7 @@ export class MediaValidationError extends Error {
   }
 }
 
-/** True for a MediaValidationError from any module copy (ADR-0066). */
+/** True for a MediaValidationError from any module copy (ADR-0067). */
 export const isMediaValidationError = brandErrorClass(
   MediaValidationError,
   "MediaValidationError",

@@ -1,4 +1,4 @@
-# ADR-0066: An error that a development store throws is recognised by a brand guard, not by `instanceof`
+# ADR-0067: An error that a development store throws is recognised by a brand guard, not by `instanceof`
 
 - **Status:** Accepted
 - **Date:** 2026-12-14

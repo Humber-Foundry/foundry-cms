@@ -7,7 +7,7 @@ import * as application from "./index";
 /**
  * The error classes the development stores on `globalThis` throw, which a
  * route, page or service in another module copy must recognise (#409,
- * ADR-0066).
+ * ADR-0067).
  */
 const brandedClassNames = [
   "BlogPostOperationError",

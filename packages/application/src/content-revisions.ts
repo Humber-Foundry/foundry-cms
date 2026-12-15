@@ -567,7 +567,7 @@ export class ContentRevisionConflictError extends Error {
   }
 }
 
-/** True for a ContentRevisionConflictError from any module copy (ADR-0066). */
+/** True for a ContentRevisionConflictError from any module copy (ADR-0067). */
 export const isContentRevisionConflictError = brandErrorClass(
   ContentRevisionConflictError,
   "ContentRevisionConflictError",
@@ -580,7 +580,7 @@ export class ContentRevisionIdempotencyError extends Error {
   }
 }
 
-/** True for a ContentRevisionIdempotencyError from any module copy (ADR-0066). */
+/** True for a ContentRevisionIdempotencyError from any module copy (ADR-0067). */
 export const isContentRevisionIdempotencyError = brandErrorClass(
   ContentRevisionIdempotencyError,
   "ContentRevisionIdempotencyError",
@@ -596,7 +596,7 @@ export class ContentRevisionValidationError extends Error {
   }
 }
 
-/** True for a ContentRevisionValidationError from any module copy (ADR-0066). */
+/** True for a ContentRevisionValidationError from any module copy (ADR-0067). */
 export const isContentRevisionValidationError = brandErrorClass(
   ContentRevisionValidationError,
   "ContentRevisionValidationError",
@@ -669,7 +669,7 @@ export class ContentWorkspaceAccessError extends Error {
   }
 }
 
-/** True for a ContentWorkspaceAccessError from any module copy (ADR-0066). */
+/** True for a ContentWorkspaceAccessError from any module copy (ADR-0067). */
 export const isContentWorkspaceAccessError = brandErrorClass(
   ContentWorkspaceAccessError,
   "ContentWorkspaceAccessError",

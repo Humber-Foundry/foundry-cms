@@ -230,7 +230,7 @@ export class BlogPostOperationError extends Error {
   }
 }
 
-/** True for a BlogPostOperationError from any module copy (ADR-0066). */
+/** True for a BlogPostOperationError from any module copy (ADR-0067). */
 export const isBlogPostOperationError = brandErrorClass(
   BlogPostOperationError,
   "BlogPostOperationError",

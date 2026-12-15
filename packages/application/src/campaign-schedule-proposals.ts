@@ -73,7 +73,7 @@ export class CampaignScheduleProposalError extends Error {
   }
 }
 
-/** True for a CampaignScheduleProposalError from any module copy (ADR-0066). */
+/** True for a CampaignScheduleProposalError from any module copy (ADR-0067). */
 export const isCampaignScheduleProposalError = brandErrorClass(
   CampaignScheduleProposalError,
   "CampaignScheduleProposalError",

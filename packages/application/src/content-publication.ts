@@ -506,7 +506,7 @@ export class ContentPublicationIdempotencyError extends Error {
   }
 }
 
-/** True for a ContentPublicationIdempotencyError from any module copy (ADR-0066). */
+/** True for a ContentPublicationIdempotencyError from any module copy (ADR-0067). */
 export const isContentPublicationIdempotencyError = brandErrorClass(
   ContentPublicationIdempotencyError,
   "ContentPublicationIdempotencyError",

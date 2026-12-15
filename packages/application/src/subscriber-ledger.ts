@@ -281,7 +281,7 @@ export class SubscriberAlreadyExistsError extends Error {
   }
 }
 
-/** True for a SubscriberAlreadyExistsError from any module copy (ADR-0066). */
+/** True for a SubscriberAlreadyExistsError from any module copy (ADR-0067). */
 export const isSubscriberAlreadyExistsError = brandErrorClass(
   SubscriberAlreadyExistsError,
   "SubscriberAlreadyExistsError",
@@ -294,7 +294,7 @@ export class ErasedSubscriberError extends Error {
   }
 }
 
-/** True for an ErasedSubscriberError from any module copy (ADR-0066). */
+/** True for an ErasedSubscriberError from any module copy (ADR-0067). */
 export const isErasedSubscriberError = brandErrorClass(
   ErasedSubscriberError,
   "ErasedSubscriberError",

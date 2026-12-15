@@ -661,7 +661,7 @@ export class CampaignBulkDeliveryError extends Error {
   }
 }
 
-/** True for a CampaignBulkDeliveryError from any module copy (ADR-0066). */
+/** True for a CampaignBulkDeliveryError from any module copy (ADR-0067). */
 export const isCampaignBulkDeliveryError = brandErrorClass(
   CampaignBulkDeliveryError,
   "CampaignBulkDeliveryError",

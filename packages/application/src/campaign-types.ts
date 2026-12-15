@@ -449,7 +449,7 @@ export class CampaignValidationError extends Error {
   }
 }
 
-/** True for a CampaignValidationError from any module copy (ADR-0066). */
+/** True for a CampaignValidationError from any module copy (ADR-0067). */
 export const isCampaignValidationError = brandErrorClass(
   CampaignValidationError,
   "CampaignValidationError",
@@ -467,7 +467,7 @@ export class CampaignIdempotencyError extends Error {
   }
 }
 
-/** True for a CampaignIdempotencyError from any module copy (ADR-0066). */
+/** True for a CampaignIdempotencyError from any module copy (ADR-0067). */
 export const isCampaignIdempotencyError = brandErrorClass(
   CampaignIdempotencyError,
   "CampaignIdempotencyError",

@@ -1,5 +1,5 @@
 /**
- * Recognises an error class across module copies (ADR-0066).
+ * Recognises an error class across module copies (ADR-0067).
  *
  * In development, Next builds the page graph and the route-handler graph as
  * separate module copies. Each copy has its own error classes. The development
