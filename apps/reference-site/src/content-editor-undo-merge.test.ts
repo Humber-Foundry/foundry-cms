@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  findTranslation,
   listEditableSiteFields,
   referenceSiteDefinition,
+  setTranslationEntry,
   updateEditableSiteField,
   type SiteDefinition,
   type SiteDefinitionEdit,
@@ -470,5 +472,53 @@ describe("the size of the undo history (#339)", () => {
     expect(state.past).toEqual([]);
     expect(state.future).toHaveLength(100);
     expect(text(state.workingDefinition, title)).toBe("Headline 1");
+  });
+});
+
+describe("a step that differs from the confirmed French only in its basis (#339, Codex round 1)", () => {
+  // The confirmed French title is "Titre" checked against the English
+  // title. The step holds the same French text checked against older
+  // English. The other tab saves new French text, "Titre nouveau".
+  const english = text(twoLanguages, title)!;
+  const french = (value: string, basis: string) =>
+    setTranslationEntry(twoLanguages, "fr", title, { value, basis }, registry);
+  const confirmed = french("Titre", english);
+  const step = french("Titre", "Older English title");
+  const elsewhere = french("Titre nouveau", english);
+
+  function frenchEntry(definition: SiteDefinition) {
+    return findTranslation(definition, "fr", title, registry);
+  }
+
+  it("drops the undo step, because Undo would write over the other tab's French", () => {
+    let state = createContentEditorState({ definition: confirmed, revision: 1 });
+    state = contentEditorReducer(state, { type: "compose", definition: step });
+    state = contentEditorReducer(state, { type: "compose", definition: confirmed });
+    expect(state.past.at(-1)).toEqual(step);
+
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 2,
+    });
+    expect(frenchEntry(merged.workingDefinition)?.value).toBe("Titre nouveau");
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(undoNotice);
+  });
+
+  it("drops the redo step, because Redo would write over the other tab's French", () => {
+    let state = createContentEditorState({ definition: confirmed, revision: 1 });
+    state = contentEditorReducer(state, { type: "compose", definition: step });
+    state = contentEditorReducer(state, { type: "undo" });
+    expect(state.future).toEqual([step]);
+
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 2,
+    });
+    expect(frenchEntry(merged.workingDefinition)?.value).toBe("Titre nouveau");
+    expect(merged.future).toEqual([]);
+    expect(merged.historyNotice).toBe(redoNotice);
   });
 });
