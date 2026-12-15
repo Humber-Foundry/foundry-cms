@@ -270,6 +270,45 @@ describe("content publication application", () => {
     );
   });
 
+  it("refuses to approve a revision that gives one field path twice through two list items with one id, and names the path", async () => {
+    // Two service rows with one item id give one field path twice, with no
+    // repeated section id. No language view of such a revision can be made,
+    // so it is never published (ADR-0056 section 9).
+    const home = homePage(revisionApplication.saved.definition);
+    const services = home.sections.find(({ type }) => type === "services")!;
+    if (services.type !== "services") throw new Error("services_missing");
+    const [first, second] = services.items;
+    const repeatedRow = {
+      ...services,
+      items: [first!, { ...second!, id: first!.id }, ...services.items.slice(2)],
+    };
+    const definition = {
+      ...revisionApplication.saved.definition,
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.id === services.id ? repeatedRow : section,
+          ),
+        },
+      ],
+    };
+
+    const error = await createContentApprovalFingerprint(
+      { ...revisionApplication.saved, definition },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
+      "site_field_path_duplicate",
+    );
+    // A list item's fields are named after its item id.
+    expect((error as ContentPublicationValidationError).path).toMatch(
+      new RegExp(`^${first!.id}\\.`, "u"),
+    );
+  });
+
   it("hashes the full publication manifest without path or byte ambiguity", async () => {
     const jsonArtifact = {
       path: "foundry/published-site.json" as const,
