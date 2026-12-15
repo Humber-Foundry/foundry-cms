@@ -609,12 +609,6 @@ export const isContentRevisionValidationError = brandErrorClass(
 );
 
 /**
- * A draft that gives one field path twice has no language view, so it is
- * never saved (ADR-0056 section 9). This turns that error into a validation
- * failure that names the path, so the owner knows what to fix. Any other
- * error is returned as it is.
- */
-/**
  * The posts whose stored translations hold at least one of `cleared`: the
  * posts these clears change. A clear of a translation that is not stored
  * changes no post.
@@ -630,6 +624,12 @@ function postsWithClearedTranslations(
   );
 }
 
+/**
+ * A draft that gives one field path twice has no language view, so it is
+ * never saved (ADR-0056 section 9). This turns that error into a validation
+ * failure that names the path, so the owner knows what to fix. Any other
+ * error is returned as it is.
+ */
 function fieldPathConflictAsValidationError(error: unknown): unknown {
   if (!(error instanceof DuplicateEditableSiteFieldPathError)) return error;
   return new ContentRevisionValidationError({

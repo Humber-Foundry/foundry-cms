@@ -525,7 +525,7 @@ describe("content revision application", () => {
   describe("a save that sets or clears a post translation (#389)", () => {
     // Any save that sets or clears a translation of a post raises that
     // post's revision, as a field edit of the post does, and once per save.
-    // So an expected-revision check can never pass on an older view.
+    // So an expected-revision check never passes on an older post revision.
     const postA = createBlogPostId("00000000-0000-4000-8000-000000000389");
     const postB = createBlogPostId("00000000-0000-4000-8000-000000000390");
     const content = (slug: string, title: string) => ({
@@ -691,6 +691,20 @@ describe("content revision application", () => {
       ).toBeUndefined();
       expect(revisionOf(saved.definition, postB)).toBe(2);
       expect(transitions).toEqual([{ postId: postB, commandType: "blog.post.edit" }]);
+    });
+
+    it("changes no post when a save clears a post translation that is not stored", async () => {
+      const { application, transitions } = await opened("clear-389-not-stored");
+      const saved = await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        clearedTranslations: [{ language: "fr", path: `${postA}.title` }],
+        idempotencyKey: "clear-389-not-stored-save",
+      });
+      expect(saved.definition.blog.posts).toEqual(twoLanguages.blog.posts);
+      expect(transitions).toEqual([]);
     });
 
     it("changes no post when a save clears a page translation", async () => {

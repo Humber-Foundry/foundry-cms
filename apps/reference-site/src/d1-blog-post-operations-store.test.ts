@@ -150,11 +150,15 @@ describe("D1 blog post operations store", () => {
     });
   });
 
-  async function approveCurrent() {
-    const revision = await revisionApplication.queries.getCurrent();
+  async function approveCurrent(
+    application = revisionApplication,
+    approvalWorkspaceId = workspaceId,
+    approvalIdDigit = "4",
+  ) {
+    const revision = await application.queries.getCurrent();
     const approval = {
-      id: createContentApprovalId(`approval_${"4".repeat(32)}`),
-      workspaceId,
+      id: createContentApprovalId(`approval_${approvalIdDigit.repeat(32)}`),
+      workspaceId: approvalWorkspaceId,
       revision: revision.revision,
       fingerprint: await createContentApprovalFingerprint(
         revision,
@@ -3709,22 +3713,11 @@ describe("D1 blog post operations store", () => {
         },
         idempotencyKey: `create-translated-blog-post-${write}`,
       });
-      const revision = await translatedApplication.queries.getCurrent();
-      const approval = {
-        id: createContentApprovalId(
-          `approval_${(write === "field" ? "5" : "6").repeat(32)}`,
-        ),
-        workspaceId: translatedWorkspaceId,
-        revision: revision.revision,
-        fingerprint: await createContentApprovalFingerprint(
-          revision,
-          "channel-a",
-        ),
-        approvedBy: membershipId,
-        approvedAt: now,
-        invalidatedAt: null,
-      };
-      await createD1ContentPublicationStore(database).saveApproval(approval);
+      const approval = await approveCurrent(
+        translatedApplication,
+        translatedWorkspaceId,
+        write === "field" ? "5" : "6",
+      );
       const app = createBlogPostOperationsApplication({
         store: createD1BlogPostOperationsStore(database),
         now: () => operationTime,
@@ -3765,6 +3758,19 @@ describe("D1 blog post operations store", () => {
       });
 
       expect(saved.definition.blog.posts[0]!.revision).toBe(2);
+      await expect(app.commands.activateSchedule({
+        actorId,
+        siteId: referenceSiteDefinition.site.id,
+        postId: translatedPostId,
+        approvalId: approval.id,
+        resolvedTime: {
+          localDateTime: "2026-11-01T01:45:00",
+          ianaTimeZone: "America/Vancouver",
+          utcOffsetChoice: "-07:00",
+          executeAtUtc: "2026-11-01T08:45:00.000Z",
+        },
+        idempotencyKey: `reactivate-translated-${write}`,
+      })).rejects.toMatchObject({ code: "approval_stale" });
       expect(await app.queries.getSchedule(
         referenceSiteDefinition.site.id,
         schedule.id,
