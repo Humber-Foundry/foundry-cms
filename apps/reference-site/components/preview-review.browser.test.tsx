@@ -230,9 +230,9 @@ describe("Draft review screen", () => {
 describe("Draft review screen with texts to translate (#301)", () => {
   const withWork: ContentChangeSummary = {
     ...summary,
-    translationWork: [
-      { pageId: "page_home", title: "Home", path: "/", language: "fr", missing: 3, outOfDate: 1 },
-      { pageId: "page_about", title: "About us", path: "/about", language: "fr", missing: 12, outOfDate: 0 },
+    translationNeeds: [
+      { pageId: "page_home", title: "Home", language: "fr", missing: 3, outOfDate: 1 },
+      { pageId: "page_about", title: "About us", language: "fr", missing: 12, outOfDate: 0 },
     ],
   };
 

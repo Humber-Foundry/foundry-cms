@@ -27,10 +27,13 @@ import {
   authorizeAuthenticatedHumanIdentity,
   loadHumanIdentityRequestContext,
 } from "./human-access-runtime";
+import type { Metadata } from "next";
+
 import { installedPageComponentRegistry } from "@/foundry/page-components";
 
 import { PreviewCapabilityError } from "./preview-capability";
 import {
+  languagePageMetadata,
   publicLanguageRoutePage,
   type LanguageAddresses,
 } from "./public-language";
@@ -307,5 +310,25 @@ export function revisionPreviewLanguagePage(
     links.languageAddresses,
   );
   return found === null ? null : { ...found, links };
+}
+
+/**
+ * The head of a language page in the preview: the head of the public page
+ * (ADR-0062), never indexed. It reads the revision's stored definition, so
+ * it can leave out a meta tag whose text has no translation.
+ */
+export function revisionPreviewLanguageMetadata(
+  revision: RevisionPreview,
+  found: NonNullable<ReturnType<typeof revisionPreviewLanguagePage>>,
+): Metadata {
+  return {
+    robots: { index: false, follow: false },
+    ...languagePageMetadata(
+      revision.definition,
+      found.language,
+      found.page.id,
+      installedPageComponentRegistry,
+    ),
+  };
 }
 

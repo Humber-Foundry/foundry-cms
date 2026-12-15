@@ -33,7 +33,7 @@ revision it shows. That cannot work:
 - The language settings of the published site are not enough either. A draft
   can change them (ADR-0063).
 
-The project orchestrator chose option A below on 2026-12-14.
+The project orchestrator chose option A (section 3) on 2026-12-14.
 
 ## Decision
 
@@ -71,12 +71,14 @@ open the same revision's preview, with the same query:
 
 The blog has no language addresses yet. The Blog link opens the list on the
 default-language home page of the preview, and a post card opens the post
-preview at `<previewPath>/blog/<slug>`. Issue #302, or a later ticket, adds
+preview at `<previewPath>/blog/<slug>`. A post is in the default language,
+so on a `prefixed` revision the post preview's page links go to the
+default-language pages of the preview. Issue #302, or a later ticket, adds
 the language blog routes. It then adds the post preview per language, with
 `<previewPath>/<lang>/<blog word>/<slug>`, through the same
 `LanguageAddresses.post`.
 
-### 3. The page language sits on the element around the drawn site
+### 3. The page language sits on the element around the drawn site (option A)
 
 The `<html lang>` of every preview stays the default language of the
 published site, from `app/%5F%5Ffoundry/layout.tsx`, as before.
@@ -102,8 +104,8 @@ the marks inside the drawn site are the same.
   taken out gives a line with the language:
   `About us (French) — Hero: Hero title`. A change to the default-language
   text alone gives no line in the other language.
-- `translationWork` gives, for each page and each such language, the texts to
-  write and the texts to check (`contentTranslationWork`). It uses
+- `translationNeeds` gives, for each page and each such language, the texts to
+  write and the texts to check (`contentTranslationNeeds`). It uses
   `translationCounts`, so the counts are those of the page list and the page
   editor. It is absent when no page needs a text, so the summary of a
   one-language site does not change.
@@ -128,6 +130,9 @@ the marks inside the drawn site are the same.
   that the main parts of a page have the same boxes with and without the
   element.
 - The post preview has no language segment yet (section 2).
+- On the Draft review screen, a page in the warning opens the person's own
+  draft in the page editor, not the app's draft under review. The person
+  fixes a text there, or asks the app for changes.
 
 ## Alternatives considered
 

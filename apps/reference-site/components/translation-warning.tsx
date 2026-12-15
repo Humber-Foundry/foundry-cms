@@ -1,6 +1,6 @@
 import {
-  translationWorkLine,
-  type ContentTranslationWork,
+  translationNeedLine,
+  type ContentTranslationNeed,
 } from "@humber-foundry/application";
 import { languageName } from "@humber-foundry/site-definition";
 import type { MouseEvent } from "react";
@@ -16,10 +16,10 @@ export function translationWarningLine(
 }
 
 /** The work of each language, in the order the languages first appear. */
-function workByLanguage(
-  work: ReadonlyArray<ContentTranslationWork>,
-): ReadonlyArray<readonly [string, ReadonlyArray<ContentTranslationWork>]> {
-  const groups = new Map<string, ContentTranslationWork[]>();
+function needsByLanguage(
+  work: ReadonlyArray<ContentTranslationNeed>,
+): ReadonlyArray<readonly [string, ReadonlyArray<ContentTranslationNeed>]> {
+  const groups = new Map<string, ContentTranslationNeed[]>();
   for (const item of work) {
     const group = groups.get(item.language) ?? [];
     group.push(item);
@@ -40,7 +40,9 @@ function workByLanguage(
  * check").
  *
  * The Draft review screen and the page editor's Publish panel both draw this
- * component from `contentTranslationWork`, so the two never differ. It draws
+ * component from `contentTranslationNeeds`, so the two use the same rule.
+ * The review screen counts the draft under review. The Publish panel counts
+ * the draft open in the editor. It draws
  * nothing when no page needs a text, so a one-language site shows no warning.
  */
 export function TranslationWarning({
@@ -48,14 +50,14 @@ export function TranslationWarning({
   pageHref,
   onOpenPage,
 }: Readonly<{
-  work: ReadonlyArray<ContentTranslationWork>;
+  work: ReadonlyArray<ContentTranslationNeed>;
   /** The page editor's address for one page in one language. */
   pageHref: (pageId: string, language: string) => string;
   /** Lets the page editor ask about unsaved edits before it leaves. */
   onOpenPage?: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }>) {
   if (work.length === 0) return null;
-  const groups = workByLanguage(work);
+  const groups = needsByLanguage(work);
   return (
     <div className="translation-warning">
       <p className="translation-warning-title">
@@ -82,7 +84,7 @@ export function TranslationWarning({
                       : (event) => onOpenPage(event, href)
                   }
                 >
-                  {translationWorkLine(item)}
+                  {translationNeedLine(item)}
                 </a>
               </li>
             );

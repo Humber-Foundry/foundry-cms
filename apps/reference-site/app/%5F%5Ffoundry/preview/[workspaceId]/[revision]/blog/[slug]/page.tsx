@@ -11,6 +11,7 @@ import {
   buildRevisionPreviewLinks,
   loadRevisionPreview,
 } from "@/src/revision-preview-page";
+import { siteLanguages } from "@/src/site-languages";
 
 import "../../../../../../public.css";
 import "../../preview.css";
@@ -58,7 +59,15 @@ export default async function BlogPostPreviewPage(
   props: BlogPostPreviewProps,
 ) {
   const { revision, post } = await loadPostPreview(props);
-  const links = buildRevisionPreviewLinks(revision, await props.searchParams);
+  // The blog has no language addresses yet (#302), so a post is in the
+  // default language. On a revision with language addresses, its page links
+  // go to the default-language pages of this preview (ADR-0064).
+  const languages = siteLanguages(revision.definition);
+  const links = buildRevisionPreviewLinks(
+    revision,
+    await props.searchParams,
+    languages.addressMode === "prefixed" ? languages.default : undefined,
+  );
   return (
     <>
       <PreviewProvenance

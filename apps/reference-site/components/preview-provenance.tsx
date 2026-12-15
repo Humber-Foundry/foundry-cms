@@ -1,5 +1,5 @@
 import {
-  translationWorkLine,
+  translationNeedLine,
   type ContentChangeSummary,
   type ContentRevisionInputs,
   type ContentWorkspaceId,
@@ -100,12 +100,12 @@ export function PreviewProvenance({
               <ReviewLines lines={revision.mcpReview.designChanges} />
             </dd>
           </div>
-          {revision.mcpReview.translationWork === undefined ? null : (
+          {revision.mcpReview.translationNeeds === undefined ? null : (
             <div>
               <dt>Texts to translate</dt>
               <dd>
                 <ReviewLines
-                  lines={revision.mcpReview.translationWork.map(translationWorkLine)}
+                  lines={revision.mcpReview.translationNeeds.map(translationNeedLine)}
                 />
               </dd>
             </div>

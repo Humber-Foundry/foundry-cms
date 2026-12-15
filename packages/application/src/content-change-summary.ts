@@ -42,10 +42,9 @@ export type ContentPageChange = Readonly<{
  * `missing` texts to write and `outOfDate` texts to check. The counts are the
  * ones the page list and the page editor show (`translationCounts`).
  */
-export type ContentTranslationWork = Readonly<{
+export type ContentTranslationNeed = Readonly<{
   pageId: string;
   title: string;
-  path: string;
   language: string;
   missing: number;
   outOfDate: number;
@@ -71,18 +70,19 @@ export type ContentChangeSummary = Readonly<{
    * language has none there. Absent when no page needs a text, so the
    * summary of a one-language site does not change (#301).
    */
-  translationWork?: ReadonlyArray<ContentTranslationWork>;
+  translationNeeds?: ReadonlyArray<ContentTranslationNeed>;
 }>;
 
-function countWords(count: number, words: string) {
+/** "1 text to write", "12 texts to check". */
+function textCountPhrase(count: number, words: string) {
   return `${count} ${count === 1 ? "text" : "texts"} ${words}`;
 }
 
 /** One line for one page in one language: "About us (French) — 12 texts to write, 2 texts to check". */
-export function translationWorkLine(work: ContentTranslationWork): string {
+export function translationNeedLine(work: ContentTranslationNeed): string {
   const parts = [
-    ...(work.missing > 0 ? [countWords(work.missing, "to write")] : []),
-    ...(work.outOfDate > 0 ? [countWords(work.outOfDate, "to check")] : []),
+    ...(work.missing > 0 ? [textCountPhrase(work.missing, "to write")] : []),
+    ...(work.outOfDate > 0 ? [textCountPhrase(work.outOfDate, "to check")] : []),
   ];
   return `${work.title} (${languageName(work.language)}) — ${parts.join(", ")}`;
 }
@@ -97,17 +97,15 @@ export function translationWorkLine(work: ContentTranslationWork): string {
  * list. A missing or out-of-date translation does not stop a publish
  * (spec #291 decision 6).
  */
-export function contentTranslationWork(
+export function contentTranslationNeeds(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
-): ReadonlyArray<ContentTranslationWork> {
-  const { languages } = definition.site;
-  const others = languages.available.filter((tag) => tag !== languages.default);
-  const counts = others.map(
+): ReadonlyArray<ContentTranslationNeed> {
+  const counts = otherLanguages(definition).map(
     (language) =>
       [language, translationCounts(definition, language, pageComponents)] as const,
   );
-  const work: ContentTranslationWork[] = [];
+  const work: ContentTranslationNeed[] = [];
   for (const page of definition.pages) {
     for (const [language, count] of counts) {
       if (!isShownInLanguage(page, language)) continue;
@@ -116,7 +114,6 @@ export function contentTranslationWork(
       work.push({
         pageId: page.id,
         title: pageDisplayTitle(page),
-        path: pagePath(page),
         language,
         missing,
         outOfDate,
@@ -210,6 +207,12 @@ function sectionLanguageLines(
   ];
 }
 
+/** The site languages other than the default language, in site order. */
+function otherLanguages(definition: SiteDefinition): string[] {
+  const { languages } = definition.site;
+  return languages.available.filter((tag) => tag !== languages.default);
+}
+
 /**
  * The stored translations of one language, by field path, as text a
  * comparison can use. A site that does not have the language has none.
@@ -238,7 +241,7 @@ function summaryLine(title: string, entries: ReadonlyArray<string>) {
   return `${title} — ${entries.join(", ")}`;
 }
 
-/** The heading of the changes to one language's text under one heading. */
+/** The bucket key of the changes to one language's text under one heading. */
 function languageBucketKey(key: string, language: string) {
   return `${key}@${language}`;
 }
@@ -342,11 +345,12 @@ export function createContentChangeSummary(input: {
   // default-language text alone is not: the translation did not change, and
   // the "to check" count says that it needs a look.
   const draftFieldsByPath = new Map(draftFields.map((field) => [field.path, field]));
-  const { languages } = input.draft.site;
-  const otherLanguages = languages.available.filter(
-    (tag) => tag !== languages.default,
-  );
-  for (const language of otherLanguages) {
+  const draftLanguages = otherLanguages(input.draft);
+  /** Whether a heading has a change in the default or any other language. */
+  const changedInAnyLanguage = (key: string) =>
+    buckets.has(key) ||
+    draftLanguages.some((tag) => buckets.has(languageBucketKey(key, tag)));
+  for (const language of draftLanguages) {
     const before = storedTranslationValues(input.base, language);
     const after = storedTranslationValues(input.draft, language);
     for (const path of new Set([...after.keys(), ...before.keys()])) {
@@ -474,7 +478,7 @@ export function createContentChangeSummary(input: {
       content: [],
       design: [],
     };
-    const languageFields = otherLanguages.flatMap((language) => {
+    const languageFields = draftLanguages.flatMap((language) => {
       const found = buckets.get(languageBucketKey(`page:${page.id}`, language));
       return found === undefined
         ? []
@@ -521,7 +525,7 @@ export function createContentChangeSummary(input: {
   /** The lines of one heading, then one line for each other language. */
   function emitWithLanguages(title: string, key: string) {
     emit(title, key);
-    for (const language of otherLanguages) {
+    for (const language of draftLanguages) {
       emit(
         `${title} (${languageName(language)})`,
         languageBucketKey(key, language),
@@ -568,10 +572,7 @@ export function createContentChangeSummary(input: {
     if (page.state !== "changed") continue;
     effects.push(`The page at ${page.path} changes.`);
   }
-  if (
-    [blogTitle, ...otherLanguages.map((tag) => languageBucketKey(blogTitle, tag))]
-      .some((key) => buckets.has(key))
-  ) {
+  if (changedInAnyLanguage(blogTitle)) {
     effects.push("The blog changes.");
   }
   // A new address mode moves every page. Redirects are out of scope for v1
@@ -584,25 +585,20 @@ export function createContentChangeSummary(input: {
         : "Pages go back to addresses without a language. Every address that starts with a language stops working. Blog addresses do not change.",
     );
   }
-  if (
-    [
-      siteSettingsTitle,
-      ...otherLanguages.map((tag) => languageBucketKey(siteSettingsTitle, tag)),
-    ].some((key) => buckets.has(key))
-  ) {
+  if (changedInAnyLanguage(siteSettingsTitle)) {
     effects.push("Settings that every page shares change.");
   }
   if (effects.length === 0) {
     effects.push("Nothing on the public site changes.");
   }
-  const translationWork = contentTranslationWork(input.draft, pageComponents);
+  const translationNeeds = contentTranslationNeeds(input.draft, pageComponents);
   return Object.freeze({
     pages: Object.freeze(pages),
     changedDocuments: Object.freeze(changedDocuments),
     designChanges: Object.freeze(designChanges),
     publicEffect: [...effects, reviewDisclaimer].join(" "),
-    ...(translationWork.length === 0
+    ...(translationNeeds.length === 0
       ? {}
-      : { translationWork: Object.freeze(translationWork) }),
+      : { translationNeeds: Object.freeze(translationNeeds) }),
   });
 }

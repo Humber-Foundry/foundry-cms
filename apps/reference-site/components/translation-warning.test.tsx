@@ -9,9 +9,9 @@ const pageHref = (pageId: string, language: string) =>
   editorPageHref("/dash/pages", pageId, language);
 
 const work = [
-  { pageId: "page_home", title: "Home", path: "/", language: "fr", missing: 3, outOfDate: 0 },
-  { pageId: "page_about", title: "About us", path: "/about", language: "fr", missing: 0, outOfDate: 2 },
-  { pageId: "page_about", title: "About us", path: "/about", language: "de", missing: 1, outOfDate: 0 },
+  { pageId: "page_home", title: "Home", language: "fr", missing: 3, outOfDate: 0 },
+  { pageId: "page_about", title: "About us", language: "fr", missing: 0, outOfDate: 2 },
+  { pageId: "page_about", title: "About us", language: "de", missing: 1, outOfDate: 0 },
 ];
 
 describe("translation warning (#301)", () => {

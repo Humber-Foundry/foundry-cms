@@ -38,7 +38,6 @@ export async function generateMetadata(
  * links to its home page inside this preview (#301, ADR-0064). The chooser
  * is in the revision's default language.
  */
-
 export default async function RevisionPreviewPage(
   props: RevisionPreviewPageProps,
 ) {

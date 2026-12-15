@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import {
-  contentTranslationWork,
+  contentTranslationNeeds,
   type ContentRevision,
 } from "@humber-foundry/application";
 import {
@@ -439,11 +439,11 @@ export function ContentEditor({
   );
   // The pages that still need texts in another language. The Publish panel
   // warns with them, and the Draft review screen warns with the same list
-  // (`contentTranslationWork`, #301). A warning never stops a publish
+  // (`contentTranslationNeeds`, #301). A warning never stops a publish
   // (spec #291 decision 6).
-  const translationWork = useMemo(
+  const translationNeeds = useMemo(
     () =>
-      contentTranslationWork(
+      contentTranslationNeeds(
         state.workingDefinition,
         installedPageComponentRegistry,
       ),
@@ -2198,7 +2198,7 @@ export function ContentEditor({
           </li>
         </ol>
         <TranslationWarning
-          work={translationWork}
+          work={translationNeeds}
           pageHref={(pageId, tag) =>
             editorPageHref(
               activeWorkspaceUrl,

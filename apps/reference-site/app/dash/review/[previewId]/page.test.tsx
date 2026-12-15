@@ -179,12 +179,12 @@ describe("Draft review screen with texts to translate (#301)", () => {
     vi.clearAllMocks();
   });
 
-  const translationWork = [
-    { pageId: "page_about", title: "About us", path: "/about", language: "fr", missing: 12, outOfDate: 2 },
+  const translationNeeds = [
+    { pageId: "page_about", title: "About us", language: "fr", missing: 12, outOfDate: 2 },
   ];
 
   it("warns above the answer, with a closed list of pages", async () => {
-    const markup = await markupFor(review({ translationWork }));
+    const markup = await markupFor(review({ translationNeeds }));
 
     const warning = markup.indexOf("French: 1 page needs updating");
     expect(warning).toBeGreaterThan(-1);
@@ -199,7 +199,7 @@ describe("Draft review screen with texts to translate (#301)", () => {
     const answer = (markup: string) =>
       markup.slice(markup.indexOf('aria-labelledby="review-decision"'));
 
-    const withWarning = answer(await markupFor(review({ translationWork })));
+    const withWarning = answer(await markupFor(review({ translationNeeds })));
     const without = answer(await markupFor(review()));
 
     expect(withWarning).toContain("Approve this draft");

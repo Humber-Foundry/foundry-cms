@@ -15,7 +15,7 @@ import {
 
 import {
   createContentChangeSummary,
-  translationWorkLine,
+  translationNeedLine,
 } from "./content-change-summary";
 
 function aboutPage(definition: SiteDefinition): SitePage {
@@ -791,7 +791,7 @@ describe("content change summary across languages (#301)", () => {
     const written = setTranslation(twoLanguages, "fr", heroTitle, "À propos");
     const draft = editAboutHero(written, { title: "About the new studio" });
 
-    const work = createContentChangeSummary({ base: written, draft }).translationWork;
+    const work = createContentChangeSummary({ base: written, draft }).translationNeeds;
     const about = work?.find(({ pageId }) => pageId === "page_about");
     expect(about).toMatchObject({
       pageId: "page_about",
@@ -816,26 +816,24 @@ describe("content change summary across languages (#301)", () => {
     const work = createContentChangeSummary({
       base: englishOnly,
       draft: englishOnly,
-    }).translationWork;
+    }).translationNeeds;
     expect(work?.map(({ pageId }) => pageId)).not.toContain("page_about");
   });
 
   it("writes one line per page and language", () => {
     expect(
-      translationWorkLine({
+      translationNeedLine({
         pageId: "page_about",
         title: "About us",
-        path: "/about",
         language: "fr",
         missing: 12,
         outOfDate: 1,
       }),
     ).toBe("About us (French) — 12 texts to write, 1 text to check");
     expect(
-      translationWorkLine({
+      translationNeedLine({
         pageId: "page_about",
         title: "About us",
-        path: "/about",
         language: "fr",
         missing: 0,
         outOfDate: 2,
@@ -863,7 +861,7 @@ describe("content change summary across languages (#301)", () => {
         "The page at /about changes. " +
         "This review does not approve or publish anything.",
     });
-    expect("translationWork" in summary).toBe(false);
+    expect("translationNeeds" in summary).toBe(false);
   });
 });
 

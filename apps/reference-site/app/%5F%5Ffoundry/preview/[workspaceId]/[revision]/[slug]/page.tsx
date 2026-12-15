@@ -3,15 +3,14 @@ import { notFound } from "next/navigation";
 
 import { homePageSlug } from "@humber-foundry/site-definition";
 
-import { installedPageComponentRegistry } from "@/foundry/page-components";
 import { PreviewLanguagePage } from "@/components/preview-language-page";
 import { PreviewProvenance } from "@/components/preview-provenance";
 import { SiteRenderer } from "@/components/site-renderer";
-import { languagePageMetadata } from "@/src/public-language";
 import { findPublicPage, pageRouteMetadata } from "@/src/public-page";
 import {
   buildRevisionPreviewLinks,
   loadRevisionPreview,
+  revisionPreviewLanguageMetadata,
   revisionPreviewLanguagePage,
 } from "@/src/revision-preview-page";
 import { siteLanguages } from "@/src/site-languages";
@@ -65,38 +64,34 @@ async function loadPagePreview(props: SitePagePreviewProps) {
       await props.searchParams,
     );
     if (found === null) notFound();
-    return { revision, page: found.page, language: found };
+    return { revision, page: found.page, languagePage: found };
   }
   const page = findPublicPage(revision.definition, params.slug);
   if (page === null) {
     notFound();
   }
-  return { revision, page, language: null };
+  return { revision, page, languagePage: null };
 }
 
 export async function generateMetadata(
   props: SitePagePreviewProps,
 ): Promise<Metadata> {
-  const { revision, page, language } = await loadPagePreview(props);
+  const { revision, page, languagePage } = await loadPagePreview(props);
+  if (languagePage !== null) {
+    return revisionPreviewLanguageMetadata(revision, languagePage);
+  }
   return {
     robots: { index: false, follow: false },
-    ...(language === null
-      ? pageRouteMetadata(revision.definition, page)
-      : languagePageMetadata(
-          revision.definition,
-          language.language,
-          page.id,
-          installedPageComponentRegistry,
-        )),
+    ...pageRouteMetadata(revision.definition, page),
   };
 }
 
 export default async function SitePagePreviewPage(
   props: SitePagePreviewProps,
 ) {
-  const { revision, page, language } = await loadPagePreview(props);
-  if (language !== null) {
-    return <PreviewLanguagePage revision={revision} found={language} />;
+  const { revision, page, languagePage } = await loadPagePreview(props);
+  if (languagePage !== null) {
+    return <PreviewLanguagePage revision={revision} found={languagePage} />;
   }
   const links = buildRevisionPreviewLinks(revision, await props.searchParams);
   return (

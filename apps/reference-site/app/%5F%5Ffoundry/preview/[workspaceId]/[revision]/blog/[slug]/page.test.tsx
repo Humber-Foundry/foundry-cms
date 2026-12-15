@@ -192,3 +192,32 @@ describe("blog post revision preview route", () => {
     ).rejects.toThrow("not_found");
   });
 });
+
+describe("blog post preview on a site with language addresses (#301)", () => {
+  it("sends a page link to the default-language page of the preview", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    const query = "?capability=cap-197&amp;bookmark=bookmark-197";
+    expect(markup).toContain(
+      `href="/__foundry/preview/workspace_blog_197/11/en/about${query}"`,
+    );
+    expect(markup).not.toContain(
+      `href="/__foundry/preview/workspace_blog_197/11/about${query}"`,
+    );
+  });
+});
+

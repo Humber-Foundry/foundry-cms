@@ -2,11 +2,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { homePageSlug } from "@humber-foundry/site-definition";
 
-import { installedPageComponentRegistry } from "@/foundry/page-components";
 import { PreviewLanguagePage } from "@/components/preview-language-page";
-import { languagePageMetadata } from "@/src/public-language";
 import {
   loadRevisionPreview,
+  revisionPreviewLanguageMetadata,
   revisionPreviewLanguagePage,
   type RevisionPreviewLinkParams,
 } from "@/src/revision-preview-page";
@@ -60,15 +59,7 @@ export async function generateMetadata(
   props: LanguagePagePreviewProps,
 ): Promise<Metadata> {
   const { revision, found } = await loadLanguagePagePreview(props);
-  return {
-    robots: { index: false, follow: false },
-    ...languagePageMetadata(
-      revision.definition,
-      found.language,
-      found.page.id,
-      installedPageComponentRegistry,
-    ),
-  };
+  return revisionPreviewLanguageMetadata(revision, found);
 }
 
 export default async function LanguagePagePreview(

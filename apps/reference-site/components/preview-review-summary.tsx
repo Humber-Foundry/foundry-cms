@@ -68,13 +68,13 @@ export function PreviewReviewSummary({
         <p className="review-effect">{contentChangeVisitorEffect(summary)}</p>
       </section>
 
-      {summary.translationWork === undefined ? null : (
+      {summary.translationNeeds === undefined ? null : (
         // A warning, not a gate: a page may go out with missing or
         // out-of-date translations (spec #291 decision 6).
         <section className="panel" aria-labelledby="review-translations">
           <h2 id="review-translations">Translations</h2>
           <TranslationWarning
-            work={summary.translationWork}
+            work={summary.translationNeeds}
             pageHref={(pageId, language) =>
               editorPageHref("/dash/pages", pageId, language)
             }
