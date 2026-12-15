@@ -175,6 +175,17 @@ export type McpReadErrorCode =
   | "RESULT_UNKNOWN"
   | "TEMPORARILY_UNAVAILABLE";
 
+/**
+ * The named reason, and its sentence, for a draft write refused because the
+ * draft started from an older published site: the production base, schema or
+ * renderer moved since the draft opened (#382). The code stays
+ * `STALE_REVISION`; the words tell the agent to open a new draft. An ordinary
+ * revision conflict inside the draft has no reason.
+ */
+export const mcpDraftBaseOutdatedReason = "draft_base_outdated";
+export const mcpDraftBaseOutdatedMessage =
+  "The site changed since this draft started. Open a new draft with foundry.workspace.open and make the change there.";
+
 export class McpReadError extends Error {
   readonly code: McpReadErrorCode;
   readonly retryable: boolean;
@@ -771,10 +782,13 @@ export function createMcpReadApplication({
           : error instanceof ContentRevisionStaleError
             ? new McpReadError(
                 "STALE_REVISION",
-                "The workspace revision changed.",
-                error.acknowledgedRevision === undefined
-                  ? null
-                  : { latestRevision: error.acknowledgedRevision },
+                mcpDraftBaseOutdatedMessage,
+                {
+                  reason: mcpDraftBaseOutdatedReason,
+                  ...(error.acknowledgedRevision === undefined
+                    ? {}
+                    : { latestRevision: error.acknowledgedRevision }),
+                },
               )
           : isContentRevisionValidationError(error)
             ? new McpReadError(

@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-07-26
-- **Amended:** 2026-09-18 by issue #148; 2026-11-07 by issue #263
+- **Amended:** 2026-09-18 by issue #148; 2026-11-07 by issue #263; 2026-12-14
+  by issue #413
 
 ## Context
 
@@ -133,6 +134,19 @@ a rotation carry a `kid` that a Worker has not cached. Such a key is accepted
 at once when no fetch ran in the 30 seconds before. In the worst case, when
 both fetches succeed, it is accepted 30 seconds plus two key fetches (at most
 40 seconds in all) after Cloudflare publishes it.
+
+#### Amendment (issue #413): where a request gets its principal
+
+For `/dash` and `/dash/*`, the Worker checks the assertion before the
+application runs. It then removes the assertion and passes the validated
+identity in the verified dashboard identity header. The Worker removes that
+header from every other request. So only code that runs under `/dash` may load
+the person from the header (`loadHumanAccessRequestContext`). Every
+`/api/foundry-cms` route checks the assertion itself
+(`loadHumanIdentityRequestContext`). Both paths then authorize in the same way,
+from current D1 state. The test
+`apps/reference-site/src/dashboard-identity-header-callers.test.ts` fails when
+code that runs outside `/dash` reaches the header loader.
 
 ### Installation-local users and authorization
 

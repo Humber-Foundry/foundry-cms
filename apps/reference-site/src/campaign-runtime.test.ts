@@ -4,11 +4,22 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   loadHuman: vi.fn(),
+  loadIdentity: vi.fn(),
+  loadHeaderIdentity: vi.fn(),
   loadEnvironment: vi.fn(),
 }));
 
+// `loadHuman` is the authorized person. An API route loads that person from
+// the Cloudflare Access assertion, so the runtime must never reach the
+// /dash-only header loader (#413).
 vi.mock("./human-access-runtime", () => ({
-  loadHumanAccessRequestContext: mocks.loadHuman,
+  loadHumanAccessRequestContext: mocks.loadHeaderIdentity,
+  loadHumanIdentityRequestContext: mocks.loadIdentity,
+  authorizeAuthenticatedHumanIdentity: ({
+    authorize,
+  }: {
+    authorize: () => Promise<unknown>;
+  }) => authorize(),
 }));
 vi.mock("./human-access-environment", () => ({
   loadHumanAccessEnvironment: mocks.loadEnvironment,
@@ -87,6 +98,16 @@ const deliveryEnvironment = {
   }),
 };
 
+beforeEach(() => {
+  mocks.loadIdentity.mockImplementation(async () => ({
+    identity,
+    authorize: () => mocks.loadHuman(),
+  }));
+  mocks.loadHeaderIdentity.mockRejectedValue(
+    new Error("the /dash header loader must not be called"),
+  );
+});
+
 describe("campaign request context without delivery settings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -108,6 +129,15 @@ describe("campaign request context without delivery settings", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it("loads the person from the Access assertion, not the /dash header", async () => {
+    const headers = new Headers({ "cf-access-jwt-assertion": "assertion" });
+    const context = await loadCampaignRequestContext(headers);
+    expect(mocks.loadIdentity).toHaveBeenCalledWith(headers);
+    expect(mocks.loadHuman).toHaveBeenCalledTimes(1);
+    expect(mocks.loadHeaderIdentity).not.toHaveBeenCalled();
+    expect(context.identity).toEqual(identity);
   });
 
   it("loads without throwing when no delivery setting is installed", async () => {

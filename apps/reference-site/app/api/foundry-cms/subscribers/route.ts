@@ -30,7 +30,6 @@ import { subscribersToCsv } from "../../../../src/subscriber-csv";
 import {
   authorizeSubscriberLedgerIdentity,
   loadHumanIdentityRequestContext,
-  loadSubscriberLedgerRequestContext,
 } from "../../../../src/subscriber-ledger-runtime";
 
 type SubscriberCommand =
@@ -142,8 +141,10 @@ function markRecordedMutation(response: Response): Response {
 
 export async function GET(request: Request) {
   try {
-    const context = await loadSubscriberLedgerRequestContext(
-      request.headers,
+    // The person comes from the Access assertion. The verified dashboard
+    // identity header exists only under /dash (#413).
+    const context = await authorizeSubscriberLedgerIdentity(
+      await loadHumanIdentityRequestContext(request.headers),
     );
     const format = new URL(request.url).searchParams.get("format");
     if (format === "ledger") {

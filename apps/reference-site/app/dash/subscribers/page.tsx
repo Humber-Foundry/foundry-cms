@@ -11,10 +11,8 @@ import {
   type SubscriberDisplayRow,
   type SubscriberStateCounts,
 } from "@/src/subscriber-display";
-import {
-  loadSubscriberLedgerRequestContext,
-  loadSubscriberStateCounts,
-} from "@/src/subscriber-ledger-runtime";
+import { loadDashboardSubscriberLedgerRequestContext } from "@/src/dashboard-request-contexts";
+import { loadSubscriberStateCounts } from "@/src/subscriber-ledger-runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +73,7 @@ export default async function DashboardSubscribersPage() {
   let rows: ReadonlyArray<SubscriberDisplayRow> = [];
 
   if (isOwner) {
-    const context = await loadSubscriberLedgerRequestContext(await headers());
+    const context = await loadDashboardSubscriberLedgerRequestContext(await headers());
     const subscribers = await context.application.queries.listIdentities({
       actor: context.identity,
     });

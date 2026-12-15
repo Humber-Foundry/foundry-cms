@@ -5,10 +5,8 @@ import { DashboardPageHeader } from "@/components/dashboard-page-header";
 import { OwnerNotificationControls } from "@/components/owner-notification-controls";
 import { SenderDetailsForm } from "@/components/sender-details-form";
 import { SettingsTabs, settingsTab } from "@/components/settings-tabs";
-import {
-  loadCampaignRequestContext,
-  readCampaignDeliveryReadiness,
-} from "@/src/campaign-runtime";
+import { readCampaignDeliveryReadiness } from "@/src/campaign-runtime";
+import { loadDashboardCampaignRequestContext } from "@/src/dashboard-request-contexts";
 import { formatDashboardMoment } from "@/src/dashboard-time";
 import { ownerAlertSenderState } from "@/src/owner-alert-status";
 import { loadOwnerNotificationStatus } from "@/src/public-form-messages-runtime";
@@ -33,7 +31,7 @@ export default async function DashboardSettingsEmailPage() {
   const access = await requireAuthorizedSettingsAccess();
   const mutationToken = await loadMutationToken();
   const ownerNotifications = await loadOwnerNotificationStatus(access);
-  const campaignContext = await loadCampaignRequestContext(await headers());
+  const campaignContext = await loadDashboardCampaignRequestContext(await headers());
   const emailDelivery = await readCampaignDeliveryReadiness(campaignContext);
   const senderDetails = await loadSenderDetailsForEditing();
   const tab = settingsTab.email;

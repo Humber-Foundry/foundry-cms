@@ -23,8 +23,10 @@ vi.mock("@/src/dashboard-page-context", () => ({
   requireAuthorizedDashboardAccess: mocks.access,
 }));
 vi.mock("@/src/subscriber-ledger-runtime", () => ({
-  loadSubscriberLedgerRequestContext: mocks.loadRequestContext,
   loadSubscriberStateCounts: mocks.loadStateCounts,
+}));
+vi.mock("@/src/dashboard-request-contexts", () => ({
+  loadDashboardSubscriberLedgerRequestContext: mocks.loadRequestContext,
 }));
 vi.mock("@/src/newsletter-signup-runtime", () => ({
   loadPendingSignupCount: mocks.loadPendingSignupCount,
