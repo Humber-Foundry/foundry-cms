@@ -25,9 +25,17 @@ import {
   type CampaignAuthoringInput,
   type CampaignChannelConfiguration,
   type CampaignEditableInput,
+  type CampaignArtifact,
   type CampaignRevision,
   type RenderedCampaign,
+  type RenderedCampaignLanguage,
 } from "./campaign-types";
+import {
+  campaignEmailStringsIn,
+  campaignLanguageCompleteness,
+  campaignLanguageView,
+  campaignRevisionLanguages,
+} from "./campaign-languages";
 
 function requireText(value: unknown, maximum: number): string {
   if (typeof value !== "string") throw new CampaignValidationError();
@@ -340,14 +348,18 @@ export function renderRichTextPlain(document: RichTextDocument): string {
     .join("\n\n");
 }
 
-function renderCampaignBytes(revision: CampaignRevision) {
+function renderCampaignBytes(
+  revision: CampaignRevision,
+  language: string,
+  unsubscribe: string,
+) {
   // The header image is the picture at the top of the email. A revision stored
   // before campaign images existed has no such field, so it reads as
   // `undefined` rather than `null`. Treat both as "no image".
   const headerImage = revision.headerImage ?? null;
   const html = [
     "<!doctype html>",
-    '<html lang="en"><head><meta charset="utf-8">',
+    `<html lang="${escapeHtml(language)}"><head><meta charset="utf-8">`,
     `<title>${escapeHtml(revision.subject)}</title>`,
     // No Open Graph tag here. These bytes are only ever sent to the delivery
     // provider as the message body, and a mail client drops the head. The
@@ -365,10 +377,12 @@ function renderCampaignBytes(revision: CampaignRevision) {
     `<p><a href="${escapeHtml(revision.callToAction.href)}">${escapeHtml(
       revision.callToAction.label,
     )}</a></p>`,
+    // The postal address is one text in every language: an address does not
+    // translate. The word of the unsubscribe link is in the email's language.
     `<footer>${escapeHtml(revision.complianceFooter.content)} · ` +
       `<a href="${escapeHtml(
         revision.complianceFooter.unsubscribePlaceholder,
-      )}">Unsubscribe</a></footer>`,
+      )}">${escapeHtml(unsubscribe)}</a></footer>`,
     "</body></html>",
   ].join("");
   const text = [
@@ -381,76 +395,121 @@ function renderCampaignBytes(revision: CampaignRevision) {
     `${revision.callToAction.label}: ${revision.callToAction.href}`,
     "",
     revision.complianceFooter.content,
-    `Unsubscribe: ${revision.complianceFooter.unsubscribePlaceholder}`,
+    `${unsubscribe}: ${revision.complianceFooter.unsubscribePlaceholder}`,
     "",
   ].join("\n");
   return { html, text };
+}
+
+/**
+ * The artifact pair of one language.
+ *
+ * The default-language pair keeps the fingerprint inputs it had before #304,
+ * so a campaign with one language keeps its fingerprints and no open
+ * approval is refused. Each other language names itself in its fingerprint.
+ */
+async function renderLanguage(
+  revision: CampaignRevision,
+  language: string,
+  isDefault: boolean,
+): Promise<RenderedCampaignLanguage> {
+  const view = campaignLanguageView(revision, language);
+  const bytes = renderCampaignBytes(
+    view,
+    language,
+    campaignEmailStringsIn(revision, language).unsubscribe,
+  );
+  const fingerprint = (channel: "html" | "text", value: string) =>
+    sha256Text(
+      lengthDelimitedText([
+        ...(isDefault
+          ? ["foundry.campaign-artifact.v1"]
+          : ["foundry.campaign-language-artifact.v1", language]),
+        revision.campaignId,
+        revision.id,
+        channel,
+        revision.schemaVersion,
+        revision.rendererVersion,
+        value,
+      ]),
+    );
+  const artifact = async (
+    channel: "html" | "text",
+    value: string,
+  ): Promise<CampaignArtifact> =>
+    Object.freeze({
+      channel,
+      bytes: value,
+      fingerprint: await fingerprint(channel, value),
+      schemaVersion: revision.schemaVersion,
+      rendererVersion: revision.rendererVersion,
+    });
+  return Object.freeze({
+    language,
+    subject: view.subject,
+    previewText: view.previewText,
+    html: await artifact("html", bytes.html),
+    text: await artifact("text", bytes.text),
+  });
 }
 
 export async function renderCampaignRevision(
   revision: CampaignRevision,
   eligibleSubscriberCount: number,
 ): Promise<RenderedCampaign> {
-  const bytes = renderCampaignBytes(revision);
-  const htmlFingerprint = await sha256Text(
-    lengthDelimitedText([
-      "foundry.campaign-artifact.v1",
-      revision.campaignId,
-      revision.id,
-      "html",
-      revision.schemaVersion,
-      revision.rendererVersion,
-      bytes.html,
-    ]),
+  const languages = campaignRevisionLanguages(revision);
+  const { complete, incomplete } = campaignLanguageCompleteness(revision);
+  const defaultEmail = await renderLanguage(revision, languages.default, true);
+  const otherEmails = await Promise.all(
+    complete.map((language) => renderLanguage(revision, language, false)),
   );
-  const textFingerprint = await sha256Text(
-    lengthDelimitedText([
-      "foundry.campaign-artifact.v1",
-      revision.campaignId,
-      revision.id,
-      "text",
-      revision.schemaVersion,
-      revision.rendererVersion,
-      bytes.text,
-    ]),
-  );
-  const htmlBytesHash = await sha256Text(bytes.html);
-  const textBytesHash = await sha256Text(bytes.text);
+  const bytesHashes = async (email: RenderedCampaignLanguage) => [
+    await sha256Text(email.html.bytes),
+    await sha256Text(email.text.bytes),
+  ];
+  const [htmlBytesHash, textBytesHash] = await bytesHashes(defaultEmail);
+  const sendFields = [
+    revision.campaignId,
+    revision.id,
+    revision.subject,
+    revision.previewText,
+    htmlBytesHash!,
+    textBytesHash!,
+    revision.senderIdentityId,
+    revision.complianceFooter.version,
+    revision.audienceDefinition.id,
+    String(revision.audienceDefinition.version),
+    revision.schemaVersion,
+    revision.rendererVersion,
+  ];
+  // One language keeps the send fingerprint it had before #304. With more
+  // languages, the fingerprint also covers each other language's inbox lines
+  // and bytes, so one approval covers every email it sends.
+  const languageFields: string[] = [];
+  for (const email of otherEmails) {
+    languageFields.push(
+      email.language,
+      email.subject,
+      email.previewText,
+      ...(await bytesHashes(email)),
+    );
+  }
   const campaignFingerprint = await sha256Text(
-    lengthDelimitedText([
-      "foundry.campaign-send.v1",
-      revision.campaignId,
-      revision.id,
-      revision.subject,
-      revision.previewText,
-      htmlBytesHash,
-      textBytesHash,
-      revision.senderIdentityId,
-      revision.complianceFooter.version,
-      revision.audienceDefinition.id,
-      String(revision.audienceDefinition.version),
-      revision.schemaVersion,
-      revision.rendererVersion,
-    ]),
+    lengthDelimitedText(
+      otherEmails.length === 0
+        ? ["foundry.campaign-send.v1", ...sendFields]
+        : ["foundry.campaign-send.v2", ...sendFields, ...languageFields],
+    ),
   );
   return Object.freeze({
     campaignId: revision.campaignId,
     campaignRevisionId: revision.id,
     revisionNumber: revision.revisionNumber,
-    html: Object.freeze({
-      channel: "html",
-      bytes: bytes.html,
-      fingerprint: htmlFingerprint,
-      schemaVersion: revision.schemaVersion,
-      rendererVersion: revision.rendererVersion,
-    }),
-    text: Object.freeze({
-      channel: "text",
-      bytes: bytes.text,
-      fingerprint: textFingerprint,
-      schemaVersion: revision.schemaVersion,
-      rendererVersion: revision.rendererVersion,
-    }),
+    html: defaultEmail.html,
+    text: defaultEmail.text,
+    defaultLanguage: languages.default,
+    languages: Object.freeze([defaultEmail, ...otherEmails]),
+    incompleteLanguages: incomplete,
     campaignFingerprint,
     eligibleSubscriberCount,
   });

@@ -23,6 +23,20 @@ const senderConfiguration = {
 } as const;
 const correlationId =
   "brevo-transactional-40000000-0000-4000-8000-000000000001";
+const exactHtml = {
+  channel: "html",
+  bytes: "<html><body>Exact body</body></html>",
+  fingerprint: "c".repeat(64),
+  schemaVersion: "1.8.0",
+  rendererVersion: "1".repeat(40),
+} as const;
+const exactText = {
+  channel: "text",
+  bytes: "Exact body",
+  fingerprint: "d".repeat(64),
+  schemaVersion: "1.8.0",
+  rendererVersion: "1".repeat(40),
+} as const;
 const request: NewsletterTestRequest = {
   executionId: "40000000-0000-4000-8000-000000000001",
   providerCampaignId: null,
@@ -34,20 +48,19 @@ const request: NewsletterTestRequest = {
     revisionNumber: 1,
     campaignFingerprint: "b".repeat(64),
     eligibleSubscriberCount: 3,
-    html: {
-      channel: "html",
-      bytes: "<html><body>Exact body</body></html>",
-      fingerprint: "c".repeat(64),
-      schemaVersion: "1.8.0",
-      rendererVersion: "1".repeat(40),
-    },
-    text: {
-      channel: "text",
-      bytes: "Exact body",
-      fingerprint: "d".repeat(64),
-      schemaVersion: "1.8.0",
-      rendererVersion: "1".repeat(40),
-    },
+    html: exactHtml,
+    text: exactText,
+    defaultLanguage: "en",
+    languages: [
+      {
+        language: "en",
+        subject: "An exact test campaign",
+        previewText: "Review this exact delivery.",
+        html: exactHtml,
+        text: exactText,
+      },
+    ],
+    incompleteLanguages: [],
   },
   subject: "An exact test campaign",
   previewText: "Review this exact delivery.",
