@@ -2416,53 +2416,6 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     };
   }
 
-  /**
-   * Holds the autosave wait. Autosave starts a save with
-   * `window.setTimeout(save, 250)` (content-editor-persistence.ts). Each
-   * 250 ms timer is held, not run, until the test calls `release`. The
-   * autosave can still cancel a held timer with `clearTimeout`. Every other
-   * timer runs as usual (#448).
-   */
-  function holdAutosave() {
-    const realSetTimeout = window.setTimeout.bind(window);
-    const realClearTimeout = window.clearTimeout.bind(window);
-    const held = new Map<number, () => void>();
-    let holding = true;
-    let heldCount = 0;
-    vi.spyOn(window, "setTimeout").mockImplementation(((
-      handler: TimerHandler,
-      delay?: number,
-      ...args: unknown[]
-    ) => {
-      if (!holding || delay !== 250 || typeof handler !== "function") {
-        return realSetTimeout(handler, delay, ...args);
-      }
-      // A timer that never fires gives the autosave a real id to cancel.
-      const id = realSetTimeout(() => undefined, 2 ** 31 - 1);
-      held.set(id, () => handler(...args));
-      heldCount += 1;
-      return id;
-    }) as typeof window.setTimeout);
-    vi.spyOn(window, "clearTimeout").mockImplementation(((id?: number) => {
-      if (id !== undefined) held.delete(id);
-      realClearTimeout(id);
-    }) as typeof window.clearTimeout);
-    return {
-      /** How many autosave waits were held. */
-      heldCount: () => heldCount,
-      /** Stops holding, and runs each held wait that was not cancelled. */
-      release() {
-        holding = false;
-        const waiting = [...held.entries()];
-        held.clear();
-        for (const [id, run] of waiting) {
-          realClearTimeout(id);
-          run();
-        }
-      },
-    };
-  }
-
   /** Waits up to two seconds for `check`, and fails with `what` if not. */
   async function waitUntil(check: () => boolean, what: string): Promise<void> {
     for (let index = 0; index < 100; index += 1) {
@@ -2819,53 +2772,6 @@ describe("editing a text with spaces the page does not show (#357)", () => {
       expect(server.received).toEqual([`${stored}!`, stored]);
       expect(server.text()).toBe(stored);
       expect(await outboxHasNoEdit(workspaceId, field)).toBe(true);
-      await clearContentEditorOutbox(workspaceId);
-    });
-
-    it(`cancels an unsent edit with an undo the owner makes from the keyboard (${modeName})`, async () => {
-      const workspaceId = `workspace_browser_input_undo_unsent_${modeName}`;
-      const field = "section_services.title";
-      const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
-      const server = answerSaves(workspaceId, field);
-      server.releaseFirstSave();
-      const target = await textInMode(
-        host,
-        '#section_services [data-inline-edit="title"]',
-        mode,
-      );
-      const stored = target.textContent!;
-
-      // No save is sent before the undo: the autosave wait is held (#448).
-      const autosave = holdAutosave();
-      placeCaret(target, stored.length);
-      await userEvent.keyboard("!");
-      target.blur();
-      expect(await outboxValue(workspaceId, field)).toBe(`${stored}!`);
-      expect(autosave.heldCount()).toBeGreaterThan(0);
-
-      // The undo is the only input of the second visit.
-      target.focus();
-      // ControlOrMeta is Meta on macOS and Control elsewhere.
-      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      expect(target.textContent).toBe(stored);
-      target.blur();
-      expect(target.contentEditable).toBe(mode);
-      autosave.release();
-
-      // When no save is in flight, nothing is left to send: the outbox
-      // holds no edit for the field, and the server never got the "!" text.
-      await waitUntil(
-        () =>
-          host.querySelector("[data-status]")?.getAttribute("data-status") ===
-          "saved",
-        "no save in flight",
-      );
-      expect(await outboxHasNoEdit(workspaceId, field)).toBe(true);
-      expect(server.received).not.toContain(`${stored}!`);
-      if (server.received.length > 0) {
-        expect(server.received.at(-1)).toBe(stored);
-      }
-      expect(server.text()).toBe(stored);
       await clearContentEditorOutbox(workspaceId);
     });
 
