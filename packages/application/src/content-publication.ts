@@ -512,12 +512,11 @@ export class ContentPublicationIdempotencyError extends Error {
  * The same failure after the claim is not wrapped: it keeps its own handling.
  */
 export class ContentPublicationReleaseCheckFailedError extends Error {
-  override readonly cause: unknown;
-
   constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : "release_check_failed");
+    super(cause instanceof Error ? cause.message : "release_check_failed", {
+      cause,
+    });
     this.name = "ContentPublicationReleaseCheckFailedError";
-    this.cause = cause;
   }
 }
 

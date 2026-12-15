@@ -423,7 +423,11 @@ describe("the release commit when the build has no release marker (#386)", () =>
       )
       .all();
     expect(rows.results).toEqual([
-      expect.objectContaining({ approval_id: approval.id, commit_sha: null }),
+      expect.objectContaining({
+        approval_id: approval.id,
+        status: "requested",
+        commit_sha: null,
+      }),
     ]);
   });
 

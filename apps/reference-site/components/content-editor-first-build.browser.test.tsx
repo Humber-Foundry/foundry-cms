@@ -63,9 +63,13 @@ describe("publishing before the site's first build (#386)", () => {
     }
   });
 
-  it("tells the owner to wait for the first build, with the code behind Technical details", async () => {
+  /**
+   * Mounts the editor, opens the preview and clicks "Publish now". The
+   * publications route answers each publish with `publishAnswer`.
+   */
+  async function previewAndPublish(publishAnswer: () => Response) {
     await clearContentEditorOutbox(workspaceId);
-    const publishes: unknown[] = [];
+    const publishes: Array<{ idempotencyKey: string | null }> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -91,11 +95,12 @@ describe("publishing before the site's first build (#386)", () => {
             );
           }
           if (body.operation === "publish") {
-            publishes.push(body);
-            return Response.json(
-              { error: "release_marker_unavailable" },
-              { status: 409 },
-            );
+            publishes.push({
+              idempotencyKey: new Headers(init?.headers).get(
+                "idempotency-key",
+              ),
+            });
+            return publishAnswer();
           }
         }
         return new Promise<Response>(() => undefined);
@@ -136,6 +141,14 @@ describe("publishing before the site's first build (#386)", () => {
     const publish = button(host, "Publish now")!;
     expect(await waitFor(() => !publish.disabled)).toBe(true);
     await userEvent.click(publish);
+    return { host, publish, publishes };
+
+  }
+
+  it("tells the owner to wait for the next normal build, with the code behind Technical details", async () => {
+    const { host, publishes } = await previewAndPublish(() =>
+      Response.json({ error: "release_marker_unavailable" }, { status: 409 }),
+    );
 
     const message =
       "This site's current build is not ready for publishing yet. Publishing will work after the next normal build finishes.";
@@ -161,5 +174,24 @@ describe("publishing before the site's first build (#386)", () => {
       "Technical details",
     );
     expect(details!.textContent).toContain("release_marker_unavailable");
+  });
+
+  it("keeps the same publish attempt after an answer that can be retried, such as a 503 after the claim", async () => {
+    // The route answers a release check that fails after the claim with the
+    // resumable path, not the refusal. The editor keeps its pending attempt,
+    // so the next click sends the same idempotency key.
+    const { host, publish, publishes } = await previewAndPublish(() =>
+      Response.json({ error: "temporarily_unavailable" }, { status: 503 }),
+    );
+    expect(await waitFor(() => publishes.length === 1)).toBe(true);
+    expect(await waitFor(() => !publish.disabled)).toBe(true);
+    expect(host.querySelector(".connection-status-details")).toBeNull();
+    expect(host.textContent).not.toContain("not ready for publishing");
+
+    await userEvent.click(publish);
+
+    expect(await waitFor(() => publishes.length === 2)).toBe(true);
+    expect(publishes[0]!.idempotencyKey).toMatch(/\S/u);
+    expect(publishes[1]!.idempotencyKey).toBe(publishes[0]!.idempotencyKey);
   });
 });

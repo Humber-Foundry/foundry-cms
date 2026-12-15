@@ -32,8 +32,9 @@ export type OwnerMessageWithDetail = Readonly<{
  * What the owner sees when the publications route refuses a publish because
  * the check before the claim found no release marker on the live site
  * (#386), or `null` for any other answer. A site gets its release marker from
- * a normal build, so the message says to wait for the next one. The code stays in `technicalDetail`,
- * which the dashboard keeps behind "Technical details" (ADR-0046 section 2).
+ * a normal build, so the message says to wait for the next one. The code
+ * stays in `technicalDetail`, which the dashboard keeps behind "Technical
+ * details" (ADR-0046 section 2).
  */
 export function releaseMarkerRefusal(
   body: unknown,

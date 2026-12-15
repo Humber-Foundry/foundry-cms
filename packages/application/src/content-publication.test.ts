@@ -1127,7 +1127,11 @@ describe("content publication application", () => {
     );
     expect(createCommit).not.toHaveBeenCalled();
     await expect(app.queries.getLatest(workspaceId)).resolves.toEqual(
-      expect.objectContaining({ approvalId: approval.id, commitSha: null }),
+      expect.objectContaining({
+        approvalId: approval.id,
+        status: "requested",
+        commitSha: null,
+      }),
     );
   });
 

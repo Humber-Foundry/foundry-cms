@@ -1687,8 +1687,8 @@ export function ContentEditor({
       setMutationToken(result.mutationToken);
       const notBuilt = releaseMarkerRefusal(result.body);
       if (notBuilt !== null) {
-        // The site has no release marker until its first normal build is
-        // done, so nothing was published (#386). A later publish sends a new
+        // The check before the claim found no release marker on the live
+        // site, so nothing was published (#386). A later publish sends a new
         // request.
         pendingPublicationAttempt.current = null;
         setMessage(notBuilt.message);
