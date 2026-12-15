@@ -1,9 +1,12 @@
+import { createRequire } from "node:module";
+
 import { describe, expect, it } from "vitest";
 
 import {
   cloudflareContextImporters,
   forbiddenWorkerModuleChains,
   reachableOwnWorkerModules,
+  serverOnlyThrowText,
 } from "./worker-bundle-boundary.mjs";
 
 function metafile(inputs) {
@@ -122,6 +125,18 @@ describe("the custom Worker bundle boundary (#387)", () => {
     });
 
     expect(cloudflareContextImporters(meta)).toEqual(["src/content-ids.ts"]);
+  });
+
+  it("looks for the exact message the real server-only package throws", () => {
+    let thrown;
+    try {
+      createRequire(import.meta.url)("server-only");
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown.message).toBe(serverOnlyThrowText);
   });
 
   it("refuses a metafile without the Worker entry", () => {

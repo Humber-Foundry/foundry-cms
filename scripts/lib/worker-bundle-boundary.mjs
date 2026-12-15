@@ -17,8 +17,14 @@
  * appear in the metafile, so these helpers cannot see it.
  */
 
+/**
+ * The full message that `node_modules/server-only/index.js` throws. esbuild
+ * joins its two string parts, so a bundle that holds server-only holds this
+ * text in one piece. A shorter part could match a module that only names the
+ * message, such as the MCP failure report's table (#387).
+ */
 export const serverOnlyThrowText =
-  "This module cannot be imported from a Client Component module";
+  "This module cannot be imported from a Client Component module. It should only be used from a Server Component.";
 
 const forbiddenModulePattern =
   /(^|\/)node_modules\/server-only\/|(^|\/)foundry\/site-definition\.server\.tsx?$/u;

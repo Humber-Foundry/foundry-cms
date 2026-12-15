@@ -477,19 +477,86 @@ export type McpUnexpectedFailure = Readonly<{
   errorMessage: string;
 }>;
 
-const errorMessageCode = /^[a-z][a-z0-9_]{0,80}$/u;
-const errorClassName = /^[A-Za-z][A-Za-z0-9_]{0,80}$/u;
+/**
+ * The error class names that an unexpected MCP failure report may name
+ * (#387): the built-in error classes, and the named error classes that the
+ * MCP and custom Worker runtime code defines and can throw on the MCP path.
+ * A name is code, not data, only when it is on this list. Every other name is
+ * reported as `name_withheld`, because code can set `error.name` from data.
+ */
+export const reportableMcpErrorNames: ReadonlySet<string> = new Set([
+  // Built-in error classes.
+  "Error",
+  "TypeError",
+  "SyntaxError",
+  "RangeError",
+  "ReferenceError",
+  "URIError",
+  "EvalError",
+  "AggregateError",
+  // packages/application/src/index.ts
+  "SiteNotFoundError",
+  // packages/application/src/content-revisions.ts
+  "ContentRevisionConflictError",
+  "ContentRevisionIdempotencyError",
+  "ContentRevisionValidationError",
+  "ContentPageOperationError",
+  "ContentLanguageSettingsError",
+  "ContentRevisionConfigurationError",
+  "ContentWorkspaceAccessError",
+  "ContentRevisionStaleError",
+  "ContentRevisionBookmarkError",
+  // packages/application/src/content-publication.ts
+  "ContentLanguageSettingsAuthorityError",
+  // packages/application/src/media-assets.ts
+  "MediaAssetReferencedError",
+  "MediaSiteAccessError",
+  "MediaOccurrenceConflictError",
+  "MediaMutationInProgressError",
+  "MediaValidationError",
+  // packages/application/src/mcp-drafts.ts
+  "McpMediaValidationError",
+  // packages/site-definition/src
+  "LanguageSettingsError",
+  "TranslationRefusedError",
+  "PageLifecycleError",
+  "RichTextValidationError",
+  "SiteMediaOccurrencePageError",
+  // apps/reference-site/src/media-asset-environment-runtime.ts
+  "MediaAssetConfigurationError",
+  // apps/reference-site/src/mcp-http-support.ts
+  "RequestDeadlineExceededError",
+  "RequestCancelledError",
+]);
 
-/** The error's class name, or `name_withheld` if it is not a plain identifier. */
-function safeErrorName(error: unknown): string {
+/**
+ * Known diagnostic messages, matched on their exact text, and the fixed code
+ * reported for each (#387). Every other message is reported as
+ * `message_withheld`, because a message can quote stored content. Add an
+ * entry only for a fixed string that holds no data.
+ */
+export const reportableMcpErrorMessages: ReadonlyMap<string, string> = new Map([
+  // node_modules/server-only/index.js, outside the react-server build. The
+  // text is joined here so the Worker bundle never holds it in one piece:
+  // `npm run verify:worker-boundary` fails on a bundle that holds the text
+  // server-only throws.
+  [
+    [
+      "This module cannot be imported from a Client Component module.",
+      "It should only be used from a Server Component.",
+    ].join(" "),
+    "server_only_module_reached",
+  ],
+]);
+
+function reportedErrorName(error: unknown): string {
   const name = error instanceof Error ? error.name : typeof error;
-  return errorClassName.test(name) ? name : "name_withheld";
+  return reportableMcpErrorNames.has(name) ? name : "name_withheld";
 }
 
-/** The error's message if it is a code, or `message_withheld` (#387). */
-function safeErrorMessage(error: unknown): string {
+function reportedErrorMessage(error: unknown): string {
   if (!(error instanceof Error)) return "";
-  return errorMessageCode.test(error.message) ? error.message : "message_withheld";
+  return reportableMcpErrorMessages.get(error.message) ?? "message_withheld";
 }
 
 export function createMcpReadApplication({
@@ -527,12 +594,13 @@ export function createMcpReadApplication({
   /**
    * Told when an operation fails with an error the MCP contract does not
    * name, so the caller only sees TEMPORARILY_UNAVAILABLE. It gets the
-   * operation name, the error's class name and the error's message, and
-   * nothing from the request (#387). An error message can quote stored
-   * content: a JSON.parse SyntaxError quotes the text it read. So the message
-   * passes only when it is a code such as `store_write_failed`, and the class
-   * name passes only when it is a plain identifier. Anything else is
-   * reported as `message_withheld` or `name_withheld`.
+   * operation name, the error's class name and a code for the error's
+   * message, and nothing from the request (#387). An error message can quote
+   * stored content: a JSON.parse SyntaxError quotes the text it read. So the
+   * class name passes only when it is in `reportableMcpErrorNames`, and the
+   * message is reported only as the fixed code that
+   * `reportableMcpErrorMessages` gives for its exact text. Anything else is
+   * reported as `name_withheld` or `message_withheld`.
    */
   reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 }) {
@@ -540,8 +608,8 @@ export function createMcpReadApplication({
     try {
       reportUnexpectedFailure({
         operation,
-        errorName: safeErrorName(error),
-        errorMessage: safeErrorMessage(error),
+        errorName: reportedErrorName(error),
+        errorMessage: reportedErrorMessage(error),
       });
     } catch {
       // A failing report must not change the answer the caller gets.
