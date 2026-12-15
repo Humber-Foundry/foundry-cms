@@ -5,17 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
-  applyPageComposition,
-  applySiteDefinitionEdits,
-  findPageByCompositionSlotId,
   homePage,
-  isSiteDefinition,
+  PageLifecycleError,
   referenceSiteDefinition,
+  removeRepeatedSectionCopy,
   repeatedSectionIdSentence,
-  sectionIdRepairRefusal,
-  type PageComposition,
   type SiteDefinition,
-  type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
 import "../app/globals.css";
@@ -32,7 +27,7 @@ import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flig
  *
  * The site definition check refuses such a draft, but a draft written by
  * hand can hold one. The editor must still open it, name the id and the page,
- * and let the Owner remove a copy and save (ADR-0072).
+ * and let the Owner remove a copy (ADR-0072).
  */
 
 const workspaceId = "workspace_repeated_section_id_test";
@@ -64,19 +59,26 @@ function revisionOf(definition: SiteDefinition, revision: number) {
   };
 }
 
-type SaveBody = Readonly<{
-  operation?: string;
-  edits: ReadonlyArray<SiteDefinitionEdit>;
-  compositions?: ReadonlyArray<PageComposition>;
+type RemovalBody = Readonly<{
+  operation: "remove_repeated_section";
+  baseRevision: number;
+  pageId: string;
+  position: number;
+  sectionId: string;
 }>;
 
 /**
- * A stand-in for the revisions route. It writes a save onto the stored draft
- * with the server's own steps: the compositions, the section id repair rule,
- * then the field edits.
+ * A stand-in for the revisions route. It refuses every save while the stored
+ * draft repeats a section id, as the server does, and runs a removal with the
+ * server's own step.
  */
-function stubSaves(): { saves: SaveBody[]; stored: () => SiteDefinition } {
-  const saves: SaveBody[] = [];
+function stubSaves(): {
+  saves: unknown[];
+  removals: RemovalBody[];
+  stored: () => SiteDefinition;
+} {
+  const saves: unknown[] = [];
+  const removals: RemovalBody[] = [];
   let stored = repeating;
   let revision = 2;
   vi.stubGlobal(
@@ -88,39 +90,46 @@ function stubSaves(): { saves: SaveBody[]; stored: () => SiteDefinition } {
         init?.method === "POST" &&
         typeof init.body === "string"
       ) {
-        const body = JSON.parse(init.body) as SaveBody;
+        const body = JSON.parse(init.body) as { operation?: string };
+        if (body.operation === "remove_repeated_section") {
+          const removal = body as RemovalBody;
+          removals.push(removal);
+          if (removal.baseRevision !== revision) {
+            return Response.json({ error: "revision_conflict" }, { status: 409 });
+          }
+          try {
+            stored = removeRepeatedSectionCopy(
+              stored,
+              removal.pageId,
+              removal.position,
+              removal.sectionId,
+            );
+          } catch (error) {
+            if (!(error instanceof PageLifecycleError)) throw error;
+            return Response.json({ fields: error.fields }, { status: 422 });
+          }
+          revision += 1;
+          return Response.json(
+            {
+              ...revisionOf(stored, revision),
+              previewUrl: "/preview/repeated-section-id",
+            },
+            { status: 201 },
+          );
+        }
         if (body.operation !== undefined) {
           return new Promise<Response>(() => undefined);
         }
         saves.push(body);
-        let next = stored;
-        for (const composition of body.compositions ?? []) {
-          const target = findPageByCompositionSlotId(next, composition.slotId)!;
-          const composed = applyPageComposition(next, target, composition);
-          if (!composed.ok) {
-            return Response.json({ fields: composed.errors }, { status: 422 });
-          }
-          next = composed.definition;
-        }
-        const refusal = sectionIdRepairRefusal(stored, next, body.edits.length > 0);
-        if (refusal !== null) {
-          return Response.json({ fields: { sections: refusal.sentence } }, { status: 422 });
-        }
-        const edited = applySiteDefinitionEdits(next, body.edits, isSiteDefinition);
-        if (!edited.ok) {
-          return Response.json({ fields: edited.errors }, { status: 422 });
-        }
-        stored = edited.definition;
-        revision += 1;
-        return Response.json({
-          ...revisionOf(stored, revision),
-          previewUrl: "/preview/repeated-section-id",
-        });
+        return Response.json(
+          { fields: { sections: repeatedSectionIdSentence(stored) } },
+          { status: 422 },
+        );
       }
       return new Promise<Response>(() => undefined);
     }),
   );
-  return { saves, stored: () => stored };
+  return { saves, removals, stored: () => stored };
 }
 
 function mount(): HTMLElement {
@@ -217,26 +226,25 @@ describe("a draft that holds one section id twice on one page (#434)", () => {
     );
     await page.getByRole("button", { name: "Remove section" }).click();
 
-    // One copy is left, and the sentence is gone.
-    await waitFor(() => copiesOnCanvas(host).length === 1, "one copy on the canvas");
-    await expect.element(alert).not.toBeInTheDocument();
-
-    // The save sends the page with one copy. The server writes it, and the
-    // stored draft holds the call to action once, as it was.
-    await waitFor(() => server.saves.length > 0, "the save");
-    const [save] = server.saves;
-    expect(
-      save!.compositions![0]!.components.filter(({ id }) => id === callToAction.id),
-    ).toHaveLength(1);
-    await waitFor(
-      () => repeatedSectionIdSentence(server.stored()) === null,
-      "the stored repair",
-    );
+    // The editor sends one removal for the second copy, at its place on the
+    // page. The stored draft holds the call to action once, as it was.
+    await waitFor(() => server.removals.length > 0, "the removal");
+    expect(server.removals).toEqual([
+      expect.objectContaining({
+        baseRevision: 2,
+        pageId: home.id,
+        position: home.sections.length,
+        sectionId: callToAction.id,
+      }),
+    ]);
     expect(
       homePage(server.stored()).sections.filter(({ id }) => id === callToAction.id),
     ).toEqual([callToAction]);
-    // The canvas draws the copy that stays.
-    expect(copiesOnCanvas(host)).toHaveLength(1);
+
+    // One copy is left on the canvas, and the sentence is gone.
+    await waitFor(() => copiesOnCanvas(host).length === 1, "one copy on the canvas");
+    await expect.element(alert).not.toBeInTheDocument();
+    expect(server.saves).toEqual([]);
 
     // The navigation links to this section. With one copy left, it cannot be
     // removed, as on any linked section.
@@ -249,5 +257,35 @@ describe("a draft that holds one section id twice on one page (#434)", () => {
     await expect
       .element(page.getByRole("button", { name: "Remove section" }))
       .toBeDisabled();
+  });
+
+  it("waits until the Owner undoes the other changes on the page", async () => {
+    const server = stubSaves();
+    const host = mount();
+    const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")]
+      .find((button) => button.textContent === "Edit");
+    await userEvent.click(edit!);
+    await waitFor(() => copiesOnCanvas(host).length === 2, "both copies on the canvas");
+
+    // The Owner moves the first copy up. That change cannot be saved while
+    // the id repeats.
+    const first = copiesOnCanvas(host)[0]!;
+    await userEvent.click(first.querySelector<HTMLElement>("h1, h2") ?? first);
+    await waitFor(
+      () => host.querySelector(".section-actions") !== null,
+      "the selected section's controls",
+    );
+    await page.getByRole("button", { name: "Move section up" }).click();
+
+    // The second copy cannot be removed until that change is undone.
+    const second = copiesOnCanvas(host)[1]!;
+    await userEvent.click(second.querySelector<HTMLElement>("h1, h2") ?? second);
+    await expect
+      .element(page.getByText("Undo your other changes on this page first."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove section" }))
+      .toBeDisabled();
+    expect(server.removals).toEqual([]);
   });
 });

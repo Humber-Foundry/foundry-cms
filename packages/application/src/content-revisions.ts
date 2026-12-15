@@ -8,7 +8,8 @@ import {
   RepeatedSectionIdError,
   repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
-  sectionIdRepairRefusal,
+  requireUniqueSectionIds,
+  removeRepeatedSectionCopy,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -381,6 +382,14 @@ export type DuplicatePageCommand = PageMutationCommand &
 
 export type DeletePageCommand = PageMutationCommand &
   Readonly<{ pageId: string }>;
+
+/**
+ * Take out one copy of a section id the draft uses more than once: the
+ * section at `position` on the page `pageId`, which must have the id
+ * `sectionId` (ADR-0072).
+ */
+export type RemoveRepeatedSectionCommand = PageMutationCommand &
+  Readonly<{ pageId: string; position: number; sectionId: string }>;
 
 /**
  * Change which sections one page holds, in which order, and in which section
@@ -1543,6 +1552,10 @@ export function createContentRevisionApplication({
     edits: ReadonlyArray<SiteDefinitionEdit>,
     clearedTranslations: ReadonlyArray<TranslationClear> = [],
   ): SiteDefinition {
+    // A draft that uses a section id more than once refuses every save. The
+    // one change it accepts is removeRepeatedSection, which takes out one
+    // copy by its position (ADR-0072).
+    requireUniqueSectionIds(baseDefinition);
     let composedDefinition = baseDefinition;
     for (const composition of compositions) {
       const page = findPageByCompositionSlotId(
@@ -1569,18 +1582,6 @@ export function createContentRevisionApplication({
         throw new ContentRevisionValidationError(composed.errors);
       }
       composedDefinition = composed.definition;
-    }
-    const repairRefusal = sectionIdRepairRefusal(
-      baseDefinition,
-      composedDefinition,
-      edits.length > 0 || clearedTranslations.length > 0,
-    );
-    if (repairRefusal !== null) throw repairRefusal;
-    // A repair that leaves a section id repeated is saved as it is. Its
-    // repeated sections list no fields, so a prune would take their
-    // translations away (ADR-0072).
-    if (repeatedSectionIdSentence(composedDefinition) !== null) {
-      return composedDefinition;
     }
     // The layout is shared by every language, so a section or a list item a
     // composition removed takes its translations with it (ADR-0056).
@@ -2046,6 +2047,40 @@ export function createContentRevisionApplication({
           revision: persisted.revision,
           replayed: persisted.replayed,
         });
+      },
+      /**
+       * The one change a draft that repeats a section id accepts. It takes
+       * out exactly one copy and changes nothing else. When no section id
+       * repeats after it, the usual translation cleanup runs on the result.
+       * While a repeat stays, the cleanup waits, because the repeated
+       * sections list no fields (ADR-0072).
+       */
+      async removeRepeatedSection(
+        command: RemoveRepeatedSectionCommand,
+      ): Promise<PageMutationResult> {
+        await store.requireAccess(actorId);
+        assertMutationCommand(command);
+        return runPageMutation(
+          command,
+          command.pageId,
+          {
+            ...pageRequestIdentity("remove_repeated_section", command),
+            pageId: command.pageId,
+            position: command.position,
+            sectionId: command.sectionId,
+          },
+          (base) => {
+            const removed = removeRepeatedSectionCopy(
+              base,
+              command.pageId,
+              command.position,
+              command.sectionId,
+            );
+            return repeatedSectionIdSentence(removed) === null
+              ? pruneTranslations(removed, pageComponents)
+              : removed;
+          },
+        );
       },
       async deletePage(command: DeletePageCommand): Promise<PageMutationResult> {
         await store.requireAccess(actorId);

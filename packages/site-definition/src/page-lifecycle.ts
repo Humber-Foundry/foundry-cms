@@ -13,8 +13,11 @@ import {
 } from "./page-component-registry";
 import {
   createDefaultPageSection,
+  pageCompositionContract,
+  referencedPageComponentIds,
   remapPageSectionNestedIds,
 } from "./component-composition";
+import { repeatedSectionIds } from "./section-ids-core.mjs";
 import {
   findPageById,
   findPageBySlug,
@@ -22,6 +25,7 @@ import {
   pageMediaOccurrenceId,
   pageMediaSlots,
   pageSlugMaxLength,
+  replacePage,
   reservedPageSlugs,
 } from "./pages";
 import { findPageHrefReferences, parseSiteHref } from "./site-href";
@@ -69,6 +73,8 @@ export type PageLifecycleErrorCode =
   | "page_is_home"
   | "page_still_linked"
   | "page_section_not_found"
+  | "page_section_not_repeated"
+  | "page_section_linked"
   | "page_section_type_unknown"
   | "page_section_position_invalid"
   | "page_section_variant_unknown"
@@ -1020,4 +1026,68 @@ export function planPageSectionRestructure(
     sections: Object.freeze(sections),
     variantChanges: Object.freeze(variantChanges),
   });
+}
+
+/**
+ * The draft with one copy of a repeated section id taken out (ADR-0072).
+ *
+ * A draft that uses a section id more than once refuses every save. This is
+ * the one change it accepts: the section at `position` on the page `pageId`
+ * is taken out, and nothing else in the draft changes. Nothing is added and
+ * no copy is compared with another, so no content can move from one copy to
+ * another. `sectionId` must be the id at `position`, so a position read from
+ * another revision cannot take out the wrong section.
+ *
+ * It is refused when the section is not at that position, when its id is
+ * not on the site more than once, when the page would be left with too few
+ * sections, or when a link still points at the id and no other copy of it
+ * stays on the page.
+ */
+export function removeRepeatedSectionCopy(
+  definition: SiteDefinition,
+  pageId: string,
+  position: number,
+  sectionId: string,
+): SiteDefinition {
+  const page = findPageById(definition, pageId);
+  if (page === undefined) {
+    throw new PageLifecycleError("page_not_found", {
+      pageId: "This page is not in the draft.",
+    });
+  }
+  if (
+    !Number.isSafeInteger(position) ||
+    page.sections[position]?.id !== sectionId
+  ) {
+    throw new PageLifecycleError("page_section_not_found", {
+      [`${sectionId}.id`]:
+        "This section is no longer at that place on the page. Reload the page and try again.",
+    });
+  }
+  if (
+    !repeatedSectionIds(definition).some(
+      (repeated) => repeated.sectionId === sectionId,
+    )
+  ) {
+    throw new PageLifecycleError("page_section_not_repeated", {
+      [`${sectionId}.id`]:
+        "This section id is used once on the site. Remove the section on the page as usual.",
+    });
+  }
+  const sections = page.sections.filter((_, index) => index !== position);
+  if (sections.length < pageCompositionContract.slot.minItems) {
+    throw new PageLifecycleError("page_section_position_invalid", {
+      [`${sectionId}.id`]: "This page needs at least one section.",
+    });
+  }
+  if (
+    !sections.some(({ id }) => id === sectionId) &&
+    referencedPageComponentIds(definition, page, sections).has(sectionId)
+  ) {
+    throw new PageLifecycleError("page_section_linked", {
+      [`${sectionId}.id`]:
+        "This section cannot be removed. Another part of the page still links to it.",
+    });
+  }
+  return replacePage(definition, { ...page, sections });
 }

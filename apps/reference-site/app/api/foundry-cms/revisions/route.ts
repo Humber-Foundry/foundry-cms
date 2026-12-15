@@ -121,13 +121,23 @@ type PageMutationBody =
         slug: string;
       }>)
   | (PageMutationCommon &
-      Readonly<{ operation: "delete_page"; pageId: string }>);
+      Readonly<{ operation: "delete_page"; pageId: string }>)
+  | (PageMutationCommon &
+      Readonly<{
+        // Take out one copy of a repeated section id by its position on the
+        // page (ADR-0072).
+        operation: "remove_repeated_section";
+        pageId: string;
+        position: number;
+        sectionId: string;
+      }>);
 
 const pageMutationOperations = [
   "create_page",
   "rename_page",
   "duplicate_page",
   "delete_page",
+  "remove_repeated_section",
 ] as const;
 
 function isPageMutationOperation(
@@ -157,6 +167,23 @@ function parsePageMutation(value: unknown): PageMutationBody | null {
     schemaVersion: candidate.schemaVersion,
     baseRevision: candidate.baseRevision as number,
   };
+  if (candidate.operation === "remove_repeated_section") {
+    if (
+      typeof candidate.pageId !== "string" ||
+      typeof candidate.sectionId !== "string" ||
+      !Number.isSafeInteger(candidate.position) ||
+      (candidate.position as number) < 0
+    ) {
+      throw new TypeError("page_command_invalid");
+    }
+    return {
+      operation: "remove_repeated_section",
+      ...common,
+      pageId: candidate.pageId,
+      position: candidate.position as number,
+      sectionId: candidate.sectionId,
+    };
+  }
   if (candidate.operation === "delete_page") {
     if (typeof candidate.pageId !== "string") {
       throw new TypeError("page_command_invalid");
@@ -318,6 +345,13 @@ async function savePageMutation(
       return application.commands.deletePage({
         ...command,
         pageId: mutation.pageId,
+      });
+    case "remove_repeated_section":
+      return application.commands.removeRepeatedSection({
+        ...command,
+        pageId: mutation.pageId,
+        position: mutation.position,
+        sectionId: mutation.sectionId,
       });
   }
 }

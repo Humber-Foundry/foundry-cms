@@ -870,6 +870,16 @@ export type ContentEditorAction =
       sent: SiteDefinition | null;
     }>
   | Readonly<{
+      /**
+       * The server took out one copy of a repeated section id (ADR-0072).
+       * The editor only asks for that with no unsaved change, so the new
+       * revision replaces the draft whole, and the canvas is drawn again.
+       */
+      type: "repairedRevision";
+      definition: SiteDefinition;
+      revision: number;
+    }>
+  | Readonly<{
       type: "externalRevision";
       definition: SiteDefinition;
       revision: number;
@@ -1108,6 +1118,14 @@ export function contentEditorReducer(
         projectionVersion: state.projectionVersion,
         status: "saved",
         errors: {},
+      };
+    case "repairedRevision":
+      return {
+        ...createContentEditorState({
+          definition: action.definition,
+          revision: action.revision,
+        }),
+        projectionVersion: state.projectionVersion + 1,
       };
     case "externalRevision":
       const {

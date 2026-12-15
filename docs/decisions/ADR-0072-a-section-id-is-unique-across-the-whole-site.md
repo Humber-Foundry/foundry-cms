@@ -94,7 +94,8 @@ on one page or across pages, and names the id and every page that holds it.**
    releases yet. A stored draft that already repeats an id still opens: the
    draft is not checked when it is read. Every save, page operation and
    publish on it is refused with the sentence above, until the Owner removes
-   one of the sections. That removal is a save whose result passes the check.
+   the copies. The one change accepted is the page operation
+   `remove_repeated_section`, described under Consequences.
    `npm run check:section-ids -- <file>` reads one site definition file,
    changes nothing, and names every repeat, so an installation can check its
    file before it upgrades.
@@ -111,15 +112,21 @@ on one page or across pages, and names the id and every page that holds it.**
   two list items with one item id.
 - A stored draft that repeats a section id still opens in the editor. The
   editor shows the sentence, and the copies of the repeated id list no fields,
-  so no field path has to guess a copy. A save of such a draft follows two
-  rules:
-  - A save whose result repeats no section id is a normal save. Its field
-    edits go through the normal checks.
-  - A save whose result still repeats a section id must remove at least one
-    copy, add none, and carry no field edits.
-
-  After a full repair the draft is clean, so each field edit points at
-  exactly one section. A mixed repeat is removed one page save at a time.
+  so no field path has to guess a copy.
+- Every save is refused while the stored draft repeats an id, also a save
+  that removes a copy.
+- The one change accepted is the page operation `remove_repeated_section`.
+  It names a page, a position on that page and the section id at that
+  position. It takes out the section at that position and changes nothing
+  else, so no content moves from one copy to another. It is refused when
+  another section is at that position, when the id is used once on the site,
+  when the page would have no sections, or when a link still points at the id
+  and no other copy stays on the page. A position read from an older revision
+  gives a revision conflict. The Owner removes the copies one at a time. In
+  the editor, Remove section on a copy sends this operation, and it waits
+  until the Owner undoes every unsaved change.
+- MCP agents have no `remove_repeated_section` tool yet. That follow-up is
+  [#443](https://github.com/Humber-Foundry/foundry-cms/issues/443).
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last

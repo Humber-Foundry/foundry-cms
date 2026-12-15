@@ -22,6 +22,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  ContentPageOperationError,
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
   ContentRevisionStaleError,
@@ -1548,33 +1549,33 @@ describe("content revision application", () => {
 
   describe("a draft that already repeats a section id (#434)", () => {
     const home = homePage(referenceSiteDefinition);
+    const services = home.sections.find(({ type }) => type === "services")!;
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
     )!;
     const hero = home.sections[0]!;
     const aboutProof = createDefaultPageSection("proof", "about_proof");
-    /** The About page, holding `sections`. */
-    const about = (sections: ReadonlyArray<PageSection>) => ({
-      id: "page_about",
-      slug: "about",
-      title: "About",
+    /** A page that is not the home page, holding `sections`. */
+    const otherPage = (
+      id: string,
+      slug: string,
+      sections: ReadonlyArray<PageSection>,
+    ) => ({
+      id,
+      slug,
+      title: slug,
       seo: structuredClone(home.seo),
       sections: sections.map((section) => structuredClone(section)),
     });
+    const about = (sections: ReadonlyArray<PageSection>) =>
+      otherPage("page_about", "about", sections);
     const draftWith = (pages: ReadonlyArray<unknown>) =>
       ({ ...referenceSiteDefinition, pages }) as typeof referenceSiteDefinition;
-    /** The call to action twice on the home page. */
-    const samePageRepeat = () =>
-      draftWith([
-        { ...home, sections: [...home.sections, structuredClone(callToAction)] },
-        about([createDefaultPageSection("hero", "about_hero")]),
-      ]);
-    /** The hero twice on the home page and once on About. */
-    const mixedRepeat = () =>
-      draftWith([
-        { ...home, sections: [...home.sections, structuredClone(hero)] },
-        about([hero, aboutProof]),
-      ]);
+    /** The home page with `extra` sections after its own. */
+    const homeWith = (...extra: ReadonlyArray<PageSection>) => ({
+      ...home,
+      sections: [...home.sections, ...extra.map((section) => structuredClone(section))],
+    });
     const open = async (definition: typeof referenceSiteDefinition) => {
       const application = createContentRevisionApplication({
         siteDefinition: definition,
@@ -1584,26 +1585,25 @@ describe("content revision application", () => {
       await createWorkspace(application, "create-workspace-repair-0001");
       return application;
     };
-    const save = (
+    /** Removes the copy of `sectionId` at `position` on page `pageId`. */
+    const remove = (
       application: Awaited<ReturnType<typeof open>>,
       baseRevision: number,
-      change: Readonly<{
-        compositions?: ReadonlyArray<{ slotId: string; components: unknown }>;
-        edits?: ReadonlyArray<SiteDefinitionEdit>;
-      }>,
+      pageId: string,
+      position: number,
+      sectionId: string,
     ) =>
-      application.commands.save({
+      application.commands.removeRepeatedSection({
         actorId: editorActorId,
         ...commandInputs,
         baseRevision,
-        edits: change.edits ?? [],
-        compositions: (change.compositions ?? []) as never,
-        idempotencyKey: `save-repair-${baseRevision}-${Math.random()}`,
+        pageId,
+        position,
+        sectionId,
+        idempotencyKey: `remove-repeated-${baseRevision}-${position}-${pageId}`,
       });
-    const homeKeeping = (sections: ReadonlyArray<PageSection>) => ({
-      ...toPageComposition(home),
-      components: sections,
-    });
+    const current = async (application: Awaited<ReturnType<typeof open>>) =>
+      application.queries.getCurrent();
     const rename = {
       path: "section_hero.title",
       value: "A new headline.",
@@ -1611,65 +1611,165 @@ describe("content revision application", () => {
     const heroTitle = (definition: typeof referenceSiteDefinition) =>
       (homePage(definition).sections[0] as { title?: string }).title;
 
-    it("saves a page that keeps one copy, and then a normal field edit saves", async () => {
-      const application = await open(samePageRepeat());
+    it("removes one copy on the page, and then a normal field edit saves", async () => {
+      const application = await open(draftWith([homeWith(callToAction)]));
 
-      await save(application, 0, { compositions: [homeKeeping(home.sections)] });
-      const repaired = await application.queries.getCurrent();
-      expect(repaired.revision).toBe(1);
-      expect(repeatedSectionIdSentence(repaired.definition)).toBeNull();
+      const result = await remove(application, 0, home.id, 4, callToAction.id);
+      expect(result.revision.revision).toBe(1);
+      expect(homePage(result.revision.definition).sections).toEqual(home.sections);
+      expect(repeatedSectionIdSentence(result.revision.definition)).toBeNull();
 
-      await save(application, 1, { edits: [rename] });
-      const edited = await application.queries.getCurrent();
-      expect(edited.revision).toBe(2);
-      expect(heroTitle(edited.definition)).toBe("A new headline.");
+      await application.commands.save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 1,
+        edits: [rename],
+        idempotencyKey: "save-after-repair-0001",
+      });
+      expect(heroTitle((await current(application)).definition)).toBe(
+        "A new headline.",
+      );
     });
 
-    it("saves a repair that removes the last repeat with the unchanged field values the editor sends", async () => {
-      // Once the copy is gone, the section's fields are listed again, and the
-      // editor sends their values with the page. The result repeats no
-      // section id, so the save is an ordinary one.
-      const application = await open(samePageRepeat());
+    it("keeps the item text of the copy that stays when the copies share item ids", async () => {
+      // Two services sections with one id and the same item ids, but other
+      // item descriptions. The copy that stays keeps its own descriptions.
+      if (services.type !== "services") throw new Error("services_missing");
+      const changed = {
+        ...services,
+        items: services.items.map((item) => ({
+          ...item,
+          description: `Changed: ${item.description}`,
+        })),
+      };
+      const application = await open(draftWith([homeWith(changed)]));
 
-      await save(application, 0, {
-        compositions: [homeKeeping(home.sections)],
-        edits: [
-          {
-            path: `${callToAction.id}.title`,
-            value: (callToAction as { title: string }).title,
-            format: "plainText",
-          },
-        ],
-      });
-      const repaired = await application.queries.getCurrent();
-      expect(repaired.revision).toBe(1);
-      expect(homePage(repaired.definition).sections).toEqual(home.sections);
+      const result = await remove(application, 0, home.id, 1, services.id);
+      expect(homePage(result.revision.definition).sections).toEqual([
+        hero,
+        ...home.sections.slice(2),
+        changed,
+      ]);
     });
 
-    it("saves a repair that also changes a field of the copy that stays, as an MCP save may", async () => {
-      // No editor hides the fields here. The result repeats no section id,
-      // so it is a normal save, and the edit names exactly one section.
-      const application = await open(samePageRepeat());
+    it("removes a copy of another type that shares the id", async () => {
+      // A proof section that holds the hero's id. Removing it leaves the
+      // hero as it was.
+      const proofWithHeroId = createDefaultPageSection("proof", hero.id);
+      const application = await open(draftWith([homeWith(proofWithHeroId)]));
 
-      await save(application, 0, {
-        compositions: [homeKeeping(home.sections)],
-        edits: [
-          {
-            path: `${callToAction.id}.title`,
-            value: "A changed call to action.",
-            format: "plainText",
-          },
-        ],
+      const result = await remove(application, 0, home.id, 4, hero.id);
+      expect(homePage(result.revision.definition).sections).toEqual(home.sections);
+    });
+
+    it("removes one of three copies that share item ids, and the other two stay", async () => {
+      const application = await open(draftWith([homeWith(services, services)]));
+
+      const first = await remove(application, 0, home.id, 4, services.id);
+      const firstPage = homePage(first.revision.definition);
+      expect(firstPage.sections.filter(({ id }) => id === services.id)).toEqual([
+        services,
+        services,
+      ]);
+      expect(repeatedSectionIdSentence(first.revision.definition)).toBe(
+        `Section id ${services.id} is on the home page twice. Remove one of these sections, then save again.`,
+      );
+
+      const second = await remove(application, 1, home.id, 4, services.id);
+      expect(homePage(second.revision.definition).sections).toEqual(home.sections);
+    });
+
+    it("refuses every save while the stored draft repeats an id, also one that removes a copy", async () => {
+      // One id on three pages. A save that removes the About copy and adds
+      // a new section is refused, and so is a save that only removes it.
+      const stored = draftWith([
+        home,
+        about([callToAction, aboutProof]),
+        otherPage("page_team", "team", [callToAction]),
+      ]);
+      const application = await open(stored);
+      const aboutComposition = (components: ReadonlyArray<PageSection>) => ({
+        ...toPageComposition(about([])),
+        components,
       });
-      const repaired = await application.queries.getCurrent();
-      expect(repaired.revision).toBe(1);
-      const copies = homePage(repaired.definition).sections.filter(
-        ({ id }) => id === callToAction.id,
+
+      for (const components of [
+        [aboutProof, createDefaultPageSection("hero", "about_hero")],
+        [aboutProof],
+      ]) {
+        const error = await application.commands
+          .save({
+            actorId: editorActorId,
+            ...commandInputs,
+            baseRevision: 0,
+            edits: [],
+            compositions: [aboutComposition(components)] as never,
+            idempotencyKey: `save-three-pages-${components.length}`,
+          })
+          .catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(ContentRevisionValidationError);
+        expect((error as ContentRevisionValidationError).fields).toEqual({
+          sections: repeatedSectionIdSentence(stored),
+        });
+      }
+      expect((await current(application)).revision).toBe(0);
+    });
+
+    it("gives a conflict when the draft changed since the Owner read it", async () => {
+      const application = await open(draftWith([homeWith(callToAction, callToAction)]));
+      await remove(application, 0, home.id, 5, callToAction.id);
+
+      const error = await remove(application, 0, home.id, 4, callToAction.id).catch(
+        (caught: unknown) => caught,
       );
-      expect(copies).toHaveLength(1);
-      expect((copies[0] as { title: string }).title).toBe(
-        "A changed call to action.",
+      expect(error).toBeInstanceOf(ContentRevisionConflictError);
+      expect((await current(application)).revision).toBe(1);
+    });
+
+    it("refuses a position that holds another section, and stores nothing", async () => {
+      const application = await open(draftWith([homeWith(callToAction)]));
+
+      const error = await remove(application, 0, home.id, 0, callToAction.id).catch(
+        (caught: unknown) => caught,
       );
+      expect(error).toBeInstanceOf(ContentPageOperationError);
+      expect((error as ContentPageOperationError).code).toBe(
+        "page_section_not_found",
+      );
+      expect((error as ContentPageOperationError).fields).toEqual({
+        [`${callToAction.id}.id`]:
+          "This section is no longer at that place on the page. Reload the page and try again.",
+      });
+      expect((await current(application)).revision).toBe(0);
+    });
+
+    it("refuses a section whose id is used once on the site", async () => {
+      const application = await open(draftWith([homeWith(callToAction)]));
+
+      const error = await remove(application, 0, home.id, 0, hero.id).catch(
+        (caught: unknown) => caught,
+      );
+      expect((error as ContentPageOperationError).code).toBe(
+        "page_section_not_repeated",
+      );
+    });
+
+    it("refuses to remove the last copy on a page that still links to it", async () => {
+      // The hero links to #section_contact. The other copy is on About, so
+      // the link on the home page would point at nothing.
+      const application = await open(
+        draftWith([home, about([callToAction, aboutProof])]),
+      );
+
+      const error = await remove(application, 0, home.id, 3, callToAction.id).catch(
+        (caught: unknown) => caught,
+      );
+      expect((error as ContentPageOperationError).code).toBe("page_section_linked");
+      expect((error as ContentPageOperationError).fields).toEqual({
+        [`${callToAction.id}.id`]:
+          "This section cannot be removed. Another part of the page still links to it.",
+      });
+      expect((await current(application)).revision).toBe(0);
     });
 
     describe("keeps the translations of the copy that stays", () => {
@@ -1719,7 +1819,7 @@ describe("content revision application", () => {
         );
       };
 
-      it("after a one-save repair, in English and French", async () => {
+      it("after one removal, in English and French", async () => {
         const clean = withFrench(
           bilingual([home, about([createDefaultPageSection("hero", "about_hero")])]),
           home.id,
@@ -1737,15 +1837,15 @@ describe("content revision application", () => {
           ],
         } as typeof referenceSiteDefinition);
 
-        await save(application, 0, { compositions: [homeKeeping(home.sections)] });
-        const repaired = homePage((await application.queries.getCurrent()).definition);
+        await remove(application, 0, home.id, 4, callToAction.id);
+        const repaired = homePage((await current(application)).definition);
         expect(repaired.sections.filter(({ id }) => id === callToAction.id)).toEqual([
           callToAction,
         ]);
         expect(repaired.translations).toEqual(translated.translations);
       });
 
-      it("after the second save of a mixed repeat, in English and French", async () => {
+      it("after the second removal of an id on two pages, in English and French", async () => {
         const clean = withFrench(
           bilingual([home, about([aboutProof])]),
           home.id,
@@ -1760,79 +1860,12 @@ describe("content revision application", () => {
           ],
         } as typeof referenceSiteDefinition);
 
-        await save(application, 0, { compositions: [homeKeeping(home.sections)] });
-        await save(application, 1, {
-          compositions: [{ ...toPageComposition(about([])), components: [aboutProof] }],
-        });
-        const repaired = homePage((await application.queries.getCurrent()).definition);
+        await remove(application, 0, home.id, 4, hero.id);
+        await remove(application, 1, "page_about", 0, hero.id);
+        const repaired = homePage((await current(application)).definition);
         expect(repaired.sections.filter(({ id }) => id === hero.id)).toEqual([hero]);
         expect(repaired.translations).toEqual(translated.translations);
       });
-    });
-
-    it("refuses a repair that adds a new repeat, and names that id and its pages", async () => {
-      const application = await open(samePageRepeat());
-
-      const error = await save(application, 0, {
-        compositions: [
-          homeKeeping([
-            ...home.sections,
-            createDefaultPageSection("hero", "about_hero"),
-          ] as PageSection[]),
-        ],
-      }).catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(ContentRevisionValidationError);
-      expect((error as ContentRevisionValidationError).fields).toEqual({
-        "about_hero.id":
-          'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.',
-      });
-      expect((await application.queries.getCurrent()).revision).toBe(0);
-    });
-
-    it("fixes a mixed repeat in two page saves, and then a normal field edit saves", async () => {
-      const application = await open(mixedRepeat());
-      expect(
-        repeatedSectionIdSentence((await application.queries.getCurrent()).definition),
-      ).toBe(
-        `Section id ${hero.id} is on the home page twice and page "About" (/about). Remove all but one of these sections, then save again.`,
-      );
-
-      await save(application, 0, { compositions: [homeKeeping(home.sections)] });
-      const halfway = await application.queries.getCurrent();
-      expect(halfway.revision).toBe(1);
-      expect(repeatedSectionIdSentence(halfway.definition)).toBe(
-        repeatedSectionIdText,
-      );
-
-      await save(application, 1, {
-        compositions: [
-          { ...toPageComposition(about([])), components: [aboutProof] },
-        ],
-      });
-      const repaired = await application.queries.getCurrent();
-      expect(repaired.revision).toBe(2);
-      expect(repeatedSectionIdSentence(repaired.definition)).toBeNull();
-
-      await save(application, 2, { edits: [rename] });
-      expect(heroTitle((await application.queries.getCurrent()).definition)).toBe(
-        "A new headline.",
-      );
-    });
-
-    it("refuses a save that removes one copy but also carries a field edit", async () => {
-      const application = await open(mixedRepeat());
-
-      const error = await save(application, 0, {
-        compositions: [homeKeeping(home.sections)],
-        edits: [rename],
-      }).catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(ContentRevisionValidationError);
-      expect((error as ContentRevisionValidationError).fields).toEqual({
-        sections: repeatedSectionIdText,
-      });
-      expect((await application.queries.getCurrent()).revision).toBe(0);
     });
   });
 
