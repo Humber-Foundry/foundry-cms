@@ -118,7 +118,7 @@ The check reads the one file and changes nothing. It prints
 id and every page that holds it, with the page id, and exits 1. Remove all but
 one of each repeated section in the file, then check again. It exits 2 when
 the file is not a site definition. A stored draft is not changed by a sync
-and needs no migration. On a draft that already repeats a section id, every save and publish is refused (nothing is written), and there is no repair until #445. Some write paths may give a different message; #445 covers them. No installation is known to hold such a draft.
+and needs no migration. On a draft that already repeats a section id, every content revision write is refused, and nothing is written to the draft. Photo replacement, crop and MCP photo placement (the media store), and publication through an older approval format, are not checked yet; #445 covers them. No installation is known to hold such a draft.
 
 Then run the sync:
 

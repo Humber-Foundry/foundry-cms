@@ -40,15 +40,23 @@ function enclosingWriter(node: ts.Node): string | null {
   return null;
 }
 
-/** Every `.persist(` call in `source`, with the function it is in. */
+/**
+ * Every use of `persist` in `source`, with the function it is in: a call,
+ * `store["persist"]`, a destructured `persist` and `.persist` read without a
+ * call. It reads the syntax only, so a write reached some other way, such as
+ * through a computed key, is not found.
+ */
 function persistCalls(file: string, source: string): PersistCall[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const calls: PersistCall[] = [];
   const visit = (node: ts.Node): void => {
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "persist"
+      (ts.isPropertyAccessExpression(node) && node.name.text === "persist") ||
+      (ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        node.argumentExpression.text === "persist") ||
+      (ts.isBindingElement(node) &&
+        (node.propertyName ?? node.name).getText() === "persist")
     ) {
       calls.push({ file, writer: enclosingWriter(node) });
     }
@@ -110,6 +118,15 @@ describe("the scan for revision writes outside the section id check (#434)", () 
         ),
       ),
     ).toEqual([{ file, writer: "saveSomethingElse" }]);
+    for (const write of [
+      `store["persist"](command)`,
+      `const { persist } = store; persist(command)`,
+      `const write = store.persist.bind(store)`,
+    ]) {
+      expect(
+        unguarded(persistCalls(file, `function other(store, command) { ${write} }`)),
+      ).toEqual([{ file, writer: "other" }]);
+    }
     expect(
       unguarded(
         persistCalls(

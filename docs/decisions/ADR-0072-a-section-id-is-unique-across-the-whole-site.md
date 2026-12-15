@@ -91,7 +91,7 @@ on one page or across pages, and names the id and every page that holds it.**
      counted the ids already taken would give a new id on every save.
    - There is no paste, and no copy between pages.
 6. **No migration, and no automatic rewrite of a stored id.** There are no
-   releases yet. On a draft that already repeats a section id, every save and publish is refused (nothing is written), and there is no repair until #445. Some write paths may give a different message; #445 covers them. No installation is known to hold such a draft.
+   releases yet. On a draft that already repeats a section id, every content revision write is refused, and nothing is written to the draft. Photo replacement, crop and MCP photo placement (the media store), and publication through an older approval format, are not checked yet; #445 covers them. No installation is known to hold such a draft.
    The follow-up is
    [#445](https://github.com/Humber-Foundry/foundry-cms/issues/445).
    `npm run check:section-ids -- <file>` reads one site definition file,
@@ -110,8 +110,8 @@ on one page or across pages, and names the id and every page that holds it.**
   two list items with one item id.
 - Every revision write checks the stored draft before it changes anything.
   Only two functions write a revision, `persistDefinitionMutationWithReplay`
-  and `saveMediaOccurrence`, and a scan test fails when a write appears
-  anywhere else.
+  and `saveMediaOccurrence`. A scan test fails when it finds a write
+  anywhere else. It reads the syntax only, so it does not find every form.
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last
