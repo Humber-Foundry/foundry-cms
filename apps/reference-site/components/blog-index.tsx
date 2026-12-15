@@ -71,12 +71,10 @@ export function PublicBlogPostList({
    */
   firstPhotoLoading: "lazy" | "eager";
   /**
-   * On a page with a language in its address: the posts are in the default
-   * language's blog, so each link is `publicLanguage.postLink`, not
-   * `postHref`. It goes to the post's stored slug and carries `hreflang`
-   * like the header Blog link, and each missing translation is marked
-   * (ADR-0061). Absent elsewhere: then the cards have no `lang` and no
-   * `hreflang`.
+   * On a page with a language in its address: each link is
+   * `publicLanguage.postLink`, not `postHref`. It goes to the post in the
+   * page language (#302), and each missing translation is marked (ADR-0061).
+   * Absent elsewhere: then the cards have no `lang` and no `hreflang`.
    */
   publicLanguage?: PublicLanguageContext;
 }) {
@@ -90,9 +88,6 @@ export function PublicBlogPostList({
           publicLanguage === undefined
             ? { link: { href: postHref(post) }, textLanguages: {} }
             : {
-                // `post` comes from the language view, so its slug can be a
-                // translated slug. `postLink` uses the stored slug, which is
-                // the one address that is served.
                 link: publicLanguage.postLink(post.id),
                 textLanguages: postCardTextLanguages(publicLanguage, post, thumbnail),
               };

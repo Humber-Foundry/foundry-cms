@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 
 import {
   absoluteSiteUrl,
+  blogIndexPath,
+  blogPostPath,
   findPageById,
   homePage,
   homePageSlug,
@@ -90,12 +92,14 @@ export type PublicLanguageContext = Readonly<{
   language: string;
   homeHref: string;
   pageHref: PageHrefBuilder;
-  /** The Blog link. The blog has no language addresses yet (#302). */
+  /** The Blog link: the blog index in the page language (#302). */
   blog: PublicLink;
   /**
-   * The link to one post: its default-language address, `/blog/<slug>`, with
-   * the slug that is stored, not a translated one. The blog has no language
-   * addresses yet (#302), so only that address is served.
+   * The link to one post: its address in the page language,
+   * `/<lang>/<blog word>/<slug in that language>` (#302). A post that is not
+   * shown in the page language links to its address in the default language,
+   * or in the first site language that shows it, and says which language, as
+   * a page does (decision 8).
    */
   postLink(postId: string): PublicLink;
   /**
@@ -121,6 +125,18 @@ export type PublicLanguageContext = Readonly<{
   pageInOtherLanguage(pageId: string): PublicLink | null;
   switchLinks: ReadonlyArray<LanguageSwitchLink>;
 }>;
+
+/** The slug of a post in one language, or `null` when it is not shown there. */
+function postSlugInLanguage(
+  definition: SiteDefinition,
+  language: string,
+  postId: string,
+): string | null {
+  const post = languageView(definition, language).definition.blog.posts.find(
+    ({ id }) => id === postId,
+  );
+  return post?.slug ?? null;
+}
 
 /** The slug of a page in one language, or `null` when it is not shown there. */
 function slugInLanguage(
@@ -200,11 +216,19 @@ export function publicLanguageContext(
     language,
     homeHref: languagePagePath(language, homePageSlug),
     pageHref: (page) => languagePagePath(language, page.slug),
-    blog: { href: "/blog", ...inLanguage(languages.default) },
+    blog: { href: blogIndexPath(definition, language) },
     postLink(postId) {
       const post = definition.blog.posts.find(({ id }) => id === postId);
       if (post === undefined) throw new Error(`post_not_found:${postId}`);
-      return { href: `/blog/${post.slug}`, ...inLanguage(languages.default) };
+      for (const candidate of [language, ...languagesDefaultFirst(languages)]) {
+        const slug = postSlugInLanguage(definition, candidate, postId);
+        if (slug === null) continue;
+        return {
+          href: blogPostPath(definition, candidate, slug),
+          ...inLanguage(candidate),
+        };
+      }
+      throw new Error(`post_not_shown:${postId}`);
     },
     defaultText:
       language === languages.default

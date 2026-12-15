@@ -121,14 +121,29 @@ describe("publicLanguageContext", () => {
     });
   });
 
-  it("sends the Blog link to the default-language blog, marked, outside the default language", () => {
+  it("sends the Blog link to the blog in the page language (#302)", () => {
     expect(publicLanguageContext(twoLanguageSite(), "fr", homeId).blog).toEqual({
-      href: "/blog",
-      hreflang: "en",
-      languageName: "English",
+      href: "/fr/blog",
     });
     expect(publicLanguageContext(twoLanguageSite(), "en", homeId).blog).toEqual({
-      href: "/blog",
+      href: "/en/blog",
+    });
+  });
+
+  it("uses the blog word of the page language in the Blog link (#302)", () => {
+    const site = twoLanguageSite();
+    const withWord: SiteDefinition = {
+      ...site,
+      site: {
+        ...site.site,
+        languages: { ...site.site.languages, blogWords: { fr: "blogue" } },
+      },
+    };
+    expect(publicLanguageContext(withWord, "fr", homeId).blog).toEqual({
+      href: "/fr/blogue",
+    });
+    expect(publicLanguageContext(withWord, "en", homeId).blog).toEqual({
+      href: "/en/blog",
     });
   });
 });
