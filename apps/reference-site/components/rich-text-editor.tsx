@@ -19,7 +19,11 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { MediaPicker } from "./media-picker";
-import { ChangedElsewhereNotice } from "./changed-elsewhere-notice";
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  isDomNode,
+} from "./changed-elsewhere-notice";
 import type { EditorMediaContext } from "./change-photo-field";
 import {
   serializeSupportedTipTapDocument,
@@ -67,9 +71,12 @@ export function RichTextEditor({
 } & RichTextEditorAccessibleName) {
   const [validationMessage, setValidationMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
-  // True while the editor holds another tab's text, and the text does not
-  // show it because it has the caret (#427).
+  // True from the moment another tab's text reached the editor while the
+  // owner was in the text, until the owner leaves the text (#427).
   const [changedElsewhere, setChangedElsewhere] = useState(false);
+  // The other tab's text, which the message's button puts back.
+  const otherTabValue = useRef(value);
+  const noticeRef = useRef<HTMLSpanElement>(null);
   const validationMessageId = `${id}-validation`;
   const editorDescribedBy =
     validationMessage === ""
@@ -183,7 +190,6 @@ export function RichTextEditor({
     if (editor === null) {
       return;
     }
-    setChangedElsewhere(false);
     const current = serializeSupportedTipTapDocument(editor.getJSON());
     if (current !== null && current === latestValue.current) {
       return;
@@ -196,29 +202,76 @@ export function RichTextEditor({
     reportLocalValidation(false);
   }
 
+  /**
+   * Whether the owner is still in the text: the caret is in it, or a
+   * keyboard owner moved the focus to the message's button.
+   */
+  function ownerIsHere(): boolean {
+    if (editor === null) {
+      return false;
+    }
+    const active = editor.view.dom.ownerDocument.activeElement;
+    return editor.isFocused || noticeRef.current?.contains(active) === true;
+  }
+
+  /**
+   * The owner left the text and its button. The message goes, and the text
+   * shows what the editor holds: the other tab's text when the owner typed
+   * nothing, or the owner's own text, which each keystroke already sent.
+   */
+  function leave() {
+    setChangedElsewhere(false);
+    showValue();
+  }
+
+  /**
+   * The message's button puts the other tab's text back. When the owner
+   * typed after it came, that is one new edit, so one Undo brings the
+   * owner's typing back. The caret goes back to the end of the text.
+   */
+  function loadOtherTabText() {
+    if (editor === null) {
+      return;
+    }
+    setChangedElsewhere(false);
+    if (latestValue.current === otherTabValue.current) {
+      showValue();
+    } else {
+      editor.commands.setContent(
+        toTipTapDocument(
+          parseSerializedRichTextDocument(otherTabValue.current),
+        ),
+        { emitUpdate: true },
+      );
+    }
+    editor.commands.focus("end");
+  }
+
   // A value from outside (undo, a recovered save, another tab's save) is
-  // drawn at once, except while the owner has the caret in the text: the
-  // text under the caret is not rewritten. A message then says another tab
-  // changed it, with a button that loads it, and the text is loaded when
-  // the owner leaves it (#427). Every keystroke is sent at once, so the
-  // owner has nothing unsent here.
+  // drawn at once, except while the owner is in the text: the text under
+  // the caret is not rewritten. A message then says another tab changed
+  // it, with a button that puts the other tab's text back (#427). The
+  // message stays until the owner leaves the text, also after a keystroke
+  // sent the owner's text: each keystroke is sent at once, so without that
+  // the message could go at the first key, before the owner reads it.
   useLayoutEffect(() => {
     if (editor === null) {
       return;
     }
     const current = serializeSupportedTipTapDocument(editor.getJSON());
     if (current !== null && current === value) {
-      setChangedElsewhere(false);
       return;
     }
     // A text that cannot be sent (unsupported content) is not rewritten
-    // either: the owner's work in it is not lost.
-    if (editor.isFocused) {
+    // while the owner is in it either: the owner's work in it is not lost.
+    if (ownerIsHere()) {
+      otherTabValue.current = value;
       setChangedElsewhere(true);
       return;
     }
+    setChangedElsewhere(false);
     showValue();
-    // showValue reads the latest value through a ref.
+    // showValue and ownerIsHere read the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [document, editor, value]);
 
@@ -226,12 +279,18 @@ export function RichTextEditor({
     if (editor === null || !changedElsewhere) {
       return;
     }
-    const onBlur = () => showValue();
+    const onBlur = ({ event }: { event: FocusEvent }) => {
+      const next = event.relatedTarget;
+      if (isDomNode(next) && noticeRef.current?.contains(next) === true) {
+        return;
+      }
+      leave();
+    };
     editor.on("blur", onBlur);
     return () => {
       editor.off("blur", onBlur);
     };
-    // showValue reads the latest value through a ref.
+    // leave reads the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changedElsewhere, editor]);
 
@@ -351,8 +410,19 @@ export function RichTextEditor({
         )}
       </div>
       <EditorContent editor={editor} />
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
       {changedElsewhere ? (
-        <ChangedElsewhereNotice onUseOtherTabText={showValue} />
+        <ChangedElsewhereNotice
+          ref={noticeRef}
+          onUseOtherTabText={loadOtherTabText}
+          onButtonBlur={(event) => {
+            const next = event.relatedTarget;
+            if (isDomNode(next) && editor?.view.dom.contains(next) === true) {
+              return;
+            }
+            leave();
+          }}
+        />
       ) : null}
       {validationMessage === "" ? null : (
         <small id={validationMessageId} role="alert">{validationMessage}</small>

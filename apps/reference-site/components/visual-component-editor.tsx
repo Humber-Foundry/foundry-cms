@@ -1209,9 +1209,9 @@ function drawPage(dispatch: (action: PuckAction) => void, page: SitePage) {
  * has focus, and the side panel's text fields keep their own text while
  * they have focus.
  *
- * The redraw is not held back while a field has the caret. Each change on
- * the canvas or in the side panel is read from the canvas's whole page, so
- * a page that is not yet redrawn would write the old text over the merge.
+ * The canvas redraws at once, also while a field has the caret. Each change
+ * on the canvas or in the side panel is read from the canvas's whole page,
+ * so a page that is not yet redrawn would write the old text over the merge.
  */
 function MergeSync({
   mergeVersion,

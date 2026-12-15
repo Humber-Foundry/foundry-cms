@@ -371,6 +371,27 @@ function changedMessage(host: HTMLElement, fieldPath: string): HTMLElement | nul
   );
 }
 
+/** The contact section's body text in one language, as plain text. */
+function fieldBody(definition: SiteDefinition, language: Language): string | undefined {
+  const body =
+    language === "fr"
+      ? findTranslation(definition, "fr", `${contact}.body`, registry)?.value
+      : (
+          homePage(definition).sections.find((section) => section.id === contact) as
+            | { body?: unknown }
+            | undefined
+        )?.body;
+  if (body === undefined || typeof body === "string") return body;
+  return plainText(body);
+}
+
+function plainText(node: unknown): string {
+  if (typeof node !== "object" || node === null) return "";
+  const record = node as { text?: unknown; children?: unknown };
+  if (typeof record.text === "string") return record.text;
+  return Array.isArray(record.children) ? record.children.map(plainText).join("") : "";
+}
+
 /** A text field of the selected section in the side panel. */
 function panelInput(host: HTMLElement, fieldPath: string): HTMLInputElement | HTMLTextAreaElement | null {
   return host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
@@ -751,15 +772,220 @@ describe.each([
       () => canvasBody(editor.host)?.textContent === `${before}!`,
       "the owner's typing in the body",
     );
-    expect(bodyMessage(editor.host)).toBeNull();
+    // The message stays while the body has the caret, so the owner can
+    // read it after the first key (#427, the orchestrator's ruling).
+    expect(bodyMessage(editor.host)).not.toBeNull();
     await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
 
     canvasBody(editor.host)!.blur();
+    await waitFor(() => bodyMessage(editor.host) === null, "the message to go on leaving");
     await userEvent.click(undoButton(editor.host));
     await waitFor(
       () => canvasBody(editor.host)?.textContent === "Body from another tab",
       "the other tab's body after one Undo",
     );
     await clearContentEditorOutbox(workspaceId);
+  });
+  it("puts the other tab's body back as one new undo step when the button is pressed after the owner typed", async () => {
+    const workspaceId = `workspace_canvas_merge_body_back_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+    const body = canvasBody(editor.host)!;
+    const before = body.textContent!;
+
+    body.focus();
+    await waitFor(() => body.ownerDocument.activeElement === body, "the caret in the body");
+    const elsewhere = withBody(route.stored(), language, "Body from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => bodyMessage(editor.host) !== null, "the message on the body");
+
+    const last = body.querySelector("p")!.lastChild!;
+    body.ownerDocument.getSelection()!.collapse(last, last.textContent!.length);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldBody(route.stored(), language) === `${before}!`,
+      "the owner's typing to be saved",
+    );
+
+    const load = [...bodyMessage(editor.host)!.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === useOtherTabText);
+    await userEvent.click(load!);
+    await waitFor(
+      () => canvasBody(editor.host)?.textContent === "Body from another tab",
+      "the other tab's body back",
+    );
+    await waitFor(
+      () => fieldBody(route.stored(), language) === "Body from another tab",
+      "the other tab's body to be saved",
+    );
+    expect(bodyMessage(editor.host)).toBeNull();
+
+    // That was one new undo step: Undo brings the owner's typing back.
+    canvasBody(editor.host)!.blur();
+    await userEvent.click(undoButton(editor.host));
+    await waitFor(
+      () => canvasBody(editor.host)?.textContent === `${before}!`,
+      "the owner's typing after one Undo",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  describe("with the keyboard", () => {
+    /** Puts the caret in the title, types, and lets another tab change it. */
+    async function typedTitleChangedElsewhere(workspaceId: string) {
+      await clearContentEditorOutbox(workspaceId);
+      const start = startSite(language);
+      const route = fakeRevisionsRoute(start);
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+      // A click puts the keyboard focus in the canvas frame, as for the
+      // owner, so Tab moves inside the frame.
+      await userEvent.click(canvasText(editor.host, title)!);
+      const typing = typeWithoutLeaving(editor.host, title, "Owner's headline", 5);
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(
+        () => changedMessage(editor.host, title) !== null,
+        "the changed-in-another-tab message",
+      );
+      return { route, editor, typing };
+    }
+
+    function loadButton(host: HTMLElement): HTMLButtonElement | undefined {
+      return [
+        ...(changedMessage(host, title)?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+      ].find((button) => button.textContent?.trim() === useOtherTabText);
+    }
+
+    it("Tab to the button and Enter loads the other tab's text and saves nothing of the owner's", async () => {
+      const workspaceId = `workspace_canvas_merge_key_load_${language}`;
+      const { route, editor, typing } = await typedTitleChangedElsewhere(workspaceId);
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => typing.ownerDocument.activeElement === loadButton(editor.host),
+        "the focus on the button",
+      );
+      await settle();
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      expect(typing.textContent).toBe("Owner's headline");
+
+      await userEvent.keyboard("{Enter}");
+      await waitFor(
+        () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+        "the other tab's text in the field",
+      );
+      expect(changedMessage(editor.host, title)).toBeNull();
+      expect(typing.ownerDocument.activeElement).toBe(canvasText(editor.host, title));
+      canvasText(editor.host, title)!.blur();
+      await settle();
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("Tab past the button saves the owner's text", async () => {
+      const workspaceId = `workspace_canvas_merge_key_past_${language}`;
+      const { route, editor, typing } = await typedTitleChangedElsewhere(workspaceId);
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => typing.ownerDocument.activeElement === loadButton(editor.host),
+        "the focus on the button",
+      );
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => fieldText(route.stored(), title, language) === "Owner's headline",
+        "the owner's text to be saved",
+      );
+      expect(changedMessage(editor.host, title)).toBeNull();
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("Shift+Tab from the button back to the text keeps the typing, saves nothing and keeps the message", async () => {
+      const workspaceId = `workspace_canvas_merge_key_back_${language}`;
+      const { route, editor, typing } = await typedTitleChangedElsewhere(workspaceId);
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => typing.ownerDocument.activeElement === loadButton(editor.host),
+        "the focus on the button",
+      );
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await waitFor(
+        () => typing.ownerDocument.activeElement === canvasText(editor.host, title),
+        "the caret back in the text",
+      );
+      await settle();
+      expect(canvasText(editor.host, title)!.textContent).toBe("Owner's headline");
+      expect(changedMessage(editor.host, title)).not.toBeNull();
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("keeps the typing when another save arrives while the focus is on the button, and Enter loads the newest text", async () => {
+      const workspaceId = `workspace_canvas_merge_key_second_${language}`;
+      const { route, editor, typing } = await typedTitleChangedElsewhere(workspaceId);
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => typing.ownerDocument.activeElement === loadButton(editor.host),
+        "the focus on the button",
+      );
+      const again = withFieldText(route.stored(), title, language, "Second headline from another tab");
+      editor.receive(again, route.saveElsewhere(again));
+      await settle();
+      expect(canvasText(editor.host, title)!.textContent).toBe("Owner's headline");
+      expect(changedMessage(editor.host, title)).not.toBeNull();
+
+      await userEvent.keyboard("{Enter}");
+      await waitFor(
+        () =>
+          canvasText(editor.host, title)?.textContent === "Second headline from another tab",
+        "the newest text in the field",
+      );
+      await settle();
+      expect(fieldText(route.stored(), title, language)).toBe("Second headline from another tab");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("announces the message once in a polite status region that is there before it", async () => {
+      const workspaceId = `workspace_canvas_merge_key_status_${language}`;
+      await clearContentEditorOutbox(workspaceId);
+      const start = startSite(language);
+      const route = fakeRevisionsRoute(start);
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+      const typing = typeWithoutLeaving(editor.host, title, "Owner's headline", 5);
+      const region = typing.parentElement!.querySelector<HTMLElement>(
+        '[role="status"][aria-live="polite"]',
+      );
+      expect(region).not.toBeNull();
+      expect(region!.textContent).toBe("");
+      const changes: MutationRecord[] = [];
+      const watcher = new MutationObserver((records) => changes.push(...records));
+      watcher.observe(region!, { childList: true, subtree: true, characterData: true });
+
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => region!.textContent?.includes(changedElsewhere) === true, "the message");
+      await settle();
+      const afterShown = changes.length;
+      // A later redraw for another text does not write the message again.
+      const eyebrowOnly = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
+      editor.receive(eyebrowOnly, route.saveElsewhere(eyebrowOnly));
+      await waitFor(
+        () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+        "the other tab's eyebrow",
+      );
+      await settle();
+      watcher.disconnect();
+      expect(changes.length).toBe(afterShown);
+      expect(typing.parentElement!.querySelector('[role="status"][aria-live="polite"]')).toBe(region);
+      await clearContentEditorOutbox(workspaceId);
+    });
   });
 });

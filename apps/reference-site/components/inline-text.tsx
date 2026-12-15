@@ -3,7 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
-import { ChangedElsewhereNotice } from "./changed-elsewhere-notice";
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  isDomNode,
+} from "./changed-elsewhere-notice";
 
 /**
  * The text to write into an editable text so that it shows `value` (#357).
@@ -120,13 +124,25 @@ export function InlineText({
     return registerOverlayPortal(messageRef.current, { disableDrag: true });
   }, [changedElsewhere]);
 
+  /**
+   * Whether the owner is still in this text: the caret is in it, or a
+   * keyboard owner moved the focus to the message's button. In both cases
+   * the owner's typing is not sent yet.
+   */
+  const ownerIsHere = (): boolean => {
+    const element = ref.current;
+    if (element === null) return false;
+    const active = element.ownerDocument.activeElement;
+    return active === element || messageRef.current?.contains(active) === true;
+  };
+
   // The DOM owns the text while it has focus; outside of that, external
   // changes to the value (undo, a recovered save, another tab's save) are
   // written through so the page never shows stale words.
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
-    if (element.ownerDocument.activeElement !== element) {
+    if (!ownerIsHere()) {
       if (element.textContent !== textForValue(value)) {
         element.textContent = textForValue(value);
       }
@@ -146,11 +162,15 @@ export function InlineText({
       return;
     }
     setChangedElsewhere(true);
-    // readValue reads the element only, so it is left out of the dependencies.
+    // readValue and ownerIsHere read the elements only, so they are left out
+    // of the dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  /** Shows the editor's value in the text and takes it as the start. */
+  /**
+   * Shows the editor's value in the text and sets it as the last committed
+   * value, so a visit that ends now sends nothing.
+   */
   const showLatest = () => {
     const element = ref.current;
     const latest = latestValue.current;
@@ -160,6 +180,34 @@ export function InlineText({
     lastCommitted.current = latest;
     changed.current = false;
     setChangedElsewhere(false);
+  };
+
+  /**
+   * The message's button: loads the draft's text for this field, which is
+   * the other tab's text, and puts the caret back in the text. Nothing the
+   * owner typed is sent.
+   */
+  const loadOtherTabText = () => {
+    const element = ref.current;
+    if (element === null) return;
+    showLatest();
+    element.focus();
+    const selection = element.ownerDocument.getSelection();
+    selection?.selectAllChildren(element);
+    selection?.collapseToEnd();
+  };
+
+  /**
+   * The focus left the text or its button. It stays "in the text" when it
+   * moves between the two, so a keyboard owner can reach the button without
+   * sending their typing. Anywhere else, the visit ends.
+   */
+  const leave = (next: EventTarget | null) => {
+    if (isDomNode(next)) {
+      if (next === ref.current || messageRef.current?.contains(next) === true)
+        return;
+    }
+    commit();
   };
 
   // plaintext-only keeps pasted markup out. Assigning it throws where it is
@@ -267,14 +315,19 @@ export function InlineText({
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
-      onFocus={() => {
+      onFocus={(event) => {
+        // Back from the message's button, the visit goes on: the owner's
+        // typing is still in the text and is not sent yet.
+        const from = event.relatedTarget;
+        if (isDomNode(from) && messageRef.current?.contains(from) === true)
+          return;
         changed.current = false;
         onSelectSection?.();
       }}
       onInput={() => {
         changed.current = true;
       }}
-      onBlur={commit}
+      onBlur={(event) => leave(event.relatedTarget)}
       onClick={(event) => {
         // Some of this text lives inside real links and buttons; a click here
         // places the caret and must never follow the link.
@@ -300,15 +353,16 @@ export function InlineText({
     />
   );
   const message = changedElsewhere ? (
-    <ChangedElsewhereNotice ref={messageRef} onUseOtherTabText={showLatest} />
+    <ChangedElsewhereNotice
+      ref={messageRef}
+      onUseOtherTabText={loadOtherTabText}
+      onButtonBlur={(event) => leave(event.relatedTarget)}
+    />
   ) : null;
-  if (needsTranslation === undefined && outOfDateMark === undefined && message === null) {
-    return text;
-  }
   return (
     <>
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
       {text}
-      {message}
       {/* The mark is outside the editable text, so typing never touches it.
         * The text's own name already says it, so screen readers skip this. */}
       {needsTranslation === undefined ? null : (
@@ -319,6 +373,8 @@ export function InlineText({
       {outOfDateMark === undefined ? null : (
         <OutOfDateMark label={outOfDateMark} labelledElsewhere />
       )}
+      {/* After the marks, so each mark stays next to its text. */}
+      {message}
     </>
   );
 }
