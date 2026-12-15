@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+
 import { languageView } from "@humber-foundry/site-definition";
 
 import { BlogPostRenderer } from "@/components/blog-post-renderer";
-import { installedPageComponentRegistry } from "@/foundry/page-components";
+import { PreviewLanguage } from "@/components/preview-language-page";
 import { PreviewProvenance } from "@/components/preview-provenance";
+import { installedPageComponentRegistry } from "@/foundry/page-components";
 import {
   blogPostMetadata,
   findBlogPost,
@@ -13,6 +15,7 @@ import {
   buildRevisionPreviewLinks,
   loadRevisionPreview,
 } from "@/src/revision-preview-page";
+import { dashboardLanguage } from "@/src/dashboard-language";
 import { siteLanguages } from "@/src/site-languages";
 
 import "../../../../../../public.css";
@@ -65,7 +68,8 @@ export default async function BlogPostPreviewPage(
   // default language. On a revision with language addresses, the post is
   // drawn on the default-language view, so a navigation item to a page not
   // shown in that language is left out, and every page link goes to the
-  // default-language page of this preview (ADR-0064).
+  // default-language page of this preview. The post carries the default
+  // language, and the panel the dashboard language (ADR-0064).
   const languages = siteLanguages(revision.definition);
   const prefixed = languages.addressMode === "prefixed";
   const links = buildRevisionPreviewLinks(
@@ -80,23 +84,31 @@ export default async function BlogPostPreviewPage(
         installedPageComponentRegistry,
       ).definition
     : revision.definition;
+  const drawnPost = (
+    <BlogPostRenderer
+      definition={definition}
+      post={post}
+      preview
+      homeHref={links.homeHref}
+      blogHref={links.blogHref}
+      pageHref={links.pageHref}
+      mediaDelivery="authenticated"
+      mediaAccessToken={links.accessToken}
+    />
+  );
   return (
     <>
       <PreviewProvenance
         revision={revision}
         heading="Exact saved post preview"
         showMcpReview={false}
+        lang={prefixed ? dashboardLanguage : undefined}
       />
-      <BlogPostRenderer
-        definition={definition}
-        post={post}
-        preview
-        homeHref={links.homeHref}
-        blogHref={links.blogHref}
-        pageHref={links.pageHref}
-        mediaDelivery="authenticated"
-        mediaAccessToken={links.accessToken}
-      />
+      {prefixed ? (
+        <PreviewLanguage language={languages.default}>{drawnPost}</PreviewLanguage>
+      ) : (
+        drawnPost
+      )}
     </>
   );
 }

@@ -247,3 +247,39 @@ describe("blog post preview on a site with language addresses (#301)", () => {
   });
 });
 
+describe("blog post preview on a French-default site with language addresses (#301)", () => {
+  it("keeps the panel in the dashboard language and marks the post with the default language", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "fr", available: ["fr", "en"], addressMode: "prefixed" },
+        },
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).toMatch(/<aside class="preview-provenance"[^>]* lang="en">/u);
+    expect(markup).toMatch(
+      /<\/aside><div class="lh-preview-language" lang="fr">[\s\S]*Preview post body\./u,
+    );
+  });
+
+  it("does not change the post preview of a one-language site", async () => {
+    mocks.loadRevisionPreview.mockResolvedValue(previewRevision());
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).not.toContain("lh-preview-language");
+    expect(markup).not.toMatch(/<aside[^>]* lang=/u);
+  });
+});
+

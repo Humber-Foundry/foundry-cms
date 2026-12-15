@@ -74,9 +74,10 @@ default-language home page of the preview, and a post card opens the post
 preview at `<previewPath>/blog/<slug>`. A post is in the default language,
 so on a `prefixed` revision the post preview is drawn on the default-language
 view. A navigation item to a page not shown in that language is left out,
-and every page link goes to the default-language page of the preview. Issue #302, or a later ticket, adds
-the language blog routes. It then adds the post preview per language, with
-`<previewPath>/<lang>/<blog word>/<slug>`, through the same
+and every page link goes to the default-language page of the preview. The
+post carries the default language (section 3). Issue #302, or a later
+ticket, adds the language blog routes. It then adds the post preview per
+language, with `<previewPath>/<lang>/<blog word>/<slug>`, through the same
 `LanguageAddresses.post`.
 
 ### 3. The page language sits on the element around the drawn site (option A)
@@ -86,7 +87,8 @@ published site, from `app/%5F%5Ffoundry/layout.tsx`, as before.
 
 Each preview page of a `prefixed` revision puts the drawn site inside
 `<div class="lh-preview-language" lang="<page language>">`
-(`PreviewLanguage`). The chooser gets the revision's default language. The
+(`PreviewLanguage`). The chooser and a post get the revision's default
+language. The
 element has `display: contents`, so it adds no box and the page keeps its
 layout. A screen reader reads the page in its language. A default-language
 text inside it keeps its own `lang` mark (ADR-0061 section 4).
