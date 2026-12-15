@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   findTranslation,
   listEditableSiteFields,
+  findPageById,
   homePage,
   referenceSiteDefinition,
+  replacePage,
   setSectionHiddenIn,
   setTranslationEntry,
   updateEditableSiteField,
@@ -18,6 +20,7 @@ import {
   createContentEditorState,
   type ContentEditorState,
 } from "./content-editor-history";
+import { withSecondPage, secondPageId } from "./test-support/two-page-site-definition";
 import {
   recoveryEditKey,
   translationRecoveryValues,
@@ -552,52 +555,84 @@ describe("a step that differs from the confirmed French only in its basis (#339,
   });
 });
 
-describe("a step that changed a section's languages (#339, Codex round 2)", () => {
+describe("another tab's save that changes a section's languages (#339, Codex round 2)", () => {
+  // A change saved elsewhere to the languages any section is hidden in
+  // clears the whole undo and redo history, with the notice. Each test
+  // presses Undo and Redo after the merge and reads the draft.
+  const languages = {
+    default: "en",
+    available: ["en", "fr", "es"],
+    addressMode: "single",
+  } as const;
   const threeLanguages: SiteDefinition = {
     ...referenceSiteDefinition,
-    site: {
-      ...referenceSiteDefinition.site,
-      languages: {
-        default: "en",
-        available: ["en", "fr", "es"],
-        addressMode: "single",
-      },
-    },
+    site: { ...referenceSiteDefinition.site, languages },
+  };
+  const twoPages: SiteDefinition = {
+    ...withSecondPage(),
+    site: { ...withSecondPage().site, languages },
   };
   const homeId = homePage(threeLanguages).id;
-  const hide = (
+  const cleared = bothNotice;
+
+  function hide(
     definition: SiteDefinition,
     sectionId: string,
     language: string,
-  ) => setSectionHiddenIn(definition, homeId, sectionId, language, true);
-  const hiddenIn = (definition: SiteDefinition, sectionId: string) =>
-    homePage(definition).sections.find(({ id }) => id === sectionId)?.hiddenIn ?? [];
+    pageId = homeId,
+  ): SiteDefinition {
+    return setSectionHiddenIn(definition, pageId, sectionId, language, true);
+  }
 
-  it("drops the undo step, because Undo would also show the section in Spanish again", () => {
-    // This tab saves "Hide in French", so the undo step shows the hero in
-    // every language. The other tab then also hides the hero in Spanish.
+  /** The languages a section is hidden in, on whichever page holds it. */
+  function hiddenIn(
+    definition: SiteDefinition,
+    sectionId: string,
+  ): ReadonlyArray<string> | "absent" {
+    for (const page of definition.pages) {
+      const section = page.sections.find(({ id }) => id === sectionId);
+      if (section !== undefined) return section.hiddenIn ?? [];
+    }
+    return "absent";
+  }
+
+  /** The id of the page that holds a section. */
+  function pageOf(definition: SiteDefinition, sectionId: string): string | undefined {
+    return definition.pages.find((page) =>
+      page.sections.some(({ id }) => id === sectionId),
+    )?.id;
+  }
+
+  /** Undo, then Redo, after the merge. */
+  function undoThenRedo(state: ContentEditorState) {
+    const undone = contentEditorReducer(state, { type: "undo" });
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    return { undone, redone };
+  }
+
+  it("clears the history when this tab saved a hide and the other tab hides the section in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const hidden = hide(threeLanguages, "section_hero", "fr");
     const saved = autosave(
       contentEditorReducer(start, { type: "compose", definition: hidden }),
       2,
     );
-    expect(saved.past).toHaveLength(1);
 
     const merged = contentEditorReducer(saved, {
       type: "externalRevision",
       definition: hide(hidden, "section_hero", "es"),
       revision: 3,
     });
-
-    expect(hiddenIn(merged.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
     expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(undoNotice);
+    expect(merged.future).toEqual([]);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const { undone, redone } = undoThenRedo(merged);
+    expect(hiddenIn(undone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
+    expect(hiddenIn(redone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
   });
 
-  it("drops the redo step, because Redo would also show the section in Spanish again", () => {
-    // The redo step hides the hero in French. The owner undid it, and the
-    // other tab then hides the hero in Spanish.
+  it("clears a redo step that hides the section in French when the other tab hides it in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const undone = contentEditorReducer(
       contentEditorReducer(start, {
@@ -606,37 +641,172 @@ describe("a step that changed a section's languages (#339, Codex round 2)", () =
       }),
       { type: "undo" },
     );
-    expect(undone.future).toHaveLength(1);
 
     const merged = contentEditorReducer(undone, {
       type: "externalRevision",
       definition: hide(threeLanguages, "section_hero", "es"),
       revision: 2,
     });
-
-    expect(hiddenIn(merged.workingDefinition, "section_hero")).toEqual(["es"]);
     expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(redoNotice);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const after = undoThenRedo(merged);
+    expect(hiddenIn(after.undone.workingDefinition, "section_hero")).toEqual(["es"]);
+    expect(hiddenIn(after.redone.workingDefinition, "section_hero")).toEqual(["es"]);
   });
 
-  it("keeps the undo step when the other tab changes another section's languages", () => {
+  it("does not let Undo remove a saved new section that the other tab hid in Spanish", () => {
+    // Codex finding 1: the undo step comes from before the section was added.
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
-    const hidden = hide(threeLanguages, "section_hero", "fr");
+    const home = homePage(threeLanguages);
+    const proof = home.sections.find(({ id }) => id === "section_proof")!;
+    const added = replacePage(threeLanguages, {
+      ...home,
+      // A copy of the proof section with a new id and no items, so no
+      // field path repeats.
+      sections: [
+        ...home.sections,
+        { ...proof, id: "section_added", ...(proof.type === "proof" ? { metrics: [] } : {}) },
+      ],
+    });
     const saved = autosave(
-      contentEditorReducer(start, { type: "compose", definition: hidden }),
+      contentEditorReducer(start, { type: "compose", definition: added }),
       2,
     );
+    expect(hiddenIn(saved.past[0]!, "section_added")).toBe("absent");
 
     const merged = contentEditorReducer(saved, {
       type: "externalRevision",
-      definition: hide(hidden, "section_proof", "es"),
+      definition: hide(added, "section_added", "es"),
       revision: 3,
+    });
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const { undone, redone } = undoThenRedo(merged);
+    expect(hiddenIn(undone.workingDefinition, "section_added")).toEqual(["es"]);
+    expect(hiddenIn(redone.workingDefinition, "section_added")).toEqual(["es"]);
+  });
+
+  it("does not let Redo move a section to another page without the other tab's Spanish hide", () => {
+    // Codex finding 2: the redo step moves the proof section from the home
+    // page to the second page. The other tab hides it in Spanish on the
+    // home page.
+    const start = createContentEditorState({ definition: twoPages, revision: 1 });
+    const home = homePage(twoPages);
+    const second = findPageById(twoPages, secondPageId)!;
+    const proof = home.sections.find(({ id }) => id === "section_proof")!;
+    const moved = replacePage(
+      replacePage(twoPages, {
+        ...home,
+        sections: home.sections.filter(({ id }) => id !== "section_proof"),
+      }),
+      { ...second, sections: [...second.sections, proof] },
+    );
+    const undone = contentEditorReducer(
+      contentEditorReducer(start, { type: "compose", definition: moved }),
+      { type: "undo" },
+    );
+    expect(pageOf(undone.future[0]!, "section_proof")).toBe(secondPageId);
+
+    const merged = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: hide(twoPages, "section_proof", "es"),
+      revision: 2,
+    });
+    expect(merged.future).toEqual([]);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const after = undoThenRedo(merged);
+    expect(pageOf(after.redone.workingDefinition, "section_proof")).toBe(homeId);
+    expect(hiddenIn(after.redone.workingDefinition, "section_proof")).toEqual(["es"]);
+  });
+
+  it("keeps the history when the other tab's save holds the hide this tab is saving", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const saving = contentEditorReducer(
+      contentEditorReducer(start, {
+        type: "compose",
+        definition: hide(threeLanguages, "section_hero", "fr"),
+      }),
+      { type: "saving" },
+    );
+    const sent = saving.workingDefinition;
+
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: sent,
+      revision: 2,
+      sent,
     });
     expect(merged.past).toHaveLength(1);
     expect(merged.historyNotice).toBeUndefined();
 
-    const undone = contentEditorReducer(merged, { type: "undo" });
+    const { undone, redone } = undoThenRedo(merged);
     expect(hiddenIn(undone.workingDefinition, "section_hero")).toEqual([]);
+    expect(hiddenIn(redone.workingDefinition, "section_hero")).toEqual(["fr"]);
+  });
+
+  it("clears the history when a save is running and the other tab hides the section in Spanish", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const saving = contentEditorReducer(
+      contentEditorReducer(start, {
+        type: "compose",
+        definition: hide(threeLanguages, "section_hero", "fr"),
+      }),
+      { type: "saving" },
+    );
+
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: hide(threeLanguages, "section_hero", "es"),
+      revision: 2,
+      sent: saving.workingDefinition,
+    });
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const { undone, redone } = undoThenRedo(merged);
+    expect(undone.workingDefinition).toEqual(merged.workingDefinition);
+    expect(redone.workingDefinition).toEqual(merged.workingDefinition);
+  });
+
+  it("keeps the history when neither tab changed a section's languages", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const edited = edit(start, { path: title, value: "Local headline" });
+
+    const merged = contentEditorReducer(edited, {
+      type: "externalRevision",
+      definition: savedElsewhere(threeLanguages, { path: quote, value: "Saved in another tab" }),
+      revision: 2,
+    });
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+
+    const { undone, redone } = undoThenRedo(merged);
+    expect(text(undone.workingDefinition, title)).toBe(text(threeLanguages, title));
+    expect(text(undone.workingDefinition, quote)).toBe("Saved in another tab");
+    expect(text(redone.workingDefinition, title)).toBe("Local headline");
+    expect(text(redone.workingDefinition, quote)).toBe("Saved in another tab");
+  });
+
+  it("clears the history when the other tab changes the languages of a section this tab did not touch", () => {
+    // By design: any change to a section's languages saved elsewhere clears
+    // the history, even when no step changed that section.
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const edited = edit(start, { path: title, value: "Local headline" });
+
+    const merged = contentEditorReducer(edited, {
+      type: "externalRevision",
+      definition: hide(threeLanguages, "section_proof", "es"),
+      revision: 2,
+    });
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(cleared);
+
+    const { undone, redone } = undoThenRedo(merged);
+    expect(text(undone.workingDefinition, title)).toBe("Local headline");
     expect(hiddenIn(undone.workingDefinition, "section_proof")).toEqual(["es"]);
+    expect(text(redone.workingDefinition, title)).toBe("Local headline");
   });
 });

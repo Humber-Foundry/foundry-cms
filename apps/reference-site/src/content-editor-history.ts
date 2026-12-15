@@ -489,37 +489,51 @@ function rebaseStep(
 ): SiteDefinition | null {
   // The step is merged as if it were the working draft.
   const stepState = { ...state, workingDefinition: step };
-  return concurrentConflicts(stepState, incoming, sent).hasConflict ||
-    sectionLanguagesChangedOnBothSides(stepState, incoming, sent)
+  return concurrentConflicts(stepState, incoming, sent).hasConflict
     ? null
     : mergeExternalRevision(stepState, incoming, sent);
 }
 
+/** Each section's hidden languages by section id, on every page. */
+function sectionLanguagesById(
+  definition: SiteDefinition,
+): ReadonlyMap<string, string> {
+  return new Map(
+    definition.pages.flatMap((page) =>
+      page.sections.map(
+        (section) => [section.id, JSON.stringify(section.hiddenIn ?? [])] as const,
+      ),
+    ),
+  );
+}
+
 /**
- * Whether the step and a revision saved elsewhere both changed the languages
- * one section is hidden in, in different ways. The merge puts the step's
- * whole list back, so going back to that step would also take back the
- * other tab's change (#339, Codex round 2). Only history steps use this
- * check.
+ * Whether a revision saved elsewhere changed the languages any section is
+ * hidden in (#339, Codex round 2). A section is found by its id on any
+ * page. A section a draft does not hold reads as an empty list. The
+ * incoming list counts as changed when it differs from the confirmed draft
+ * and from the draft a running save was sent from, so this tab's own save
+ * coming back is not a change made elsewhere. The lists are compared as
+ * stored, before languages removed from the site are taken out.
  */
-function sectionLanguagesChangedOnBothSides(
-  stepState: ContentEditorState,
+function sectionLanguagesChangedElsewhere(
+  state: ContentEditorState,
   incoming: SiteDefinition,
   sent: SiteDefinition | undefined,
 ): boolean {
-  return stepState.workingDefinition.pages.some((page) =>
-    page.sections.some((section) => {
-      const key = (definition: SiteDefinition | undefined) =>
-        sectionLanguagesKey(definition, page.id, section.id);
-      const baseline = key(stepState.persistedDefinition);
-      return changedOnBothSides({
-        baseline,
-        sent: sent === undefined ? baseline : key(sent),
-        working: key(stepState.workingDefinition),
-        incoming: key(incoming),
-      });
-    }),
-  );
+  const persisted = sectionLanguagesById(state.persistedDefinition);
+  const sentLists = sent === undefined ? persisted : sectionLanguagesById(sent);
+  const incomingLists = sectionLanguagesById(incoming);
+  const none = JSON.stringify([]);
+  return [
+    ...new Set([...persisted.keys(), ...sentLists.keys(), ...incomingLists.keys()]),
+  ].some((sectionId) => {
+    const list = incomingLists.get(sectionId) ?? none;
+    return (
+      list !== (persisted.get(sectionId) ?? none) &&
+      list !== (sentLists.get(sectionId) ?? none)
+    );
+  });
 }
 
 /**
@@ -1076,14 +1090,27 @@ export function contentEditorReducer(
         action.definition,
         action.sent,
       );
+      // A step holds a whole draft, and the merge puts a step's list of
+      // hidden languages back whole. So a change to any section's languages
+      // saved elsewhere clears the history; the owner is told when there
+      // were steps to clear (#339, Codex round 2).
+      const hadSteps = state.past.length > 0 || state.future.length > 0;
       const history = hasConflict
         ? { past: [], future: [], notice: undefined }
-        : rebaseHistory(
-            state,
-            action.definition,
-            action.sent,
-            workingDefinition,
-          );
+        : sectionLanguagesChangedElsewhere(state, action.definition, action.sent)
+          ? {
+              past: [],
+              future: [],
+              notice: hadSteps
+                ? historyNotice({ undo: true, redo: true })
+                : undefined,
+            }
+          : rebaseHistory(
+              state,
+              action.definition,
+              action.sent,
+              workingDefinition,
+            );
       return {
         ...state,
         persistedDefinition: action.definition,
