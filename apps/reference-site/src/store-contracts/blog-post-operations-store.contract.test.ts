@@ -87,7 +87,10 @@ function postInput(id: typeof postId, title: string) {
   };
 }
 
-/** Create the draft with the first post, and the sibling post when asked. */
+/**
+ * Create the draft with the first post, and the sibling post when asked.
+ * Returns the content revision in which each post was created.
+ */
 async function createPostsInDraft(
   store: ContentRevisionStore,
   withSibling: boolean,
@@ -116,9 +119,9 @@ async function createPostsInDraft(
     idempotencyKey: "create-scheduled-blog-post",
   });
   if (!withSibling) {
-    return created;
+    return [created];
   }
-  return revisionApplication.commands.createBlogPost({
+  const siblingCreated = await revisionApplication.commands.createBlogPost({
     actorId: editorId,
     workspaceId,
     siteId,
@@ -127,7 +130,10 @@ async function createPostsInDraft(
     post: postInput(siblingPostId, "Request identity sibling"),
     idempotencyKey: "create-request-identity-sibling",
   });
+  return [created, siblingCreated];
 }
+
+type CreatedRevisions = Awaited<ReturnType<typeof createPostsInDraft>>;
 
 type BlogPostOperationsStoreFactory = Readonly<{
   name: string;
@@ -138,19 +144,26 @@ type BlogPostOperationsStoreFactory = Readonly<{
   begin: (
     members: ReadonlyArray<HumanMember>,
     withSibling: boolean,
-  ) => Promise<BlogPostOperationsStore>;
+  ) => Promise<
+    Readonly<{ store: BlogPostOperationsStore; created: CreatedRevisions }>
+  >;
 }>;
 
 const storeFactories: ReadonlyArray<BlogPostOperationsStoreFactory> = [
   {
     name: "in-memory",
     async begin(members, withSibling) {
-      const revision = await createPostsInDraft(
+      const created = await createPostsInDraft(
         createInMemoryContentRevisionStore(),
         withSibling,
       );
+      // Seed each post from the content revision in which it was created,
+      // as D1 keeps each post's row at that revision.
       const posts = await Promise.all(
-        revision.definition.blog.posts.map(async (post) => {
+        created.map(async (revision, index) => {
+          const post = revision.definition.blog.posts.find(
+            ({ id }) => id === [postId, siblingPostId][index],
+          )!;
           const artifact = await createBlogPostArtifactFingerprint({
             definition: revision.definition,
             post,
@@ -174,10 +187,13 @@ const storeFactories: ReadonlyArray<BlogPostOperationsStoreFactory> = [
           };
         }),
       );
-      return createInMemoryBlogPostOperationsStore({
-        posts,
-        humanActorIds: members.map(({ id }) => id),
-      });
+      return {
+        store: createInMemoryBlogPostOperationsStore({
+          posts,
+          humanActorIds: members.map(({ id }) => id),
+        }),
+        created,
+      };
     },
   },
   {
@@ -211,11 +227,11 @@ const storeFactories: ReadonlyArray<BlogPostOperationsStoreFactory> = [
             ),
         ]),
       );
-      await createPostsInDraft(
+      const created = await createPostsInDraft(
         createD1ContentRevisionStore(database, siteId, workspaceId),
         withSibling,
       );
-      return createD1BlogPostOperationsStore(database);
+      return { store: createD1BlogPostOperationsStore(database), created };
     },
   },
 ];
@@ -235,7 +251,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
     withSibling = false,
   ) {
     let operationTime = beforeNow;
-    const store = await factory.begin(members, withSibling);
+    const { store, created } = await factory.begin(members, withSibling);
     const app = createBlogPostOperationsApplication({
       store,
       now: () => operationTime,
@@ -245,6 +261,7 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
     return {
       store,
       app,
+      created,
       setTime(time: string) {
         operationTime = time;
       },
@@ -476,7 +493,11 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
   // d1-blog-post-operations-store.test.ts. Cancellation needs an
   // approval and restore needs the D1 runtime, so those stay there.
   it("refuses a schedule request id or an archive request id reused for another post", async () => {
-    const { app, store, setTime } = await begin([editor], undefined, true);
+    const { app, store, setTime, created } = await begin(
+      [editor],
+      undefined,
+      true,
+    );
     const proposalTime = {
       localDateTime: "2026-11-01T01:30:00",
       ianaTimeZone: "America/Vancouver",
@@ -487,6 +508,28 @@ describe.each(storeFactories)("blog post operations store ($name)", (factory) =>
       store.findPost(siteId, postId),
       store.findPost(siteId, siblingPostId),
     ]);
+    // Each post points at the content revision in which it was created:
+    // the first post at revision 1, the sibling at revision 2.
+    for (const [found, id, revision] of [
+      [firstPost, postId, created[0]!],
+      [siblingPost, siblingPostId, created[1]!],
+    ] as const) {
+      const post = revision.definition.blog.posts.find(
+        (candidate) => candidate.id === id,
+      )!;
+      const artifact = await createBlogPostArtifactFingerprint({
+        definition: revision.definition,
+        post,
+        schemaVersion: revision.definition.schemaVersion,
+        rendererVersion: revision.inputs.rendererVersion,
+      });
+      expect(found).toMatchObject({
+        contentRevision: revision.revision,
+        postRevision: 1,
+        postRevisionId: artifact.postRevisionId,
+      });
+    }
+    expect(created.map(({ revision }) => revision)).toEqual([1, 2]);
     await app.commands.proposeSchedule({
       actorId: editorId,
       siteId,
