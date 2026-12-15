@@ -382,9 +382,9 @@ export async function POST(request: Request) {
           return Response.json({ publication }, { status: 202 });
         } catch (error) {
           // The check before the claim found that the live site's build has
-          // no release marker, so the new publish was refused and wrote
-          // nothing (#386). The same answer after the claim, and every other
-          // operation, keep the resumable path.
+          // no release marker, so the new publish was refused. It claimed no
+          // publication row and made no commit (#386). The same answer after
+          // the claim, and every other operation, keep the resumable path.
           if (
             command.operation === "publish" &&
             error instanceof ContentPublicationReleaseCheckFailedError &&

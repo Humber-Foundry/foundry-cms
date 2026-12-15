@@ -1135,6 +1135,41 @@ describe("content publication application", () => {
     );
   });
 
+  it("returns the same approval's active row before the release check, so a markerless answer is not the refusal (#386)", async () => {
+    const { app, approval } = await approve();
+    const probeFailure = new Error("release_marker_unavailable");
+    // The first publish claims its row, then fails at the lease renewal, so
+    // the row stays active.
+    isReleaseLive
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(probeFailure);
+    await expect(
+      app.commands.publish({
+        workspaceId,
+        approvalId: approval.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-active-row-first",
+      }),
+    ).rejects.toBe(probeFailure);
+    const active = await app.queries.getLatest(workspaceId);
+    expect(active).toEqual(
+      expect.objectContaining({ approvalId: approval.id, status: "requested" }),
+    );
+
+    // The retry of the same approval meets the markerless answer at every
+    // release check. It gets the existing row back.
+    isReleaseLive.mockRejectedValue(probeFailure);
+    const retried = await app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-active-row-retry",
+    });
+
+    expect(retried.id).toBe(active!.id);
+    expect(createCommit).not.toHaveBeenCalled();
+  });
+
   it("invalidates drift observed by either base probe when its sibling is unavailable", async () => {
     const headDrift = await approve();
     vi.mocked(publisher.getProductionHead).mockResolvedValue("d".repeat(40));
