@@ -64,27 +64,76 @@ export default async function BlogPostPreviewPage(
   props: BlogPostPreviewProps,
 ) {
   const { revision, post } = await loadPostPreview(props);
-  // The blog has no language addresses yet (#302), so a post is in the
-  // default language. On a revision with language addresses, the post is
-  // drawn on the default-language view, so a navigation item to a page not
-  // shown in that language is left out, and every page link goes to the
-  // default-language page of this preview. The post carries the default
-  // language, and the panel the dashboard language (ADR-0064).
+  const searchParams = await props.searchParams;
   const languages = siteLanguages(revision.definition);
-  const prefixed = languages.addressMode === "prefixed";
+  if (languages.addressMode !== "prefixed") {
+    const links = buildRevisionPreviewLinks(revision, searchParams);
+    return (
+      <>
+        <PostPreviewPanel revision={revision} />
+        <PreviewPost
+          definition={revision.definition}
+          post={post}
+          links={links}
+        />
+      </>
+    );
+  }
+  // The blog has no language addresses yet (#302). So a post is in the
+  // default language. The post is drawn on the default-language view. A
+  // navigation item to a page not shown in that language is left out. Every
+  // page link goes to the default-language page of this preview. The post
+  // carries the default language. The panel carries the dashboard language
+  // (ADR-0064).
   const links = buildRevisionPreviewLinks(
     revision,
-    await props.searchParams,
-    prefixed ? languages.default : undefined,
+    searchParams,
+    languages.default,
   );
-  const definition = prefixed
-    ? languageView(
-        revision.definition,
-        languages.default,
-        installedPageComponentRegistry,
-      ).definition
-    : revision.definition;
-  const drawnPost = (
+  const view = languageView(
+    revision.definition,
+    languages.default,
+    installedPageComponentRegistry,
+  );
+  return (
+    <>
+      <PostPreviewPanel revision={revision} lang={dashboardLanguage} />
+      <PreviewLanguage language={languages.default}>
+        <PreviewPost definition={view.definition} post={post} links={links} />
+      </PreviewLanguage>
+    </>
+  );
+}
+
+type PreviewRevision = Awaited<ReturnType<typeof loadRevisionPreview>>;
+
+function PostPreviewPanel({
+  revision,
+  lang,
+}: {
+  revision: PreviewRevision;
+  lang?: string;
+}) {
+  return (
+    <PreviewProvenance
+      revision={revision}
+      heading="Exact saved post preview"
+      showMcpReview={false}
+      lang={lang}
+    />
+  );
+}
+
+function PreviewPost({
+  definition,
+  post,
+  links,
+}: {
+  definition: PreviewRevision["definition"];
+  post: NonNullable<ReturnType<typeof findBlogPost>>;
+  links: ReturnType<typeof buildRevisionPreviewLinks>;
+}) {
+  return (
     <BlogPostRenderer
       definition={definition}
       post={post}
@@ -95,20 +144,5 @@ export default async function BlogPostPreviewPage(
       mediaDelivery="authenticated"
       mediaAccessToken={links.accessToken}
     />
-  );
-  return (
-    <>
-      <PreviewProvenance
-        revision={revision}
-        heading="Exact saved post preview"
-        showMcpReview={false}
-        lang={prefixed ? dashboardLanguage : undefined}
-      />
-      {prefixed ? (
-        <PreviewLanguage language={languages.default}>{drawnPost}</PreviewLanguage>
-      ) : (
-        drawnPost
-      )}
-    </>
   );
 }

@@ -98,7 +98,10 @@ On a `prefixed` revision it carries `lang="<dashboard language>"` itself
 (`dashboardLanguage` in `src/dashboard-language.ts`, which the dashboard
 layout also uses). Without it, a site whose default language is French would
 give the English panel `<html lang="fr">`. A `single` revision's panel does
-not change.
+not change. This is a known limit. `<html lang>` comes from the published
+site, so a one-language French site still gives its panel
+`<html lang="fr">`. A one-language site keeps its preview markup (#301),
+so this decision leaves that case as it is.
 
 The Draft review screen and the page editor's Publish panel need no mark.
 They are inside the dashboard, whose `<html lang>` is the dashboard language
