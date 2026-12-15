@@ -73,6 +73,26 @@ export function createBlogPostDefinition(
   }, isDefinition);
 }
 
+/**
+ * The `languages` a post stores. A list that names every site language is
+ * stored as no list, because no list means every language (ADR-0056). So a
+ * post the owner shows in every language again has the same stored form as
+ * a post that was never limited (#398).
+ */
+function postLanguages(
+  definition: SiteDefinition,
+  languages: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> | undefined {
+  if (languages === undefined) return undefined;
+  const { available } = definition.site.languages;
+  // Only an exact list collapses. A list with an unknown language or a
+  // language named twice stays, so the site validator refuses it.
+  return languages.length === available.length &&
+    available.every((language) => languages.includes(language))
+    ? undefined
+    : languages;
+}
+
 export function editBlogPostDefinition(
   definition: SiteDefinition,
   siteId: SiteId,
@@ -107,7 +127,10 @@ export function editBlogPostDefinition(
   // new main image must not bring that old text back. Then the new post: a
   // translation whose field the replacement no longer has, such as the
   // description of a removed main image, is taken out.
-  const languages = replacement.languages ?? current.languages;
+  const languages = postLanguages(
+    definition,
+    replacement.languages ?? current.languages,
+  );
   const { translations } = prunePostTranslations(definition, postId).blog
     .posts[index]!;
   posts[index] = {

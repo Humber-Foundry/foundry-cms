@@ -4558,7 +4558,15 @@ describe("MCP blog writes in one language", () => {
     );
 
     const after = await current();
-    expect(stored(after, created.postId).languages).toEqual(["en", "fr"]);
+    // A list that names every site language is stored as no list (#398),
+    // the same as pages. No list means every language, so the post is
+    // shown in English and in French.
+    expect("languages" in stored(after, created.postId)).toBe(false);
+    for (const language of ["en", "fr"]) {
+      expect(
+        languageView(after, language).definition.blog.posts.map(({ id }) => id),
+      ).toContain(created.postId);
+    }
     expect(
       translationWork(after, "fr").find(
         ({ path }) => path === `${created.postId}.title`,
@@ -4572,6 +4580,28 @@ describe("MCP blog writes in one language", () => {
     expect(
       languageView(after, "en").definition.blog.posts.map(({ id }) => id),
     ).toContain(created.postId);
+  });
+
+  it("stores the languages of foundry.blog.update by the page rule (#398)", async () => {
+    const { current, postId, update } = await draftWithPost("blog-languages-rule");
+
+    // Some languages: the list is stored as it is.
+    await update(1, "some", { post: { ...post, languages: ["en"] } });
+    expect(stored(await current(), postId).languages).toEqual(["en"]);
+
+    // No list: the stored list is kept.
+    await update(2, "none", { post });
+    expect(stored(await current(), postId).languages).toEqual(["en"]);
+
+    // Every site language: stored as no list, which means every language.
+    await update(3, "every", { post: { ...post, languages: ["fr", "en"] } });
+    const after = await current();
+    expect("languages" in stored(after, postId)).toBe(false);
+    for (const language of ["en", "fr"]) {
+      expect(
+        languageView(after, language).definition.blog.posts.map(({ id }) => id),
+      ).toContain(postId);
+    }
   });
 
   it("refuses a French create that would show the post in English too, and writes nothing", async () => {
