@@ -12,12 +12,14 @@ import type { HumanAccessEnvironment } from "./human-access-configuration";
 import {
   contentWorkspaceIdForActor,
   contentWorkspaceIdForMutation,
-  gitContentProductionBase,
-  isGitObjectId,
   openDefaultContentWorkspace,
   openDefaultWorkspaceIdempotencyKey,
-  resolveContentReleaseInputs,
 } from "./content-revision-runtime";
+import {
+  gitContentProductionBase,
+  isGitObjectId,
+  resolveContentReleaseInputs,
+} from "./content-release-inputs";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
 describe("content revision workspace routing", () => {

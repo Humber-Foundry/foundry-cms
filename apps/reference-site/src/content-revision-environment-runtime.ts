@@ -20,7 +20,10 @@ import {
   hydrateManagedBlogPosts,
   type D1ContentRevisionInitializationExtension,
 } from "./d1-content-revision-store";
-import { resolveContentReleaseInputs } from "./content-release-inputs";
+import {
+  gitContentProductionBase,
+  resolveContentReleaseInputs,
+} from "./content-release-inputs";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 
 function application(input: {
@@ -54,7 +57,7 @@ function application(input: {
     actorId: input.actorId,
     rendererVersion,
     productionBase: (contentHash) =>
-      `git:${productionBaseCommit}@content:${contentHash}`,
+      gitContentProductionBase(productionBaseCommit, contentHash),
   });
 }
 

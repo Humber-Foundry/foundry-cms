@@ -55,11 +55,6 @@ localRuntime.__foundryLocalRendererVersion ??=
   `local-runtime:${crypto.randomUUID()}`;
 
 export { ContentRevisionConfigurationError };
-export {
-  gitContentProductionBase,
-  isGitObjectId,
-  resolveContentReleaseInputs,
-};
 
 export async function contentWorkspaceIdForActor(
   actorId: ContentActorId,

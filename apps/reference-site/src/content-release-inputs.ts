@@ -3,10 +3,11 @@ import { ContentRevisionConfigurationError } from "@humber-foundry/application";
 import type { HumanAccessEnvironment } from "./human-access-configuration";
 
 /**
- * The release commit and renderer version for content revisions. This is the
- * one rule in the app (#386). The Next runtime (`content-revision-runtime.ts`)
- * and the Worker runtime (`content-revision-environment-runtime.ts`) both use
- * it.
+ * The release commit and the renderer version of content revisions.
+ * `resolveContentReleaseInputs` is the only function in the app that finds
+ * the release commit (#386). The Next runtime (`content-revision-runtime.ts`)
+ * and the Worker runtime (`content-revision-environment-runtime.ts`) both
+ * call it.
  *
  * This module does not import "server-only", because the custom Worker
  * reaches it outside the Next server build.

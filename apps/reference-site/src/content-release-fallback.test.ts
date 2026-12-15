@@ -144,8 +144,9 @@ describe("the release commit when the build has no release marker (#386)", () =>
     vi.unstubAllEnvs();
   });
 
-  // Setup runs as on a build with a release marker, so it does not depend
-  // on the rule under test. Each test then goes back to the empty marker.
+  // A refusal test makes its post on a build with a release marker, so that
+  // setup does not depend on the rule under test. Then it goes back to the
+  // empty marker.
   async function withReleaseMarker<Result>(setup: () => Promise<Result>) {
     vi.stubEnv("FOUNDRY_RELEASE_COMMIT_SHA", productionBase);
     try {
@@ -197,7 +198,7 @@ describe("the release commit when the build has no release marker (#386)", () =>
     return revisions;
   }
 
-  const approvedWorkspace = () => withReleaseMarker(async () => {
+  async function approvedWorkspace() {
     const environment = withFallback();
     const revisions = await workspaceWithNewPost(environment);
     const current = await revisions.queries.getCurrent();
@@ -214,9 +215,9 @@ describe("the release commit when the build has no release marker (#386)", () =>
       previewConfirmed: true,
     });
     return { approval, current };
-  });
+  }
 
-  const archivedPost = () => withReleaseMarker(async () => {
+  async function archivedPost() {
     await workspaceWithNewPost(withFallback());
     const store = createD1BlogPostOperationsStore(database);
     const post = await store.findPost(siteId, postId);
@@ -233,8 +234,10 @@ describe("the release commit when the build has no release marker (#386)", () =>
       idempotencyKey: "archive-release-fallback-post",
     });
     return { postRevisionId: post!.postRevisionId };
-  });
+  }
 
+  // Each of these two tests runs every step with the empty marker: it makes
+  // the draft, approves it, and then publishes or restores.
   it("publishes with FOUNDRY_PRODUCTION_BASE as the release commit", async () => {
     const environment = withFallback();
     const { approval, current } = await approvedWorkspace();
@@ -290,7 +293,7 @@ describe("the release commit when the build has no release marker (#386)", () =>
   });
 
   it("refuses a blog post restore when there is no marker and no production base", async () => {
-    const { postRevisionId } = await archivedPost();
+    const { postRevisionId } = await withReleaseMarker(archivedPost);
 
     await expect(
       restoreArchivedBlogPostAsDraft({
@@ -315,7 +318,7 @@ describe("the release commit when the build has no release marker (#386)", () =>
         actorId,
       ),
     ).rejects.toBeInstanceOf(ContentRevisionConfigurationError);
-    const { postRevisionId } = await archivedPost();
+    const { postRevisionId } = await withReleaseMarker(archivedPost);
     await expect(
       restoreArchivedBlogPostAsDraft({
         environment,

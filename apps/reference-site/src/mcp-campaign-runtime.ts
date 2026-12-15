@@ -108,7 +108,7 @@ async function loadInstallationParts(
   }
   const siteId = installedSiteDefinition.site.id;
   const { resolveContentReleaseInputs } = await import(
-    "./content-revision-runtime"
+    "./content-release-inputs"
   );
   const rendererVersion =
     resolveContentReleaseInputs(environment).rendererVersion;
