@@ -638,6 +638,7 @@ describe.each([
       () => fieldText(route.stored(), eyebrow, language) === "Owner's eyebrow",
       "the owner's eyebrow to be saved",
     );
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
 
     // Then types in the title without leaving it, and another tab changes it.
     const typing = typeWithoutLeaving(editor.host, title, "Owner's headline", 5);
@@ -1183,6 +1184,7 @@ describe.each([
         () => fieldText(route.stored(), newsletterTitle, language) === typed,
         "the typed title to be saved",
       );
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
       const elsewhere = withFieldText(route.stored(), changed, language, elsewhereText);
       editor.receive(elsewhere, route.saveElsewhere(elsewhere));
       return { route, editor, field, typed };
