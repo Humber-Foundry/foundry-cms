@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   createBlogPostId,
+  createBlogPostRenderModel,
+  createBlogPostRenderModels,
   createRichTextDocumentFromPlainText,
   referenceSiteDefinition,
+  setTranslation,
+  type BlogPost,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import { createBlogPostArtifactFingerprint } from "./blog-artifacts";
+import { canonicalJson, sha256Text } from "./deterministic-hash";
 
 describe("blog post artifact fingerprint", () => {
   it("binds the exact stable revision and rendered post inputs", async () => {
@@ -97,5 +103,73 @@ describe("blog post artifact fingerprint", () => {
       rendererVersion: "renderer-v1",
     });
     expect(changedKeywords.contentHash).not.toBe(fingerprint.contentHash);
+  });
+
+  describe("in every language of the site (#302)", () => {
+    const post: BlogPost = {
+      id: createBlogPostId("00000000-0000-4000-8000-000000000302"),
+      revision: 1,
+      collectionState: "active",
+      targetVisibility: "public",
+      slug: "open-day",
+      title: "Open day",
+      excerpt: "What to expect.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("Doors open at ten."),
+    };
+    const twoLanguages: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      blog: { ...referenceSiteDefinition.blog, posts: [post] },
+    };
+    const fingerprint = (definition: SiteDefinition) =>
+      createBlogPostArtifactFingerprint({
+        definition,
+        post: definition.blog.posts.find(({ id }) => id === post.id)!,
+        schemaVersion: definition.schemaVersion,
+        rendererVersion: "renderer-v1",
+      });
+
+    it("hashes the one default-language model on a one-language site, byte for byte as before", async () => {
+      const oneLanguage: SiteDefinition = {
+        ...referenceSiteDefinition,
+        blog: { ...referenceSiteDefinition.blog, posts: [post] },
+      };
+
+      expect((await fingerprint(oneLanguage)).renderedBytesHash).toBe(
+        await sha256Text(
+          canonicalJson(createBlogPostRenderModel(oneLanguage, post)),
+        ),
+      );
+    });
+
+    it("hashes the models of every language on a site with more than one", async () => {
+      expect((await fingerprint(twoLanguages)).renderedBytesHash).toBe(
+        await sha256Text(
+          canonicalJson(createBlogPostRenderModels(twoLanguages, post)),
+        ),
+      );
+    });
+
+    it("changes when only the French text changes", async () => {
+      const french = setTranslation(
+        twoLanguages,
+        "fr",
+        `${post.id}.title`,
+        "Journée portes ouvertes",
+      );
+      const [before, after] = await Promise.all([
+        fingerprint(twoLanguages),
+        fingerprint(french),
+      ]);
+
+      expect(after.renderedBytesHash).not.toBe(before.renderedBytesHash);
+      expect(after.contentHash).not.toBe(before.contentHash);
+      expect(after.value).not.toBe(before.value);
+    });
   });
 });

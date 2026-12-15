@@ -1,4 +1,4 @@
-# ADR-0065: The server writes each dashboard time once, in the site time zone
+# ADR-0066: The server writes each dashboard time once, in the site time zone
 
 - **Status:** Accepted
 - **Date:** 2026-12-14

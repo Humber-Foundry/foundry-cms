@@ -1,6 +1,8 @@
 import {
   addressModeChanges,
+  blogWord,
   languageName,
+  sameLanguageSettings,
   siteTranslationCount,
 } from "@humber-foundry/site-definition";
 
@@ -24,8 +26,9 @@ import { requireAuthorizedSettingsAccess } from "@/src/settings-page-context";
 export const dynamic = "force-dynamic";
 
 /**
- * Settings' Languages tab (#376): the site languages, the default language
- * and the address mode, in plain words, and the controls that change them.
+ * Settings' Languages tab (#376): the site languages, the default language,
+ * the address mode and, with language addresses on, the blog address word of
+ * each language (#302), in plain words, and the controls that change them.
  *
  * It reads the owner's draft, not the published site, because every change
  * here is saved in the draft like any other site change (ADR-0004). The owner
@@ -60,9 +63,8 @@ export default async function DashboardSettingsLanguagesPage({
     !dashboardWorkspace.contentStale;
   const live = published.site.languages;
   const notLiveYet =
-    live.default !== languages.default ||
-    live.addressMode !== languages.addressMode ||
-    live.available.join(",") !== languages.available.join(",");
+    live.available.join(",") !== languages.available.join(",") ||
+    !sameLanguageSettings(live, languages);
   const nextAddressMode =
     languages.addressMode === "single" ? "prefixed" : "single";
 
@@ -94,6 +96,7 @@ export default async function DashboardSettingsLanguagesPage({
             name: languageName(tag),
             isDefault: tag === languages.default,
             translationCount: siteTranslationCount(definition, tag),
+            blogWord: blogWord(definition, tag),
           }))}
           offered={offeredSiteLanguages.map((tag) => ({
             tag,

@@ -5,7 +5,10 @@ import { DefaultLanguageDocument, rootMetadata } from "@/components/root-documen
 
 export const metadata: Metadata = rootMetadata;
 
-/** A root layout. See ADR-0053. The blog addresses name no language yet; issue #302 adds the language blog routes. */
+/**
+ * A root layout. See ADR-0053. Only a `single` site serves `/blog`; the blog
+ * of a `prefixed` site is at `/<lang>/<blog word>` (ADR-0065).
+ */
 export default function BlogLayout({ children }: { children: ReactNode }) {
   return <DefaultLanguageDocument>{children}</DefaultLanguageDocument>;
 }

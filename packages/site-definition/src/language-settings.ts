@@ -1,14 +1,21 @@
 import type { SiteDefinition, SiteLanguages, Translations } from "./index";
+import { blogWord, defaultBlogWord } from "./blog-words";
 import { pageSectionLabel } from "./editable-fields";
 import { languageView } from "./languages";
 import type { PageComponentRegistry } from "./page-component-registry";
-import { homePageSlug } from "./pages";
+import {
+  homePageSlug,
+  pageSlugMaxLength,
+  pageSlugPattern,
+  reservedPageSlugs,
+} from "./pages";
 import { pageDisplayTitle } from "./seo";
 
 /**
  * The owner's changes to the language settings of a site (#376, spec #291
  * sections 2.5 and 3): add a site language, remove one, choose the default
- * language, or choose the address mode.
+ * language, choose the address mode, or choose the blog address word of a
+ * language (#302, ADR-0065).
  *
  * Each change gives a new draft definition, or a refusal the owner reads in
  * Settings. Like every other draft change, it reaches the live site only when
@@ -20,6 +27,7 @@ export type LanguageSettingsChange = Readonly<
   | { kind: "remove_language"; language: string }
   | { kind: "set_default_language"; language: string }
   | { kind: "set_address_mode"; addressMode: SiteLanguages["addressMode"] }
+  | { kind: "set_blog_word"; language: string; word: string }
 >;
 
 export type LanguageSettingsErrorCode =
@@ -31,6 +39,7 @@ export type LanguageSettingsErrorCode =
   | "language_only_language"
   | "default_language_locked"
   | "address_mode_unchanged"
+  | "blog_word_invalid"
   | "language_settings_invalid";
 
 /** A language change the draft refused, with the sentence the owner reads. */
@@ -66,20 +75,40 @@ function joinWords(
 
 /**
  * Whether two sets of language settings are the same: the same site
- * languages, in any order, the same default language and the same address
- * mode. Only the Owner may change them, so restore and publish use this to
- * find a change to them (#376).
+ * languages, in any order, the same default language, the same address
+ * mode and the same blog address words. Only the Owner may change them, so
+ * restore and publish use this to find a change to them (#376, #302).
  */
 export function sameLanguageSettings(
   left: SiteLanguages,
   right: SiteLanguages,
 ): boolean {
+  const leftWords = Object.entries(left.blogWords ?? {});
+  const rightWords = right.blogWords ?? {};
   return (
     left.default === right.default &&
     left.addressMode === right.addressMode &&
     left.available.length === right.available.length &&
-    left.available.every((language) => right.available.includes(language))
+    left.available.every((language) => right.available.includes(language)) &&
+    leftWords.length === Object.keys(rightWords).length &&
+    leftWords.every(([language, word]) => rightWords[language] === word)
   );
+}
+
+/**
+ * The language settings with the blog word of `language` set to `word`, or
+ * taken out when `word` is `null`. A map left with no word is taken out,
+ * because absent is the only way to say "none" (ADR-0065).
+ */
+function withBlogWord(
+  languages: SiteLanguages,
+  language: string,
+  word: string | null,
+): SiteLanguages {
+  const { [language]: _old, ...others } = languages.blogWords ?? {};
+  const blogWords = word === null ? others : { ...others, [language]: word };
+  const { blogWords: _dropped, ...rest } = languages;
+  return Object.keys(blogWords).length === 0 ? rest : { ...rest, blogWords };
 }
 
 /** How many translated texts there are, in words: "1 translated text". */
@@ -370,7 +399,10 @@ function removeLanguage(
   const cleaned = withoutEmptyMaps(definition, language);
   return {
     ...cleaned,
-    site: { ...cleaned.site, languages: { ...languages, available } },
+    site: {
+      ...cleaned.site,
+      languages: { ...withBlogWord(languages, language, null), available },
+    },
     pages: cleaned.pages.map((entry) => ({
       ...withoutLanguage(entry, language, available),
       sections: entry.sections.map((section) => {
@@ -423,11 +455,16 @@ function setDefaultLanguage(
       requireNoPageAt(definition, [language], `use ${languageName(language)}`);
     }
     const renamed = renameLanguage(definition, languages.default, language);
+    const word = languages.blogWords?.[languages.default] ?? null;
     return {
       ...renamed,
       site: {
         ...renamed.site,
-        languages: { ...languages, default: language, available: [language] },
+        languages: {
+          ...withBlogWord(withBlogWord(languages, languages.default, null), language, word),
+          default: language,
+          available: [language],
+        },
       },
     };
   }
@@ -472,6 +509,62 @@ function setAddressMode(
   };
 }
 
+function refuseBlogWord(message: string): never {
+  throw new LanguageSettingsError("blog_word_invalid", message);
+}
+
+/**
+ * The blog address word of `language`: its blog is at `/<language>/<word>`
+ * on a `prefixed` site. The word `blog` is stored as no word, because every
+ * language without a word uses it. The word is checked on every site, so it
+ * stays valid when the owner turns on language addresses (ADR-0065).
+ */
+function setBlogWord(
+  definition: SiteDefinition,
+  language: string,
+  word: string,
+): SiteDefinition {
+  const { languages } = definition.site;
+  requireAdded(languages, language);
+  if (word === "") refuseBlogWord("Write a blog address word, such as “news”.");
+  if (word.length > pageSlugMaxLength || !new RegExp(pageSlugPattern, "u").test(word)) {
+    refuseBlogWord(
+      `“${word}” cannot be a blog address word. Use lowercase letters, numbers and single hyphens, such as “news”.`,
+    );
+  }
+  if (word !== defaultBlogWord && (reservedPageSlugs as ReadonlyArray<string>).includes(word)) {
+    refuseBlogWord(
+      `Foundry uses the address /${word}, so “${word}” cannot be a blog address word. Choose another word.`,
+    );
+  }
+  if (languages.available.some((tag) => tag.toLowerCase() === word)) {
+    refuseBlogWord(
+      `“${word}” is a language of the site, so it cannot be a blog address word. Choose another word.`,
+    );
+  }
+  const page = languageView(definition, language).definition.pages.find(
+    (candidate) => candidate.slug === word,
+  );
+  if (page !== undefined) {
+    const where =
+      language === languages.default ? "" : ` in ${languageName(language)}`;
+    refuseBlogWord(
+      `The page “${pageDisplayTitle(page)}” has the web address /${word}${where}. Choose another word, or give the page another web address.`,
+    );
+  }
+  return {
+    ...definition,
+    site: {
+      ...definition.site,
+      languages: withBlogWord(
+        languages,
+        language,
+        word === defaultBlogWord ? null : word,
+      ),
+    },
+  };
+}
+
 /** One public address that stops working, and where its page moves. */
 export type AddressModeChange = Readonly<{
   from: `/${string}`;
@@ -485,8 +578,9 @@ export type AddressModeChange = Readonly<{
  *
  * Turning language addresses on lists the home page at `/`, because `/`
  * then shows the language chooser. Turning them off does not list `/`,
- * because `/` then shows the home page again. Blog addresses do not change
- * (ADR-0061 section 5).
+ * because `/` then shows the home page again. The blog and each public post
+ * come after the pages: a `prefixed` site has a blog in each language, at
+ * `/<lang>/<blog word>`, and no `/blog` (#302, ADR-0065).
  * Redirects are out of scope for v1 (spec #291 section 8), so a visitor at an
  * old address gets "page not found".
  */
@@ -507,19 +601,45 @@ export function addressModeChanges(
     slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
   const singlePath = (slug: string): `/${string}` =>
     slug === homePageSlug ? "/" : `/${slug}`;
+  const postSlugsIn = (language: string) =>
+    languageView(definition, language).definition.blog.posts
+      .filter((post) => post.targetVisibility === "public")
+      .map((post) => post.slug);
+  const prefixedBlog = (language: string): `/${string}` =>
+    `/${language}/${blogWord(definition, language)}`;
   const defaultSlugs = slugsIn(languages.default);
   if (addressMode === "prefixed") {
-    return [...defaultSlugs.values()].map((slug) => ({
-      from: singlePath(slug),
-      to: prefixedPath(languages.default, slug),
-    }));
+    return [
+      ...[...defaultSlugs.values()].map((slug) => ({
+        from: singlePath(slug),
+        to: prefixedPath(languages.default, slug),
+      })),
+      { from: "/blog", to: prefixedBlog(languages.default) },
+      ...postSlugsIn(languages.default).map((slug): AddressModeChange => ({
+        from: `/blog/${slug}`,
+        to: `${prefixedBlog(languages.default)}/${slug}`,
+      })),
+    ];
   }
-  return languages.available.flatMap((language) =>
-    [...slugsIn(language).values()].map((slug) => ({
-      from: prefixedPath(language, slug),
-      to: language === languages.default ? singlePath(slug) : null,
-    })),
-  );
+  const blogChanges = languages.available.flatMap((language) => {
+    const isDefault = language === languages.default;
+    return [
+      { from: prefixedBlog(language), to: isDefault ? "/blog" : null } as AddressModeChange,
+      ...postSlugsIn(language).map((slug): AddressModeChange => ({
+        from: `${prefixedBlog(language)}/${slug}`,
+        to: isDefault ? `/blog/${slug}` : null,
+      })),
+    ];
+  });
+  return [
+    ...languages.available.flatMap((language) =>
+      [...slugsIn(language).values()].map((slug) => ({
+        from: prefixedPath(language, slug),
+        to: language === languages.default ? singlePath(slug) : null,
+      })),
+    ),
+    ...blogChanges,
+  ];
 }
 
 /**
@@ -545,7 +665,9 @@ export function changeSiteLanguages(
         ? removeLanguage(definition, change.language, pageComponents)
         : change.kind === "set_default_language"
           ? setDefaultLanguage(definition, change.language)
-          : setAddressMode(definition, change.addressMode);
+          : change.kind === "set_address_mode"
+            ? setAddressMode(definition, change.addressMode)
+            : setBlogWord(definition, change.language, change.word);
   if (!isDefinition(changed)) {
     throw new LanguageSettingsError(
       "language_settings_invalid",

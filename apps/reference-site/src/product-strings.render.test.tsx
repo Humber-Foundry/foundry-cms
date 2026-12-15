@@ -26,6 +26,7 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { BlogIndex } from "../components/blog-index";
 import { LanguageChooser } from "../components/language-chooser";
 import { SiteRenderer } from "../components/site-renderer";
 import { SiteNotFoundPage } from "../components/site-not-found";
@@ -129,6 +130,7 @@ describe("each product string, rendered in fr", () => {
       "siteShell",
       "languageChooser",
       "siteRenderer",
+      "blogIndex",
       "proofSection",
       "notFound",
       "newsletterConfirmPage",
@@ -165,6 +167,15 @@ describe("each product string, rendered in fr", () => {
     expectEveryString("siteRenderer", rendered);
     expectEveryString("proofSection", rendered);
     expect(rendered).toContain(fr.siteShell.skipToContent);
+  });
+
+  it("draws the blog index, with posts and with none, in the default language of the site", () => {
+    const rendered =
+      renderToStaticMarkup(<BlogIndex definition={frenchSite} />) +
+      renderToStaticMarkup(
+        <BlogIndex definition={{ ...frenchSite, blog: { ...frenchSite.blog, posts: [] } }} />,
+      );
+    expectEveryString("blogIndex", rendered);
   });
 
   it("draws the page in the language it is given, not the default language", () => {

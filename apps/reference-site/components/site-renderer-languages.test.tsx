@@ -127,12 +127,10 @@ describe("a page in a language other than the default", () => {
     );
   });
 
-  it("sends the Blog link to the English blog, marked, on a French page", () => {
+  it("sends the Blog link to the French blog on a French page (#302)", () => {
     const html = renderPage(twoLanguageSite(), "fr", "");
-    expect(html).toContain(
-      '<a href="/blog" hrefLang="en">Blogue (<span lang="en">English</span>)</a>',
-    );
-    expect(renderPage(twoLanguageSite(), "en", "")).toContain('<a href="/blog">Blog</a>');
+    expect(html).toContain('<a href="/fr/blog">Blogue</a>');
+    expect(renderPage(twoLanguageSite(), "en", "")).toContain('<a href="/en/blog">Blog</a>');
   });
 
   it("has a language switch that opens the same page in English", () => {
@@ -331,9 +329,9 @@ function siteWithPosts(): SiteDefinition {
   return site;
 }
 
-/** The markup of the post card whose link goes to `/blog/<slug>`. */
+/** The markup of the post card whose link ends in `/blog/<slug>`. */
 function postCard(html: string, slug: string): string {
-  const link = html.indexOf(`href="/blog/${slug}"`);
+  const link = html.indexOf(`/blog/${slug}"`);
   if (link === -1) throw new Error(`no_post_card:${slug}`);
   const start = html.lastIndexOf("<li", link);
   return html.slice(start, html.indexOf("</li>", link) + 5);
@@ -413,17 +411,45 @@ describe("the post cards on a home page in a language other than the default", (
     );
   });
 
-  it("sends a post link to the default-language blog, marked, as the Blog link does", () => {
+  it("sends a post link to the post in the page language (#302)", () => {
     const card = postCard(renderPage(siteWithPosts(), "fr", ""), "translated");
-    expect(card).toContain(
-      '<a href="/blog/translated" hrefLang="en">Article traduit (<span lang="en">English</span>)</a>',
-    );
+    expect(card).toContain('<a href="/fr/blog/translated">Article traduit</a>');
+  });
+
+  it("uses the post's French web address and the French blog word in its link (#302)", () => {
+    const site = siteWithPosts();
+    const translated = site.blog.posts.find(({ slug }) => slug === "translated")!;
+    const withSlug = setTranslation(site, "fr", `${translated.id}.slug`, "article-traduit");
+    const withWord: SiteDefinition = {
+      ...withSlug,
+      site: {
+        ...withSlug.site,
+        languages: { ...withSlug.site.languages, blogWords: { fr: "blogue" } },
+      },
+    };
+    const html = renderPage(withWord, "fr", "");
+    expect(html).toContain('<a href="/fr/blogue/article-traduit">Article traduit</a>');
+  });
+
+  it("lists only the posts shown in the page language (#302)", () => {
+    const site = siteWithPosts();
+    const englishOnly: SiteDefinition = {
+      ...site,
+      blog: {
+        ...site.blog,
+        posts: site.blog.posts.map((post) =>
+          post.slug === "english-only" ? { ...post, languages: ["en"] } : post,
+        ),
+      },
+    };
+    expect(renderPage(englishOnly, "fr", "")).not.toContain("english-only");
+    expect(renderPage(englishOnly, "en", "")).toContain('href="/en/blog/english-only"');
   });
 
   it("draws the post cards of the default language with no mark", () => {
     const html = renderPage(siteWithPosts(), "en", "");
     const card = postCard(html, "english-only");
     expect(card).not.toContain("lang=");
-    expect(card).toContain('<a href="/blog/english-only">Post english-only</a>');
+    expect(card).toContain('<a href="/en/blog/english-only">Post english-only</a>');
   });
 });

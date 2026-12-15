@@ -8,6 +8,7 @@ import {
   type SiteHref,
 } from "@humber-foundry/site-definition";
 
+import { siteWithBlog, translatedId } from "./test-support/two-language-blog";
 import { twoPageSiteDefinition } from "./test-support/two-page-site-definition";
 
 const mocks = vi.hoisted(() => ({
@@ -340,12 +341,21 @@ describe("buildRevisionPreviewLinks with a language (#301)", () => {
 
   it("keeps the blog links inside the preview", () => {
     const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
-    expect(links.languageAddresses.blog("en")).toBe(
-      `/__foundry/preview/workspace_home/5/en${query}#blog_index_title`,
-    );
-    expect(links.languageAddresses.post("my-post")).toBe(
-      `/__foundry/preview/workspace_home/5/blog/my-post${query}`,
-    );
+    // A two-language site whose post has a French address, `portes-ouvertes`.
+    const definition = siteWithBlog();
+    const post = definition.blog.posts.find(({ id }) => id === translatedId);
+    if (post === undefined) throw new Error("no_post");
+    // A French page links to the preview's own blog routes, in the default
+    // language, and never to a public blog address (#302).
+    expect(links.languageAddresses.blog(definition, "fr")).toEqual({
+      href: `/__foundry/preview/workspace_home/5/en${query}#blog_index_title`,
+      language: "en",
+    });
+    expect(links.languageAddresses.post(definition, "fr", post.id)).toEqual({
+      href: `/__foundry/preview/workspace_home/5/blog/${post.slug}${query}`,
+      language: "en",
+    });
+    expect(links.languageAddresses.post(definition, "fr", "missing")).toBeNull();
   });
 
   it("gives the same addresses as before when no language is named", () => {

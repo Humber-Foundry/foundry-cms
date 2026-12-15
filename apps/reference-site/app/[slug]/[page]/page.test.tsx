@@ -16,7 +16,11 @@ vi.mock("@/foundry/site-definition.server", () => ({
   },
 }));
 
-import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import {
+  referenceSiteDefinition,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
+import { LanguageBlogIndex } from "@/components/blog-index";
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import {
@@ -26,6 +30,7 @@ import {
   teamPageId,
   twoLanguageSite,
 } from "@/src/test-support/two-language-site";
+import { siteWithBlog } from "@/src/test-support/two-language-blog";
 import LanguagePageRoute, {
   dynamicParams,
   generateMetadata,
@@ -63,10 +68,13 @@ describe("the page at /<lang>/<slug>", () => {
     // Next.js passes the params of the `[slug]` layout here, not those of
     // `app/[slug]/page.tsx`. That layout lists none, so this route must list
     // the language segment itself.
+    // The blog word of each language comes after its pages (#302).
     expect(await generateStaticParams()).toEqual([
       { slug: "en", page: "about" },
       { slug: "en", page: "team" },
+      { slug: "en", page: "blog" },
       { slug: "fr", page: "a-propos" },
+      { slug: "fr", page: "blog" },
     ]);
   });
 
@@ -118,5 +126,67 @@ describe("the page at /<lang>/<slug>", () => {
         "x-default": `${origin}/`,
       },
     });
+  });
+});
+
+describe("the blog index at /<lang>/<blog word> (#302)", () => {
+  beforeEach(() => {
+    mocks.getPublishedSite.mockResolvedValue(siteWithBlog());
+  });
+
+  async function blogIndex(slug: string, page: string) {
+    const index = (await routeChildren(slug, page)).find(
+      (child) => child.type === LanguageBlogIndex,
+    );
+    if (index === undefined) throw new Error("no_blog_index");
+    return index as ReactElement<{ language: string; definition: SiteDefinition }>;
+  }
+
+  it("lists the blog of each language after its pages, at its blog word", async () => {
+    expect(await generateStaticParams()).toEqual([
+      { slug: "en", page: "about" },
+      { slug: "en", page: "team" },
+      { slug: "en", page: "blog" },
+      { slug: "fr", page: "a-propos" },
+      { slug: "fr", page: "blogue" },
+    ]);
+  });
+
+  it("draws the blog of the address language at its blog word only", async () => {
+    expect((await blogIndex("fr", "blogue")).props.language).toBe("fr");
+    expect((await blogIndex("en", "blog")).props.language).toBe("en");
+    await expect(routeChildren("fr", "blog")).rejects.toThrow("not_found");
+    await expect(routeChildren("en", "blogue")).rejects.toThrow("not_found");
+  });
+
+  it("draws the blog from the language view, so it lists only the posts shown in it", async () => {
+    const { definition } = (await blogIndex("fr", "blogue")).props;
+    expect(definition.blog.posts.map(({ slug }) => slug)).toEqual([
+      "portes-ouvertes",
+      "untranslated",
+    ]);
+  });
+
+  it("sends one page-view beacon", async () => {
+    const children = await routeChildren("fr", "blogue");
+    expect(children.filter((child) => child.type === PageViewBeacon)).toHaveLength(1);
+  });
+
+  it("gives /fr/blogue a French head that links the blog in each language", async () => {
+    const origin = referenceSiteDefinition.site.canonicalOrigin;
+    const metadata = await generateMetadata({
+      params: Promise.resolve({ slug: "fr", page: "blogue" }),
+    });
+
+    expect(metadata.title).toBe(`Blogue — ${siteNameFrench}`);
+    expect(metadata.alternates).toEqual({
+      canonical: `${origin}/fr/blogue`,
+      languages: {
+        en: `${origin}/en/blog`,
+        fr: `${origin}/fr/blogue`,
+        "x-default": `${origin}/`,
+      },
+    });
+    expect(metadata.openGraph).toMatchObject({ type: "website", locale: "fr", alternateLocale: ["en"] });
   });
 });
