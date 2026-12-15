@@ -69,6 +69,55 @@ export function languagePagePath(language: string, slug: string): `/${string}` {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
+/** Where a link goes, and the language of the page it opens. */
+export type LanguageLinkTarget = Readonly<{ href: string; language: string }>;
+
+/**
+ * Where the links of a language page go. The public site uses
+ * `publicLanguageAddresses`. The revision preview gives its own, so a link
+ * inside the preview stays inside it and never opens a public address
+ * (ADR-0029, #301).
+ */
+export type LanguageAddresses = Readonly<{
+  /** The address of the page with web address `slug` in `language`. */
+  page(language: string, slug: string): string;
+  /** The Blog link of a page in `language`. */
+  blog(definition: SiteDefinition, language: string): LanguageLinkTarget;
+  /**
+   * The link to the post `postId` from a page in `language`, or `null` when
+   * no address shows the post.
+   */
+  post(
+    definition: SiteDefinition,
+    language: string,
+    postId: string,
+  ): LanguageLinkTarget | null;
+}>;
+
+/**
+ * The addresses of the public site: `/<lang>/<slug>` for a page, and the
+ * blog of each language at its blog word (#302, ADR-0065). The Blog link
+ * opens the blog index in the page language. A post link opens the post in
+ * the page language. A post that is not shown in the page language opens in
+ * the default language, or in the first site language that shows it.
+ */
+export const publicLanguageAddresses: LanguageAddresses = Object.freeze({
+  page: languagePagePath,
+  blog: (definition: SiteDefinition, language: string) => ({
+    href: blogIndexPath(definition, language),
+    language,
+  }),
+  post(definition: SiteDefinition, language: string, postId: string) {
+    const languages = definition.site.languages;
+    for (const candidate of [language, ...languagesDefaultFirst(languages)]) {
+      const slug = postSlugInLanguage(definition, candidate, postId);
+      if (slug === null) continue;
+      return { href: blogPostPath(definition, candidate, slug), language: candidate };
+    }
+    return null;
+  },
+});
+
 /** A link that may go to a page in another language (spec #291 decision 8). */
 export type PublicLink = Readonly<{
   href: string;
@@ -96,14 +145,18 @@ export type PublicLanguageContext = Readonly<{
   language: string;
   homeHref: string;
   pageHref: PageHrefBuilder;
-  /** The Blog link: the blog index in the page language (#302). */
+  /**
+   * The Blog link. On the public site it is the blog index in the page
+   * language (#302). The preview keeps its own blog link (ADR-0064).
+   */
   blog: PublicLink;
   /**
-   * The link to one post: its address in the page language,
-   * `/<lang>/<blog word>/<slug in that language>` (#302). A post that is not
-   * shown in the page language links to its address in the default language,
-   * or in the first site language that shows it, and says which language, as
-   * a page does (decision 8).
+   * The link to one post. On the public site it is the post's address in the
+   * page language, `/<lang>/<blog word>/<slug in that language>` (#302). A
+   * post that is not shown in the page language links to its address in the
+   * default language, or in the first site language that shows it, and says
+   * which language, as a page does (decision 8). The preview keeps its own
+   * post route, in the default language (ADR-0064).
    */
   postLink(postId: string): PublicLink;
   /**
@@ -183,6 +236,7 @@ export function publicLanguageRoutePage(
   language: string,
   slug: string,
   pageComponents?: PageComponentRegistry,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): Readonly<{
   definition: SiteDefinition;
   page: SitePage;
@@ -199,6 +253,7 @@ export function publicLanguageRoutePage(
       language,
       found.page.id,
       pageComponents,
+      addresses,
     ),
   };
 }
@@ -209,6 +264,7 @@ export function publicLanguageContext(
   language: string,
   pageId: string,
   pageComponents?: PageComponentRegistry,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): PublicLanguageContext {
   const languages = definition.site.languages;
   const view = languageView(definition, language, pageComponents);
@@ -216,23 +272,21 @@ export function publicLanguageContext(
     target === language
       ? {}
       : { hreflang: target, languageName: languageName(target) };
+  const linkTo = (target: LanguageLinkTarget): PublicLink => ({
+    href: target.href,
+    ...inLanguage(target.language),
+  });
   return {
     language,
-    homeHref: languagePagePath(language, homePageSlug),
-    pageHref: (page) => languagePagePath(language, page.slug),
-    blog: { href: blogIndexPath(definition, language) },
+    homeHref: addresses.page(language, homePageSlug),
+    pageHref: (page) => addresses.page(language, page.slug),
+    blog: linkTo(addresses.blog(definition, language)),
     postLink(postId) {
       const post = definition.blog.posts.find(({ id }) => id === postId);
       if (post === undefined) throw new Error(`post_not_found:${postId}`);
-      for (const candidate of [language, ...languagesDefaultFirst(languages)]) {
-        const slug = postSlugInLanguage(definition, candidate, postId);
-        if (slug === null) continue;
-        return {
-          href: blogPostPath(definition, candidate, slug),
-          ...inLanguage(candidate),
-        };
-      }
-      throw new Error(`post_not_shown:${postId}`);
+      const target = addresses.post(definition, language, postId);
+      if (target === null) throw new Error(`post_not_shown:${postId}`);
+      return linkTo(target);
     },
     defaultText:
       language === languages.default
@@ -253,7 +307,7 @@ export function publicLanguageContext(
         if (!isShownInLanguage(target, candidate)) continue;
         const slug = slugInLanguage(definition, candidate, targetId);
         if (slug === null) continue;
-        return { href: languagePagePath(candidate, slug), ...inLanguage(candidate) };
+        return { href: addresses.page(candidate, slug), ...inLanguage(candidate) };
       }
       return null;
     },
@@ -261,7 +315,7 @@ export function publicLanguageContext(
       const slug = slugInLanguage(definition, candidate, pageId);
       return {
         language: candidate,
-        href: languagePagePath(candidate, slug ?? homePageSlug),
+        href: addresses.page(candidate, slug ?? homePageSlug),
         name: languageName(candidate),
         current: candidate === language,
       };
@@ -465,6 +519,7 @@ export type LanguageChoice = Readonly<{
  */
 export function languageChooser(
   definition: SiteDefinition,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): ReadonlyArray<LanguageChoice> {
   // The site name and description are never registered text, so the views
   // need no registry.
@@ -477,7 +532,7 @@ export function languageChooser(
     const description = view.definition.site.description.trim();
     return {
       language,
-      href: languagePagePath(language, homePageSlug),
+      href: addresses.page(language, homePageSlug),
       name: view.definition.site.name,
       nameLanguage: textLanguage(`${siteId}.name`),
       description: description === "" ? null : view.definition.site.description,

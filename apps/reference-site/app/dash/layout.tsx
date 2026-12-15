@@ -6,6 +6,7 @@ import { RootDocument, rootMetadata } from "@/components/root-document";
 import { roleDisplayLabel } from "@/components/access-display";
 import { DashboardNav } from "@/components/dashboard-nav";
 import { InvitationActivation } from "@/components/invitation-activation";
+import { dashboardLanguage } from "@/src/dashboard-language";
 import { createHumanMutationToken } from "@/src/human-mutation-runtime";
 import { siteInitial } from "@/src/site-display";
 import {
@@ -34,7 +35,8 @@ export const metadata: Metadata = rootMetadata;
 
 /**
  * The dashboard is English only in v1 (spec #291, decision 10), so its
- * document language is `en` on every site. This is a root layout (ADR-0053).
+ * document language is `dashboardLanguage` (`en`) on every site. This is a
+ * root layout (ADR-0053).
  */
 export default async function DashboardLayout({
   children,
@@ -42,7 +44,7 @@ export default async function DashboardLayout({
   children: ReactNode;
 }) {
   return (
-    <RootDocument lang="en">
+    <RootDocument lang={dashboardLanguage}>
       <DashboardChrome>{children}</DashboardChrome>
     </RootDocument>
   );

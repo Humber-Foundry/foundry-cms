@@ -31,6 +31,8 @@ vi.mock("@/src/revision-preview-page", async (importOriginal) => {
   return { ...actual, loadRevisionPreview: mocks.loadRevisionPreview };
 });
 
+import { twoLanguageSite } from "@/src/test-support/two-language-site";
+
 import RevisionPreviewPage, { generateMetadata } from "./page";
 
 /**
@@ -90,6 +92,8 @@ describe("home revision preview route", () => {
         '?capability=cap-197&amp;bookmark=bookmark-197"',
     );
     expect(markup).not.toContain('href="/about"');
+    expect(markup).not.toContain("lh-preview-language");
+    expect(markup).not.toMatch(/<aside[^>]* lang=/u);
   });
 
   it("emits the home page's own metadata", async () => {
@@ -100,3 +104,60 @@ describe("home revision preview route", () => {
     expect(metadata.robots).toEqual({ index: false, follow: false });
   });
 });
+
+describe("home revision preview route on a site with language addresses (#301)", () => {
+  function twoLanguageRevision() {
+    return { ...previewRevision(), definition: twoLanguageSite() };
+  }
+
+  it("draws the language chooser, with each language linked inside the preview", async () => {
+    mocks.loadRevisionPreview.mockResolvedValue(twoLanguageRevision());
+
+    const markup = renderToStaticMarkup(await RevisionPreviewPage(props));
+
+    const query = "?capability=cap-197&amp;bookmark=bookmark-197";
+    expect(markup).toContain("lh-language-chooser");
+    expect(markup).toContain(`href="/__foundry/preview/workspace_home_197/7/en${query}"`);
+    expect(markup).toContain(`href="/__foundry/preview/workspace_home_197/7/fr${query}"`);
+    expect(markup).not.toContain('href="/fr/"');
+  });
+
+  it("keeps the panel in the dashboard language on a French-default site", async () => {
+    const definition = twoLanguageSite();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...previewRevision(),
+      definition: {
+        ...definition,
+        site: {
+          ...definition.site,
+          languages: { ...definition.site.languages, default: "fr" },
+        },
+      },
+    });
+
+    const markup = renderToStaticMarkup(await RevisionPreviewPage(props));
+
+    expect(markup).toMatch(/<aside class="preview-provenance"[^>]* lang="en">/u);
+    expect(markup).toMatch(
+      /<\/aside><div class="lh-preview-language" lang="fr">[\s\S]*lh-language-chooser/u,
+    );
+  });
+
+  it("keeps the panel in the dashboard language on an English-default site", async () => {
+    mocks.loadRevisionPreview.mockResolvedValue(twoLanguageRevision());
+
+    const markup = renderToStaticMarkup(await RevisionPreviewPage(props));
+
+    expect(markup).toMatch(/<aside class="preview-provenance"[^>]* lang="en">/u);
+    expect(markup).toContain('<div class="lh-preview-language" lang="en">');
+  });
+
+  it("emits the chooser's head, never indexed", async () => {
+    mocks.loadRevisionPreview.mockResolvedValue(twoLanguageRevision());
+
+    const metadata = await generateMetadata(props);
+
+    expect(metadata.robots).toEqual({ index: false, follow: false });
+  });
+});
+

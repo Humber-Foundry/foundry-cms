@@ -39,7 +39,11 @@ import {
   clearContentEditorOutbox,
   readContentEditorOutbox,
 } from "../src/content-editor-outbox";
-import { listEditorPages } from "../src/editor-page-selection";
+import {
+  listEditorPages,
+  readEditorLanguage,
+  readEditorPageId,
+} from "../src/editor-page-selection";
 import {
   secondPageId,
   secondPageSectionId,
@@ -179,7 +183,7 @@ type SaveBody = Readonly<{
  */
 function fakeRevisionsRoute(
   initial: SiteDefinition,
-  options?: { hang?: boolean; conflict?: boolean },
+  options?: { hang?: boolean; conflict?: boolean; openPreview?: boolean },
 ) {
   let stored = initial;
   let revision = 2;
@@ -197,6 +201,9 @@ function fakeRevisionsRoute(
       const body = JSON.parse(init.body) as SaveBody & { operation?: string };
       if (body.operation === "create_workspace") {
         return Response.json({ workspaceId: "workspace_languages_fresh" });
+      }
+      if (body.operation === "open_preview" && options?.openPreview === true) {
+        return Response.json({ previewUrl: "/preview/languages" });
       }
       if (body.operation !== undefined) {
         return new Promise<Response>(() => undefined);
@@ -1995,3 +2002,135 @@ describe("out-of-date marks and language controls (#300)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+/**
+ * Issue #301: the Publish panel warns when a page has texts to write or to
+ * check in another language. It never stops a publish (spec #291
+ * decision 6).
+ */
+describe("the Publish panel warns about texts to translate (#301)", () => {
+  /** Two pages in English and French. Most texts still need French. */
+  function twoPagesInTwoLanguages(): SiteDefinition {
+    const base = withSecondPage();
+    return setTranslation(
+      {
+        ...base,
+        site: {
+          ...base.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+        },
+      },
+      "fr",
+      "section_hero.title",
+      "Un site que vous pouvez faire évoluer",
+      registry,
+    );
+  }
+
+  async function openPublishPanel(host: HTMLElement) {
+    await userEvent.click(host.querySelector<HTMLElement>(".publish-menu > summary")!);
+    const warning = host.querySelector<HTMLElement>(".publish-panel .translation-warning");
+    expect(warning).not.toBeNull();
+    return warning!;
+  }
+
+  it("says how many pages need French, and lists them only when asked", async () => {
+    const workspaceId = "workspace_publish_warning_301";
+    const site = twoPagesInTwoLanguages();
+    fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site);
+
+    const warning = await openPublishPanel(host);
+    expect(
+      [...warning.querySelectorAll(".translation-warning-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["French: 2 pages need updating"]);
+
+    const list = warning.querySelector<HTMLDetailsElement>("details")!;
+    const links = [...list.querySelectorAll<HTMLAnchorElement>("a")];
+    expect(links).toHaveLength(2);
+    expect(list.open).toBe(false);
+    expect(links[0]!.checkVisibility()).toBe(false);
+
+    await userEvent.click(list.querySelector("summary")!);
+    expect(list.open).toBe(true);
+    expect(links[0]!.checkVisibility()).toBe(true);
+    await page.screenshot({ path: `${evidence.replace("299", "301")}/publish-panel-warning.png` });
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps Publish now on with the warning shown", async () => {
+    const workspaceId = "workspace_publish_enabled_301";
+    const site = twoPagesInTwoLanguages();
+    fakeRevisionsRoute(site, { openPreview: true });
+    vi.stubGlobal("open", () => null);
+    const { host } = mount(workspaceId, site);
+
+    const warning = await openPublishPanel(host);
+    await userEvent.click(buttonNamed(host, "Open the preview ↗")!);
+    await waitFor(
+      () => buttonNamed(host, "Publish now")?.disabled === false,
+      "Publish now to turn on",
+    );
+    expect(warning.isConnected).toBe(true);
+    expect(warning.textContent).toContain("French: 2 pages need updating");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("opens a listed page in the editor with the French tab active", async () => {
+    const workspaceId = "workspace_publish_link_301";
+    const site = twoPagesInTwoLanguages();
+    fakeRevisionsRoute(site);
+    const first = mount(workspaceId, site);
+
+    const warning = await openPublishPanel(first.host);
+    await userEvent.click(warning.querySelector("details > summary")!);
+    const link = [...warning.querySelectorAll<HTMLAnchorElement>("a")].find(
+      (candidate) => candidate.textContent?.startsWith("About (French)"),
+    );
+    expect(link).toBeDefined();
+    // Keep this test page: the address is what the dashboard opens.
+    let opened: string | undefined;
+    const stay = (event: MouseEvent) => {
+      opened = (event.target as HTMLElement).closest("a")?.getAttribute("href") ?? undefined;
+      event.preventDefault();
+    };
+    window.addEventListener("click", stay);
+    try {
+      await userEvent.click(link!);
+    } finally {
+      window.removeEventListener("click", stay);
+    }
+    expect(opened).toBe(
+      `/dash/pages?workspace=${workspaceId}&page=${secondPageId}&lang=fr`,
+    );
+
+    // The dashboard reads the page and the language from that address.
+    const query = Object.fromEntries(new URL(opened!, window.location.origin).searchParams);
+    unmount(first);
+    const { host } = mount(workspaceId, site, {
+      pageId: readEditorPageId(query),
+      language: readEditorLanguage(query),
+    });
+    expect(languageButton(host, "French").getAttribute("aria-pressed")).toBe("true");
+    await enterEditMode(host);
+    await waitFor(
+      () => canvasOf(host)?.querySelector(`#${secondPageSectionId}`) != null,
+      "the about page on the canvas",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows no warning on a one-language site", async () => {
+    const workspaceId = "workspace_publish_single_301";
+    const site = withSecondPage();
+    fakeRevisionsRoute(site);
+    const { host } = mount(workspaceId, site);
+
+    await userEvent.click(host.querySelector<HTMLElement>(".publish-menu > summary")!);
+    expect(host.querySelector(".translation-warning")).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+

@@ -309,3 +309,59 @@ describe("buildRevisionPreviewLinks", () => {
     ).toBe("https://example.com/offsite");
   });
 });
+
+describe("buildRevisionPreviewLinks with a language (#301)", () => {
+  const revision = {
+    workspaceId: createContentWorkspaceId("workspace_home"),
+    revision: 5,
+  };
+  const searchParams = { capability: "cap-123", bookmark: "bookmark-abc" };
+  const query = "?capability=cap-123&bookmark=bookmark-abc";
+
+  it("puts the language after the revision in the home and page addresses", () => {
+    const { about } = withSecondPage();
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    expect(links.previewPath).toBe("/__foundry/preview/workspace_home/5");
+    expect(links.homeHref).toBe(`/__foundry/preview/workspace_home/5/fr${query}`);
+    expect(links.pageHref(about)).toBe(
+      `/__foundry/preview/workspace_home/5/fr/about${query}`,
+    );
+  });
+
+  it("builds the address of a page in any language, for the language switch", () => {
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    expect(links.languageAddresses.page("en", "about")).toBe(
+      `/__foundry/preview/workspace_home/5/en/about${query}`,
+    );
+    expect(links.languageAddresses.page("en", "")).toBe(
+      `/__foundry/preview/workspace_home/5/en${query}`,
+    );
+  });
+
+  it("keeps the blog links inside the preview", () => {
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    const { definition } = withSecondPage();
+    const [post] = definition.blog.posts;
+    if (post === undefined) throw new Error("no_post");
+    // A French page links to the preview's own blog routes, in the default
+    // language, and never to a public blog address (#302).
+    expect(links.languageAddresses.blog(definition, "fr")).toEqual({
+      href: `/__foundry/preview/workspace_home/5/en${query}#blog_index_title`,
+      language: "en",
+    });
+    expect(links.languageAddresses.post(definition, "fr", post.id)).toEqual({
+      href: `/__foundry/preview/workspace_home/5/blog/${post.slug}${query}`,
+      language: "en",
+    });
+    expect(links.languageAddresses.post(definition, "fr", "missing")).toBeNull();
+  });
+
+  it("gives the same addresses as before when no language is named", () => {
+    const { about } = withSecondPage();
+    const withNone = buildRevisionPreviewLinks(revision, searchParams);
+    expect(withNone.homeHref).toBe(`/__foundry/preview/workspace_home/5${query}`);
+    expect(withNone.pageHref(about)).toBe(
+      `/__foundry/preview/workspace_home/5/about${query}`,
+    );
+  });
+});

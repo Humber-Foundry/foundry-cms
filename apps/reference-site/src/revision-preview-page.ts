@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -14,7 +15,12 @@ import {
   type ContentChangeSummary,
   type ContentRevision,
 } from "@humber-foundry/application";
-import type { PageHrefBuilder } from "@humber-foundry/site-definition";
+import {
+  homePageSlug,
+  type PageHrefBuilder,
+} from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "@/foundry/page-components";
 
 import { AccessIdentityError } from "./access-identity";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
@@ -25,6 +31,12 @@ import {
   loadHumanIdentityRequestContext,
 } from "./human-access-runtime";
 import { PreviewCapabilityError } from "./preview-capability";
+import {
+  languagePageMetadata,
+  publicLanguageRoutePage,
+  type LanguageAddresses,
+} from "./public-language";
+import { addressLanguage, siteLanguages } from "./site-languages";
 import { verifyRevisionPreviewCapability } from "./preview-capability-runtime";
 
 export type RevisionPreviewPageProps = {
@@ -171,6 +183,14 @@ export type RevisionPreviewLinks = Readonly<{
    * seam and ADR-0029.
    */
   pageHref: PageHrefBuilder;
+  /**
+   * The addresses of a language page inside this preview:
+   * `<previewPath>/<lang>` and `<previewPath>/<lang>/<slug>`, with the same
+   * query. A `prefixed` revision passes them to its public language context,
+   * so the language switch and every `page:` link stay inside the preview
+   * (#301). A `single` revision does not use them.
+   */
+  languageAddresses: LanguageAddresses;
   /** The verified media access token to carry forward, if the visitor has one. */
   accessToken: string | undefined;
 }>;
@@ -187,10 +207,16 @@ function firstString(value: string | string[] | undefined): string {
  * the blog post route and the page route all call it, so a link followed
  * from any one of them carries the exact same query string and never drops
  * the capability that lets the next page render.
+ *
+ * `language` is the language of the page being drawn, on a revision with
+ * `prefixed` addresses. Its home and page addresses then start with the
+ * language: `<previewPath>/<lang>/<slug>` (spec #291 section 5.1). With no
+ * language, every address is the one a `single` site has always had.
  */
 export function buildRevisionPreviewLinks(
   revision: Pick<ContentRevision, "workspaceId" | "revision">,
   searchParams: RevisionPreviewLinkParams,
+  language?: string,
 ): RevisionPreviewLinks {
   const accessToken =
     typeof searchParams.accessToken === "string"
@@ -209,15 +235,111 @@ export function buildRevisionPreviewLinks(
   const queryString = query.toString();
   const previewPath = `/__foundry/preview/${revision.workspaceId}/${revision.revision}`;
   const withQuery = (path: string) => `${path}?${queryString}`;
+  const blogPostHref = (slug: string) =>
+    withQuery(`${previewPath}/blog/${encodeURIComponent(slug)}`);
+  const languagePage = (pageLanguage: string, slug: string) =>
+    withQuery(
+      slug === homePageSlug
+        ? `${previewPath}/${encodeURIComponent(pageLanguage)}`
+        : `${previewPath}/${encodeURIComponent(pageLanguage)}/${encodeURIComponent(slug)}`,
+    );
+  // The public site serves each language's blog at its blog word (#302,
+  // ADR-0065). The preview keeps its own routes, so that no preview link
+  // opens a public address: the blog list is on the default-language home
+  // page of the preview, and a post is at `…/blog/<stored slug>`. Both are
+  // in the default language.
+  const languageAddresses: LanguageAddresses = {
+    page: languagePage,
+    blog: (definition) => {
+      const defaultLanguage = definition.site.languages.default;
+      return {
+        href: `${languagePage(defaultLanguage, homePageSlug)}#blog_index_title`,
+        language: defaultLanguage,
+      };
+    },
+    post: (definition, _language, postId) => {
+      const post = definition.blog.posts.find(({ id }) => id === postId);
+      return post === undefined
+        ? null
+        : { href: blogPostHref(post.slug), language: definition.site.languages.default };
+    },
+  };
+  if (language !== undefined) {
+    const homeHref = languagePage(language, homePageSlug);
+    return {
+      previewPath,
+      homeHref,
+      blogHref: `${homeHref}#blog_index_title`,
+      blogPostHref,
+      pageHref: (page) => languagePage(language, page.slug),
+      languageAddresses,
+      accessToken,
+    };
+  }
   const homeHref = withQuery(previewPath);
   return {
     previewPath,
     homeHref,
     blogHref: `${homeHref}#blog_index_title`,
-    blogPostHref: (slug) =>
-      withQuery(`${previewPath}/blog/${encodeURIComponent(slug)}`),
+    blogPostHref,
     pageHref: (page) =>
       withQuery(`${previewPath}/${encodeURIComponent(page.slug)}`),
+    languageAddresses,
     accessToken,
   };
 }
+
+/**
+ * The page of a revision with `prefixed` addresses at
+ * `<previewPath>/<segment>/<slug>`, drawn from the language view of the
+ * language `segment` names (spec #291 section 5.1, ADR-0064). The empty slug
+ * names the language's home page.
+ *
+ * It reads the language settings of the revision, not of the published
+ * site, because a draft can change them. It is `null` when the revision has
+ * no language addresses, when `segment` is not one of its languages, or when
+ * no page shown in that language has that web address there. It looks only
+ * inside the one revision `loadRevisionPreview` already checked.
+ *
+ * Every link of the page goes through `buildRevisionPreviewLinks`, so the
+ * language switch and every `page:` link stay inside the preview.
+ */
+export function revisionPreviewLanguagePage(
+  revision: RevisionPreview,
+  segment: string,
+  slug: string,
+  searchParams: RevisionPreviewLinkParams,
+) {
+  const language = addressLanguage(siteLanguages(revision.definition), segment);
+  if (language === null) return null;
+  const links = buildRevisionPreviewLinks(revision, searchParams, language);
+  const found = publicLanguageRoutePage(
+    revision.definition,
+    language,
+    slug,
+    installedPageComponentRegistry,
+    links.languageAddresses,
+  );
+  return found === null ? null : { ...found, links };
+}
+
+/**
+ * The head of a language page in the preview: the head of the public page
+ * (ADR-0062), never indexed. It reads the revision's stored definition, so
+ * it can leave out a meta tag whose text has no translation.
+ */
+export function revisionPreviewLanguageMetadata(
+  revision: RevisionPreview,
+  found: NonNullable<ReturnType<typeof revisionPreviewLanguagePage>>,
+): Metadata {
+  return {
+    robots: { index: false, follow: false },
+    ...languagePageMetadata(
+      revision.definition,
+      found.language,
+      found.page.id,
+      installedPageComponentRegistry,
+    ),
+  };
+}
+

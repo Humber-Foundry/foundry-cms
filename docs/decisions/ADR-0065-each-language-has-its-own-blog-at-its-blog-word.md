@@ -16,7 +16,10 @@
   [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md)
   (section 4: each post in the sitemap per language),
   [ADR-0051](ADR-0051-public-visitors-are-served-static-files.md) (the table
-  of static files)
+  of static files),
+  [ADR-0064](ADR-0064-the-preview-marks-the-page-language-on-the-drawn-site.md)
+  (section 2: the public blog now has language addresses; the preview keeps
+  its own blog routes)
 - **Related:** [ADR-0054](ADR-0054-design-projection-covers-site-languages.md),
   [ADR-0060](ADR-0060-product-strings-are-a-catalogue-an-installation-can-override.md)
 
@@ -175,7 +178,14 @@ is `index` stops the build, because Cloudflare redirects
 - The post composer in each language: the language switch, the
   out-of-date marks, the "This post in:" control and the French main image
   description field. Issue #398 owns them.
-- Post preview in each language. Issue #301 owns preview across languages.
+- Post preview in each language. The preview keeps its own blog routes
+  (ADR-0064): the Blog link opens the list on the default-language home page
+  of the preview, and a post opens at `<previewPath>/blog/<stored slug>`, in
+  the default language. A link inside the preview never opens a public
+  address. `LanguageAddresses.blog` and `LanguageAddresses.post` take the page
+  language, so the public site gives the language blog addresses and the
+  preview gives its own. A post preview in each language is for a later
+  ticket.
 
 ## Consequences
 
