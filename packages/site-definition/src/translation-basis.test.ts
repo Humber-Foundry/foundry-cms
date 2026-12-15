@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   applySiteDefinitionEdits,
+  createBlogPostId,
+  editorLanguageView,
   createRichTextDocumentFromPlainText,
   findTranslation,
   referenceSiteDefinition,
@@ -310,5 +312,85 @@ describe("the basis a save sends", () => {
         (edit) => !("basis" in edit),
       ),
     ).toBe(true);
+  });
+});
+
+describe("a post's main image description and the English it was checked against (#300, #374)", () => {
+  const postId = createBlogPostId("00000000-0000-4000-8000-000000000300");
+  const altPath = `${postId}.mainImage.alt`;
+  const excerptPath = `${postId}.excerpt`;
+
+  function siteWithPost(): SiteDefinition {
+    const site = twoLanguageSite();
+    return {
+      ...site,
+      blog: {
+        ...site.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            slug: "open-day",
+            title: "Open day",
+            excerpt: "What to expect.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+            body: createRichTextDocumentFromPlainText("Doors open at ten."),
+          },
+        ],
+      },
+    };
+  }
+
+  /** French for the description and the summary, then new English for both. */
+  function englishChanged(): SiteDefinition {
+    const translated = setTranslation(
+      setTranslation(siteWithPost(), "fr", altPath, "La porte ouverte"),
+      "fr",
+      excerptPath,
+      "À quoi s'attendre.",
+    );
+    const result = apply(translated, [
+      { path: altPath, value: "The open gate" },
+      { path: excerptPath, value: "What you will see." },
+    ]);
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    return result.definition;
+  }
+
+  it("is marked for checking when its English changes, as the post summary is", () => {
+    const { outOfDate } = editorLanguageView(englishChanged(), "fr");
+
+    expect(outOfDate.has(altPath)).toBe(true);
+    expect(outOfDate.has(excerptPath)).toBe(true);
+  });
+
+  it("keeps the basis a save carries, and sends the English the owner checked", () => {
+    const stored = englishChanged();
+    const result = apply(stored, [
+      { path: altPath, value: "La porte ouverte", language: "fr", basis: "The open door" },
+    ]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", altPath)).toEqual({
+      value: "La porte ouverte",
+      basis: "The open door",
+    });
+    expect(editorLanguageView(result.definition, "fr").outOfDate.has(altPath)).toBe(true);
+
+    const working = setTranslationEntry(stored, "fr", altPath, {
+      value: "La porte grande ouverte",
+      basis: "The open door",
+    });
+    expect(translationSaveChanges(stored, working, undefined).edits).toContainEqual({
+      path: altPath,
+      format: "plainText",
+      value: "La porte grande ouverte",
+      language: "fr",
+      basis: "The open door",
+    });
   });
 });
