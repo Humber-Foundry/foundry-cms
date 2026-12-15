@@ -51,7 +51,9 @@ import { createD1BrevoTestWebhookEvidenceStore } from "./d1-brevo-test-webhook-e
 import type { D1DatabaseBinding } from "./d1-human-access-store";
 import { createD1SubscriberLedgerStore } from "./d1-subscriber-ledger-store";
 import {
-  loadHumanAccessRequestContext,
+  authorizeAuthenticatedHumanIdentity,
+  loadHumanIdentityRequestContext,
+  type HumanAccessRequestContext,
 } from "./human-access-runtime";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import {
@@ -357,12 +359,8 @@ export type CampaignDeliveryContext = Readonly<{
   readDeliveryHealth: () => Promise<NewsletterDeliveryHealth>;
 }>;
 
-export async function loadCampaignRequestContext(
-  requestHeaders: Headers,
-): Promise<Readonly<CampaignDeliveryContext & {
-  identity: Awaited<
-    ReturnType<typeof loadHumanAccessRequestContext>
-  >["identity"];
+export type CampaignRequestContext = Readonly<CampaignDeliveryContext & {
+  identity: HumanAccessRequestContext["identity"];
   membershipId: string;
   application: CampaignApplication;
   testDelivery: CampaignTestDeliveryApplication;
@@ -396,8 +394,33 @@ export async function loadCampaignRequestContext(
   readSenderIdentity(
     senderIdentityId: string,
   ): Readonly<{ name: string; email: string }> | null;
-}>> {
-  const human = await loadHumanAccessRequestContext(requestHeaders);
+}>;
+
+/**
+ * The campaign context for a dashboard API request.
+ *
+ * The person is loaded from the Cloudflare Access assertion, as in every other
+ * dashboard API route. The Worker gives the verified dashboard identity header
+ * only to requests under /dash, so an /api request never has it (#413). A
+ * page under /dash uses `loadDashboardCampaignRequestContext` instead.
+ */
+export async function loadCampaignRequestContext(
+  requestHeaders: Headers,
+): Promise<CampaignRequestContext> {
+  return campaignRequestContextFor(
+    await authorizeAuthenticatedHumanIdentity(
+      await loadHumanIdentityRequestContext(requestHeaders),
+    ),
+  );
+}
+
+/**
+ * The campaign context for a person the caller has already loaded and
+ * authorized. It loads no person itself.
+ */
+export async function campaignRequestContextFor(
+  human: HumanAccessRequestContext,
+): Promise<CampaignRequestContext> {
   if (human.state !== "authorized") {
     throw new AccessDeniedError("capability_not_authorized");
   }

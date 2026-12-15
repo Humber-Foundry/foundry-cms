@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   recordConsent: vi.fn(),
   resubscribe: vi.fn(),
   suppress: vi.fn(),
-  loadRequestContext: vi.fn(),
   loadIdentity: vi.fn(),
   authorizeIdentity: vi.fn(),
   verifyMutation: vi.fn(),
@@ -33,8 +32,9 @@ const application = {
   },
 };
 
+// The /dash-only header loader is not offered here: an API request never
+// carries the verified dashboard identity header (#413).
 vi.mock("../../../../src/subscriber-ledger-runtime", () => ({
-  loadSubscriberLedgerRequestContext: mocks.loadRequestContext,
   loadHumanIdentityRequestContext: mocks.loadIdentity,
   authorizeSubscriberLedgerIdentity: mocks.authorizeIdentity,
 }));
@@ -69,10 +69,24 @@ const evidence = {
 describe("subscriber ledger endpoint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.loadRequestContext.mockResolvedValue({ identity, application });
     mocks.loadIdentity.mockResolvedValue({ identity });
     mocks.authorizeIdentity.mockResolvedValue({ identity, application });
     mocks.verifyMutation.mockResolvedValue(undefined);
+  });
+
+  it("loads the reader from the Access assertion on a read", async () => {
+    mocks.listIdentities.mockResolvedValue([]);
+    const request = new Request(
+      "https://foundry.example/api/foundry-cms/subscribers",
+      { headers: { "cf-access-jwt-assertion": "assertion" } },
+    );
+
+    const response = await GET(request);
+
+    expect(response.status).toBe(200);
+    expect(mocks.loadIdentity).toHaveBeenCalledWith(request.headers);
+    expect(mocks.authorizeIdentity).toHaveBeenCalledWith({ identity });
+    expect(mocks.listIdentities).toHaveBeenCalledWith({ actor: identity });
   });
 
   it("returns an audited provider-neutral ledger as a private download", async () => {

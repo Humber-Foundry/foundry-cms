@@ -209,6 +209,13 @@ export async function loadHumanIdentityRequestContext(
   });
 }
 
+/**
+ * The person for a request under /dash, read from the verified dashboard
+ * identity header. The Worker sets that header only for /dash and /dash/*, so
+ * only code that runs under /dash may call this. An API route uses
+ * `loadHumanIdentityRequestContext`, which checks the Access assertion itself.
+ * `dashboard-identity-header-callers.test.ts` holds this rule (#413, ADR-0005).
+ */
 export async function loadHumanAccessRequestContext(
   requestHeaders: Headers,
 ): Promise<HumanAccessRequestContext> {

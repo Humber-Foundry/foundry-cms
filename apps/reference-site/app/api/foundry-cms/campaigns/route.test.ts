@@ -144,6 +144,12 @@ vi.mock("../../../../src/human-mutation-runtime", () => ({
 }));
 
 import { GET, POST } from "./route";
+import {
+  AccessIdentityError,
+  AccessIdentityUnavailableError,
+} from "../../../../src/access-identity";
+import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
+import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
 
 describe("campaign endpoint", () => {
   beforeEach(() => {
@@ -221,6 +227,65 @@ describe("campaign endpoint", () => {
     mocks.retryBulkSend.mockResolvedValue({
       id: "60000000-0000-4000-8000-000000000001",
       state: "provider_queued",
+    });
+  });
+
+  describe("when the person cannot be loaded or the request check fails", () => {
+    // The answers every other dashboard API route gives (#413). Before, these
+    // errors escaped the route and the Worker answered 500.
+    function campaignCommand() {
+      return new Request("https://foundry.example/api/foundry-cms/campaigns", {
+        method: "POST",
+        headers: { "idempotency-key": "campaign-create-1" },
+        body: JSON.stringify({
+          action: "create_standalone",
+          input: {
+            subject: "Campaign",
+            previewText: "Preview",
+            callToAction: { label: "Read", href: "https://example.com" },
+            emailContent: { version: "1.0.0", type: "document", children: [] },
+          },
+        }),
+      });
+    }
+    const listRequest = () =>
+      new Request("https://foundry.example/api/foundry-cms/campaigns");
+
+    it("refuses an identity that is not valid with 403 on a read and a command", async () => {
+      for (const send of [() => GET(listRequest()), () => POST(campaignCommand())]) {
+        mocks.loadContext.mockRejectedValueOnce(new AccessIdentityError());
+        const response = await send();
+        expect(response.status).toBe(403);
+        await expect(response.json()).resolves.toEqual({
+          error: "request_check_failed",
+        });
+      }
+    });
+
+    it("refuses a command whose request token fails its check with 403", async () => {
+      mocks.verifyMutation.mockRejectedValueOnce(
+        new HumanRequestIntegrityError(),
+      );
+      const response = await POST(campaignCommand());
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: "request_check_failed",
+      });
+      expect(mocks.createStandalone).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the Access service is unavailable", new AccessIdentityUnavailableError()],
+      ["access is not configured", new HumanAccessConfigurationError()],
+    ])("answers 503 when %s", async (_, error) => {
+      for (const send of [() => GET(listRequest()), () => POST(campaignCommand())]) {
+        mocks.loadContext.mockRejectedValueOnce(error);
+        const response = await send();
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toEqual({
+          error: "request_check_unavailable",
+        });
+      }
     });
   });
 
