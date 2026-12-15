@@ -410,6 +410,14 @@ function parseLanguageSettingsChange(value: unknown): LanguageSettingsChange {
     }
     return { kind: "set_address_mode", addressMode: change.addressMode };
   }
+  if (change.kind === "set_blog_word") {
+    // The change checks the language and the word, and names a refusal in
+    // a sentence the owner reads (#302).
+    if (typeof change.language !== "string" || typeof change.word !== "string") {
+      throw new TypeError("language_settings_invalid");
+    }
+    return { kind: "set_blog_word", language: change.language, word: change.word };
+  }
   if (
     (change.kind !== "add_language" &&
       change.kind !== "remove_language" &&

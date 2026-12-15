@@ -16,11 +16,18 @@ type BlogPostPageProps = {
   params: Promise<{ slug: string }>;
 };
 
+/**
+ * A post of a `single` site. A `prefixed` site serves its posts at
+ * `/<lang>/<blog word>/<slug>` and none at `/blog/<slug>` (#302, ADR-0065).
+ */
 async function loadPost(props: BlogPostPageProps) {
   const definition =
     await installedSite.application.queries.getPublishedSite();
   const { slug } = await props.params;
-  const post = findPublicBlogPost(definition, slug);
+  const post =
+    definition.site.languages.addressMode === "prefixed"
+      ? null
+      : findPublicBlogPost(definition, slug);
   if (post === null) {
     notFound();
   }
@@ -37,6 +44,7 @@ export async function generateMetadata(
 export async function generateStaticParams(): Promise<Array<{ slug: string }>> {
   const definition =
     await installedSite.application.queries.getPublishedSite();
+  if (definition.site.languages.addressMode === "prefixed") return [];
   return definition.blog.posts
     .filter((post) => post.targetVisibility === "public")
     .map((post) => ({ slug: post.slug }));

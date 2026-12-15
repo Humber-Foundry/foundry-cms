@@ -1351,10 +1351,14 @@ describe("content revision endpoint", () => {
 
       await POST(request(body({ kind: "set_address_mode", addressMode: "prefixed" })));
       await POST(request(body({ kind: "set_default_language", language: "fr" })));
+      await POST(
+        request(body({ kind: "set_blog_word", language: "fr", word: "blogue", extra: true })),
+      );
 
       expect(mocks.changeLanguageSettings.mock.calls.map(([command]) => command.change)).toEqual([
         { kind: "set_address_mode", addressMode: "prefixed" },
         { kind: "set_default_language", language: "fr" },
+        { kind: "set_blog_word", language: "fr", word: "blogue" },
       ]);
     });
 
@@ -1393,6 +1397,9 @@ describe("content revision endpoint", () => {
         { kind: "rename_language", language: "fr" },
         { kind: "set_address_mode", addressMode: "default-unprefixed" },
         { kind: "remove_language" },
+        { kind: "set_blog_word", language: "fr" },
+        { kind: "set_blog_word", word: "blogue" },
+        { kind: "set_blog_word", language: "fr", word: 7 },
       ]) {
         const response = await POST(request(body(change)));
         expect(response.status).toBe(400);

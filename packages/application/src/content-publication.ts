@@ -760,9 +760,9 @@ function designProjection(definition: SiteDefinition) {
     design: definition.design,
     siteId: definition.site.id,
     /**
-     * The site languages, the default language and the address mode. A change
-     * to any of them changes which pages a visitor sees, or at which address.
-     * See ADR-0054.
+     * The site languages, the default language, the address mode and the
+     * blog words. A change to any of them changes which pages a visitor sees,
+     * or at which address. See ADR-0054 and ADR-0065.
      */
     languages,
     navigation: definition.site.navigation.map(({ id, href }) => ({

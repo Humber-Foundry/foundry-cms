@@ -1,6 +1,10 @@
 # ADR-0062: Each language page has its own head and its own sitemap entry, and a meta tag never shows default-language text
 
 - **Status:** Accepted
+- **Amended:** 2026-12-14 by
+  [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
+  (each post is listed once per language, with its alternates; replaces
+  item 3 of section 4)
 - **Date:** 2026-12-13
 - **Issue:** [#297](https://github.com/Humber-Foundry/foundry-cms/issues/297)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -111,7 +115,8 @@ The static copy step (ADR-0058) writes, in this order:
    plus `x-default` at `/`.
 3. Each public post at `/blog/<stored slug>`, with no alternates. The blog
    has no language addresses until #302, so this is the one address that is
-   served.
+   served. (Replaced by ADR-0065 section 5: each post is now listed at its
+   address in each language that shows it, with its alternates.)
 
 Every address in the sitemap is a file that the static copy step writes.
 `copy-static-public-pages.test.mjs` checks this on the two-language fixture.

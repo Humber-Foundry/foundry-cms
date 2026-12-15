@@ -79,8 +79,10 @@ export default async function BlogPostPreviewPage(
       </>
     );
   }
-  // The blog has no language addresses yet (#302). So a post is in the
-  // default language. The post is drawn on the default-language view. A
+  // The public site serves each language's blog at its blog word (#302,
+  // ADR-0065), but the preview keeps its own post route,
+  // `…/blog/<stored slug>`, so the preview shows a post in the default
+  // language. The post is drawn on the default-language view. A
   // navigation item to a page not shown in that language is left out. Every
   // page link goes to the default-language page of this preview. The post
   // carries the default language. The panel carries the dashboard language

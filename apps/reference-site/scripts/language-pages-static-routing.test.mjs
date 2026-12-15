@@ -8,7 +8,7 @@ import { unstable_startWorker } from "wrangler";
 
 import { publicHtmlFiles, publishedSiteLanguages } from "./verify-prerendered-public-pages.mjs";
 
-import { twoLanguageSite } from "../src/test-support/two-language-site.ts";
+import { siteWithBlog } from "../src/test-support/two-language-blog.ts";
 
 /**
  * The language pages of a `prefixed` site are static files, and a visitor's
@@ -48,7 +48,9 @@ function addressOf(target) {
   return `/${target.slice(0, -".html".length)}`;
 }
 
-const definition = twoLanguageSite();
+// The two-language site with a blog: each language has its own blog, and
+// French uses the blog word `blogue` (#302).
+const definition = siteWithBlog();
 const languages = publishedSiteLanguages(definition);
 const files = publicHtmlFiles(definition, languages);
 
@@ -110,6 +112,19 @@ describe("the static language pages of a prefixed site", () => {
     );
   });
 
+  it("lists a blog at /<lang>/<blog word> and its posts below it, for each language (#302)", () => {
+    const addresses = files.map(({ target }) => addressOf(target));
+    expect(addresses).toEqual(
+      expect.arrayContaining([
+        "/en/blog",
+        "/en/blog/open-day",
+        "/fr/blogue",
+        "/fr/blogue/portes-ouvertes",
+      ]),
+    );
+    expect(addresses).not.toContain("/blog");
+  });
+
   it("serves every language page from its file, with no Worker run", async () => {
     for (const { target } of files) {
       const address = addressOf(target);
@@ -125,7 +140,7 @@ describe("the static language pages of a prefixed site", () => {
 
   it("sends only an address with no file to the Worker", async () => {
     // Without this, a stub Worker that never answers would pass the test above.
-    for (const address of ["/fr/about", "/en/a-propos", "/de/"]) {
+    for (const address of ["/fr/about", "/en/a-propos", "/de/", "/blog", "/blog/open-day", "/fr/blog"]) {
       expect(await request(address)).toMatchObject({ status: 404, workerRan: true });
     }
   });

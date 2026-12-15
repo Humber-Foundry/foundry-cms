@@ -1,13 +1,20 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { homePageSlug, languageView } from "@humber-foundry/site-definition";
+import {
+  blogWord,
+  homePageSlug,
+  languageView,
+} from "@humber-foundry/site-definition";
 
+import { LanguageBlogIndex } from "@/components/blog-index";
 import { SiteRenderer } from "@/components/site-renderer";
 import { PageViewBeacon } from "@/components/page-view-beacon";
 import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import {
+  languageBlogIndexMetadata,
   languagePageMetadata,
+  publicLanguageBlogIndex,
   publicLanguageRoutePage,
 } from "@/src/public-language";
 import {
@@ -27,6 +34,10 @@ import "../../public.css";
  * language. The page is drawn from the language view, so a page that is not
  * shown in that language is not found. A `single` site has no such address.
  *
+ * When `<slug>` is the blog word of the language, this is the blog index of
+ * that language at `/<lang>/<blog word>` (#302, ADR-0065). A blog word is
+ * never the web address of a page in its language, so the two never meet.
+ *
  * Every address is listed for prerendering, and no other is served, so each
  * page is a static file (ADR-0051).
  */
@@ -36,34 +47,48 @@ type LanguagePageRouteProps = {
   params: Promise<{ slug: string; page: string }>;
 };
 
-async function loadLanguagePage(props: LanguagePageRouteProps) {
+async function loadLanguageRoute(props: LanguagePageRouteProps) {
   const stored = await installedSite.application.queries.getPublishedSite();
   const { slug: segment, page: slug } = await props.params;
   const language = addressLanguage(siteLanguages(stored), segment);
-  const found =
-    language === null || slug === homePageSlug
-      ? null
-      : publicLanguageRoutePage(stored, language, slug, installedSite.pageComponents);
+  if (language === null || slug === homePageSlug) {
+    notFound();
+  }
+  if (slug === blogWord(stored, language)) {
+    const blog = publicLanguageBlogIndex(stored, language);
+    if (blog === null) {
+      notFound();
+    }
+    return { kind: "blog" as const, stored, language, ...blog };
+  }
+  const found = publicLanguageRoutePage(stored, language, slug, installedSite.pageComponents);
   if (found === null) {
     notFound();
   }
-  return found;
+  return { kind: "page" as const, stored, ...found };
 }
 
 export async function generateMetadata(
   props: LanguagePageRouteProps,
 ): Promise<Metadata> {
-  const { page, language } = await loadLanguagePage(props);
+  const route = await loadLanguageRoute(props);
   // The head needs the stored definition, not the language view: it must
   // see which texts have no translation, so that it can leave them out of
   // the meta tags (ADR-0062).
-  const stored = await installedSite.application.queries.getPublishedSite();
-  return languagePageMetadata(stored, language, page.id, installedSite.pageComponents);
+  return route.kind === "blog"
+    ? languageBlogIndexMetadata(route.stored, route.language)
+    : languagePageMetadata(
+        route.stored,
+        route.language,
+        route.page.id,
+        installedSite.pageComponents,
+      );
 }
 
 /**
  * Each language segment with each page below the home page that is shown
- * in that language, at its web address in that language.
+ * in that language, at its web address in that language, then the blog
+ * word of that language.
  *
  * Next.js gives this function the params of the `[slug]` layout, not the
  * params that `app/[slug]/page.tsx` lists. That layout lists none, so this
@@ -79,24 +104,34 @@ export async function generateStaticParams(): Promise<
     const language = addressLanguage(languages, segment);
     if (language === null) return [];
     // A web address is never registered text, so the view needs no registry.
-    return languageView(stored, language).definition.pages
-      .filter((page) => page.slug !== homePageSlug)
-      .map((page) => ({ slug: segment, page: page.slug }));
+    return [
+      ...languageView(stored, language).definition.pages
+        .filter((page) => page.slug !== homePageSlug)
+        .map((page) => ({ slug: segment, page: page.slug })),
+      { slug: segment, page: blogWord(stored, language) },
+    ];
   });
 }
 
 export default async function LanguagePageRoute(props: LanguagePageRouteProps) {
-  const { definition, page, language, publicLanguage } =
-    await loadLanguagePage(props);
+  const route = await loadLanguageRoute(props);
   return (
     <>
       <PhotoFallback />
-      <SiteRenderer
-        definition={definition}
-        page={page}
-        language={language}
-        publicLanguage={publicLanguage}
-      />
+      {route.kind === "blog" ? (
+        <LanguageBlogIndex
+          definition={route.definition}
+          language={route.language}
+          publicLanguage={route.publicLanguage}
+        />
+      ) : (
+        <SiteRenderer
+          definition={route.definition}
+          page={route.page}
+          language={route.language}
+          publicLanguage={route.publicLanguage}
+        />
+      )}
       <PageViewBeacon />
     </>
   );

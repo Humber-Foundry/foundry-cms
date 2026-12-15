@@ -21,12 +21,14 @@ const english: LanguageRow = {
   name: "English",
   isDefault: true,
   translationCount: 0,
+  blogWord: "blog",
 };
 const french: LanguageRow = {
   tag: "fr",
   name: "French",
   isDefault: false,
   translationCount: 2,
+  blogWord: "blogue",
 };
 const offered = [
   { tag: "en", name: "English" },
@@ -35,7 +37,7 @@ const offered = [
 const confirmLines = [
   "/ will show a list of the languages. The home page moves to /en/.",
   "/about-us will show “page not found”. It moves to /en/about-us.",
-  "Blog addresses, such as /blog, do not change.",
+  "/blog will show “page not found”. It moves to /en/blog.",
 ];
 
 const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }> =
@@ -43,7 +45,7 @@ const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }>
 
 function mount(
   languages: ReadonlyArray<LanguageRow>,
-  options: { defaultLock?: string | null } = {},
+  options: { defaultLock?: string | null; addressMode?: "single" | "prefixed" } = {},
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -54,7 +56,7 @@ function mount(
         languages,
         offered,
         defaultLock: options.defaultLock ?? null,
-        addressMode: "single",
+        addressMode: options.addressMode ?? "single",
         addressModeLines: confirmLines,
         workspaceId: "workspace_languages_test",
         schemaVersion: "1.8.0",
@@ -281,5 +283,47 @@ describe("Settings language controls", () => {
       kind: "set_default_language",
       language: "fr",
     });
+  });
+
+  it("shows no blog address word without language addresses", () => {
+    const host = mount([english, french]);
+
+    expect(host.textContent).not.toContain("Blog address word");
+    expect(host.textContent).not.toContain("Used when language addresses are on.");
+    expect(host.querySelector('input[name="word"]')).toBeNull();
+  });
+
+  it("shows the blog address word of each language with language addresses on", () => {
+    const host = mount([english, french], { addressMode: "prefixed" });
+    const inputs = [...host.querySelectorAll<HTMLInputElement>('input[name="word"]')];
+
+    expect(inputs.map((input) => [input.labels?.[0]?.textContent, input.value])).toEqual([
+      ["Blog address word in English", "blog"],
+      ["Blog address word in French", "blogue"],
+    ]);
+    expect(host.textContent).not.toContain("Used when language addresses are on.");
+    expect(host.textContent).toContain(
+      "A new word changes the address of that language’s blog and its posts. Links to the old addresses stop working.",
+    );
+  });
+
+  it("saves the French blog address word with the change the revisions route expects", async () => {
+    const refusal = "“dash” cannot be a blog address word.";
+    refuseWith(422, { error: "language_settings_invalid", fields: { languages: refusal } });
+    const host = mount([english, french], { addressMode: "prefixed" });
+    const form = button(host, "Save French blog address word").closest("form")!;
+    const input = form.querySelector<HTMLInputElement>('input[name="word"]')!;
+    flushSync(() => {
+      input.value = " actualites ";
+    });
+
+    flushSync(() => button(host, "Save French blog address word").click());
+    await until(() => sent.length === 1);
+
+    expect(sent[0]).toMatchObject({
+      operation: "change_language_settings",
+      change: { kind: "set_blog_word", language: "fr", word: "actualites" },
+    });
+    await until(() => status(host) === refusal);
   });
 });

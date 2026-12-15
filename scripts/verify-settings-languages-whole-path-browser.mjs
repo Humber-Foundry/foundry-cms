@@ -158,7 +158,7 @@ try {
         const confirmText = await dialog.innerText();
         for (const expected of [
           "/ will show a list of the languages. The home page moves to /en/.",
-          "Blog addresses, such as /blog, do not change.",
+          "/blog will show “page not found”. It moves to /en/blog.",
           "Visitors see it only after you publish the draft.",
         ]) {
           if (!confirmText.includes(expected)) {

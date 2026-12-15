@@ -68,6 +68,45 @@ export function languagePagePath(language, slug) {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
+/**
+ * The blog word of `language` on a `prefixed` site: its entry in
+ * `site.languages.blogWords`, else `blog`. It matches `blogWord` in
+ * `@humber-foundry/site-definition` (ADR-0065). Node runs this file without
+ * the TypeScript loader, so it holds its own copy, and
+ * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
+ */
+export function languageBlogWord(languages, language) {
+  return languages.blogWords?.[language] ?? "blog";
+}
+
+/**
+ * Each public post shown in `language`, with its id and its web address in
+ * that language: its translated web address, else its stored one. This is
+ * the rule of `languageView`, copied here as `languagePages` copies it for
+ * pages. The prerender check and the sitemap list these (#302).
+ */
+export function languagePosts(definition, languages, language) {
+  return (definition.blog?.posts ?? [])
+    .filter((post) => post.targetVisibility === "public")
+    .filter((post) => post.languages === undefined || post.languages.includes(language))
+    .map((post) => ({
+      id: post.id,
+      slug:
+        language === languages.default
+          ? post.slug
+          : post.translations?.[language]?.[`${post.id}.slug`]?.value ?? post.slug,
+    }));
+}
+
+/**
+ * The address of one post in one language: `/<lang>/<blog word>/<slug>`.
+ * It matches `blogPostPath` in `@humber-foundry/site-definition` on a
+ * `prefixed` site.
+ */
+export function languagePostPath(languages, language, slug) {
+  return `/${language}/${languageBlogWord(languages, language)}/${slug}`;
+}
+
 function languagePageSlugs(definition, languages, language) {
   return languagePages(definition, languages, language)
     .map(({ slug }) => slug)
@@ -77,40 +116,43 @@ function languagePageSlugs(definition, languages, language) {
 /**
  * Each public HTML file: `source` is the file Next.js writes under
  * `.next/server/app`, and `target` is the static asset path a visitor asks
- * for (ADR-0051). The home page and the post list come first.
+ * for (ADR-0051). The home page comes first.
  *
  * In `prefixed` mode Next.js writes `/<lang>` as `<lang>.html`. It is served
  * from `<lang>/index.html`, so the address is `/<lang>/` and `/<lang>`
  * redirects to it (ADR-0053). Each other page shown in a language is served
  * at `/<lang>/<slug>` from `<lang>/<slug>.html`, with its web address in that
  * language (ADR-0061). `/` is the language chooser.
+ *
+ * In `prefixed` mode each language has its own blog at `/<lang>/<blog word>`
+ * and its posts at `/<lang>/<blog word>/<slug>`, and there is no `/blog`
+ * (#302, ADR-0065). In `single` mode the blog is at `/blog`, whatever
+ * `blogWords` holds.
  */
 export function publicHtmlFiles(definition, languages) {
-  const files = [
-    { source: "index.html", target: "index.html" },
-    { source: "blog.html", target: "blog.html" },
-  ];
+  const files = [{ source: "index.html", target: "index.html" }];
+  const add = (path) => files.push({ source: path, target: path });
   if (languages.addressMode === "prefixed") {
     for (const language of languages.available) {
       files.push({ source: `${language}.html`, target: `${language}/index.html` });
       for (const slug of languagePageSlugs(definition, languages, language)) {
-        const path = `${language}/${slug}.html`;
-        files.push({ source: path, target: path });
+        add(`${language}/${slug}.html`);
+      }
+      add(`${language}/${languageBlogWord(languages, language)}.html`);
+      for (const { slug } of languagePosts(definition, languages, language)) {
+        add(`${languagePostPath(languages, language, slug).slice(1)}.html`);
       }
     }
-  } else {
-    for (const page of definition.pages ?? []) {
-      if (page.slug !== homePageSlug) {
-        const path = page.slug === "index" ? "index/index.html" : `${page.slug}.html`;
-        files.push({ source: path, target: path });
-      }
+    return files;
+  }
+  add("blog.html");
+  for (const page of definition.pages ?? []) {
+    if (page.slug !== homePageSlug) {
+      add(page.slug === "index" ? "index/index.html" : `${page.slug}.html`);
     }
   }
   for (const post of definition.blog?.posts ?? []) {
-    if (post.targetVisibility === "public") {
-      const path = `blog/${post.slug}.html`;
-      files.push({ source: path, target: path });
-    }
+    if (post.targetVisibility === "public") add(`blog/${post.slug}.html`);
   }
   return files;
 }
