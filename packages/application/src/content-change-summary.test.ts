@@ -639,6 +639,50 @@ describe("content change summary of section and page languages", () => {
   });
 });
 
+/**
+ * Issue #398: "This post in" in the post composer appears in the review
+ * summary, under the blog heading, as "This page in" does for a page.
+ */
+describe("content change summary of post languages (#398)", () => {
+  const withPost = (languages?: ReadonlyArray<string>): SiteDefinition => ({
+    ...twoPages,
+    site: {
+      ...twoPages.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+    blog: {
+      ...twoPages.blog,
+      id: "blog",
+      posts: [
+        {
+          id: createBlogPostId("11111111-1111-4111-8111-111111111398"),
+          revision: 1,
+          collectionState: "active",
+          targetVisibility: "public",
+          slug: "open-day",
+          title: "Open day",
+          excerpt: "What to expect.",
+          seo: { title: "", description: "", keywords: [], shareImage: null },
+          mainImage: null,
+          body: createRichTextDocumentFromPlainText("Doors open at ten."),
+          ...(languages === undefined ? {} : { languages }),
+        },
+      ],
+    },
+  });
+
+  it("names a post no longer shown in a language, and shown again", () => {
+    expect(
+      createContentChangeSummary({ base: withPost(), draft: withPost(["en"]) })
+        .changedDocuments,
+    ).toEqual(["Blog — Open day no longer shown in French"]);
+    expect(
+      createContentChangeSummary({ base: withPost(["en"]), draft: withPost() })
+        .changedDocuments,
+    ).toEqual(["Blog — Open day now shown in French"]);
+  });
+});
+
 describe("language settings in the review summary (#376)", () => {
   const withLanguages = (
     languages: SiteDefinition["site"]["languages"],

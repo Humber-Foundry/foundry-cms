@@ -1555,6 +1555,41 @@
   flex: 1;
 }
 
+/* The post composer in another language (#398). A field there holds the
+ * page editor's marks, which are buttons, so it is a <div> with a <label>
+ * for its name. It takes the layout its <label> has in the default
+ * language: name, hint and box stacked. */
+.composer-field {
+  display: grid;
+  gap: 0.5rem;
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 700;
+}
+
+.composer-field-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 700;
+}
+
+/* EN | FR sits above the post, at the end of the line. */
+.composer-language {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* "This post in": the settings skin gives every input a full-width box.
+ * A checkbox keeps its own size. */
+.composer-settings .languages-field input[type="checkbox"] {
+  width: auto;
+  padding: 0;
+}
+
 .composer-actions {
   display: flex;
   align-items: center;

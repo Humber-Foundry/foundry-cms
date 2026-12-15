@@ -470,6 +470,22 @@ export function createContentChangeSummary(input: {
     if (basePostIds.has(post.id)) continue;
     bucket(buckets, blogTitle).content.push(`${post.title} added`);
   }
+  // The languages a post is shown in ("This post in", #398), named the way
+  // a page's languages are.
+  for (const post of draftPosts) {
+    const before = basePosts.find(({ id }) => id === post.id);
+    if (before === undefined) continue;
+    for (const tag of input.draft.site.languages.available) {
+      const was = isShownInLanguage(before, tag);
+      const is = isShownInLanguage(post, tag);
+      if (was === is) continue;
+      bucket(buckets, blogTitle).content.push(
+        is
+          ? `${post.title} now shown in ${languageName(tag)}`
+          : `${post.title} no longer shown in ${languageName(tag)}`,
+      );
+    }
+  }
 
   const pages: ContentPageChange[] = [];
   for (const page of input.draft.pages) {
