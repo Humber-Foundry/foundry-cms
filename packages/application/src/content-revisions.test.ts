@@ -16,6 +16,8 @@ import {
   type PageSection,
   type SiteDefinitionEdit,
   repeatedSectionIdSentence,
+  listTranslatableSiteFields,
+  setTranslation,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -1642,6 +1644,130 @@ describe("content revision application", () => {
       const repaired = await application.queries.getCurrent();
       expect(repaired.revision).toBe(1);
       expect(homePage(repaired.definition).sections).toEqual(home.sections);
+    });
+
+    it("saves a repair that also changes a field of the copy that stays, as an MCP save may", async () => {
+      // No editor hides the fields here. The result repeats no section id,
+      // so it is a normal save, and the edit names exactly one section.
+      const application = await open(samePageRepeat());
+
+      await save(application, 0, {
+        compositions: [homeKeeping(home.sections)],
+        edits: [
+          {
+            path: `${callToAction.id}.title`,
+            value: "A changed call to action.",
+            format: "plainText",
+          },
+        ],
+      });
+      const repaired = await application.queries.getCurrent();
+      expect(repaired.revision).toBe(1);
+      const copies = homePage(repaired.definition).sections.filter(
+        ({ id }) => id === callToAction.id,
+      );
+      expect(copies).toHaveLength(1);
+      expect((copies[0] as { title: string }).title).toBe(
+        "A changed call to action.",
+      );
+    });
+
+    describe("keeps the translations of the copy that stays", () => {
+      const bilingual = (pages: ReadonlyArray<unknown>) =>
+        ({
+          ...draftWith(pages),
+          site: {
+            ...referenceSiteDefinition.site,
+            languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+          },
+        }) as typeof referenceSiteDefinition;
+      /**
+       * `definition` with a French value for every translatable field of the
+       * section `sectionId` on `pageId`. Its fields are the ones the page
+       * lists only while it holds the section.
+       */
+      const withFrench = (
+        definition: typeof referenceSiteDefinition,
+        pageId: string,
+        sectionId: string,
+      ) => {
+        const paths = (candidate: typeof referenceSiteDefinition) =>
+          new Set(listTranslatableSiteFields(candidate).map(({ path }) => path));
+        const without = paths({
+          ...definition,
+          pages: definition.pages.map((page) =>
+            page.id !== pageId
+              ? page
+              : { ...page, sections: page.sections.filter(({ id }) => id !== sectionId) },
+          ),
+        });
+        const fields = listTranslatableSiteFields(definition).filter(
+          ({ path, role }) => !without.has(path) && role === "text",
+        );
+        expect(fields.length).toBeGreaterThan(1);
+        return fields.reduce(
+          (translated, { path, format }) =>
+            setTranslation(
+              translated,
+              "fr",
+              path,
+              format === "plainText"
+                ? `FR ${path}`
+                : createRichTextDocumentFromPlainText(`FR ${path}`),
+            ) as typeof referenceSiteDefinition,
+          definition,
+        );
+      };
+
+      it("after a one-save repair, in English and French", async () => {
+        const clean = withFrench(
+          bilingual([home, about([createDefaultPageSection("hero", "about_hero")])]),
+          home.id,
+          callToAction.id,
+        );
+        const translated = homePage(clean);
+        const application = await open({
+          ...clean,
+          pages: [
+            {
+              ...translated,
+              sections: [...translated.sections, structuredClone(callToAction)],
+            },
+            clean.pages[1]!,
+          ],
+        } as typeof referenceSiteDefinition);
+
+        await save(application, 0, { compositions: [homeKeeping(home.sections)] });
+        const repaired = homePage((await application.queries.getCurrent()).definition);
+        expect(repaired.sections.filter(({ id }) => id === callToAction.id)).toEqual([
+          callToAction,
+        ]);
+        expect(repaired.translations).toEqual(translated.translations);
+      });
+
+      it("after the second save of a mixed repeat, in English and French", async () => {
+        const clean = withFrench(
+          bilingual([home, about([aboutProof])]),
+          home.id,
+          hero.id,
+        );
+        const translated = homePage(clean);
+        const application = await open({
+          ...clean,
+          pages: [
+            { ...translated, sections: [...translated.sections, structuredClone(hero)] },
+            about([hero, aboutProof]),
+          ],
+        } as typeof referenceSiteDefinition);
+
+        await save(application, 0, { compositions: [homeKeeping(home.sections)] });
+        await save(application, 1, {
+          compositions: [{ ...toPageComposition(about([])), components: [aboutProof] }],
+        });
+        const repaired = homePage((await application.queries.getCurrent()).definition);
+        expect(repaired.sections.filter(({ id }) => id === hero.id)).toEqual([hero]);
+        expect(repaired.translations).toEqual(translated.translations);
+      });
     });
 
     it("refuses a repair that adds a new repeat, and names that id and its pages", async () => {

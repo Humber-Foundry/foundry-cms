@@ -111,10 +111,15 @@ on one page or across pages, and names the id and every page that holds it.**
   two list items with one item id.
 - A stored draft that repeats a section id still opens in the editor. The
   editor shows the sentence, and the copies of the repeated id list no fields,
-  so no field path has to guess a copy. A page save that removes copies and
-  adds none is accepted with no field edits, one page at a time. Any other
-  save waits until no id repeats. A save whose result repeats no id is an
-  ordinary save.
+  so no field path has to guess a copy. A save of such a draft follows two
+  rules:
+  - A save whose result repeats no section id is a normal save. Its field
+    edits go through the normal checks.
+  - A save whose result still repeats a section id must remove at least one
+    copy, add none, and carry no field edits.
+
+  After a full repair the draft is clean, so each field edit points at
+  exactly one section. A mixed repeat is removed one page save at a time.
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last

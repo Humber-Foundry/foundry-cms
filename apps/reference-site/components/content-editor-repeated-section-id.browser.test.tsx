@@ -237,5 +237,17 @@ describe("a draft that holds one section id twice on one page (#434)", () => {
     ).toEqual([callToAction]);
     // The canvas draws the copy that stays.
     expect(copiesOnCanvas(host)).toHaveLength(1);
+
+    // The navigation links to this section. With one copy left, it cannot be
+    // removed, as on any linked section.
+    const last = copiesOnCanvas(host)[0]!;
+    await userEvent.click(last.querySelector<HTMLElement>("h1, h2") ?? last);
+    await waitFor(
+      () => host.querySelector(".section-actions") !== null,
+      "the selected section's controls",
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Remove section" }))
+      .toBeDisabled();
   });
 });
