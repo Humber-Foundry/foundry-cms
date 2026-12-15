@@ -180,9 +180,9 @@ describe("a post in two languages and its approval (#302)", () => {
     expect(createBlogPostRenderModel(edited.definition, after, "en")).toEqual(
       createBlogPostRenderModel(saved.definition, before, "en"),
     );
-    expect(createBlogPostRenderModel(edited.definition, after, "fr")?.title).toBe(
-      "Journée portes ouvertes, édition 2027",
-    );
+    expect(createBlogPostRenderModel(edited.definition, after, "fr")).toMatchObject({
+      title: "Journée portes ouvertes, édition 2027",
+    });
 
     const error = await publication.commands
       .publish({
