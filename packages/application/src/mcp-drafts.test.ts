@@ -4956,19 +4956,27 @@ describe("MCP refusals in plain words", () => {
     const workspaceId = await open(fixtureValue, "open-not-on-0002");
 
     // `zz` has the shape of a language tag, but no language has that tag.
-    await expect(
-      patch(fixtureValue, workspaceId, "patch-not-on-0003", {
-        op: "set",
-        field: siteName,
-        value: "Text",
-        language: "zz",
-      }),
-    ).rejects.toMatchObject({
-      code: "VALIDATION_FAILED",
-      reason: "translation_language_invalid",
-      message:
-        "That language is not on in the published site yet. Ask the owner to publish the language change.",
-    });
+    // `FR` and `fr-ca` name a language, but they are not in the stored form,
+    // so they are not named either (#424).
+    for (const [key, language] of [
+      ["patch-not-on-0003", "zz"],
+      ["patch-not-on-0005", "FR"],
+      ["patch-not-on-0006", "fr-ca"],
+    ] as const) {
+      await expect(
+        patch(fixtureValue, workspaceId, key, {
+          op: "set",
+          field: siteName,
+          value: "Text",
+          language,
+        }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        reason: "translation_language_invalid",
+        message:
+          "That language is not on in the published site yet. Ask the owner to publish the language change.",
+      });
+    }
     // The default language is on: it is written without "language".
     await expect(
       patch(fixtureValue, workspaceId, "patch-not-on-0004", {

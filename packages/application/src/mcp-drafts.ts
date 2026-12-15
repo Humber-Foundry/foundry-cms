@@ -30,6 +30,7 @@ import {
   type SiteDefinition,
   type SiteDefinitionEdit,
   type SiteId,
+  isLanguageTag,
   siteDefinitionSchema,
 } from "@humber-foundry/site-definition";
 
@@ -596,11 +597,6 @@ const designFieldNotContentReason = "design_field_not_content";
 const contentFieldNotTranslatableReason = "content_field_not_translatable";
 const translationLanguageInvalidReason = "translation_language_invalid";
 
-const languageTagShape = new RegExp(
-  siteDefinitionSchema.$defs.languageTag.pattern,
-  "u",
-);
-
 /**
  * The English name of a language tag, such as "French" for `fr`, or `null`.
  *
@@ -610,7 +606,7 @@ const languageTagShape = new RegExp(
  * runtime without `Intl.DisplayNames`, or one that throws, gives `null`.
  */
 function knownLanguageName(tag: string): string | null {
-  if (!languageTagShape.test(tag)) return null;
+  if (!isLanguageTag(tag)) return null;
   try {
     const name = new Intl.DisplayNames(["en"], {
       type: "language",

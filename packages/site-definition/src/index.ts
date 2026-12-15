@@ -21,6 +21,7 @@ import {
   registeredArrayItems,
 } from "./site-definition-projection.mjs";
 import { assertSiteLanguagesValid } from "./languages";
+import { languageTagPattern } from "./language-tag";
 import validateSiteDefinition from "./site-definition-validator.mjs";
 import {
   isSiteDefinitionWithPageComponents,
@@ -577,7 +578,7 @@ export const siteDefinitionSchema = {
         "language subtag is not accepted, so a tag can never spell a " +
         "reserved route word such as `blog` or `dash`. See ADR-0056.",
       type: "string",
-      pattern: "^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$",
+      pattern: languageTagPattern,
     },
     languageList: {
       $comment:
@@ -1381,6 +1382,7 @@ export * from "./page-lifecycle";
 export * from "./seo";
 export * from "./site-href";
 export * from "./languages";
+export * from "./language-tag";
 export * from "./blog-words";
 export * from "./language-settings";
 export {
