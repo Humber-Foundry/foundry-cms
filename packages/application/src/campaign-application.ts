@@ -869,13 +869,6 @@ export function createCampaignApplication({
           requireConfiguredChannel(),
           siteCanonicalOrigin,
         );
-        // A save makes every stored link that starts with `/` absolute, in
-        // the default text and in each language, so saving a campaign fixes
-        // a link that cannot open in an email (ADR-0071).
-        const withAbsoluteLinks = campaignRevisionWithAbsoluteLinks(
-          currentRevision,
-          siteCanonicalOrigin,
-        );
         const site = await readPublishedSite();
         // A derived campaign keeps the post's languages: a language the post
         // is not shown in has no address to link to.
@@ -887,12 +880,32 @@ export function createCampaignApplication({
             ? (candidate) => kept.available.includes(candidate)
             : undefined,
         );
+        // A save makes every link that starts with `/` absolute, in the
+        // default text and in each language, so saving a campaign fixes a
+        // link that cannot open in an email (ADR-0071). It runs on the text
+        // the save keeps. So a save that replaces a stored link with a full
+        // address needs no site address, as over MCP.
         if (language === undefined || language === written.default) {
-          languageWrite = languageParts(written, withAbsoluteLinks.translations);
+          const saved = campaignRevisionWithAbsoluteLinks(
+            {
+              callToAction: authored.callToAction,
+              emailContent: authored.emailContent,
+              translations: currentRevision.translations,
+            },
+            siteCanonicalOrigin,
+          );
+          languageWrite = languageParts(written, saved.translations);
         } else {
           if (!written.available.includes(language)) {
             throw new CampaignValidationError("campaign_language_unknown");
           }
+          // A language edit keeps the default text, so the stored default
+          // links are made absolute first. The edit then compares the shared
+          // address with the address it is saved as.
+          const withAbsoluteLinks = campaignRevisionWithAbsoluteLinks(
+            currentRevision,
+            siteCanonicalOrigin,
+          );
           languageWrite = languageParts(
             written,
             campaignTranslationsWithLanguageEdit(

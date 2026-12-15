@@ -100,6 +100,11 @@ let publishedSite: SiteDefinition = referenceSiteDefinition;
 let storedRevisionOne: (revision: CampaignRevision) => CampaignRevision = (
   revision,
 ) => revision;
+/**
+ * The site address the fixture's campaign application has. MCP has none, so a
+ * case may set it to "" to save as MCP does.
+ */
+let siteOrigin = "https://example.test";
 
 function testProviderReceipt() {
   return {
@@ -161,7 +166,7 @@ function createFixture(
     readPublishedSite: async () => publishedSite,
     campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
     channelConfiguration,
-    siteCanonicalOrigin: "https://example.test",
+    siteCanonicalOrigin: siteOrigin,
     rendererVersion: "1111111111111111111111111111111111111111",
     schemaVersion: "1.8.0",
     clock: () => new Date("2026-07-29T19:00:00.000Z"),
@@ -2027,6 +2032,7 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
   afterEach(() => {
     publishedSite = referenceSiteDefinition;
     storedRevisionOne = (revision) => revision;
+    siteOrigin = "https://example.test";
   });
 
   beforeEach(() => {
@@ -2240,5 +2246,107 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
       testRecipientIds: ["owner-primary", "owner-second"],
     });
     expect(result.state).toBe("accepted");
+  });
+
+  it("lets an MCP save with no site address replace each stored link with a full address", async () => {
+    siteOrigin = "";
+    const adapter = capableAdapter();
+    const { application, campaignApplication } = createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit({
+      actor,
+      requestId: "site-path-link-save-mcp",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      input: {
+        ...input,
+        callToAction: {
+          label: "Read the update",
+          href: "https://example.test/en/update",
+        },
+        emailContent: createRichTextDocumentFromPlainText("Exact body."),
+      },
+    });
+
+    expect(saved.revision.callToAction.href).toBe(
+      "https://example.test/en/update",
+    );
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "site-path-link-test-mcp",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    });
+    expect(result.state).toBe("accepted");
+  });
+
+  it("still refuses an MCP save with no site address that keeps a stored link", async () => {
+    siteOrigin = "";
+    const { campaignApplication, campaignStore } = createFixture(
+      capableAdapter(),
+    );
+    const created = await createCampaign(campaignApplication);
+    const stored = await campaignStore.findRevision({
+      siteId,
+      campaignId: created.campaign.id,
+      revisionNumber: 1,
+    });
+
+    // The call to action is replaced; the body keeps its "/en/notice" link.
+    await expect(
+      campaignApplication.commands.edit({
+        actor,
+        requestId: "site-path-link-keep-mcp",
+        campaignId: created.campaign.id,
+        expectedVersion: 1,
+        input: {
+          ...input,
+          callToAction: {
+            label: "Read the update",
+            href: "https://example.test/en/update",
+          },
+          emailContent: stored!.emailContent,
+        },
+      }),
+    ).rejects.toThrow("campaign_link_needs_site_address");
+  });
+
+  it("refuses an MCP save in another language while the default text keeps a stored link", async () => {
+    siteOrigin = "";
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+    };
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    // A language edit cannot change the default text, so it cannot fix it.
+    await expect(
+      campaignApplication.commands.edit({
+        actor,
+        requestId: "site-path-link-fr-mcp",
+        campaignId: created.campaign.id,
+        expectedVersion: 1,
+        language: "fr",
+        input: {
+          ...input,
+          subject: "Une campagne de test exacte",
+          previewText: "Relisez cet envoi exact.",
+          callToAction: {
+            label: "Lire la suite",
+            href: "https://example.test/en/update",
+          },
+          emailContent: createRichTextDocumentFromPlainText("Corps exact."),
+        },
+      }),
+    ).rejects.toThrow("campaign_link_needs_site_address");
   });
 });
