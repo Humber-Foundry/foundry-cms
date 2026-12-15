@@ -87,7 +87,9 @@ dependencies, or incomplete relationship resolution. A source that legitimately
 produces no graph nodes must be excluded explicitly in `.graphifyignore`.
 Foundry's Site Definition JSON is data, not code. Published files and test
 fixtures are both Site Definition JSON. Prefer an exact path for each file. Use
-a pattern only if it cannot hide a file that produces graph nodes. A test in
+a pattern only if it cannot hide a file that produces graph nodes. The
+reference site's `src/__fixtures__/` folder holds only test data, such as golden
+files, so `.graphifyignore` excludes the whole folder (#394). A test in
 `scripts/graphify-index.test.mjs` fails when `.graphifyignore` does not exclude
 a tracked Site Definition JSON file. If the refresh reports an AST permission
 error, incomplete result, or empty graph, rerun the same command with approved
