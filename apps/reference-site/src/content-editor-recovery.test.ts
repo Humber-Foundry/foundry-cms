@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   clearTranslation,
   createDefaultPageSection,
+  findTranslation,
   setTranslation,
   homePage,
   referenceSiteDefinition,
@@ -1078,7 +1079,13 @@ describe("stale edit recovery", () => {
         "section_hero.eyebrow",
       );
       expect(translationRecoveryEdits(persisted, working)).toEqual([
-        { ...french, format: "plainText" },
+        // A written translation keeps the English it was written against
+        // (#300).
+        {
+          ...french,
+          format: "plainText",
+          basis: findTranslation(working, "fr", "section_hero.title")!.basis,
+        },
         {
           path: "section_hero.eyebrow",
           language: "fr",

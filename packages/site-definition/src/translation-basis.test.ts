@@ -165,7 +165,7 @@ describe("a translation edit that carries its basis", () => {
     });
   });
 
-  it("refuses a plain basis on a rich-text field", () => {
+  it("refuses a plain basis on a rich-text field, as it refuses a plain text there", () => {
     const result = apply(twoLanguageSite(), [
       {
         path: richPath,
@@ -178,8 +178,36 @@ describe("a translation edit that carries its basis", () => {
 
     expect(result).toEqual({
       ok: false,
-      errors: { [richPath]: "The checked text does not match the field's format." },
+      errors: {
+        [richPath]: "Rich text is invalid or contains unsupported or unsafe content.",
+      },
     });
+  });
+});
+
+describe("a basis checked like the text in its field", () => {
+  const seoTitle = "page_home.seo.title";
+  const tooLong = "x".repeat(301);
+
+  it("refuses a basis longer than the field allows, with the message a text that long gets", () => {
+    const site = twoLanguageSite();
+    const longValue = apply(site, [{ path: seoTitle, value: tooLong, language: "fr" }]);
+    const longBasis = apply(site, [
+      { path: seoTitle, value: "Titre", language: "fr", basis: tooLong },
+    ]);
+
+    expect(longValue.ok).toBe(false);
+    expect(longBasis.ok).toBe(false);
+    if (longValue.ok || longBasis.ok) return;
+    expect(longBasis.errors).toEqual(longValue.errors);
+  });
+
+  it("accepts a basis as long as the field allows", () => {
+    const result = apply(twoLanguageSite(), [
+      { path: seoTitle, value: "Titre", language: "fr", basis: "x".repeat(300) },
+    ]);
+
+    expect(result.ok).toBe(true);
   });
 });
 

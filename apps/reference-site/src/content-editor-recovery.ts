@@ -224,25 +224,16 @@ export function translationRecoveryEdits(
       : translationText(translation.value);
   };
   const { written, cleared } = translationChanges(persisted, working);
-  // The English the owner checked the French against, when a record must
-  // keep it (#300): after "Still correct", where only the basis changed, and
-  // when the English changed after the check. A French text written against
-  // the current English needs none, as in every record before #300.
+  // The English the owner checked the French against (#300). Every record
+  // of a written translation keeps it, because the record may be applied
+  // after another tab saved different English. A record without it, written
+  // before #300, is read against the English it is applied to.
   const recordedBasis = (
     language: string,
     path: string,
   ): Readonly<{ basis?: string }> => {
     const entry = findTranslation(working, language, path, installedPageComponentRegistry);
-    const field = fields.get(path);
-    if (entry === undefined || field === undefined) return {};
-    const basis = translationText(entry.basis);
-    const stored = findTranslation(persisted, language, path, installedPageComponentRegistry);
-    const onlyChecked =
-      stored !== undefined &&
-      translationText(stored.value) === translationText(entry.value) &&
-      translationText(stored.basis) !== basis;
-    const changedSince = basis !== translationText(field.value);
-    return onlyChecked || changedSince ? { basis } : {};
+    return entry === undefined ? {} : { basis: translationText(entry.basis) };
   };
   return [
     ...written.flatMap(({ language, path, value }): StaleRecoveryEdit[] => {

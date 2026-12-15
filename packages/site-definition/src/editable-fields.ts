@@ -94,19 +94,56 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
 }
 
 /**
+ * Why the text an edit carries is refused by the checks one field makes on
+ * its own text, or `null` when they accept it: the format, a text that may
+ * not be blank, a post's web address, visible rich text, a list of allowed
+ * values, and the field's own rule. The final schema check of the whole
+ * definition comes after these. A translation's `basis` goes through the
+ * same checks (#300).
+ */
+function textRefusal(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  binding: EditableFieldBinding,
+): string | null {
+  const { field } = binding;
+  if ((edit.format ?? "plainText") !== field.format) {
+    return "The field value format does not match its schema.";
+  }
+  if (field.format === "plainText" && !field.optional && edit.value.trim() === "") {
+    return "Enter at least one visible character.";
+  }
+  if (
+    definition.blog.posts.some(({ id }) => edit.path === `${id}.slug`) &&
+    (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(edit.value) || edit.value.length > 120)
+  ) {
+    return "Use at most 120 lowercase letters, numbers, and single hyphens.";
+  }
+  if (field.format === "richText") {
+    try {
+      if (!richTextDocumentHasVisibleText(parseSerializedRichTextDocument(edit.value))) {
+        return "Enter at least one visible character.";
+      }
+    } catch {
+      return "Rich text is invalid or contains unsupported or unsafe content.";
+    }
+  }
+  if (field.values !== undefined && !field.values.includes(edit.value)) {
+    return `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
+  }
+  return edit.format === "richText" ? null : (binding.validate?.(edit.value) ?? null);
+}
+
+/**
  * Why the `basis` an edit carries is refused, or `null` when it is accepted
- * or absent. A basis is accepted only on a translation edit. It has the
- * format of the field and passes the same checks as the field's own text:
- * a text that may not be blank, a list of allowed values, the field's own
- * check, and visible rich text.
+ * or absent. A basis is accepted only on a translation edit. It is checked
+ * as the field's own text is checked (`textRefusal`), and the final schema
+ * check reads it in the place of the text (`withBasesAsTexts`).
  */
 function basisRefusal(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
-  binding: Readonly<{
-    field: Readonly<{ optional: boolean; values?: ReadonlyArray<string> }>;
-    validate?: (value: string) => string | null;
-  }>,
+  binding: EditableFieldBinding,
 ): string | null {
   if (edit.basis === undefined) return null;
   if (!isTranslationEdit(definition, edit)) {
@@ -115,26 +152,36 @@ function basisRefusal(
   if (typeof edit.basis !== "string") {
     return "The checked text does not match the field's format.";
   }
-  if (edit.format === "richText") {
-    try {
-      if (!richTextDocumentHasVisibleText(parseSerializedRichTextDocument(edit.basis))) {
-        return "Enter at least one visible character.";
-      }
-    } catch {
-      return "The checked text does not match the field's format.";
+  return textRefusal(
+    definition,
+    { ...edit, value: edit.basis } as SiteDefinitionEdit,
+    binding,
+  );
+}
+
+/**
+ * `definition` with the basis of each translation edit in `edits` written
+ * as that translation's text. The final schema check reads this copy too,
+ * so a basis meets every limit the field's text meets (#300).
+ */
+function withBasesAsTexts(
+  definition: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  return edits.reduce((checked, edit) => {
+    if (!isTranslationEdit(definition, edit) || !carriesBasis(edit)) {
+      return checked;
     }
-    return null;
-  }
-  if (!binding.field.optional && edit.basis.trim() === "") {
-    return "Enter at least one visible character.";
-  }
-  if (
-    binding.field.values !== undefined &&
-    !binding.field.values.includes(edit.basis)
-  ) {
-    return `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
-  }
-  return binding.validate?.(edit.basis) ?? null;
+    const { basis } = translationEntryOf(edit);
+    return setTranslationEntry(
+      checked,
+      edit.language,
+      edit.path,
+      { value: basis, basis },
+      pageComponents,
+    );
+  }, definition);
 }
 
 /** A translation edit as the translation stores it: its text and basis. */
@@ -1611,9 +1658,6 @@ export function applySiteDefinitionEdits(
       : [],
   );
   for (const edit of edits) {
-    const editedPostSlug = definition.blog.posts.some(
-      ({ id }) => edit.path === `${id}.slug`,
-    );
     if (
       isTranslationEdit(definition, edit) &&
       !isTranslationLanguage(languages, edit.language)
@@ -1627,49 +1671,11 @@ export function applySiteDefinitionEdits(
     } else if (!bindings.has(edit.path)) {
       errors[edit.path] =
         `This field is not in Site Definition ${definition.definitionVersion}.`;
-    } else if (
-      (edit.format ?? "plainText") !== bindings.get(edit.path)!.field.format
-    ) {
-      errors[edit.path] = "The field value format does not match its schema.";
-    } else if (
-      bindings.get(edit.path)!.field.format === "plainText" &&
-      !bindings.get(edit.path)!.field.optional &&
-      edit.value.trim() === ""
-    ) {
-      errors[edit.path] = "Enter at least one visible character.";
-    } else if (
-      editedPostSlug &&
-      (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(edit.value) ||
-        edit.value.length > 120)
-    ) {
-      errors[edit.path] =
-        "Use at most 120 lowercase letters, numbers, and single hyphens.";
-    } else if (bindings.get(edit.path)!.field.format === "richText") {
-      try {
-        const document = parseSerializedRichTextDocument(edit.value);
-        if (!richTextDocumentHasVisibleText(document)) {
-          errors[edit.path] = "Enter at least one visible character.";
-        }
-      } catch {
-        errors[edit.path] =
-          "Rich text is invalid or contains unsupported or unsafe content.";
-      }
-    }
-    if (errors[edit.path] === undefined) {
-      const values = bindings.get(edit.path)!.field.values;
-      if (values !== undefined && !values.includes(edit.value)) {
-        errors[edit.path] =
-          `Choose a value registered by Site Definition ${definition.definitionVersion}.`;
-      }
-    }
-    if (errors[edit.path] === undefined && edit.format !== "richText") {
-      const failure = bindings.get(edit.path)!.validate?.(edit.value) ?? null;
-      if (failure !== null) {
-        errors[edit.path] = failure;
-      }
-    }
-    if (errors[edit.path] === undefined) {
-      const failure = basisRefusal(definition, edit, bindings.get(edit.path)!);
+    } else {
+      const binding = bindings.get(edit.path)!;
+      const failure =
+        textRefusal(definition, edit, binding) ??
+        basisRefusal(definition, edit, binding);
       if (failure !== null) {
         errors[edit.path] = failure;
       }
@@ -1745,7 +1751,18 @@ export function applySiteDefinitionEdits(
     draft as unknown as SiteDefinition,
     pageComponents,
   );
-  if (!isDefinition(draft)) {
+  // The copy with each basis as a text is the definition itself when no
+  // edit carries a basis, and is then not checked twice.
+  const withBases = withBasesAsTexts(
+    draft as unknown as SiteDefinition,
+    edits,
+    pageComponents,
+  );
+  if (
+    !isDefinition(draft) ||
+    (withBases !== (draft as unknown as SiteDefinition) &&
+      !isDefinition(withBases))
+  ) {
     return {
       ok: false,
       errors: { blog: "The blog post does not match the current schema." },

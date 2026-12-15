@@ -390,9 +390,15 @@ copies of the text, plus about 45 bytes for each entry's path key and
      server stores it as given. Without it, the server stores the text the
      save leaves in the field, as before. The editor sends it only when the
      two differ: the default-language text changed after the check, for
-     example in another tab. A default-language edit may not carry `basis`.
-     No MCP tool takes it. Browser recovery records carry it too, so an
-     unsaved "Still correct" survives a reload.
+     example in another tab. A save is applied to the revision the editor
+     read, so the text it leaves is the text the editor had. The server
+     checks a `basis` as it checks the field's own text, with the same
+     limits. A default-language edit may not carry `basis`. No MCP tool
+     takes it. Every browser recovery record of a written translation
+     carries its `basis`, because a record may be applied after another tab
+     saved different default-language text. So an unsaved "Still correct",
+     and a text changed after it, keep their mark through a reload. A record
+     written before #300 has no `basis` and is read as before.
   5. `foundry://site` keeps `locale` for older clients as the default
      language. The installation's locale stays when its language is the
      default language; otherwise `locale` is the default language tag.

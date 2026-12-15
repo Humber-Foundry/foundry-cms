@@ -83,6 +83,31 @@ function recover(
   return { definition, alreadyApplied, conflicts };
 }
 
+/**
+ * Recover text `edits` onto `destination`, as the editor does after a
+ * reload: an edit whose base value still stands is applied.
+ */
+function recoverTexts(
+  destination: SiteDefinition,
+  edits: ReadonlyArray<ReturnType<typeof draftRecoveryEdits>[number]>,
+): Readonly<{ definition: SiteDefinition; conflicts: number }> {
+  const current = new Map(recoveryFieldValues(destination));
+  let definition = destination;
+  let conflicts = 0;
+  for (const edit of edits) {
+    const restored =
+      current.get(recoveryEditKey(edit)) === comparableRecoveryBaseValue(edit)
+        ? applyRecoveryEdit(definition, edit)
+        : null;
+    if (restored === null) {
+      conflicts += 1;
+      continue;
+    }
+    definition = restored;
+  }
+  return { definition, conflicts };
+}
+
 describe("a section's languages in browser recovery (#300)", () => {
   it("restores an unsaved 'Hide in French' after a reload", () => {
     const hidden = setSectionHiddenIn(twoLanguages, homeId, sectionId, "fr", true);
@@ -269,13 +294,51 @@ describe("the English a French text was checked against (#300)", () => {
     expect(recoveryBasisApplied(checked(stored), edit!)).toBe(true);
   });
 
-  it("records no basis for a French text written against the current English", () => {
+  it("records the checked English for a French text written against the current English", () => {
     const stored = withEnglish(twoLanguages, "English A");
     const working = setTranslation(stored, "fr", titlePath, "Titre", registry);
 
     const [edit] = translationRecoveryEdits(stored, working);
 
-    expect(edit).not.toHaveProperty("basis");
+    expect(edit).toHaveProperty("basis", "English A");
+  });
+
+  it("keeps the mark on a French text changed after 'Still correct' when another tab saves new English before the reload", () => {
+    // English B is stored, and the French was written against English A.
+    const stored = storedOutOfDate();
+    // "Still correct" checks the French against B. Then the owner changes
+    // the French, still against B, and closes the tab before the save.
+    const working = setTranslation(checked(stored), "fr", titlePath, "Titre Y", registry);
+    const edits = draftRecoveryEdits(stored, working);
+    // Another tab saved English C before this tab came back.
+    const destination = withEnglish(stored, "English C");
+
+    const { definition, conflicts } = recoverTexts(destination, edits);
+
+    expect(conflicts).toBe(0);
+    expect(findTranslation(definition, "fr", titlePath, registry)).toEqual({
+      value: "Titre Y",
+      basis: "English B",
+    });
+    expect(needsCheck(definition)).toBe(true);
+  });
+
+  it("reads a record without a basis, written before #300, against the current English", () => {
+    const stored = storedOutOfDate();
+    const destination = withEnglish(stored, "English C");
+    const [edit] = translationRecoveryEdits(
+      stored,
+      setTranslation(stored, "fr", titlePath, "Titre Y", registry),
+    );
+    const { basis: _basis, ...oldRecord } = edit!;
+
+    const { definition, conflicts } = recoverTexts(destination, [oldRecord]);
+
+    expect(conflicts).toBe(0);
+    expect(findTranslation(definition, "fr", titlePath, registry)).toEqual({
+      value: "Titre Y",
+      basis: "English C",
+    });
   });
 
   it("restores a check against the English the owner saw, when the English changed before the reload", () => {
