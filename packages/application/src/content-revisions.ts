@@ -21,6 +21,7 @@ import {
   createBlogPostDefinition,
   createBlogPostId,
   editBlogPostDefinition,
+  listTranslatableSiteFields,
   republishBlogPostDefinition,
   unpublishBlogPostDefinition,
   BlogPostSchemaError,
@@ -182,9 +183,13 @@ export type CreateBlogPostCommand = BlogPostMutationCommand &
 
 /**
  * Rewrite one post. `post` is the whole default-language post, and every
- * translation is kept. `translations` is a write in one other language
- * instead: the edits and cleared translations `translationSaveChanges`
- * built, so the default-language post stays as it is (issue #298).
+ * translation is kept. `translations` is a write in the other languages:
+ * the edits and cleared translations `translationSaveChanges` built (issue
+ * #298). A command may carry one of them or both. The post composer sends
+ * both, so one save of the post in every language is one revision (#398).
+ * With both, the post is written first, then the translations, because
+ * `translationSaveChanges` reads the `basis` against the saved
+ * default-language text. Each translation must be of this post.
  */
 export type EditBlogPostCommand = BlogPostMutationCommand &
   Readonly<{ postId: BlogPostId }> &
@@ -194,6 +199,7 @@ export type EditBlogPostCommand = BlogPostMutationCommand &
           BlogPost,
           "id" | "revision" | "collectionState" | "targetVisibility"
         >;
+        translations?: TranslationSaveChanges;
       }>
     | Readonly<{
         translations: TranslationSaveChanges;
@@ -1321,6 +1327,7 @@ export function createContentRevisionApplication({
     if (!definition.blog.posts.some(({ id }) => id === postId)) {
       throw new BlogPostSchemaError("post_not_found");
     }
+    requirePostTranslations(definition, definition, postId, translations);
     const translated = composedAndEditedDefinition(
       definition,
       [],
@@ -1341,6 +1348,96 @@ export function createContentRevisionApplication({
         ),
       },
     };
+  }
+
+  /**
+   * The definition with one post rewritten in the default language, and then
+   * its translations written, as one edit of the post (#398). The post's
+   * revision goes up once.
+   */
+  function editedBlogPostDefinition(
+    definition: SiteDefinition,
+    siteId: SiteId,
+    postId: BlogPostId,
+    post: Omit<BlogPost, "id" | "revision" | "collectionState" | "targetVisibility">,
+    translations: TranslationSaveChanges | undefined,
+  ): SiteDefinition {
+    const edited = editBlogPostDefinition(
+      definition,
+      siteId,
+      postId,
+      post,
+      isDefinition,
+    );
+    if (
+      translations === undefined ||
+      (translations.edits.length === 0 && translations.cleared.length === 0)
+    ) {
+      return edited;
+    }
+    requirePostTranslations(definition, edited, postId, translations);
+    const translated = composedAndEditedDefinition(
+      edited,
+      [],
+      translations.edits,
+      translations.cleared,
+    );
+    const revision = edited.blog.posts.find(({ id }) => id === postId)!.revision;
+    return {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((candidate) =>
+          candidate.id === postId ? { ...candidate, revision } : candidate,
+        ),
+      },
+    };
+  }
+
+  /**
+   * Refuse a translation write of a post that touches anything but that
+   * post's translations: a default-language edit, a language that is not one
+   * of the site's other languages, or a text of another post, a page or the
+   * site. The edit and the create of a post both run it. So a save of one post never changes another one, for
+   * example by clearing its main image description (#398).
+   *
+   * A clear names a translation of the stored draft (`stored`). A write
+   * names a field of the draft after the post is written (`written`), so it
+   * may name the description of a main image the same save adds.
+   */
+  function requirePostTranslations(
+    stored: SiteDefinition,
+    written: SiteDefinition,
+    postId: BlogPostId,
+    translations: TranslationSaveChanges,
+  ): void {
+    const ofPost = (definition: SiteDefinition) =>
+      new Set(
+        listTranslatableSiteFields(definition)
+          .filter(({ owner }) => owner.kind === "post" && owner.postId === postId)
+          .map(({ path }) => path),
+      );
+    const storedPaths = ofPost(stored);
+    const writtenPaths = ofPost(written);
+    const { languages } = stored.site;
+    const errors: Record<string, string> = {};
+    for (const edit of translations.edits) {
+      if (
+        !writtenPaths.has(edit.path) ||
+        edit.language === undefined ||
+        !isTranslationLanguage(languages, edit.language)
+      ) {
+        errors[edit.path] = "This save can only write translations of this post.";
+      }
+    }
+    for (const { language, path } of translations.cleared) {
+      if (!storedPaths.has(path) || !isTranslationLanguage(languages, language)) {
+        errors[path] = "This save can only clear translations of this post.";
+      }
+    }
+    if (Object.keys(errors).length > 0) {
+      throw new ContentRevisionValidationError(errors);
+    }
   }
 
   /**
@@ -1898,13 +1995,21 @@ export function createContentRevisionApplication({
                   command.post,
                   isDefinition,
                 );
-                return command.translations === undefined
-                  ? created
-                  : startedBlogPostDefinition(
-                      created,
-                      command.post.id,
-                      command.translations,
-                    );
+                if (command.translations === undefined) return created;
+                // The same check as an edit, for the new post (#398). The
+                // new post has no stored translations, so a create clears
+                // nothing.
+                requirePostTranslations(
+                  definition,
+                  created,
+                  command.post.id,
+                  command.translations,
+                );
+                return startedBlogPostDefinition(
+                  created,
+                  command.post.id,
+                  command.translations,
+                );
               },
               blogTransitions: [
                 {
@@ -1934,12 +2039,12 @@ export function createContentRevisionApplication({
               requestIdentity: { operation: "edit_blog_post", ...command },
               mutate: (definition) =>
                 "post" in command
-                  ? editBlogPostDefinition(
+                  ? editedBlogPostDefinition(
                       definition,
                       command.siteId,
                       command.postId,
                       command.post,
-                      isDefinition,
+                      command.translations,
                     )
                   : translatedBlogPostDefinition(
                       definition,

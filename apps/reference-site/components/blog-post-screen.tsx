@@ -327,6 +327,7 @@ export function BlogPostScreen({
       <BlogPostComposer
         editorId="post-body"
         initialPost={post}
+        draft={{ definition: revision.definition, postId: post.id }}
         media={{
           csrfToken: commands.mutationToken,
           workspaceId: revision.workspaceId,
@@ -334,13 +335,14 @@ export function BlogPostScreen({
         }}
         busy={changeInFlight}
         saveLabel={commands.busy ? "Saving…" : "Save changes"}
-        onSave={(edited) => {
+        onSave={(edited, translations) => {
           void commands.sendRevisionCommand(
             {
               operation: "edit_blog_post",
               ...command,
               postId: post.id,
               post: edited,
+              ...(translations === undefined ? {} : { translations }),
             },
             "edit-blog-post",
           );

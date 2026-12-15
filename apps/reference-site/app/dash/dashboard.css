@@ -1555,6 +1555,41 @@
   flex: 1;
 }
 
+/* The post composer in another language (#398). A field there holds the
+ * page editor's marks, which are buttons, so it is a <div> with a <label>
+ * for its name. It takes the layout its <label> has in the default
+ * language: name, hint and box stacked. */
+.composer-field {
+  display: grid;
+  gap: 0.5rem;
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 700;
+}
+
+.composer-field-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--dash-ink-soft);
+  font-size: var(--dash-text-small);
+  font-weight: 700;
+}
+
+/* EN | FR sits above the post, at the end of the line. */
+.composer-language {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* "This post in": the settings skin gives every input a full-width box.
+ * A checkbox keeps its own size. */
+.composer-settings .languages-field input[type="checkbox"] {
+  width: auto;
+  padding: 0;
+}
+
 .composer-actions {
   display: flex;
   align-items: center;
@@ -5993,25 +6028,25 @@ ul.media-photo-uses {
   color: #8a352f;
 }
 
-/* "This page in: English, French" in the page settings dialog (#300). */
-.page-languages-field {
+/* "This page in" and "This post in": English, French (#300, #398). */
+.languages-field {
   margin: 0;
   border: 0;
   padding: 0;
 }
 
-.page-languages-field legend {
+.languages-field legend {
   padding: 0;
   font-weight: 600;
 }
 
-.page-languages-choices {
+.languages-field-choices {
   display: flex;
   flex-wrap: wrap;
   gap: var(--dash-space-2) var(--dash-space-4);
 }
 
-.page-languages-choices label {
+.languages-field-choices label {
   display: inline-flex;
   align-items: center;
   gap: var(--dash-space-1);

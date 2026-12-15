@@ -22,6 +22,7 @@ import {
   type DashboardAction,
 } from "./dashboard-action-menu";
 import { DashboardList, DashboardListRow } from "./dashboard-list";
+import { LanguagesField } from "./languages-field";
 import { DashboardStateLabel } from "./dashboard-state-label";
 
 /** Which dialog is open, and the page it is about. */
@@ -539,50 +540,16 @@ function PageLanguagesField({
   onChange(languages: ReadonlyArray<string>): void;
 }) {
   return (
-    <fieldset
-      className="page-lifecycle-field page-languages-field"
-      aria-describedby={
-        error === undefined
-          ? page.isHome
-            ? "page-languages-hint"
-            : undefined
-          : "page-languages-error"
-      }
-    >
-      <legend>This page in</legend>
-      <span className="page-languages-choices">
-        {page.languages.map(({ tag, name }) => (
-          <label key={tag}>
-            <input
-              type="checkbox"
-              name="languages"
-              value={tag}
-              checked={chosen.includes(tag)}
-              disabled={page.isHome}
-              onChange={(event) =>
-                onChange(
-                  event.target.checked
-                    ? page.languages
-                        .map((language) => language.tag)
-                        .filter((candidate) => candidate === tag || chosen.includes(candidate))
-                    : chosen.filter((candidate) => candidate !== tag),
-                )
-              }
-            />{" "}
-            {name}
-          </label>
-        ))}
-      </span>
-      {page.isHome ? (
-        <span id="page-languages-hint">
-          The home page is shown in every language.
-        </span>
-      ) : null}
-      {error === undefined ? null : (
-        <span id="page-languages-error" role="alert">
-          {error}
-        </span>
-      )}
-    </fieldset>
+    <LanguagesField
+      legend="This page in"
+      idPrefix="page-languages"
+      className="page-lifecycle-field"
+      languages={page.languages}
+      chosen={chosen}
+      isLocked={() => page.isHome}
+      hint={page.isHome ? "The home page is shown in every language." : undefined}
+      error={error}
+      onChange={onChange}
+    />
   );
 }

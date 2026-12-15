@@ -13,6 +13,7 @@ import { loadSecondApplicationCopy } from "../../../../src/test-support/second-a
 import {
   homePage,
   referenceSiteDefinition,
+  createRichTextDocumentFromPlainText,
   serializeRichTextDocument,
 } from "@humber-foundry/site-definition";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
@@ -340,6 +341,204 @@ describe("content revision endpoint", () => {
         requestId: "malformed-blog-route-0002",
       }),
     );
+  });
+
+  it("passes a post's languages and its translations to the edit command (#398)", async () => {
+    const body = createRichTextDocumentFromPlainText("The doors open at ten.");
+    const post = {
+      id: routePostId,
+      revision: 2,
+      collectionState: "active",
+      targetVisibility: "public",
+      slug: "route-post",
+      title: "Route post",
+      excerpt: "Edited through the route.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      body,
+      languages: ["en"],
+    };
+    mocks.editBlogPost.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 2,
+      bookmark: "d1-bookmark",
+      definition: {
+        ...referenceSiteDefinition,
+        blog: { id: "blog", posts: [post] },
+      },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const response = await POST(
+      request(
+        {
+          operation: "edit_blog_post",
+          workspaceId: "workspace_home",
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+          baseRevision: 1,
+          postId: routePostId,
+          post: {
+            slug: "route-post",
+            title: "Route post",
+            excerpt: "Edited through the route.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            body: serializeRichTextDocument(body),
+            languages: ["en"],
+          },
+          translations: {
+            edits: [
+              {
+                path: `${routePostId}.title`,
+                format: "plainText",
+                value: "Article",
+                language: "fr",
+                basis: "Old title",
+              },
+            ],
+            cleared: [{ language: "fr", path: `${routePostId}.mainImage.alt` }],
+          },
+        },
+        "edit-blog-route-languages-0001",
+      ),
+    );
+
+    expect(response.status).toBeLessThan(300);
+    expect(mocks.editBlogPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        postId: routePostId,
+        post: expect.objectContaining({ languages: ["en"] }),
+        translations: {
+          edits: [
+            {
+              path: `${routePostId}.title`,
+              format: "plainText",
+              value: "Article",
+              language: "fr",
+              basis: "Old title",
+            },
+          ],
+          cleared: [{ language: "fr", path: `${routePostId}.mainImage.alt` }],
+        },
+      }),
+    );
+  });
+
+  it("passes the French text of a new post to the create command (#398)", async () => {
+    const body = createRichTextDocumentFromPlainText("Doors open at ten.");
+    mocks.createBlogPost.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 2,
+      bookmark: "d1-bookmark",
+      definition: {
+        ...referenceSiteDefinition,
+        blog: {
+          id: "blog",
+          posts: [
+            {
+              id: routePostId,
+              revision: 1,
+              collectionState: "active",
+              targetVisibility: "public",
+              slug: "route-post",
+              title: "Route post",
+              excerpt: "Created through the route.",
+              seo: { title: "", description: "", keywords: [], shareImage: null },
+              body,
+            },
+          ],
+        },
+      },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const response = await POST(
+      request(
+        {
+          operation: "create_blog_post",
+          workspaceId: "workspace_home",
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+          baseRevision: 1,
+          post: {
+            id: routePostId,
+            slug: "route-post",
+            title: "Route post",
+            excerpt: "Created through the route.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            body: serializeRichTextDocument(body),
+          },
+          translations: {
+            edits: [
+              {
+                path: `${routePostId}.title`,
+                format: "plainText",
+                value: "Article",
+                language: "fr",
+              },
+            ],
+            cleared: [],
+          },
+        },
+        "create-blog-route-languages-0001",
+      ),
+    );
+
+    expect(response.status).toBeLessThan(300);
+    expect(mocks.createBlogPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        post: expect.objectContaining({ id: routePostId }),
+        translations: {
+          edits: [
+            {
+              path: `${routePostId}.title`,
+              format: "plainText",
+              value: "Article",
+              language: "fr",
+            },
+          ],
+          cleared: [],
+        },
+      }),
+    );
+  });
+
+  it("refuses a post save with malformed translations or languages (#398)", async () => {
+    const post = {
+      slug: "route-post",
+      title: "Route post",
+      excerpt: "Edited through the route.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      body: serializeRichTextDocument(createRichTextDocumentFromPlainText("Text.")),
+    };
+    for (const [index, extra] of [
+      { translations: { edits: "not a list", cleared: [] } },
+      { translations: { edits: [{ path: 3, value: "x" }], cleared: [] } },
+      { translations: { edits: [], cleared: [{ path: "x" }] } },
+      { post: { ...post, languages: "en" } },
+    ].entries()) {
+      const response = await POST(
+        request(
+          {
+            operation: "edit_blog_post",
+            workspaceId: "workspace_home",
+            schemaVersion: referenceSiteDefinition.schemaVersion,
+            baseRevision: 1,
+            postId: routePostId,
+            post,
+            ...extra,
+          },
+          `edit-blog-route-malformed-000${index}`,
+        ),
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.editBlogPost).not.toHaveBeenCalled();
   });
 
   it("audits malformed post rich text as an invalid blog command", async () => {

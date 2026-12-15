@@ -1,6 +1,9 @@
 "use client";
 
+import { useState } from "react";
+
 import type { ContentRevision } from "@humber-foundry/application";
+import { createBlogPostId } from "@humber-foundry/site-definition";
 
 import { BlogCommandFeedback } from "./blog-command-feedback";
 import { blogListHref } from "./blog-links";
@@ -27,11 +30,16 @@ export function NewBlogPostScreen({
 }) {
   const listHref = blogListHref(revision.workspaceId);
   const commands = useBlogCommands({ csrfToken, returnTo: listHref });
+  // The new post's id, made once for this screen. The composer needs it
+  // before the first save, so the owner can write the post in each site
+  // language from the start (#398). A retry of the save sends the same id.
+  const [postId] = useState(() => createBlogPostId(crypto.randomUUID()));
 
   return (
     <section aria-label="New post">
       <BlogPostComposer
         editorId="post-body"
+        draft={{ definition: revision.definition, postId }}
         media={{
           csrfToken: commands.mutationToken,
           workspaceId: revision.workspaceId,
@@ -39,7 +47,7 @@ export function NewBlogPostScreen({
         }}
         busy={commands.busy || commands.pendingAttempt !== null}
         saveLabel={commands.busy ? "Saving…" : "Save draft"}
-        onSave={(post) => {
+        onSave={(post, translations) => {
           // Blank SEO fields are saved blank on purpose. The renderer fills
           // them from the post title and summary, so a later edit to either
           // keeps the search result and the link preview in step.
@@ -47,7 +55,10 @@ export function NewBlogPostScreen({
             {
               operation: "create_blog_post",
               ...revisionCommandBase(revision),
-              post: { id: crypto.randomUUID(), ...post },
+              post: { id: postId, ...post },
+              // Text the owner wrote in another language before the first
+              // save. It is part of the post's first revision.
+              ...(translations === undefined ? {} : { translations }),
             },
             "create-blog-post",
           );
