@@ -1,4 +1,22 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getPublishedSite: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  notFound() {
+    throw new Error("not_found");
+  },
+}));
+// The static build reads the published definition through the installed
+// site. Here it reads the definition from the scheduled run's one commit.
+vi.mock("@/foundry/site-definition.server", () => ({
+  installedSite: {
+    application: { queries: { getPublishedSite: mocks.getPublishedSite } },
+  },
+}));
 
 import {
   createBlogPostOperationsApplication,
@@ -26,6 +44,12 @@ import {
   publicHtmlFiles,
   publishedSiteLanguages,
 } from "../scripts/verify-prerendered-public-pages.mjs";
+import LanguagePageRoute, {
+  generateStaticParams as languagePageParams,
+} from "@/app/[slug]/[page]/page";
+import LanguageBlogPostRoute, {
+  generateStaticParams as languageBlogPostParams,
+} from "@/app/[slug]/[page]/[post]/page";
 
 /**
  * Issue #302: one schedule publishes a post in every language. This runs the
@@ -33,8 +57,21 @@ import {
  * in-memory stores in place of D1: a schedule bound to one approval is
  * claimed when due, and its lease publishes that approval. The one commit
  * the publisher receives must carry both languages, so the build writes the
- * English and the French post and blog index.
+ * English and the French post and blog index. The test draws those files
+ * through the same routes the static build prerenders.
  */
+
+async function drawnBlogIndex(slug: string, page: string): Promise<string> {
+  return renderToStaticMarkup(
+    await LanguagePageRoute({ params: Promise.resolve({ slug, page }) }),
+  );
+}
+
+async function drawnBlogPost(slug: string, page: string, post: string): Promise<string> {
+  return renderToStaticMarkup(
+    await LanguageBlogPostRoute({ params: Promise.resolve({ slug, page, post }) }),
+  );
+}
 
 const workspaceId = createContentWorkspaceId("workspace_scheduled_languages");
 const editorId = createContentActorId("membership-editor");
@@ -229,10 +266,38 @@ describe("one scheduled publication of a post in two languages (#302)", () => {
       ]),
     );
     expect(files).not.toContain("blog.html");
-    // The French text goes out in the same commit as the English text.
-    const bytes = artifacts.map(({ bytes }) => bytes).join("\n");
-    expect(bytes).toContain("The doors open at ten.");
-    expect(bytes).toContain("Les portes ouvrent à dix heures.");
-    expect(bytes).toContain("Journée portes ouvertes");
+
+    // The build draws each of these files from that one definition, through
+    // the routes it prerenders.
+    mocks.getPublishedSite.mockResolvedValue(published);
+    expect(await languagePageParams()).toEqual(
+      expect.arrayContaining([
+        { slug: "en", page: "blog" },
+        { slug: "fr", page: "blogue" },
+      ]),
+    );
+    expect(await languageBlogPostParams({ params: {} })).toEqual([
+      { slug: "en", page: "blog", post: "open-day" },
+      { slug: "fr", page: "blogue", post: "portes-ouvertes" },
+    ]);
+
+    const englishPost = await drawnBlogPost("en", "blog", "open-day");
+    expect(englishPost).toContain("Open day");
+    expect(englishPost).toContain("The doors open at ten.");
+    expect(englishPost).not.toContain("Les portes ouvrent");
+
+    const frenchPost = await drawnBlogPost("fr", "blogue", "portes-ouvertes");
+    expect(frenchPost).toContain("Journée portes ouvertes");
+    expect(frenchPost).toContain("Les portes ouvrent à dix heures.");
+    expect(frenchPost).not.toContain("The doors open at ten.");
+
+    const englishIndex = await drawnBlogIndex("en", "blog");
+    expect(englishIndex).toContain('href="/en/blog/open-day"');
+    expect(englishIndex).toContain("Open day");
+
+    const frenchIndex = await drawnBlogIndex("fr", "blogue");
+    expect(frenchIndex).toContain('href="/fr/blogue/portes-ouvertes"');
+    expect(frenchIndex).toContain("Journée portes ouvertes");
+    expect(frenchIndex).not.toContain('href="/en/blog/open-day"');
   });
 });
