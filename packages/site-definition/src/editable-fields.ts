@@ -22,6 +22,7 @@ import {
   type DesignTokenKey,
 } from "./design-tokens";
 import {
+  imageDescriptionHint,
   normalizeCanonicalOrigin,
   seoFieldHints,
   seoKeywordLimit,
@@ -378,6 +379,30 @@ function draftPageSection(
     string,
     any
   >;
+}
+
+/**
+ * The field path of a post's main image description (#374). The field exists
+ * only while the post has a main image.
+ */
+export function postMainImageAltPath(postId: BlogPostId): string {
+  return `${postId}.mainImage.alt`;
+}
+
+/**
+ * The sentence for a write to the main image description of a post that has
+ * no main image, or `null` when `path` is not such a field. The field is gone
+ * only while the picture is, so "no such field" would mislead the writer.
+ */
+export function postWithoutMainImageRefusal(
+  definition: SiteDefinition,
+  path: string,
+): string | null {
+  return definition.blog.posts.some(
+    ({ id, mainImage }) => mainImage === null && path === postMainImageAltPath(id),
+  )
+    ? "This post has no main image, so it has no main image description. Add the main image first."
+    : null;
 }
 
 /**
@@ -1266,6 +1291,29 @@ function editableFieldBindings(
     // "Summary" is the word the blog composer puts on this field, and the one
     // the SEO description hint names. One field, one word, on both surfaces.
     bindPostField("excerpt", "Post summary", true);
+    // The main image description is text, so it is a field and it is
+    // translatable (spec #291 section 6, issue #374). The main image address
+    // is shared by every language and is not a field. A post with no main
+    // image has no description field, so a save of the post that removes the
+    // picture takes its translations with it (`prunePostTranslations`).
+    const { mainImage } = post;
+    if (mainImage !== null) {
+      fields.push(
+        fieldBinding({
+          path: postMainImageAltPath(post.id),
+          blogPostId: post.id,
+          label: "Post main image description",
+          group: "Blog",
+          value: mainImage.alt,
+          multiline: false,
+          optional: true,
+          hint: imageDescriptionHint,
+          write: (draft, value) => {
+            draft.blog.posts[postIndex]!.mainImage!.alt = value.trim();
+          },
+        }),
+      );
+    }
     fields.push(
       ...seoFieldBindings({
         pathPrefix: post.id,
@@ -1663,7 +1711,10 @@ export function applySiteDefinitionEdits(
     // The first error at a path is the one shown. A later edit at the same
     // path does not replace it.
     if (errors[edit.path] !== undefined) continue;
-    if (
+    const noMainImage = postWithoutMainImageRefusal(definition, edit.path);
+    if (noMainImage !== null) {
+      errors[edit.path] = noMainImage;
+    } else if (
       isTranslationEdit(definition, edit) &&
       !isTranslationLanguage(languages, edit.language)
     ) {

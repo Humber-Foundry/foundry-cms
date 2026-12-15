@@ -5,7 +5,7 @@ import {
   type SiteDefinition,
   type SiteId,
 } from "./index";
-import { pruneTranslations } from "./languages";
+import { prunePostTranslations } from "./languages";
 
 export class BlogPostSchemaError extends Error {
   constructor(
@@ -99,10 +99,17 @@ export function editBlogPostDefinition(
   const posts = [...definition.blog.posts];
   // The replacement is the default-language post. Every translation is kept,
   // so an older client that names no language deletes no French text (spec
-  // #291 section 4.6). A translation whose field the replacement no longer
-  // has, such as the description of a removed header image, is taken out.
-  // `languages` is kept unless the replacement names it.
+  // #291 section 4.6). `languages` is kept unless the replacement names it.
+  //
+  // This post's translations are pruned twice, and no other post's are, so
+  // the save changes no other post (#374). First the stored post: it can
+  // hold a main image description with no main image, which still loads. A
+  // new main image must not bring that old text back. Then the new post: a
+  // translation whose field the replacement no longer has, such as the
+  // description of a removed main image, is taken out.
   const languages = replacement.languages ?? current.languages;
+  const { translations } = prunePostTranslations(definition, postId).blog
+    .posts[index]!;
   posts[index] = {
     id: current.id,
     revision: current.revision + 1,
@@ -115,15 +122,16 @@ export function editBlogPostDefinition(
     mainImage: replacement.mainImage,
     body: replacement.body,
     ...(languages === undefined ? {} : { languages }),
-    ...(current.translations === undefined
-      ? {}
-      : { translations: current.translations }),
+    ...(translations === undefined ? {} : { translations }),
   };
   return requireValid(
-    pruneTranslations({
-      ...definition,
-      blog: { ...definition.blog, posts },
-    }),
+    prunePostTranslations(
+      {
+        ...definition,
+        blog: { ...definition.blog, posts },
+      },
+      postId,
+    ),
     isDefinition,
   );
 }

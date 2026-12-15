@@ -1,0 +1,30 @@
+{
+  "title": "Post empty-description — Foundry Reference",
+  "description": "Summary of empty-description.",
+  "metadataBase": "https://foundry.tinyskiff.xyz/",
+  "alternates": {
+    "canonical": "https://foundry.tinyskiff.xyz/blog/empty-description"
+  },
+  "openGraph": {
+    "type": "article",
+    "siteName": "Foundry Reference",
+    "title": "Post empty-description — Foundry Reference",
+    "description": "Summary of empty-description.",
+    "url": "https://foundry.tinyskiff.xyz/blog/empty-description",
+    "images": [
+      {
+        "url": "https://foundry.tinyskiff.xyz/foundry-workshop.svg"
+      }
+    ]
+  },
+  "twitter": {
+    "card": "summary_large_image",
+    "title": "Post empty-description — Foundry Reference",
+    "description": "Summary of empty-description.",
+    "images": [
+      {
+        "url": "https://foundry.tinyskiff.xyz/foundry-workshop.svg"
+      }
+    ]
+  }
+}
