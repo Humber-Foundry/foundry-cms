@@ -614,6 +614,22 @@ export const isContentRevisionValidationError = brandErrorClass(
  * failure that names the path, so the owner knows what to fix. Any other
  * error is returned as it is.
  */
+/**
+ * The posts whose stored translations hold at least one of `cleared`: the
+ * posts these clears change. A clear of a translation that is not stored
+ * changes no post.
+ */
+function postsWithClearedTranslations(
+  definition: SiteDefinition,
+  cleared: ReadonlyArray<TranslationClear>,
+): ReadonlyArray<BlogPost> {
+  return definition.blog.posts.filter(({ translations }) =>
+    cleared.some(
+      ({ language, path }) => translations?.[language]?.[path] !== undefined,
+    ),
+  );
+}
+
 function fieldPathConflictAsValidationError(error: unknown): unknown {
   if (!(error instanceof DuplicateEditableSiteFieldPathError)) return error;
   return new ContentRevisionValidationError({
@@ -1334,8 +1350,9 @@ export function createContentRevisionApplication({
       translations.edits,
       translations.cleared,
     );
-    // A field edit raises the post's revision already. A write that only
-    // clears translations does not, so it is raised here, once.
+    // A field edit and a clear of a stored translation raise the post's
+    // revision already. A write that changes neither does not, so it is
+    // raised here, once.
     const before = definition.blog.posts.find(({ id }) => id === postId)!;
     return {
       ...translated,
@@ -1492,6 +1509,11 @@ export function createContentRevisionApplication({
       composedDefinition = pruneTranslations(composedDefinition, pageComponents);
     }
     const { languages } = composedDefinition.site;
+    const clearedPosts = new Map(
+      postsWithClearedTranslations(composedDefinition, clearedTranslations).map(
+        (post) => [post.id, post.revision],
+      ),
+    );
     for (const { language, path } of clearedTranslations) {
       if (!isTranslationLanguage(languages, language)) {
         throw new ContentRevisionValidationError({
@@ -1511,7 +1533,21 @@ export function createContentRevisionApplication({
     if (!edited.ok) {
       throw new ContentRevisionValidationError(edited.errors);
     }
-    return edited.definition;
+    if (clearedPosts.size === 0) return edited.definition;
+    // A clear changes its post as a field edit does, so it raises the
+    // post's revision too (#389). A field edit in the same save raised it
+    // already, so each post goes up once per save.
+    return {
+      ...edited.definition,
+      blog: {
+        ...edited.definition.blog,
+        posts: edited.definition.blog.posts.map((post) =>
+          clearedPosts.get(post.id) === post.revision
+            ? { ...post, revision: post.revision + 1 }
+            : post,
+        ),
+      },
+    };
   }
 
   async function saveDefinitionMutation(command: SaveContentRevisionCommand) {
@@ -1537,10 +1573,17 @@ export function createContentRevisionApplication({
     const requestedBase = await store.getRevision(command.baseRevision);
     const fieldDefinition =
       requestedBase?.definition ?? (await store.getCurrent()).definition;
-    const blogPostIds = blogPostIdsForSiteDefinitionEdits(
-      fieldDefinition,
-      command.edits,
-    );
+    // A clear of a post's stored translation is an edit of that post, as a
+    // field edit is, so the save runs as an edit of each such post (#389).
+    const blogPostIds = [
+      ...new Set([
+        ...blogPostIdsForSiteDefinitionEdits(fieldDefinition, command.edits),
+        ...postsWithClearedTranslations(
+          fieldDefinition,
+          command.clearedTranslations ?? [],
+        ).map(({ id }) => id),
+      ]),
+    ];
     const operation = () =>
       persistDefinitionMutationWithReplay({
         command,

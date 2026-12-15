@@ -34,6 +34,7 @@ import {
 } from "./d1-content-revision-store";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 import { createD1MediaAssetStore } from "./d1-media-asset-store";
+import { d1PostRevisionCreatedAt } from "./content-publication-environment-runtime";
 
 describe("D1 content revision store", () => {
   const editorActorId = createContentActorId("membership-editor");
@@ -1397,6 +1398,101 @@ describe("D1 content revision store", () => {
       last_verified_publication_id: "publication-first-removal",
       last_verified_publication_sequence: 1,
     });
+  });
+
+  it("publishes a post after a save that only clears its French title, and finds the post's date (#389)", async () => {
+    const postId = createBlogPostId(
+      "00000000-0000-4000-8000-000000000391",
+    );
+    const post = {
+      id: postId,
+      revision: 1,
+      collectionState: "active" as const,
+      targetVisibility: "public" as const,
+      slug: "cleared-french-title",
+      title: "Cleared French title",
+      excerpt: "A clear is a change of the post.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      mainImage: null,
+      body: createRichTextDocumentFromPlainText("The post body."),
+      translations: {
+        fr: {
+          [`${postId}.title`]: {
+            value: "Titre français",
+            basis: "Cleared French title",
+          },
+        },
+      },
+    };
+    const definition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "single" as const,
+        },
+      },
+      blog: { ...referenceSiteDefinition.blog, posts: [post] },
+    };
+    const clearWorkspaceId = createContentWorkspaceId(
+      "workspace_cleared_post_translation",
+    );
+    const createdAt = "2026-07-27T16:00:00.000Z";
+    const clearedAt = "2026-07-27T16:05:00.000Z";
+    await createApplication(
+      editorActorId,
+      clearWorkspaceId,
+      createdAt,
+      definition,
+    ).commands.create({
+      actorId: editorActorId,
+      workspaceId: clearWorkspaceId,
+      idempotencyKey: "d1-create-cleared-post-translation",
+    });
+    await reconcileVerifiedBlogPostPublication(
+      database,
+      definition.site.id,
+      definition,
+      { id: "publication-cleared-1", sequence: 1 },
+      createdAt,
+    );
+
+    const cleared = await createApplication(
+      editorActorId,
+      clearWorkspaceId,
+      clearedAt,
+      definition,
+    ).commands.save({
+      actorId: editorActorId,
+      workspaceId: clearWorkspaceId,
+      schemaVersion: definition.schemaVersion,
+      baseRevision: 0,
+      edits: [],
+      clearedTranslations: [{ language: "fr", path: `${postId}.title` }],
+      idempotencyKey: "d1-clear-post-french-title",
+    });
+    const clearedPost = cleared.definition.blog.posts[0]!;
+    expect(clearedPost.translations).toBeUndefined();
+
+    await expect(
+      reconcileVerifiedBlogPostPublication(
+        database,
+        definition.site.id,
+        cleared.definition,
+        { id: "publication-cleared-2", sequence: 2 },
+        clearedAt,
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      d1PostRevisionCreatedAt(
+        database,
+        cleared,
+        postId,
+        clearedPost.revision,
+      ),
+    ).resolves.toBe(clearedAt);
   });
 
   it("preserves a render artifact for each site revision", async () => {
