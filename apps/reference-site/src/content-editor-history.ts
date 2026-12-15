@@ -425,17 +425,26 @@ function concurrentConflicts(
     incoming,
     sent,
   );
-  return compositionConflicts.length > 0
-    ? { compositionConflicts, fieldConflicts: [], translationConflicts: [] }
-    : {
-        compositionConflicts,
-        fieldConflicts: concurrentFieldConflicts(state, incoming, sent),
-        translationConflicts: concurrentTranslationConflicts(
-          state,
-          incoming,
-          sent,
-        ),
-      };
+  if (compositionConflicts.length > 0) {
+    return {
+      compositionConflicts,
+      fieldConflicts: [],
+      translationConflicts: [],
+      hasConflict: true,
+    };
+  }
+  const fieldConflicts = concurrentFieldConflicts(state, incoming, sent);
+  const translationConflicts = concurrentTranslationConflicts(
+    state,
+    incoming,
+    sent,
+  );
+  return {
+    compositionConflicts,
+    fieldConflicts,
+    translationConflicts,
+    hasConflict: fieldConflicts.length > 0 || translationConflicts.length > 0,
+  };
 }
 
 /**
@@ -451,16 +460,11 @@ function rebaseStep(
   incoming: SiteDefinition,
   sent?: SiteDefinition,
 ): SiteDefinition | null {
-  const asWorking = { ...state, workingDefinition: step };
-  const conflicts = concurrentConflicts(asWorking, incoming, sent);
-  if (
-    conflicts.compositionConflicts.length > 0 ||
-    conflicts.fieldConflicts.length > 0 ||
-    conflicts.translationConflicts.length > 0
-  ) {
-    return null;
-  }
-  return mergeExternalRevision(asWorking, incoming, sent);
+  // The step is merged as if it were the working draft.
+  const stepState = { ...state, workingDefinition: step };
+  return concurrentConflicts(stepState, incoming, sent).hasConflict
+    ? null
+    : mergeExternalRevision(stepState, incoming, sent);
 }
 
 /**
@@ -468,16 +472,24 @@ function rebaseStep(
  * steps are a chain: Undo reaches a step only through every nearer one. So
  * the first step that cannot be merged ends the list, and every step past
  * it is dropped too.
+ *
+ * A merged step that is the same as the nearer one is left out: the other
+ * tab saved that change too, so going back to it would change nothing.
+ * `nearest` is the merged working draft.
  */
 function rebaseSteps(
   steps: ReadonlyArray<SiteDefinition>,
   rebase: (step: SiteDefinition) => SiteDefinition | null,
+  nearest: SiteDefinition,
 ): Readonly<{ kept: SiteDefinition[]; dropped: boolean }> {
   const kept: SiteDefinition[] = [];
+  let previous = nearest;
   for (const step of steps) {
     const rebased = rebase(step);
     if (rebased === null) return { kept, dropped: true };
+    if (definitionsAreEqual(rebased, previous)) continue;
     kept.push(rebased);
+    previous = rebased;
   }
   return { kept, dropped: false };
 }
@@ -486,28 +498,38 @@ function rebaseSteps(
 function rebaseHistory(
   state: ContentEditorState,
   incoming: SiteDefinition,
-  sent?: SiteDefinition,
+  sent: SiteDefinition | undefined,
+  mergedWorking: SiteDefinition,
 ) {
   const rebase = (step: SiteDefinition) =>
     rebaseStep(state, step, incoming, sent);
   // `past` ends with the nearest step; `future` starts with it.
-  const past = rebaseSteps([...state.past].reverse(), rebase);
-  const future = rebaseSteps(state.future, rebase);
+  const past = rebaseSteps([...state.past].reverse(), rebase, mergedWorking);
+  const future = rebaseSteps(state.future, rebase, mergedWorking);
   return {
     past: past.kept.reverse(),
     future: future.kept,
     notice:
       past.dropped || future.dropped
-        ? historyNotice(future.dropped)
+        ? historyNotice({ undo: past.dropped, redo: future.dropped })
         : undefined,
   };
 }
 
-/** What the owner is told when a merge dropped undo or redo steps (#339). */
-function historyNotice(droppedRedo: boolean): string {
-  return `Another tab saved changes to this draft. ${
-    droppedRedo ? "Undo and Redo" : "Undo"
-  } cannot go back past them, because an earlier change of yours changed the same part of the page.`;
+/**
+ * What the owner is told when a merge dropped undo or redo steps (#339).
+ * Redo goes forward, so it is named on its own.
+ */
+function historyNotice(
+  dropped: Readonly<{ undo: boolean; redo: boolean }>,
+): string {
+  const opening = "Another tab saved changes to your draft.";
+  if (dropped.undo && dropped.redo) {
+    return `${opening} Undo cannot go back past them, and Redo is not available, because you and the other tab changed the same part of the page.`;
+  }
+  return dropped.redo
+    ? `${opening} Redo is not available, because a change you undid changed the same part of the page.`
+    : `${opening} Undo cannot go back past them, because an earlier change of yours changed the same part of the page.`;
 }
 
 function mergeExternalRevision(
@@ -678,7 +700,8 @@ export type ContentEditorState = Readonly<{
   /**
    * Set when a revision saved in another tab merged without a conflict, but
    * some undo or redo steps could not be kept (#339). It says so to the
-   * owner. The next revision from another tab replaces it.
+   * owner. It ends at the owner's next edit, Undo or Redo, and the next
+   * revision from another tab replaces it.
    */
   historyNotice?: string;
 }>;
@@ -817,6 +840,7 @@ export function contentEditorReducer(
         workingDefinition,
         past: [...state.past, state.workingDefinition],
         future: [],
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(state, "dirty"),
         errors: { ...state.errors, [action.path]: "" },
@@ -844,6 +868,7 @@ export function contentEditorReducer(
         workingDefinition,
         past: [...state.past, state.workingDefinition],
         future: [],
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -865,6 +890,7 @@ export function contentEditorReducer(
         workingDefinition: action.definition,
         past: [...state.past, state.workingDefinition],
         future: [],
+        historyNotice: undefined,
         projectionVersion:
           state.projectionVersion +
           (action.refreshProjection ? 1 : 0),
@@ -886,6 +912,7 @@ export function contentEditorReducer(
         workingDefinition,
         past: state.past.slice(0, -1),
         future: [state.workingDefinition, ...state.future],
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -906,6 +933,7 @@ export function contentEditorReducer(
         workingDefinition,
         past: [...state.past, state.workingDefinition],
         future,
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -955,19 +983,29 @@ export function contentEditorReducer(
         errors: {},
       };
     case "externalRevision":
-      const { compositionConflicts, fieldConflicts, translationConflicts } =
-        concurrentConflicts(state, action.definition, action.sent);
-      const hasConflict =
-        compositionConflicts.length > 0 ||
-        fieldConflicts.length > 0 ||
-        translationConflicts.length > 0;
+      const {
+        compositionConflicts,
+        fieldConflicts,
+        translationConflicts,
+        hasConflict,
+      } = concurrentConflicts(state, action.definition, action.sent);
       const status = hasConflict ? "conflict" : state.status;
       // A conflict stops the editor until "Reload latest", so its history is
       // cleared, as before. A merge without a conflict keeps every step it
       // can (#339).
+      const workingDefinition = mergeExternalRevision(
+        state,
+        action.definition,
+        action.sent,
+      );
       const history = hasConflict
         ? { past: [], future: [], notice: undefined }
-        : rebaseHistory(state, action.definition, action.sent);
+        : rebaseHistory(
+            state,
+            action.definition,
+            action.sent,
+            workingDefinition,
+          );
       return {
         ...state,
         persistedDefinition: action.definition,
@@ -977,11 +1015,7 @@ export function contentEditorReducer(
           status === "conflict"
             ? (state.conflictBaseDefinition ?? state.persistedDefinition)
             : undefined,
-        workingDefinition: mergeExternalRevision(
-          state,
-          action.definition,
-          action.sent,
-        ),
+        workingDefinition,
         past: history.past,
         future: history.future,
         historyNotice: history.notice,

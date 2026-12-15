@@ -234,9 +234,7 @@ async function showPageFields(
 }
 
 function undoButton(host: HTMLElement): HTMLButtonElement {
-  const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (candidate) => candidate.textContent?.trim() === "Undo",
-  );
+  const button = buttonNamed(host, "Undo");
   if (button === undefined) throw new Error("no Undo button");
   return button;
 }
@@ -333,7 +331,7 @@ describe("undo after another tab's save (#339)", () => {
       );
     await waitFor(() => note() !== undefined, "the notice");
     expect(note()?.textContent).toBe(
-      "Another tab saved changes to this draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.",
+      "Another tab saved changes to your draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.",
     );
     expect(undoButton(editor.host).disabled).toBe(true);
     await clearContentEditorOutbox(workspaceId);

@@ -79,8 +79,13 @@ function autosave(state: ContentEditorState, revision: number): ContentEditorSta
   });
 }
 
+// The three notices the foreman chose for #339.
 const notice =
-  "Another tab saved changes to this draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.";
+  "Another tab saved changes to your draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.";
+const redoNotice =
+  "Another tab saved changes to your draft. Redo is not available, because a change you undid changed the same part of the page.";
+const bothNotice =
+  "Another tab saved changes to your draft. Undo cannot go back past them, and Redo is not available, because you and the other tab changed the same part of the page.";
 
 describe("undo after another tab's save merges without a conflict (#339)", () => {
   it("keeps the default-language undo step, and undo and redo work on the merged draft", () => {
@@ -110,6 +115,34 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     const redone = contentEditorReducer(undone, { type: "redo" });
     expect(text(redone.workingDefinition, title)).toBe("Local headline");
     expect(text(redone.workingDefinition, quote)).toBe("Saved in another tab");
+  });
+
+  it("keeps the undo step when another tab's save arrives while this tab's save runs", () => {
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    const saving = contentEditorReducer(
+      edit(start, { path: title, value: "Local headline" }),
+      { type: "saving" },
+    );
+    const footer = `${referenceSiteDefinition.site.id}.footer`;
+
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: savedElsewhere(referenceSiteDefinition, {
+        path: footer,
+        value: "Footer from another tab",
+      }),
+      revision: 2,
+      sent: saving.workingDefinition,
+    });
+    expect(merged.status).toBe("saving");
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(text(undone.workingDefinition, title)).toBe(
+      text(referenceSiteDefinition, title),
+    );
+    expect(text(undone.workingDefinition, footer)).toBe("Footer from another tab");
   });
 
   it("drops an undo step that would write over the other tab's change, and says so", () => {
@@ -164,7 +197,8 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     // The older step is gone, so a second Undo changes nothing.
     expect(contentEditorReducer(undone, { type: "undo" })).toBe(undone);
   });
-  it("drops a redo step that would write over the other tab's change, and names Redo", () => {
+
+  it("drops a redo step that would write over the other tab's change, and says Redo is not available", () => {
     const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
     // The redo step holds "a1"; the working draft is back at the confirmed
     // title.
@@ -187,9 +221,7 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(merged.status).toBe("saved");
     expect(text(merged.workingDefinition, title)).toBe("a2");
     expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(
-      "Another tab saved changes to this draft. Undo and Redo cannot go back past them, because an earlier change of yours changed the same part of the page.",
-    );
+    expect(merged.historyNotice).toBe(redoNotice);
   });
 
   it("keeps a French undo step when another tab changes English text", () => {
@@ -270,5 +302,146 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(merged.past).toEqual([]);
     expect(merged.future).toEqual([]);
     expect(merged.historyNotice).toBeUndefined();
+  });
+  it("drops an undo step that the other tab's save makes the same as the draft, without a notice", () => {
+    // The owner changes the title to "Same", and the other tab saves "Same"
+    // too. Going back to the step before the edit would now change nothing.
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    const edited = edit(start, { path: title, value: "Same" });
+    const elsewhere = savedElsewhere(referenceSiteDefinition, {
+      path: title,
+      value: "Same",
+    });
+
+    const merged = contentEditorReducer(edited, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 2,
+    });
+
+    expect(text(merged.workingDefinition, title)).toBe("Same");
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBeUndefined();
+  });
+  it("drops undo and redo steps together, and names both", () => {
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    // Undo step: the title "a" before "a1" was saved. Redo step: "a2",
+    // which the owner undid.
+    const saved = autosave(edit(start, { path: title, value: "a1" }), 2);
+    const undone = contentEditorReducer(
+      edit(saved, { path: title, value: "a2" }),
+      { type: "undo" },
+    );
+    expect(text(undone.workingDefinition, title)).toBe("a1");
+    const elsewhere = savedElsewhere(saved.persistedDefinition, {
+      path: title,
+      value: "a3",
+    });
+
+    const merged = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 3,
+    });
+
+    expect(text(merged.workingDefinition, title)).toBe("a3");
+    expect(merged.past).toEqual([]);
+    expect(merged.future).toEqual([]);
+    expect(merged.historyNotice).toBe(bothNotice);
+  });
+});
+
+describe("how long the notice about dropped steps stays (#339)", () => {
+  /**
+   * A merge that dropped the older undo step and kept the nearer one. The
+   * owner had saved the title "a1"; the other tab saved "a2".
+   */
+  function withNotice(): ContentEditorState {
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    const saved = autosave(edit(start, { path: title, value: "a1" }), 2);
+    const edited = edit(saved, { path: quote, value: "Local quote" });
+    const merged = contentEditorReducer(edited, {
+      type: "externalRevision",
+      definition: savedElsewhere(saved.persistedDefinition, { path: title, value: "a2" }),
+      revision: 3,
+    });
+    expect(merged.historyNotice).toBe(notice);
+    return merged;
+  }
+
+  it("ends at the owner's next edit", () => {
+    const edited = edit(withNotice(), { path: quote, value: "Another quote" });
+    expect(edited.historyNotice).toBeUndefined();
+  });
+
+  it("ends at the owner's next Undo", () => {
+    const undone = contentEditorReducer(withNotice(), { type: "undo" });
+    expect(undone.past).toEqual([]);
+    expect(undone.historyNotice).toBeUndefined();
+  });
+
+  it("ends at the owner's next Redo", () => {
+    // The redo step holds the local quote, which merges without a conflict.
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    const saved = autosave(edit(start, { path: title, value: "a1" }), 2);
+    const undone = contentEditorReducer(
+      edit(saved, { path: quote, value: "Local quote" }),
+      { type: "undo" },
+    );
+    const merged = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: savedElsewhere(saved.persistedDefinition, { path: title, value: "a2" }),
+      revision: 3,
+    });
+    expect(merged.historyNotice).toBe(notice);
+    expect(merged.future).toHaveLength(1);
+
+    const redone = contentEditorReducer(merged, { type: "redo" });
+    expect(text(redone.workingDefinition, quote)).toBe("Local quote");
+    expect(text(redone.workingDefinition, title)).toBe("a2");
+    expect(redone.historyNotice).toBeUndefined();
+  });
+
+  it("ends at the next merge from another tab that drops nothing", () => {
+    const state = withNotice();
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: savedElsewhere(state.persistedDefinition, {
+        path: `${referenceSiteDefinition.site.id}.footer`,
+        value: "Footer from another tab",
+      }),
+      revision: 4,
+    });
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+  });
+
+  it("is replaced by the next merge that drops steps again", () => {
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    // Undo step: the quote before "q1" was saved. Redo step: the title "a1",
+    // which the owner undid.
+    const saved = autosave(edit(start, { path: quote, value: "q1" }), 2);
+    const undone = contentEditorReducer(
+      edit(saved, { path: title, value: "a1" }),
+      { type: "undo" },
+    );
+    // The other tab changes the title: the redo step is dropped.
+    const first = contentEditorReducer(undone, {
+      type: "externalRevision",
+      definition: savedElsewhere(saved.persistedDefinition, { path: title, value: "a2" }),
+      revision: 3,
+    });
+    expect(first.past).toHaveLength(1);
+    expect(first.historyNotice).toBe(redoNotice);
+
+    // The other tab then changes the quote: the undo step is dropped too.
+    const second = contentEditorReducer(first, {
+      type: "externalRevision",
+      definition: savedElsewhere(first.persistedDefinition, { path: quote, value: "q2" }),
+      revision: 4,
+    });
+    expect(text(second.workingDefinition, quote)).toBe("q2");
+    expect(second.past).toEqual([]);
+    expect(second.historyNotice).toBe(notice);
   });
 });
