@@ -3,7 +3,10 @@
 - **Status:** Accepted
 - **Amended:** 2026-12-14 by
   [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
-  (`site.languages` may hold `blogWords`, added in place at 1.8.0)
+  (`site.languages` may hold `blogWords`, added in place at 1.8.0); and
+  2026-12-15 by
+  [ADR-0069](ADR-0069-a-translation-basis-the-field-refuses-is-taken-out.md)
+  (a translation's `basis` is optional, in place at 1.8.0)
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)

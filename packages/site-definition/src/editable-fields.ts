@@ -12,7 +12,10 @@ import {
   type SiteDefinition,
   type SiteHref,
   type Translation,
+  type TranslationText,
+  type Translations,
 } from "./index";
+import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
 import {
   designContract,
   designTokenFieldPath,
@@ -64,16 +67,18 @@ export type SiteDefinitionEdit =
        * Only on a translation edit: the default-language text the owner
        * checked the translation against, in the same format as `value`.
        * Absent: the translation's `basis` is the text this save leaves in
-       * the field (#300).
+       * the field (#300). `null`: the translation is stored with no basis,
+       * so it stays out of date (#391). Only `translationSaveChanges` sends
+       * `null`. No MCP input takes a basis.
        */
-      basis?: string;
+      basis?: string | null;
     }>
   | Readonly<{
       path: string;
       format: "richText";
       value: SerializedRichTextDocument;
       language?: string;
-      basis?: SerializedRichTextDocument;
+      basis?: SerializedRichTextDocument | null;
     }>;
 
 /** Whether an edit writes a translation instead of the field itself. */
@@ -150,6 +155,9 @@ function basisRefusal(
   if (!isTranslationEdit(definition, edit)) {
     return "Only a translation keeps the text it was checked against.";
   }
+  // `null` stores the translation with no basis (#391). There is no text to
+  // check.
+  if (edit.basis === null) return null;
   if (typeof edit.basis !== "string") {
     return "The checked text does not match the field's format.";
   }
@@ -173,10 +181,15 @@ function withBasesAsTexts(
   pageComponents?: PageComponentRegistry,
 ): SiteDefinition {
   return edits.reduce((checked, edit) => {
-    if (!isTranslationEdit(definition, edit) || !carriesBasis(edit)) {
+    if (
+      !isTranslationEdit(definition, edit) ||
+      !carriesBasis(edit) ||
+      edit.basis === null
+    ) {
       return checked;
     }
-    const { basis } = translationEntryOf(edit);
+    // The edit carries a text, so the entry has a basis.
+    const basis = translationEntryOf(edit).basis!;
     return setTranslationEntry(
       checked,
       edit.language,
@@ -187,10 +200,14 @@ function withBasesAsTexts(
   }, definition);
 }
 
-/** A translation edit as the translation stores it: its text and basis. */
+/**
+ * A translation edit as the translation stores it: its text and basis. An
+ * edit with `basis: null` gives a translation with no basis (#391).
+ */
 function translationEntryOf(
-  edit: SiteDefinitionEdit & Readonly<{ basis: string }>,
+  edit: SiteDefinitionEdit & Readonly<{ basis: string | null }>,
 ): Translation {
+  if (edit.basis === null) return { value: translationValue(edit) };
   return {
     value: translationValue(edit),
     basis:
@@ -200,11 +217,208 @@ function translationEntryOf(
   };
 }
 
-/** Whether an edit carries the basis the owner checked. */
+/**
+ * Whether an edit says which basis to store: the text the owner checked, or
+ * `null` for none (#391).
+ */
 function carriesBasis(
   edit: SiteDefinitionEdit,
-): edit is SiteDefinitionEdit & Readonly<{ basis: string }> {
-  return typeof edit.basis === "string";
+): edit is SiteDefinitionEdit & Readonly<{ basis: string | null }> {
+  return typeof edit.basis === "string" || edit.basis === null;
+}
+
+/**
+ * Why a stored `basis` is refused, or `null` when the field accepts it. This
+ * is the one check a basis meets, whether a save carries it or load,
+ * upgrade, restore or recovery reads it (#300, #391). The basis must pass
+ * the checks the field makes on its own text (`basisRefusal`), and the
+ * definition must still pass `isDefinition` with the basis written as the
+ * translation's text, so every limit of the schema applies too.
+ */
+export function translationBasisRefusal(
+  definition: SiteDefinition,
+  language: string,
+  path: string,
+  basis: TranslationText,
+  isDefinition?: (value: unknown) => value is SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): string | null {
+  const binding = editableFieldBindings(definition, pageComponents).find(
+    ({ field }) => field.path === path,
+  );
+  if (binding === undefined) {
+    return `This field is not in Site Definition ${definition.definitionVersion}.`;
+  }
+  const serialized =
+    typeof basis === "string" ? basis : serializeRichTextDocument(basis);
+  const edit = {
+    path,
+    format: binding.field.format,
+    value: serialized,
+    language,
+    basis: serialized,
+  } as SiteDefinitionEdit;
+  const refusal = basisRefusal(definition, edit, binding);
+  if (refusal !== null) return refusal;
+  const check = isDefinition ?? definitionCheck(pageComponents);
+  return check(withBasesAsTexts(definition, [edit], pageComponents))
+    ? null
+    : "The checked text does not meet the field's limits.";
+}
+
+/** The final schema check for a site with these page components. */
+function definitionCheck(
+  pageComponents: PageComponentRegistry | undefined,
+): (value: unknown) => value is SiteDefinition {
+  return (value): value is SiteDefinition =>
+    isSiteDefinitionWithPageComponents(value, pageComponents);
+}
+
+/**
+ * `definition` with each stored `basis` that the field would refuse taken
+ * out (#391). The translation text is never changed or taken out. A
+ * translation with no basis is out of date, so the editor and the Publish
+ * panel ask the owner to check it. Load, upgrade and publication restore
+ * call this, so a stored site always loads. Each basis is checked by
+ * `translationBasisRefusal`.
+ *
+ * When no basis is refused, the result is `definition` itself, so a stored
+ * definition keeps the same canonical JSON and the same fingerprint. A
+ * definition that `isDefinition` already refuses is returned as it is: its
+ * own check names the fault.
+ */
+export function withoutRefusedTranslationBases(
+  definition: SiteDefinition,
+  isDefinition?: (value: unknown) => value is SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition {
+  const check = isDefinition ?? definitionCheck(pageComponents);
+  const stored = storedTranslationBases(definition);
+  if (stored.length === 0) return definition;
+  // One check of a copy with every basis written as its text. It passes for
+  // a site with no refused basis, which is the usual case.
+  let allBases = definition;
+  try {
+    for (const { language, path, translation } of stored) {
+      allBases = setTranslationEntry(
+        allBases,
+        language,
+        path,
+        { value: translation.basis, basis: translation.basis },
+        pageComponents,
+      );
+    }
+    if (
+      check(allBases) &&
+      stored.every(
+        ({ language, path, translation }) =>
+          translationBasisTextRefusal(
+            definition,
+            language,
+            path,
+            translation.basis,
+            pageComponents,
+          ) === null,
+      )
+    ) {
+      return definition;
+    }
+  } catch {
+    // A translation the field list does not hold. Each one is checked below.
+  }
+  if (!check(definition)) return definition;
+  let repaired = definition;
+  for (const { language, path, translation } of stored) {
+    let refused: boolean;
+    try {
+      refused =
+        translationBasisRefusal(
+          definition,
+          language,
+          path,
+          translation.basis,
+          check,
+          pageComponents,
+        ) !== null;
+    } catch {
+      refused = false;
+    }
+    if (!refused) continue;
+    try {
+      repaired = setTranslationEntry(
+        repaired,
+        language,
+        path,
+        { value: translation.value },
+        pageComponents,
+      );
+    } catch {
+      // A translation of a field the site does not show now, such as the
+      // description of a main image that is gone. The editor has no field
+      // for it, so it stays as it is stored.
+    }
+  }
+  return repaired;
+}
+
+/** Why a basis fails the field's checks on its own text, or `null`. */
+function translationBasisTextRefusal(
+  definition: SiteDefinition,
+  language: string,
+  path: string,
+  basis: TranslationText,
+  pageComponents?: PageComponentRegistry,
+): string | null {
+  const binding = editableFieldBindings(definition, pageComponents).find(
+    ({ field }) => field.path === path,
+  );
+  if (binding === undefined) return null;
+  const serialized =
+    typeof basis === "string" ? basis : serializeRichTextDocument(basis);
+  return basisRefusal(
+    definition,
+    {
+      path,
+      format: binding.field.format,
+      value: serialized,
+      language,
+      basis: serialized,
+    } as SiteDefinitionEdit,
+    binding,
+  );
+}
+
+/** Every stored translation that has a basis, with its language and path. */
+function storedTranslationBases(
+  definition: SiteDefinition,
+): ReadonlyArray<
+  Readonly<{
+    language: string;
+    path: string;
+    translation: Translation & Readonly<{ basis: TranslationText }>;
+  }>
+> {
+  const owners: ReadonlyArray<Readonly<{ translations?: Translations }>> = [
+    definition.site,
+    ...definition.pages,
+    ...definition.blog.posts,
+  ];
+  return owners.flatMap((owner) =>
+    Object.entries(owner.translations ?? {}).flatMap(([language, entries]) =>
+      Object.entries(entries).flatMap(([path, translation]) =>
+        translation.basis === undefined
+          ? []
+          : [
+              {
+                language,
+                path,
+                translation: translation as Translation &
+                  Readonly<{ basis: TranslationText }>,
+              },
+            ],
+      ),
+    ),
+  );
 }
 
 type EditableSiteFieldBase = Readonly<{
@@ -1634,6 +1848,24 @@ export function updateEditableSiteField(
     return null;
   }
   if (basisRefusal(definition, edit, binding) !== null) {
+    return null;
+  }
+  // A basis meets every limit the field's text meets, through the one
+  // shared check (#391).
+  if (
+    isTranslationEdit(definition, edit) &&
+    typeof edit.basis === "string" &&
+    translationBasisRefusal(
+      definition,
+      edit.language,
+      edit.path,
+      edit.format === "richText"
+        ? parseSerializedRichTextDocument(edit.basis)
+        : edit.basis,
+      undefined,
+      pageComponents,
+    ) !== null
+  ) {
     return null;
   }
   if (isTranslationEdit(definition, edit)) {

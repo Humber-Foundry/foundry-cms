@@ -16,6 +16,26 @@ export function outOfDateLabel(defaultLanguageName: string): string {
 }
 
 /**
+ * The words of the mark on a translation that was not checked against any
+ * default-language text (#391). Such a translation is never shown as up to
+ * date.
+ */
+export const notCheckedLabel = "Not checked yet — check this";
+
+/**
+ * The mark of one translation to check: `notCheckedLabel` when it has no
+ * `basis`, else the out-of-date mark (`outOfDateLabel`).
+ */
+export function translationCheckLabel(
+  defaultLanguageName: string,
+  check: Pick<OutOfDateTranslation, "basis">,
+): string {
+  return check.basis === undefined
+    ? notCheckedLabel
+    : outOfDateLabel(defaultLanguageName);
+}
+
+/**
  * One default-language text. `lang` is the default language's tag, so a
  * screen reader reads it in that language. The labels around it stay in
  * English, the dashboard's language (decision 10).
@@ -37,6 +57,8 @@ function TextOf({ value, lang }: { value: TranslationText; lang: string }) {
  * default-language text the translation was written against, and the new
  * one, side by side. "Still correct" keeps the translation and stores the new
  * default-language text as its `basis`. Editing the translation does the same.
+ * A translation with no `basis` was not checked against any default-language
+ * text (#391): the old side says "Not checked yet".
  */
 export function TranslationCheck({
   id,
@@ -63,7 +85,11 @@ export function TranslationCheck({
       <div className="translation-check-texts">
         <div className="translation-check-side">
           <p className="translation-check-label">Old {defaultLanguageName}</p>
-          <TextOf value={check.basis} lang={defaultLanguage} />
+          {check.basis === undefined ? (
+            <p className="translation-check-text">Not checked yet</p>
+          ) : (
+            <TextOf value={check.basis} lang={defaultLanguage} />
+          )}
         </div>
         <div className="translation-check-side">
           <p className="translation-check-label">New {defaultLanguageName}</p>

@@ -11,9 +11,9 @@ import {
 } from "@humber-foundry/application";
 import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 import {
+  createRichTextDocumentFromPlainText,
   homePage,
   referenceSiteDefinition,
-  createRichTextDocumentFromPlainText,
   serializeRichTextDocument,
 } from "@humber-foundry/site-definition";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
@@ -421,6 +421,91 @@ describe("content revision endpoint", () => {
             },
           ],
           cleared: [{ language: "fr", path: `${routePostId}.mainImage.alt` }],
+        },
+      }),
+    );
+  });
+
+  it("passes on basis null for a post translation with no basis (#391)", async () => {
+    const body = createRichTextDocumentFromPlainText("The doors open at ten.");
+    const post = {
+      id: routePostId,
+      revision: 2,
+      collectionState: "active",
+      targetVisibility: "public",
+      slug: "route-post",
+      title: "Route post",
+      excerpt: "Edited through the route.",
+      seo: { title: "", description: "", keywords: [], shareImage: null },
+      body,
+      languages: ["en"],
+    };
+    mocks.editBlogPost.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 2,
+      bookmark: "d1-bookmark",
+      definition: {
+        ...referenceSiteDefinition,
+        blog: { id: "blog", posts: [post] },
+      },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const response = await POST(
+      request(
+        {
+          operation: "edit_blog_post",
+          workspaceId: "workspace_home",
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+          baseRevision: 1,
+          postId: routePostId,
+          post: {
+            slug: "route-post",
+            title: "Route post",
+            excerpt: "Edited through the route.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            body: serializeRichTextDocument(body),
+            languages: ["en"],
+          },
+          translations: {
+            edits: [
+              {
+                path: `${routePostId}.title`,
+                format: "plainText",
+                value: "Article",
+                language: "fr",
+                basis: null,
+              },
+              {
+                path: `${routePostId}.body`,
+                format: "richText",
+                value: serializeRichTextDocument(
+                  createRichTextDocumentFromPlainText("Les portes ouvrent à dix heures."),
+                ),
+                language: "fr",
+                basis: null,
+              },
+            ],
+            cleared: [],
+          },
+        },
+        "edit-blog-route-no-basis-0001",
+      ),
+    );
+
+    expect(response.status).toBeLessThan(300);
+    expect(mocks.editBlogPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        translations: {
+          edits: [
+            expect.objectContaining({ path: `${routePostId}.title`, basis: null }),
+            expect.objectContaining({ path: `${routePostId}.body`, basis: null }),
+          ],
+          cleared: [],
         },
       }),
     );
@@ -1458,6 +1543,58 @@ describe("content revision endpoint", () => {
     expect(response.status).toBe(201);
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ edits: [edit] }),
+    );
+  });
+
+  it("passes on basis null for a translation with no basis (#391)", async () => {
+    mocks.save.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 3,
+      bookmark: "d1-bookmark",
+      definition: { schemaVersion: "1.8.0" },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: "1.8.0",
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const edits = [
+      {
+        path: "section_hero.title",
+        format: "plainText",
+        value: "Titre",
+        language: "fr",
+        basis: null,
+      },
+      {
+        path: "section_contact.body",
+        format: "richText",
+        value: serializeRichTextDocument(
+          createRichTextDocumentFromPlainText("Écrivez-nous."),
+        ),
+        language: "fr",
+        basis: null,
+      },
+    ];
+
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits,
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [
+          expect.objectContaining({ path: "section_hero.title", basis: null }),
+          expect.objectContaining({ path: "section_contact.body", basis: null }),
+        ],
+      }),
     );
   });
 

@@ -15,6 +15,7 @@ import {
   type SitePage,
   replacePage,
 } from "@humber-foundry/site-definition";
+import { canonicalJson } from "@humber-foundry/application";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import {
@@ -205,19 +206,45 @@ type TranslationConflict = Readonly<{
  * A field with no translation reads as the "no translation" mark, and a field
  * a draft does not hold has no value at all. So a French text the owner took
  * out, and a field another tab removed, both count as changes.
+ *
+ * Each translation is judged as a whole entry: its text and its `basis`, with
+ * an absent basis counted as a value (#391). "Still correct" changes only the
+ * basis, and `mergeExternalRevision` writes the local entry whole. So a check
+ * in this tab and a new text from another tab is a conflict. Without it, the
+ * merge would put this tab's old text back over the new text.
  */
 function concurrentTranslationConflicts(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent?: SiteDefinition,
 ): ReadonlyArray<TranslationConflict> {
-  const persisted = new Map(
-    translationRecoveryValues(state.persistedDefinition),
-  );
-  const sentValues =
-    sent === undefined ? null : new Map(translationRecoveryValues(sent));
-  const working = new Map(translationRecoveryValues(state.workingDefinition));
-  const external = new Map(translationRecoveryValues(incoming));
+  // The whole entry of each translation, as one comparable string. A field
+  // with no translation keeps the "no translation" mark.
+  const entries = (definition: SiteDefinition) =>
+    new Map(
+      translationRecoveryValues(definition).map(([key, text]) => {
+        const { language, path } = parseRecoveryEditKey(key);
+        const entry =
+          language === undefined
+            ? undefined
+            : findTranslation(
+                definition,
+                language,
+                path,
+                installedPageComponentRegistry,
+              );
+        return [
+          key,
+          entry === undefined
+            ? text
+            : canonicalJson({ value: entry.value, basis: entry.basis ?? null }),
+        ] as const;
+      }),
+    );
+  const persisted = entries(state.persistedDefinition);
+  const sentValues = sent === undefined ? null : entries(sent);
+  const working = entries(state.workingDefinition);
+  const external = entries(incoming);
   return [...new Set([...persisted.keys(), ...working.keys(), ...external.keys()])]
     .filter((key) => {
       const baseline = persisted.get(key);
