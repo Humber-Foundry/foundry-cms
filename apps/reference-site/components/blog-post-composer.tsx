@@ -631,8 +631,10 @@ export function BlogPostComposer({
                 name: languageName(tag),
               }))}
               chosen={shownIn}
-              isLocked={(tag) => tag === defaultLanguage}
-              hint={`The post is always shown in ${languageName(defaultLanguage)}.`}
+              // The default language cannot be turned off here. A post stored
+              // without it (for example by an MCP client) can turn it on again.
+              isLocked={(tag) => tag === defaultLanguage && shownIn.includes(tag)}
+              hint={`${languageName(defaultLanguage)} cannot be turned off here.`}
               error={undefined}
               onChange={setShownIn}
             />

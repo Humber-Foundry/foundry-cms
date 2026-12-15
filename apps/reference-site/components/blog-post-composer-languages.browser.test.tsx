@@ -361,8 +361,8 @@ describe("the post composer in each language (#398)", () => {
 
     const english = page.getByRole("checkbox", { name: "English", exact: true });
     const french = page.getByRole("checkbox", { name: "French", exact: true });
-    // The default-language text is the base of every language, so the post
-    // is always shown in English.
+    // The default-language text is the base of every language, so the composer
+    // cannot turn English off.
     await expect.element(english).toBeChecked();
     await expect.element(english).toBeDisabled();
     await expect.element(french).toBeChecked();
@@ -380,6 +380,25 @@ describe("the post composer in each language (#398)", () => {
     const french = page.getByRole("checkbox", { name: "French", exact: true });
     await expect.element(french).not.toBeChecked();
     await userEvent.click(french);
+
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+    const savedBody = await saved();
+    expect(savedBody.post.languages).toEqual(["en", "fr"]);
+  });
+
+  it("lets the owner turn English on for a French-only post (#398 review)", async () => {
+    // An MCP client can store a post that is shown in French only. The
+    // composer cannot turn English off, but it must let the owner turn it on.
+    const { saved } = render(site(["en", "fr"], { ...post(), languages: ["fr"] }));
+    await userEvent.click(page.getByText("Post settings — summary and languages"));
+
+    const english = page.getByRole("checkbox", { name: "English", exact: true });
+    await expect.element(english).not.toBeChecked();
+    await expect.element(english).toBeEnabled();
+    await expect.element(page.getByText("English cannot be turned off here.")).toBeVisible();
+    await userEvent.click(english);
+    await expect.element(english).toBeChecked();
+    await expect.element(english).toBeDisabled();
 
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
     const savedBody = await saved();
