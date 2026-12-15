@@ -173,9 +173,43 @@ const today: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
  * The changes #424 makes on purpose. The orchestrator accepted each one
  * before the code changed.
  */
+const services: ReadonlyArray<CallSite> = [
+  "form service",
+  "newsletter service",
+  "newsletter service disclosure",
+];
+const keptInStoredCase =
+  "The service normalizes input, then checks the stored form, so it keeps " +
+  "the tag in its stored case. The public routes never sent it this value.";
+const refusedByStoredForm =
+  "The one check refuses a tag that is not in the stored form, even after " +
+  "normalizing. The public routes never sent it this value.";
+const analyticsStoredForm =
+  "The analytics language label is stored data, so it gets the stored-form " +
+  "check. The collector writes only a site language, which is in that form.";
+
 const deliberateChanges: ReadonlyArray<
   Readonly<{ callSites: ReadonlyArray<CallSite>; value: Value; now: Outcome; reason: string }>
-> = [];
+> = [
+  { callSites: services, value: "FR", now: kept("fr"), reason: keptInStoredCase },
+  { callSites: services, value: "fr-ca", now: kept("fr-CA"), reason: keptInStoredCase },
+  { callSites: services, value: "EN-us", now: kept("en-US"), reason: keptInStoredCase },
+  {
+    callSites: services,
+    value: "zh-hant-tw",
+    now: kept("zh-Hant-TW"),
+    reason: keptInStoredCase,
+  },
+  ...(["english", "de-DE-1996", "en-x-test", "en-1", "fr-a1", "en-US-u-ca-gregory"] as const).map(
+    (value) => ({ callSites: services, value, now: refused, reason: refusedByStoredForm }),
+  ),
+  ...(["fr-ca", "zh-hant-tw", "de-DE-1996", "fr-a1"] as const).map((value) => ({
+    callSites: ["analytics language dimension"] as const,
+    value,
+    now: refused,
+    reason: analyticsStoredForm,
+  })),
+];
 
 function expected(callSite: CallSite, value: Value): Outcome {
   const change = deliberateChanges.find(

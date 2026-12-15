@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { assertAggregateAnalyticsPayload } from "@humber-foundry/application";
+import { isLanguageTag } from "@humber-foundry/site-definition";
 
-import { webTrafficEventKind } from "./analytics-engine-source";
+import {
+  webTrafficEventKind,
+  type AnalyticsEngineDataset,
+} from "./analytics-engine-source";
 import { pageViewBeaconPath } from "./page-view-beacon";
 import {
   isPageViewBeaconRequest,
@@ -497,5 +501,38 @@ describe("the published addresses the counter knows", () => {
     expect(french?.language).toBe("fr");
     expect(english?.contentId).toBe(aboutPageId);
     expect(english?.language).toBe("en");
+  });
+
+  it("writes only a site language or no language, whatever the beacon sends (#424)", () => {
+    const site = twoLanguageSite();
+    const routes = publishedContentRoutes(site);
+    const siteLanguages: ReadonlyArray<string> = site.site.languages.available;
+    const paths = ["/fr/a-propos", "/FR/a-propos", "/fr-ca/a-propos", "/de/", "/en-x-test/", "/zz", "/"];
+    const sentLanguages = [undefined, "FR", "fr-ca", "de-DE-1996", "en-x-test", "<b>", 7];
+
+    const written: unknown[] = [];
+    const dataset = {
+      writeDataPoint(point: { blobs?: unknown[] }) {
+        written.push(point.blobs?.[4]);
+      },
+    } as unknown as AnalyticsEngineDataset;
+    for (const path of paths) {
+      for (const language of sentLanguages) {
+        const point = webTrafficPointFromBeacon({
+          payload: { path, referrerHost: "", ...(language === undefined ? {} : { language }) },
+          siteHost: "example.org",
+          routes,
+        });
+        if (point !== null) writeWebTrafficPoint(dataset, point);
+      }
+    }
+
+    expect(written.length).toBeGreaterThan(0);
+    expect(new Set(written)).toStrictEqual(new Set(["fr", ""]));
+    for (const language of written) {
+      if (language === "") continue;
+      expect(siteLanguages).toContain(language);
+      expect(isLanguageTag(language)).toBe(true);
+    }
   });
 });

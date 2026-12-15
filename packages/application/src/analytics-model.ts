@@ -9,6 +9,8 @@
  * the read model.
  */
 
+import { isLanguageTag } from "@humber-foundry/site-definition";
+
 export const analyticsSchemaVersion = "foundry.analytics.v1" as const;
 
 export type AnalyticsSource =
@@ -696,13 +698,6 @@ const referrerChannels: ReadonlySet<string> = new Set([
   "other",
 ]);
 
-/**
- * The shape of a site language tag (BCP 47), such as `en`, `fr-CA` or
- * `zh-Hant-TW`. The projector also refuses a tag the site does not list.
- */
-const languageTagPattern = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u;
-const maximumLanguageTagLength = 35;
-
 const hostPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+$/u;
 
 export function isAllowedAnalyticsDimension(
@@ -713,12 +708,9 @@ export function isAllowedAnalyticsDimension(
   if (dimension.key === "referrer_channel") {
     return referrerChannels.has(dimension.value);
   }
-  if (dimension.key === "language") {
-    return (
-      dimension.value.length <= maximumLanguageTagLength &&
-      languageTagPattern.test(dimension.value)
-    );
-  }
+  // A site language in the stored form, such as `en` or `fr-CA` (#424). The
+  // projector also refuses a tag the site does not list.
+  if (dimension.key === "language") return isLanguageTag(dimension.value);
   return dimension.value.length <= 253 && hostPattern.test(dimension.value);
 }
 

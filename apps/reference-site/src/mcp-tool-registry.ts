@@ -42,6 +42,7 @@ import {
   pageSlugPattern,
   pageStartingLayouts,
   seoShareImageUrlMaxLength,
+  isLanguageTag,
   siteDefinitionSchema,
   type RichTextDocument,
   type PageSectionOperation,
@@ -461,11 +462,6 @@ const pageMutationResult = {
  * reason (issue #298).
  */
 const languageTagSchema = siteDefinitionSchema.$defs.languageTag;
-const languageTagShape = new RegExp(languageTagSchema.pattern, "u");
-
-function isLanguageTag(value: unknown): value is string {
-  return typeof value === "string" && languageTagShape.test(value);
-}
 
 /** The languages a page or a post is shown in. Absent means every one. */
 const languageListSchema = {

@@ -12,7 +12,6 @@ export { isValidGitBranchName } from "./git-branch-name.mjs";
 export * from "./in-memory-human-access-store";
 export * from "./subscriber-ledger";
 export * from "./in-memory-subscriber-ledger-store";
-export * from "./language-tag";
 export * from "./newsletter-signup";
 export * from "./in-memory-newsletter-signup-store";
 export * from "./campaign";
