@@ -1,15 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { SiteDefinition } from "@humber-foundry/site-definition";
+import type { SiteDefinition, SiteHref } from "@humber-foundry/site-definition";
 
 import {
   publicLanguageBlogIndex,
   publicLanguageBlogPost,
 } from "@/src/public-language";
 import { siteWithBlog } from "@/src/test-support/two-language-blog";
+import { aboutPageId } from "@/src/test-support/two-language-site";
 
-import { LanguageBlogIndex } from "./blog-index";
+import { BlogIndex, LanguageBlogIndex } from "./blog-index";
 import { BlogPostRenderer } from "./blog-post-renderer";
 
 /**
@@ -139,3 +140,72 @@ describe("a post page in a language (#302)", () => {
     expect(publicLanguageBlogPost(unpublished, "en", "open-day")).toBeNull();
   });
 });
+
+describe("the blog pages and the language of the site shell (#302 review)", () => {
+  /** The blog site, with About shown only in French and linked from the navigation. */
+  function siteWithFrenchOnlyAbout(): SiteDefinition {
+    const site = siteWithBlog();
+    return {
+      ...site,
+      site: {
+        ...site.site,
+        navigation: [
+          ...site.site.navigation,
+          { id: "nav_about", label: "About", href: `page:${aboutPageId}` as SiteHref },
+        ],
+      },
+      pages: site.pages.map((page) =>
+        page.id === aboutPageId ? { ...page, languages: ["fr"] } : page,
+      ),
+    };
+  }
+
+  it("has no link to an English page that is not shown in English, on an English post", () => {
+    const html = renderPost(siteWithFrenchOnlyAbout(), "en", "open-day");
+    expect(html).not.toContain('href="/en/about"');
+  });
+
+  it("has no link to an English page that is not shown in English, on the English blog", () => {
+    const html = renderIndex(siteWithFrenchOnlyAbout(), "en");
+    expect(html).not.toContain('href="/en/about"');
+  });
+
+  it("marks the default-language footer on a French post and on the French blog", () => {
+    const footer = `<footer class="lh-blog-footer"><p lang="en">${escaped(siteWithBlog().site.footer)}</p>`;
+    expect(renderPost(siteWithBlog(), "fr", "portes-ouvertes")).toContain(footer);
+    expect(renderIndex(siteWithBlog(), "fr")).toContain(footer);
+    expect(renderPost(siteWithBlog(), "en", "open-day")).toContain(
+      `<footer class="lh-blog-footer"><p>${escaped(siteWithBlog().site.footer)}</p>`,
+    );
+  });
+});
+
+describe("a post on a single site with more than one language (#302 review)", () => {
+  function singleSite(): SiteDefinition {
+    const site = siteWithBlog();
+    return {
+      ...site,
+      site: { ...site.site, languages: { ...site.site.languages, addressMode: "single" } },
+      blog: {
+        ...site.blog,
+        posts: site.blog.posts.map((candidate) =>
+          candidate.slug === "open-day" ? { ...candidate, languages: ["fr"] } : candidate,
+        ),
+      },
+    };
+  }
+
+  it("lists a post shown only in French at /blog, and draws its page at /blog/<slug>", () => {
+    const site = singleSite();
+    const post = site.blog.posts.find(({ slug }) => slug === "open-day")!;
+    const index = renderToStaticMarkup(<BlogIndex definition={site} />);
+    const page = renderToStaticMarkup(<BlogPostRenderer definition={site} post={post} />);
+
+    expect(index).toContain('href="/blog/open-day"');
+    expect(page).toContain("<h1>Post open-day</h1>");
+  });
+});
+
+function escaped(text: string): string {
+  return renderToStaticMarkup(<>{text}</>);
+}

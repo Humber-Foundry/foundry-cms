@@ -62,17 +62,26 @@ export function createBlogPostRenderModel(
     language,
     (viewPost ?? post).slug,
   );
+  // A `single` site serves every public post at `/blog/<slug>` and lists it
+  // at `/blog`, whatever languages it is shown in, so its default-language
+  // model does not check them (the same as before #302). Language addresses
+  // serve a post only in the languages that show it.
+  const checksLanguage =
+    !isDefault || definition.site.languages.addressMode === "prefixed";
   if (
     post.targetVisibility === "unpublished" ||
-    viewPost === undefined ||
-    !isShownInLanguage(post, language)
+    (checksLanguage &&
+      (viewPost === undefined || !isShownInLanguage(post, language)))
   ) {
     return { route, absent: true };
   }
+  // A default-language model draws the stored post. Another language has
+  // returned above when its view does not show the post.
+  const drawn = viewPost ?? post;
   const model = {
     route,
-    metadata: viewPost.seo,
-    mainImage: viewPost.mainImage,
+    metadata: drawn.seo,
+    mainImage: drawn.mainImage,
     designAttributes: siteDesignAttributes(viewDefinition.design),
     wordmark: {
       label: `${viewDefinition.site.name} home`,
@@ -81,9 +90,9 @@ export function createBlogPostRenderModel(
     },
     navigation: [{ href: "/" as const, label: "Home" as const }],
     eyebrow: "Journal" as const,
-    title: viewPost.title,
-    excerpt: viewPost.excerpt,
-    body: viewPost.body,
+    title: drawn.title,
+    excerpt: drawn.excerpt,
+    body: drawn.body,
     footer: viewDefinition.site.footer,
     definitionVersion: viewDefinition.definitionVersion,
   };

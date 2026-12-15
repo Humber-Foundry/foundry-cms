@@ -62,8 +62,11 @@ export function BlogPostRenderer({
   if ("absent" in model) {
     return null;
   }
+  // With a language, the header and footer draw the language view, the
+  // default language too, so a link never goes to a page that language does
+  // not show (the same as a page at `/<lang>/<slug>`).
   const shell =
-    language === undefined || model.language === undefined
+    language === undefined
       ? definition
       : languageView(definition, language).definition;
   const defaultText = new Set(model.defaultTextPaths ?? []);
@@ -116,7 +119,7 @@ export function BlogPostRenderer({
       <BlogFooter
         definition={shell}
         homeHref={publicLanguage?.homeHref ?? homeHref}
-        {...(language === undefined ? {} : { language })}
+        {...(language === undefined ? {} : { language, publicLanguage })}
       />
     </div>
   );

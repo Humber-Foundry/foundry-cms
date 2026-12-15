@@ -207,6 +207,7 @@ export function LanguageBlogIndex({
         definition={definition}
         homeHref={publicLanguage.homeHref}
         language={language}
+        publicLanguage={publicLanguage}
       />
     </div>
   );

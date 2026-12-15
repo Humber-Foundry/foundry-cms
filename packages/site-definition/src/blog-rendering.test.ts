@@ -182,3 +182,30 @@ describe("the address of a post in a render model (#302)", () => {
     ]);
   });
 });
+
+describe("a post on a single site with more than one language (#302 review)", () => {
+  // A single site serves every public post at /blog/<slug> and lists it at
+  // /blog, whatever languages it is shown in. Its page must render as before.
+  function singleSite(posts: ReadonlyArray<BlogPost>): SiteDefinition {
+    const base = site(posts);
+    return {
+      ...base,
+      site: {
+        ...base.site,
+        languages: { ...base.site.languages, addressMode: "single" },
+      },
+    };
+  }
+
+  it("renders a post shown only in French at /blog/<slug>, the same as a post with no language list", () => {
+    const frenchOnly = post({ languages: ["fr"] });
+    const { languages: _none, ...everyLanguage } = frenchOnly;
+    const model = createBlogPostRenderModel(singleSite([frenchOnly]), frenchOnly);
+
+    expect(model).not.toHaveProperty("absent");
+    expect(model).toEqual(
+      createBlogPostRenderModel(singleSite([everyLanguage]), everyLanguage),
+    );
+    expect(model.route).toBe("/blog/open-day");
+  });
+});
