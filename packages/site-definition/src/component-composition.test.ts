@@ -855,6 +855,45 @@ describe("a section id another page already holds (#434)", () => {
     });
   });
 
+  it("is refused when the page itself gives one section id twice, and names the id and the page", () => {
+    const home = homePage(withOtherPage);
+    const [first] = home.sections;
+
+    expect(
+      applyPageComposition(withOtherPage, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, structuredClone(first!)],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`${first!.id}.id`]:
+          `Section id ${first!.id} is on the home page twice. Remove one of these sections, then save again.`,
+      },
+    });
+  });
+
+  it("counts every submitted copy when the page gives twice an id another page holds", () => {
+    const home = homePage(withOtherPage);
+    const reused = createDefaultPageSection("hero", otherHero.id, {
+      definition: withOtherPage,
+      page: home,
+    });
+
+    expect(
+      applyPageComposition(withOtherPage, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, reused, structuredClone(reused)],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`${otherHero.id}.id`]:
+          `Section id ${otherHero.id} is on the home page twice and page "About us" (/about-us). Remove all but one of these sections, then save again.`,
+      },
+    });
+  });
+
   it("still lets the page that holds the id save it again", () => {
     const other = findPageById(withOtherPage, otherPageId)!;
 

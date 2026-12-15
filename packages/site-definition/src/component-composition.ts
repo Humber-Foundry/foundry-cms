@@ -1,4 +1,4 @@
-import { repeatedSectionIdSentence } from "./section-ids-core.mjs";
+import { repeatedSubmittedSectionIdSentence } from "./section-ids";
 import { registeredArrayItems } from "./site-definition-projection.mjs";
 import type {
   PageSection,
@@ -360,27 +360,6 @@ function validateEditableProps(
 }
 
 /**
- * The sentence for a save that gives this page a section id another page
- * already holds. It names the id and every page that would hold it, in the
- * words of every other repeated section id refusal (ADR-0072).
- */
-function sectionIdOnOtherPageSentence(
-  definition: SiteDefinition,
-  page: SitePage,
-  sectionId: string,
-): string {
-  return repeatedSectionIdSentence({
-    pages: definition.pages.map((candidate) => ({
-      ...candidate,
-      sections:
-        candidate.id === page.id
-          ? [{ id: sectionId }]
-          : candidate.sections.filter(({ id }) => id === sectionId),
-    })),
-  })!;
-}
-
-/**
  * The submitted sections written onto one page.
  *
  * `page` is the page the composition belongs to, and the submitted `slotId`
@@ -432,24 +411,14 @@ export function applyPageComposition(
   const existingById = new Map(
     page.sections.map((section) => [section.id, section]),
   );
-  const submittedIds = new Set(
-    value.components.flatMap((candidate) =>
-      isRecord(candidate) && typeof candidate.id === "string"
-        ? [candidate.id]
-        : [],
-    ),
+  // Every submitted section id in order, with its repeats.
+  const submittedIdList = value.components.flatMap((candidate) =>
+    isRecord(candidate) && typeof candidate.id === "string"
+      ? [candidate.id]
+      : [],
   );
-  // A section id is unique across the whole site, not only on its page
-  // (ADR-0072). The page being saved may keep its own ids; an id that another
-  // page holds is refused, never renamed, because a new id would cut the
-  // section off from its field paths and translations.
-  const otherPagesSectionIds = new Set(
-    definition.pages
-      .filter(({ id }) => id !== page.id)
-      .flatMap(({ sections }) => sections.map(({ id }) => id)),
-  );
+  const submittedIds = new Set(submittedIdList);
   const accepted: PageSection[] = [];
-  const ids = new Set<string>();
   const nestedIds = new Set<string>();
   const seedProtectedIds = (entry: unknown): void => {
     if (Array.isArray(entry)) {
@@ -481,15 +450,21 @@ export function applyPageComposition(
       errors[`${id}.id`] = "Use a stable section identifier.";
       continue;
     }
-    if (ids.has(id)) {
-      errors[`${id}.id`] = "Component identifiers must be unique in the slot.";
+    // A section id is unique across the whole site, not only on its page
+    // (ADR-0072). The page being saved may keep its own ids. An id given
+    // twice here, or one that another page holds, is refused and never
+    // renamed, because a new id would cut the section off from its field
+    // paths and translations.
+    const repeated = repeatedSubmittedSectionIdSentence(
+      definition,
+      page.id,
+      submittedIdList,
+      id,
+    );
+    if (repeated !== null) {
+      errors[`${id}.id`] = repeated;
       continue;
     }
-    if (otherPagesSectionIds.has(id)) {
-      errors[`${id}.id`] = sectionIdOnOtherPageSentence(definition, page, id);
-      continue;
-    }
-    ids.add(id);
     const componentKey =
       candidate.type === "registered" && typeof candidate.component === "string"
         ? candidate.component

@@ -3,6 +3,7 @@ import {
   applyPageComposition,
   createDefaultPageSection,
   editorSectionId,
+  repeatedSubmittedSectionIdSentence,
   pageCompositionSlotId,
   remapPageSectionNestedIds,
   replacePage,
@@ -92,8 +93,8 @@ export function puckDataToDefinition(
       },
     };
   }
-  const submittedIds = new Set(
-    value.content.flatMap((item) => {
+  // Every submitted section id in order, with its repeats.
+  const submittedIdList = value.content.flatMap((item) => {
       if (
         typeof item !== "object" ||
         item === null ||
@@ -111,9 +112,8 @@ export function puckDataToDefinition(
         "id" in item.props ? item.props.id : undefined,
       );
       return id === null ? [] : [id];
-    }),
-  );
-  const ids = new Set<string>();
+    });
+  const submittedIds = new Set(submittedIdList);
   const components: PageSection[] = [];
   for (const item of value.content) {
     if (
@@ -139,7 +139,24 @@ export function puckDataToDefinition(
       componentType,
       "id" in item.props ? item.props.id : undefined,
     );
-    if (id === null || ids.has(id)) {
+    // A section id is unique across the whole site (ADR-0072). The Owner
+    // reads which id and which pages hold it.
+    const repeated =
+      id === null
+        ? null
+        : repeatedSubmittedSectionIdSentence(
+            definition,
+            page.id,
+            submittedIdList,
+            id,
+          );
+    if (repeated !== null) {
+      return {
+        ok: false,
+        errors: { [pageCompositionSlotId(page)]: repeated },
+      };
+    }
+    if (id === null) {
       return {
         ok: false,
         errors: {
@@ -148,7 +165,6 @@ export function puckDataToDefinition(
         },
       };
     }
-    ids.add(id);
     const existing = page.sections.find(
       (section) =>
         section.id === id && registry.keyFor(section) === componentType,

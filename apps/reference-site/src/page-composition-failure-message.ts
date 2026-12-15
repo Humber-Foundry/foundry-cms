@@ -26,8 +26,6 @@ const pageCompositionFailureReasonSentences: Readonly<Record<string, string>> = 
     "Every section on this page must be a real section. Reload the page and try again.",
   "Use a stable section identifier.":
     "This section could not be saved with a valid identifier. Reload the page and try again.",
-  "Component identifiers must be unique in the slot.":
-    "Two sections on this page ended up with the same identifier. Reload the page and try again.",
   "This component is not registered for the page slot.":
     "That kind of section is not available on this page.",
   "An existing component cannot change its registered type.":

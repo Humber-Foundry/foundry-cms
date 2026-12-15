@@ -454,11 +454,12 @@ describe("Puck page-composition adapter", () => {
     });
   });
 
-  it("rejects duplicate Puck identities instead of deriving position-based IDs", () => {
+  it("rejects duplicate Puck identities instead of deriving position-based IDs, and names the id and the page (#434)", () => {
     const data = structuredClone(
       definitionToPuckData(homePage(referenceSiteDefinition)),
     );
     data.content.push(structuredClone(data.content[0]!));
+    const repeatedId = homePage(referenceSiteDefinition).sections[0]!.id;
 
     expect(
       puckDataToDefinition(
@@ -469,8 +470,7 @@ describe("Puck page-composition adapter", () => {
     ).toEqual({
       ok: false,
       errors: {
-        slot_home_sections:
-          "Every Puck component needs one unique stable identifier.",
+        slot_home_sections: `Section id ${repeatedId} is on the home page twice. Remove one of these sections, then save again.`,
       },
     });
   });

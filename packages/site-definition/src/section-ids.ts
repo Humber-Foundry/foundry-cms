@@ -74,3 +74,27 @@ export function installedSiteDefinitionError(value: unknown): TypeError {
       : `installed_site_definition_invalid: ${sentence}`,
   );
 }
+
+/**
+ * The sentence for a page save whose submitted sections repeat `sectionId`,
+ * on this page or with another page. `submittedIds` is every submitted
+ * section id in order, with its repeats, so the sentence counts each copy:
+ * "twice" for two copies on this page, "Remove all but one" for three or more
+ * copies on the site (ADR-0072). Returns null when the id is not repeated.
+ */
+export function repeatedSubmittedSectionIdSentence(
+  definition: SiteDefinition,
+  pageId: string,
+  submittedIds: ReadonlyArray<string>,
+  sectionId: string,
+): string | null {
+  return repeatedSectionIdSentence({
+    pages: definition.pages.map((page) => ({
+      ...page,
+      sections:
+        page.id === pageId
+          ? submittedIds.filter((id) => id === sectionId).map((id) => ({ id }))
+          : page.sections.filter(({ id }) => id === sectionId),
+    })),
+  });
+}
