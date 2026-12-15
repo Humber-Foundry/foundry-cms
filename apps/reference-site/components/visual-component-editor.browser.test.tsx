@@ -603,7 +603,9 @@ describe("visual component editor browser acceptance", () => {
           !homePage(referenceSiteDefinition).sections.some(
             ({ id }) => id === section.id,
           ) &&
-          /^section_proof_[a-z0-9_]+$/u.test(section.id),
+          // A new section's id starts with its page id, so no other page
+          // can hold it (#434).
+          /^page_home_proof_[0-9a-f]{32}$/u.test(section.id),
       ),
     ).toBe(true);
   });
@@ -648,7 +650,7 @@ describe("visual component editor browser acceptance", () => {
           ({ id }) => id === section.id,
         ),
     );
-    expect(added?.id).toMatch(/^section_image_copy_story_[a-z0-9_]+$/u);
+    expect(added?.id).toMatch(/^page_home_image_copy_story_[0-9a-f]{32}$/u);
 
     // Select the new section and edit its Title from the side panel.
     await page.getByRole("heading", {
@@ -677,6 +679,15 @@ describe("visual component editor browser acceptance", () => {
           section.component === "imageCopyStory",
       ),
     ).toHaveLength(2);
+    // Puck makes the copy's id; the save gives it the page id in front, and
+    // keeps no id another page could hold (#434).
+    const copies = homePage(latest).sections.filter(
+      (section) =>
+        section.type === "registered" &&
+        section.component === "imageCopyStory",
+    );
+    expect(copies.every(({ id }) => id.startsWith("page_home_"))).toBe(true);
+    expect(new Set(copies.map(({ id }) => id)).size).toBe(2);
 
     // Reordering the selected section changes the page order.
     const beforeOrder = homePage(latest).sections.map(({ id }) => id).join(",");

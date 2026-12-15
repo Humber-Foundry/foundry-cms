@@ -417,6 +417,15 @@ export function applyPageComposition(
         : [],
     ),
   );
+  // A section id is unique across the whole site, not only on its page
+  // (ADR-0072). The page being saved may keep its own ids; an id that another
+  // page holds is refused, never renamed, because a new id would cut the
+  // section off from its field paths and translations.
+  const otherPagesSectionIds = new Set(
+    definition.pages
+      .filter(({ id }) => id !== page.id)
+      .flatMap(({ sections }) => sections.map(({ id }) => id)),
+  );
   const accepted: PageSection[] = [];
   const ids = new Set<string>();
   const nestedIds = new Set<string>();
@@ -452,6 +461,11 @@ export function applyPageComposition(
     }
     if (ids.has(id)) {
       errors[`${id}.id`] = "Component identifiers must be unique in the slot.";
+      continue;
+    }
+    if (otherPagesSectionIds.has(id)) {
+      errors[`${id}.id`] =
+        "Another page already holds a section with this identifier.";
       continue;
     }
     ids.add(id);

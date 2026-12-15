@@ -85,6 +85,32 @@ async function legacyRequestHash(value: unknown): Promise<string> {
     .join("");
 }
 
+
+/**
+ * The reference site with a second page whose one section has the id of the
+ * home page's hero. A draft written by hand, or an installation written under
+ * ADR-0017, can hold this. ADR-0072 refuses it.
+ */
+function siteRepeatingASectionId(): typeof referenceSiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  return {
+    ...referenceSiteDefinition,
+    pages: [
+      home,
+      {
+        id: "page_about",
+        slug: "about",
+        title: "About",
+        seo: structuredClone(home.seo),
+        sections: [structuredClone(home.sections[0]!)],
+      },
+    ],
+  } as typeof referenceSiteDefinition;
+}
+
+const repeatedSectionIdText =
+  'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+
 describe("content revision application", () => {
   it("preserves aggregate create and successor invariants in memory", async () => {
     const postId = createBlogPostId(
@@ -1342,11 +1368,90 @@ describe("content revision application", () => {
     ).toEqual(["section_about_proof", "section_about_second"]);
   });
 
-  it("refuses a save on a draft that gives one field path twice, and names the path", async () => {
-    // Two calls to action with one id on one page give one field path twice.
-    // The validator refuses such a definition and no edit can make one, but a
-    // draft written by hand can hold it. A save then names the path, so the
-    // owner knows what to fix (ADR-0056 section 9).
+  it("refuses a crafted editor save that reuses another page's section id, and stores nothing (#434)", async () => {
+    const home = homePage(referenceSiteDefinition);
+    const aboutHero = createDefaultPageSection("hero", "about_hero");
+    const twoPages = {
+      ...referenceSiteDefinition,
+      pages: [
+        home,
+        {
+          id: "page_about",
+          slug: "about",
+          title: "About",
+          seo: structuredClone(home.seo),
+          sections: [aboutHero],
+        },
+      ],
+    } as typeof referenceSiteDefinition;
+    const application = createContentRevisionApplication({
+      siteDefinition: twoPages,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-reused-id-0001");
+
+    const error = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [],
+        compositions: [
+          {
+            ...toPageComposition(home),
+            components: [
+              ...home.sections,
+              createDefaultPageSection("hero", "about_hero"),
+            ] as PageSection[],
+          },
+        ],
+        idempotencyKey: "save-reused-id-0001",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    // The map of refusals has no prototype, so it is compared by its entries.
+    expect((error as ContentRevisionValidationError).fields).toEqual({
+      "about_hero.id": "Another page already holds a section with this identifier.",
+    });
+    const current = await application.queries.getCurrent();
+    expect(current.revision).toBe(0);
+    expect(homePage(current.definition).sections).toStrictEqual(home.sections);
+  });
+
+  it("refuses a field edit on a draft that repeats a section id across pages, names the id and the pages, and stores nothing (#434)", async () => {
+    const application = createContentRevisionApplication({
+      siteDefinition: siteRepeatingASectionId(),
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-section-twice-0001");
+
+    const error = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        edits: [
+          { path: "site.name", value: "Renamed site", format: "plainText" },
+        ],
+        idempotencyKey: "save-section-twice-0001",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    expect((error as ContentRevisionValidationError).fields).toStrictEqual({
+      sections: repeatedSectionIdText,
+    });
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+
+  it("refuses a save on a draft that holds one section id twice on one page, and names the id and the page (#434)", async () => {
+    // Two calls to action with one id on one page. The validator refuses such
+    // a definition and no edit can make one, but a draft written by hand can
+    // hold it. The repeated section id is refused first, before the repeated
+    // field paths it causes, so the owner reads which id to fix (ADR-0072).
     const home = homePage(referenceSiteDefinition);
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
@@ -1376,13 +1481,9 @@ describe("content revision application", () => {
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ContentRevisionValidationError);
-    const [[path, message]] = Object.entries(
-      (error as ContentRevisionValidationError).fields,
-    );
-    expect(path.startsWith(`${callToAction.id}.`)).toBe(true);
-    expect(message).toBe(
-      `Two parts of the site use the field ${path}. Give one of them another id.`,
-    );
+    expect((error as ContentRevisionValidationError).fields).toStrictEqual({
+      sections: `Section id ${callToAction.id} is on the home page twice. Remove one of these sections, then save again.`,
+    });
   });
 
   it("rejects a structural change whose slot names no page of the site", async () => {

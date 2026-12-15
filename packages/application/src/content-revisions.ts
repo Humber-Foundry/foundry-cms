@@ -5,6 +5,8 @@ import {
   bindSiteMediaOccurrence,
   blogPostIdsForSiteDefinitionEdits,
   DuplicateEditableSiteFieldPathError,
+  RepeatedSectionIdError,
+  repeatedSectionIdSentence,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -631,10 +633,40 @@ function postsWithClearedTranslations(
  * error is returned as it is.
  */
 function fieldPathConflictAsValidationError(error: unknown): unknown {
+  // A section id used more than once is refused with one sentence that names
+  // the id and its pages (ADR-0072). It names no single field, so it is
+  // given under `sections`.
+  if (error instanceof RepeatedSectionIdError) {
+    return new ContentRevisionValidationError({ sections: error.sentence });
+  }
   if (!(error instanceof DuplicateEditableSiteFieldPathError)) return error;
   return new ContentRevisionValidationError({
     [error.path]: `Two parts of the site use the field ${error.path}. Give one of them another id.`,
   });
+}
+
+/**
+ * The posts a save's edits write to. A stored draft that holds one section id
+ * twice on one page gives a field path twice, and the paths cannot be read.
+ * The repeated section id is the cause, so the save is refused with the
+ * sentence that names it and its page (ADR-0072).
+ */
+function blogPostIdsOfEdits(
+  definition: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+): ReadonlyArray<BlogPostId> {
+  try {
+    return blogPostIdsForSiteDefinitionEdits(definition, edits);
+  } catch (error) {
+    const sentence =
+      error instanceof DuplicateEditableSiteFieldPathError
+        ? repeatedSectionIdSentence(definition)
+        : null;
+    if (sentence !== null) {
+      throw new ContentRevisionValidationError({ sections: sentence });
+    }
+    throw error;
+  }
 }
 
 /**
@@ -1632,7 +1664,7 @@ export function createContentRevisionApplication({
     // field edit is, so the save runs as an edit of each such post (#389).
     const blogPostIds = [
       ...new Set([
-        ...blogPostIdsForSiteDefinitionEdits(fieldDefinition, command.edits),
+        ...blogPostIdsOfEdits(fieldDefinition, command.edits),
         ...postsWithClearedTranslations(
           fieldDefinition,
           command.clearedTranslations ?? [],

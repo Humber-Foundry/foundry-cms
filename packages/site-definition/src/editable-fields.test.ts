@@ -38,7 +38,12 @@ function withSecondPage(page: Partial<SitePage> = {}): SiteDefinition {
         slug: "about",
         title: "About",
         seo: structuredClone(home.seo),
-        sections: structuredClone(home.sections),
+        // A section id is unique across the whole site (ADR-0072), so the
+        // copied sections take ids of their own.
+        sections: structuredClone(home.sections).map((section) => ({
+          ...section,
+          id: section.id.replace(/^section_/u, "about_"),
+        })),
         ...page,
       },
     ],
@@ -95,7 +100,7 @@ describe("published rich-text file paths", () => {
       serializeSiteDefinitionRichTextForPublication(withSecondPage()).map(
         ({ filePath }) => filePath,
       ),
-    ).toContain("content/rich-text/page_about/section_contact/body.md");
+    ).toContain("content/rich-text/page_about/about_contact/body.md");
   });
 
   it("writes the same file for a second page after its slug changes", () => {
@@ -119,8 +124,8 @@ describe("page-scoped editable field paths", () => {
     expect(pageFieldPath(homePage(definition), "section_hero.title")).toBe(
       "section_hero.title",
     );
-    expect(pageFieldPath(definition.pages[1]!, "section_hero.title")).toBe(
-      "page_about.section_hero.title",
+    expect(pageFieldPath(definition.pages[1]!, "about_hero.title")).toBe(
+      "page_about.about_hero.title",
     );
   });
 
@@ -150,7 +155,7 @@ describe("page-scoped editable field paths", () => {
       homeFieldPaths.map((path) =>
         path.startsWith("page_home.")
           ? path.replace("page_home.", "page_about.")
-          : `page_about.${path}`,
+          : `page_about.${path.replace(/^section_/u, "about_")}`,
       ),
     );
   });
@@ -175,7 +180,7 @@ describe("page-scoped editable field paths", () => {
       ],
     };
 
-    expect(pathsOfPage(swapped, "page_about")).toContain("section_hero.title");
+    expect(pathsOfPage(swapped, "page_about")).toContain("about_hero.title");
     expect(pathsOfPage(swapped, "page_home")).toContain(
       "page_home.section_hero.title",
     );
@@ -189,9 +194,9 @@ describe("page-scoped editable field paths", () => {
     expect(pageIdOf("section_hero.title")).toBe("page_home");
     expect(pageIdOf("page_home.seo.title")).toBe("page_home");
     expect(pageIdOf("section_hero.variant")).toBe("page_home");
-    expect(pageIdOf("page_about.section_hero.title")).toBe("page_about");
+    expect(pageIdOf("page_about.about_hero.title")).toBe("page_about");
     expect(pageIdOf("page_about.seo.title")).toBe("page_about");
-    expect(pageIdOf("page_about.section_hero.variant")).toBe("page_about");
+    expect(pageIdOf("page_about.about_hero.variant")).toBe("page_about");
 
     // A field that belongs to the whole site, or to a blog post, names no page.
     expect(pageIdOf("site_foundry_reference.footer")).toBeUndefined();
@@ -200,8 +205,16 @@ describe("page-scoped editable field paths", () => {
 });
 
 describe("the duplicate field path guard", () => {
-  it("accepts two pages that hold sections with the same id", () => {
-    expect(() => listEditableSiteFields(withSecondPage())).not.toThrow();
+  it("gives two pages that share a section id two paths, and the site definition check refuses them", () => {
+    // The page id keeps the two pages' field paths apart (ADR-0017), so the
+    // field path guard has nothing to refuse. A section id is still unique
+    // across the whole site, and the site definition check refuses the
+    // repeat (ADR-0072).
+    const sharing = withSecondPage({
+      sections: structuredClone(homePage(referenceSiteDefinition).sections),
+    });
+    expect(() => listEditableSiteFields(sharing)).not.toThrow();
+    expect(isSiteDefinition(sharing)).toBe(false);
   });
 
   it("refuses a repeated section id inside a second page", () => {
@@ -228,7 +241,7 @@ describe("editing a field on a page below the home page", () => {
     const definition = withSecondPage();
 
     const result = applySiteDefinitionEdits(definition, [
-      { path: "page_about.section_hero.title", value: "About this workshop" },
+      { path: "page_about.about_hero.title", value: "About this workshop" },
       { path: "page_about.seo.description", value: "Who we are." },
     ]);
 

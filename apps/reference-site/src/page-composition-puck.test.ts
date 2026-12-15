@@ -299,18 +299,18 @@ describe("Puck page-composition adapter", () => {
           sections: [
             homePage(referenceSiteDefinition).sections[2],
             expect.objectContaining({
-              id: "section_hero_puck_generated_duplicate",
+              id: "page_home_hero_puck_generated_duplicate",
               type: "hero",
               title: "Duplicate headline",
               primaryAction: expect.objectContaining({
-                id: "section_hero_puck_generated_duplicate_item_1",
+                id: "page_home_hero_puck_generated_duplicate_item_1",
                 href: "#section_contact",
               }),
             }),
             homePage(referenceSiteDefinition).sections[1],
             homePage(referenceSiteDefinition).sections[3],
             expect.objectContaining({
-              id: "section_call_to_action_puck_generated_insert",
+              id: "page_home_call_to_action_puck_generated_insert",
               type: "callToAction",
               title: "A new invitation",
               action: expect.objectContaining({
@@ -615,5 +615,48 @@ describe("Puck page-composition adapter: registered item ids", () => {
     expect(copyIds).toHaveLength(2);
     expect(copyIds).not.toContain("section_cards_item_1");
     expect(new Set(copyIds).size).toBe(2);
+  });
+});
+
+describe("Puck page-composition adapter: a section id the editor made (#434)", () => {
+  function withPuckDuplicate(puckId: string) {
+    const data = structuredClone(
+      definitionToPuckData(homePage(referenceSiteDefinition)),
+    );
+    const hero = data.content[0]!;
+    data.content.push({ ...hero, props: { ...hero.props, id: puckId } });
+    return data;
+  }
+
+  it("starts the id of a Puck-made section with the page id", () => {
+    const result = puckDataToDefinition(
+      referenceSiteDefinition,
+      homePage(referenceSiteDefinition),
+      withPuckDuplicate("hero-5f0c2a9e-1b7d-4c3a-9e21-0a6b8d4f7c13"),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(
+      result.ok ? homePage(result.definition).sections.at(-1)!.id : null,
+    ).toBe("page_home_hero_hero_5f0c2a9e_1b7d_4c3a_9e21_0a6b8d4f7c13");
+  });
+
+  it("keeps one stored id when the same Puck-made section is saved twice", () => {
+    // Puck keeps its own id until the page reloads, so every later change
+    // sends the same Puck id again. The stored id must not move.
+    const data = withPuckDuplicate("hero-5f0c2a9e-1b7d-4c3a-9e21-0a6b8d4f7c13");
+    const first = puckDataToDefinition(
+      referenceSiteDefinition,
+      homePage(referenceSiteDefinition),
+      data,
+    );
+    if (!first.ok) throw new Error("first_save_refused");
+    const second = puckDataToDefinition(
+      first.definition,
+      homePage(first.definition),
+      data,
+    );
+
+    expect(second).toEqual({ ok: true, definition: first.definition });
   });
 });

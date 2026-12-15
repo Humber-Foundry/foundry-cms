@@ -102,6 +102,24 @@ sync again. Any other mismatch stops the sync with
 `foundation_scaffold_executable_not_locked`. That means the vendored files are
 not the target release, so vendor them again.
 
+### Check the section ids before you sync
+
+From the release that adds ADR-0072, a section id is used once on the whole
+site. An installed site definition that uses one section id twice, on one page
+or on two pages, stops the site at module load. Check the installation's file
+first, from a checkout of this repository:
+
+```sh
+npm run check:section-ids -- <installation-directory>/foundry/published-site.json
+```
+
+The check reads the one file and changes nothing. It prints
+`No section id is used more than once.` and exits 0, or it names each repeated
+id and every page that holds it, with the page id, and exits 1. Remove all but
+one of each repeated section in the file, then check again. It exits 2 when
+the file is not a site definition. A stored draft is not changed by a sync
+and needs no migration: the Owner removes the repeated section in the editor.
+
 Then run the sync:
 
 ```sh

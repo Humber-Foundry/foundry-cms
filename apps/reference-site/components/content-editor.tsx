@@ -48,12 +48,16 @@ import {
   contentPublicationPollDelay,
   loadContentPublication,
   ownerOnlyRefusal,
+  repeatedSectionIdRefusal,
   refreshContentPublication,
   releaseMarkerRefusal,
   sendContentPublicationAttempt,
   type OwnerMessageWithDetail,
 } from "../src/content-publication-client";
-import { sendContentRevisionAttempt } from "../src/content-revision-client";
+import {
+  saveRefusalMessage,
+  sendContentRevisionAttempt,
+} from "../src/content-revision-client";
 import {
   addRecoveryConflicts,
   applyRecoveryEdit,
@@ -1364,7 +1368,7 @@ export function ContentEditor({
           type: "failed",
           errors: body.fields as Record<string, string>,
         });
-        setMessage("Review the highlighted fields.");
+        setMessage(saveRefusalMessage(body.fields as Record<string, string>));
         return;
       }
       if (
@@ -1771,7 +1775,8 @@ export function ContentEditor({
         mutationToken,
       });
       setMutationToken(result.mutationToken);
-      const refusal = ownerOnlyRefusal(result.body);
+      const refusal =
+        ownerOnlyRefusal(result.body) ?? repeatedSectionIdRefusal(result.body);
       if (refusal !== null) {
         // Only the Owner may publish a change to the site languages (#376).
         pendingApprovalAttempt.current = null;

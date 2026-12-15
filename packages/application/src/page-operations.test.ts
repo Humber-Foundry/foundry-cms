@@ -75,6 +75,54 @@ async function refusal(run: () => Promise<unknown>) {
   throw new Error("expected_a_refusal");
 }
 
+/**
+ * The reference site with a second page whose one section has the id of the
+ * home page's hero. A draft written by hand, or an installation written under
+ * ADR-0017, can hold this. ADR-0072 refuses it.
+ */
+function siteRepeatingASectionId(): typeof referenceSiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  return {
+    ...referenceSiteDefinition,
+    pages: [
+      home,
+      {
+        id: "page_about",
+        slug: "about",
+        title: "About",
+        seo: structuredClone(home.seo),
+        sections: [structuredClone(home.sections[0]!)],
+      },
+    ],
+  } as typeof referenceSiteDefinition;
+}
+
+const repeatedSectionIdText =
+  'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+
+describe("a page operation on a draft that repeats a section id (#434)", () => {
+  it("is refused with a sentence that names the id and the pages, and stores nothing", async () => {
+    const application = createContentRevisionApplication({
+      siteDefinition: siteRepeatingASectionId(),
+      store: createInMemoryContentRevisionStore({}),
+      workspaceId,
+      actorId,
+      rendererVersion: "renderer-commit-a",
+      productionBase: "published:site_foundry_reference@1.1.0",
+    });
+    await application.commands.create({
+      actorId,
+      workspaceId,
+      idempotencyKey: "open-the-draft-0000001",
+    });
+
+    const error = await refusal(() => createPage(application));
+
+    expect(error.fields).toStrictEqual({ sections: repeatedSectionIdText });
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+  });
+});
+
 describe("createPage", () => {
   it("adds the page and answers with its minted id", async () => {
     const application = await openDraft();

@@ -88,6 +88,20 @@ export async function sendContentRevisionAttempt({
   });
 }
 
+/**
+ * What the editor says when a save is refused field by field. A refusal under
+ * `sections` names no single field: it is a section id used more than once,
+ * and its sentence names the id and the pages (ADR-0072). Any other refusal
+ * is shown beside its field.
+ */
+export function saveRefusalMessage(
+  fields: Readonly<Record<string, string>>,
+): string {
+  return typeof fields.sections === "string"
+    ? fields.sections
+    : "Review the highlighted fields.";
+}
+
 /** One sentence for a refusal that names no single box. */
 export function revisionRefusalSentence(
   status: number,

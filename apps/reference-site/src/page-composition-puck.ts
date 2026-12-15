@@ -2,6 +2,7 @@ import {
   assignRegisteredItemIds,
   applyPageComposition,
   createDefaultPageSection,
+  editorSectionId,
   pageCompositionSlotId,
   remapPageSectionNestedIds,
   replacePage,
@@ -54,27 +55,6 @@ export function definitionToPuckData(
   };
 }
 
-function stableComponentId(
-  type: string,
-  candidate: unknown,
-): string | null {
-  if (
-    typeof candidate === "string" &&
-    /^[a-z][a-z0-9_]*$/u.test(candidate)
-  ) {
-    return candidate;
-  }
-  const suffix =
-    typeof candidate === "string"
-      ? candidate.toLowerCase().replace(/[^a-z0-9]+/gu, "_").replace(/^_+|_+$/gu, "")
-      : "";
-  if (suffix === "") {
-    return null;
-  }
-  const typeSlug = type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
-  return `section_${typeSlug}_${suffix}`;
-}
-
 function isPageComponentType(
   value: unknown,
   registry: PageComponentRegistry,
@@ -125,7 +105,8 @@ export function puckDataToDefinition(
       ) {
         return [];
       }
-      const id = stableComponentId(
+      const id = editorSectionId(
+        page.id,
         item.type,
         "id" in item.props ? item.props.id : undefined,
       );
@@ -153,7 +134,8 @@ export function puckDataToDefinition(
       };
     }
     const componentType = item.type;
-    const id = stableComponentId(
+    const id = editorSectionId(
+      page.id,
       componentType,
       "id" in item.props ? item.props.id : undefined,
     );
