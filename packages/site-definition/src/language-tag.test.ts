@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  isLanguageTag,
+  normalizeLanguageTag,
+  siteDefinitionSchema,
+} from "./index";
+
+/** Tags in the stored form: the form a Site Definition holds (ADR-0056). */
+const storedForm = ["en", "fr", "fr-CA", "es-419", "zh-Hant", "zh-Hant-TW", "haw"];
+
+/**
+ * Values that are not in the stored form. Some of them become stored form
+ * after `normalizeLanguageTag`; the rest stay refused.
+ */
+const notStoredForm = [
+  "",
+  "f",
+  "FR",
+  "fr-ca",
+  "zh-hant-tw",
+  "english",
+  "abcd",
+  "fr_CA",
+  "fr-",
+  "-fr",
+  "fr--CA",
+  "en-1",
+  "fr-a1",
+  "de-DE-1996",
+  "en-x-test",
+  "en-US-u-ca-gregory",
+  "blog",
+  "dash",
+  " fr",
+  "fr ",
+  "<b>",
+  `fr-${"a".repeat(40)}`,
+];
+
+describe("isLanguageTag: the one check of the stored language-tag form (#424)", () => {
+  it("accepts a tag in the stored form", () => {
+    for (const tag of storedForm) {
+      expect(isLanguageTag(tag), tag).toBe(true);
+    }
+  });
+
+  it("refuses a value that is not in the stored form", () => {
+    for (const value of [...notStoredForm, 7, null, undefined, {}, ["fr"]]) {
+      expect(isLanguageTag(value), JSON.stringify(value)).toBe(false);
+    }
+  });
+
+  it("is the rule the Site Definition schema uses for every language tag", () => {
+    const schemaShape = new RegExp(siteDefinitionSchema.$defs.languageTag.pattern, "u");
+    for (const value of [...storedForm, ...notStoredForm]) {
+      expect(isLanguageTag(value), value).toBe(schemaShape.test(value));
+    }
+  });
+});
+
+describe("normalizeLanguageTag: the one input step before the check (#424)", () => {
+  it("writes each part of a tag in its stored case", () => {
+    expect(normalizeLanguageTag("FR")).toBe("fr");
+    expect(normalizeLanguageTag("Fr")).toBe("fr");
+    expect(normalizeLanguageTag("fr-ca")).toBe("fr-CA");
+    expect(normalizeLanguageTag("FR-ca")).toBe("fr-CA");
+    expect(normalizeLanguageTag("EN-us")).toBe("en-US");
+    expect(normalizeLanguageTag("zh-hant-tw")).toBe("zh-Hant-TW");
+    expect(normalizeLanguageTag("ZH-HANT")).toBe("zh-Hant");
+    expect(normalizeLanguageTag("es-419")).toBe("es-419");
+  });
+
+  it("returns a tag in the stored form unchanged", () => {
+    for (const tag of storedForm) {
+      expect(normalizeLanguageTag(tag), tag).toBe(tag);
+    }
+  });
+
+  it("gives the same result when it runs twice", () => {
+    for (const value of [...storedForm, ...notStoredForm]) {
+      const once = normalizeLanguageTag(value);
+      expect(normalizeLanguageTag(once), value).toBe(once);
+    }
+  });
+
+  it("does not turn a value the check refuses into some other valid tag", () => {
+    // Only the case of a letter may change. A value that is still not in the
+    // stored form after that is refused by the check.
+    for (const value of notStoredForm) {
+      const normalized = normalizeLanguageTag(value);
+      expect(normalized.toLowerCase(), value).toBe(value.toLowerCase());
+    }
+    for (const value of ["english", "de-DE-1996", "en-x-test", "en-1", "fr_CA", " fr", "fr "]) {
+      expect(isLanguageTag(normalizeLanguageTag(value)), value).toBe(false);
+    }
+  });
+});
