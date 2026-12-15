@@ -244,6 +244,87 @@ describe("scriptsThatRun", () => {
     expect(result.has("scripts/verify-a.mjs")).toBe(false);
   });
 
+  // Codex #416 round 2, finding 1.
+  it("counts a child process path only when node runs it as its script", () => {
+    const wrapper = (call) =>
+      scriptsThatRun({
+        packageScripts: { check: "node scripts/run-f.mjs" },
+        workflowTexts: [],
+        readScript: (path) =>
+          path === "scripts/run-f.mjs"
+            ? `import cp from "node:child_process";\n${call};\n`
+            : scripts[path],
+      }).has("scripts/verify-a.mjs");
+    for (const call of [
+      'cp.spawnSync("git", ["diff", "--", "scripts/verify-a.mjs"])',
+      'cp.execFileSync("node", ["scripts/verify-b.mjs", "scripts/verify-a.mjs"])',
+      'cp.spawn(process.execPath, ["--check", "scripts/verify-a.mjs"])',
+      'cp.fork("scripts/verify-b.mjs", ["scripts/verify-a.mjs"])',
+    ]) {
+      expect(wrapper(call), call).toBe(false);
+    }
+    for (const call of [
+      'cp.spawnSync("node", ["--no-warnings", "scripts/verify-a.mjs"])',
+      'cp.execFile(process.execPath, ["scripts/verify-a.mjs", "--reuse-build"])',
+      'cp.fork("scripts/verify-a.mjs", ["--reuse-build"])',
+    ]) {
+      expect(wrapper(call), call).toBe(true);
+    }
+  });
+
+  // Codex #416 round 2, finding 2.
+  it("does not split a command inside shell quotes", () => {
+    for (const command of [
+      'echo "npm test && node scripts/verify-a.mjs && npm run build"',
+      "echo 'npm test; node scripts/verify-a.mjs | cat'",
+    ]) {
+      expect(
+        startedByPackageScript(command).has("scripts/verify-a.mjs"),
+        command,
+      ).toBe(false);
+    }
+    expect(
+      startedByPackageScript(
+        'echo "a && b" && node "scripts/verify-a.mjs"',
+      ).has("scripts/verify-a.mjs"),
+    ).toBe(true);
+  });
+
+  // Codex #416 round 2, finding 3.
+  it("does not count a node run that only checks, evaluates or prints", () => {
+    for (const command of [
+      "node --check scripts/verify-a.mjs",
+      "node -c scripts/verify-a.mjs",
+      'node -e "1" scripts/verify-a.mjs',
+      "node --print=1 scripts/verify-a.mjs",
+      "node --version scripts/verify-a.mjs",
+    ]) {
+      expect(
+        startedByPackageScript(command).has("scripts/verify-a.mjs"),
+        command,
+      ).toBe(false);
+    }
+    const result = startedByPackageScript(
+      "node --import scripts/verify-b.mjs -r ./setup.cjs scripts/verify-a.mjs",
+    );
+    expect(result.has("scripts/verify-a.mjs")).toBe(true);
+    expect(result.has("scripts/verify-b.mjs")).toBe(false);
+  });
+
+  // Codex #416 round 2, finding 4.
+  it("counts a node command continued on the next line with a backslash", () => {
+    const workflow = [
+      "jobs:",
+      "  check:",
+      "    steps:",
+      "      - run: |",
+      "          node \\",
+      "            scripts/verify-a.mjs \\",
+      "            --reuse-build",
+    ].join("\n");
+    expect(started({ workflow }).has("scripts/verify-a.mjs")).toBe(true);
+  });
+
   it("does not count a script that only a script nobody starts passes on", () => {
     expect(started({}).has("scripts/verify-a.mjs")).toBe(false);
   });
