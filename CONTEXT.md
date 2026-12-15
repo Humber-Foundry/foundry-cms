@@ -542,7 +542,10 @@ completeness and retry time. Its error code is a stable, non-secret value. No
 provider message or credential is stored in it.
 
 **Small-cell suppression** — Breakdown rows below five are reported as
-"fewer than 5". A business object's own total is still reported exactly.
+"fewer than 5". A business object's own total is still reported exactly. A
+page's split by language is shown whole or not at all: it is shown only when
+every language, and the views with no language, are 0 or 5 and over. See
+ADR-0068.
 
 **Compaction** — Rolling closed hourly facts into one daily fact after 90 days.
 Where the source already wrote that day's fact, compaction removes the hours
@@ -556,7 +559,9 @@ and their revision audit rows are deleted on each scheduled run.
 **Page-view beacon** — The small inline script on each public page, and the
 same-origin route it sends to, `/api/analytics/page-view`. One page load sends
 one beacon, and the Worker writes one anonymous page view. The beacon carries
-only the page path and the referring host. It sets no cookie. See ADR-0055.
+only the page path and the referring host. It sets no cookie. The Worker adds
+the language of the published address from its own address table. See
+ADR-0055 and ADR-0068.
 
 **Poll band** — How far back a provider run asks for changed campaigns: 72
 hours on every run, 30 days once a day, 97 days once a week. The widest band

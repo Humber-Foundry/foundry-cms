@@ -56,9 +56,11 @@ before it can add a metric, a dimension or a value the model does not allow:
 
 - **A fact must name a declared metric, from that metric's declared source, in
   that metric's declared unit.** Enforced by a foreign key and a trigger.
-- **A dimension must be on the allowlist.** Version 1 allows `referrer_host`
-  and `referrer_channel`, and nothing else. No geography, device, browser or
-  campaign-tag breakdown can be stored.
+- **A dimension must be on the allowlist.** Version 1 allows `referrer_host`,
+  `referrer_channel` and `language`, and nothing else. `language` is the site
+  language of the published address a page view used, not the reader's
+  language (ADR-0068). No geography, device, browser or campaign-tag
+  breakdown can be stored.
 - **A missing measurement has state `unavailable` and a reason.** A `CHECK`
   constraint rejects a row that is unavailable but holds a value, and one that
   is available but holds none.

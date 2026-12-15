@@ -35,10 +35,16 @@ export function createMcpAnalyticsRuntime({
   environment,
   reportingTimeZone,
   cache = queryCache,
+  siteLanguageCount = installedSiteDefinition.site.languages.available.length,
 }: {
   environment: HumanAccessEnvironment;
   reportingTimeZone: string;
   cache?: AnalyticsQueryCache;
+  /**
+   * How many languages the site has, the same number the Visitors screen
+   * gives its query (ADR-0068). A test can set another number.
+   */
+  siteLanguageCount?: number;
 }): McpAnalyticsRuntime {
   return {
     async read({ view, range, limit }) {
@@ -57,6 +63,7 @@ export function createMcpAnalyticsRuntime({
         reportingTimeZone,
         trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
         cache,
+        siteLanguageCount,
         authorize: async () => {},
       });
       const actor = mcpAnalyticsActor;

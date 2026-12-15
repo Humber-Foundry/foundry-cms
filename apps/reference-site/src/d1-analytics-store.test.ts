@@ -20,6 +20,7 @@ const siteId = createSiteId("site_reference");
 const { database } = useMigratedTestDatabase([
   "0025_analytics_projection.sql",
   "0038_analytics_web_traffic.sql",
+  "0042_analytics_language_dimension.sql",
 ]);
 
 type MetricDefinitionRow = {
@@ -187,6 +188,31 @@ describe("web traffic counted by the site's own Worker", () => {
     const rows = await factRows();
     expect(rows).toHaveLength(4);
     expect(rows.every((row) => row.source === "analytics_engine")).toBe(true);
+  });
+
+  it("stores the page views of one page by language under its one page id (#305)", async () => {
+    const page = {
+      metricKey: "content.page_views" as const,
+      subjectType: "content" as const,
+      subjectId: "page_about",
+    };
+    await projectWorkerTraffic([
+      measurement({ ...page, value: 45 }),
+      measurement({
+        ...page,
+        dimension: { key: "language", value: "en" },
+        value: 30,
+      }),
+      measurement({
+        ...page,
+        dimension: { key: "language", value: "fr" },
+        value: 15,
+      }),
+    ]);
+
+    const rows = await factRows();
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.subject_id === "page_about")).toBe(true);
   });
 
   it("reads only the selected traffic source when both have historical facts", async () => {

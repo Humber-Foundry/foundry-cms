@@ -6,6 +6,8 @@ import type {
   AnalyticsValue,
 } from "@humber-foundry/application";
 
+import { languageName } from "@humber-foundry/site-definition";
+
 import type { AnalyticsDashboardData } from "../src/analytics-dashboard-runtime";
 import { reportingPeriodDays } from "../src/analytics-reporting-period";
 import { HelpTip } from "./help-tip";
@@ -479,6 +481,7 @@ export function AnalyticsDashboard({
     content,
     contentTitles,
     contentPaths,
+    siteLanguages,
     forms,
     audience,
     campaigns,
@@ -497,11 +500,30 @@ export function AnalyticsDashboard({
     );
 
   // The same rule for a page: one row per series, ordered by what it counted.
+  // Each row carries the page's split by language for that same series
+  // (ADR-0068). The query gives the split and its flags only on a site with
+  // more than one language, and gives no rows for a split with a small cell.
+  // The screen shows what the query gives.
+  const languageOrder = (language: string) => {
+    const index = siteLanguages.indexOf(language);
+    return index === -1 ? siteLanguages.length : index;
+  };
   const topPages = content.items
     .flatMap((item) =>
       item.readings.map((reading) => ({
         subjectId: item.subjectId,
         reading,
+        languages: item.languages
+          .filter(
+            (row) =>
+              row.comparabilitySignature === reading.comparabilitySignature,
+          )
+          .sort(
+            (left, right) =>
+              languageOrder(left.language) - languageOrder(right.language),
+          ),
+        languageSplitHidden: item.languageSplitHidden === true,
+        languageNotRecorded: item.languageNotRecorded === true,
       })),
     )
     .sort(
@@ -595,6 +617,31 @@ export function AnalyticsDashboard({
                     ? ` · counted by ${sourceName(item.reading.source)}`
                     : ""}
                 </span>
+                {item.languages.length > 0 ? (
+                  <ul
+                    className="analytics-rank-languages"
+                    aria-label="Page views by language"
+                  >
+                    {item.languages.map((row) => (
+                      <li key={row.language}>
+                        {languageName(row.language)}{" "}
+                        <span className="analytics-rank-language-value">
+                          {formatValue(row.value, "count")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {item.languageSplitHidden ? (
+                  <p className="analytics-rank-language-note">
+                    Too few views to split by language.
+                  </p>
+                ) : null}
+                {item.languageNotRecorded ? (
+                  <p className="analytics-rank-language-note">
+                    Language not recorded for some views.
+                  </p>
+                ) : null}
               </span>
               <span className="analytics-rank-value">
                 {formatValue(item.reading.value, "count")}

@@ -160,6 +160,7 @@ describe("the web traffic rollup", () => {
     content_id: "page_about",
     referrer_key: "referrer_host",
     referrer_value: "partner.example.com",
+    language: "en",
     weighted_page_views: 40,
     weighted_visits: 25,
     sample_interval: 1,
@@ -172,7 +173,21 @@ describe("the web traffic rollup", () => {
       rows: rows as Parameters<typeof normalizeWebTrafficRows>[0]["rows"],
       granularity: "day",
       siteId,
+      siteLanguages: ["en", "fr"],
     });
+  }
+
+  function languageFacts(
+    measurements: ReturnType<typeof measurementsFor>,
+  ) {
+    return measurements
+      .filter((entry) => entry.dimension.key === "language")
+      .map((entry) => ({
+        metricKey: entry.metricKey,
+        subjectId: entry.subjectId,
+        language: entry.dimension.value,
+        value: entry.value,
+      }));
   }
 
   it("reads only the page view columns the Worker writes", () => {
@@ -185,7 +200,10 @@ describe("the web traffic rollup", () => {
     expect(sql).toContain("blob1 = 'page_view'");
     expect(sql).toContain("SUM(double1 * _sample_interval)");
     expect(sql).toContain("SUM(double2 * _sample_interval)");
-    expect(sql).not.toMatch(/blob[5-9]/u);
+    expect(sql).toContain("blob5 AS language");
+    expect(sql).toMatch(/GROUP BY [^\n]*\blanguage\b/u);
+    expect(sql).not.toMatch(/blob[6-9]|blob\d\d/u);
+    expect(sql).not.toContain("index");
   });
 
   it("keeps a page view point out of the interaction rollup", () => {
@@ -263,11 +281,102 @@ describe("the web traffic rollup", () => {
     ]);
 
     expect(
-      measurements.every((entry) => entry.dimension.key === ""),
-    ).toBe(true);
+      measurements.filter((entry) => entry.dimension.key !== ""),
+    ).toEqual([
+      expect.objectContaining({
+        metricKey: "content.page_views",
+        dimension: { key: "language", value: "en" },
+      }),
+    ]);
     expect(
       measurements.find((entry) => entry.metricKey === "web.visits")?.value,
     ).toBe(0);
+  });
+
+  it("splits the page views of one page by language under one page id (#305)", () => {
+    const measurements = measurementsFor([
+      { ...row, language: "en", weighted_page_views: 30 },
+      { ...row, language: "fr", weighted_page_views: 10 },
+    ]);
+
+    expect(
+      measurements.filter(
+        (entry) =>
+          entry.metricKey === "content.page_views" &&
+          entry.dimension.key === "",
+      ),
+    ).toEqual([
+      expect.objectContaining({ subjectId: "page_about", value: 40 }),
+    ]);
+    expect(languageFacts(measurements)).toEqual([
+      {
+        metricKey: "content.page_views",
+        subjectId: "page_about",
+        language: "en",
+        value: 30,
+      },
+      {
+        metricKey: "content.page_views",
+        subjectId: "page_about",
+        language: "fr",
+        value: 10,
+      },
+    ]);
+  });
+
+  it("counts a point with no language in the page total only (#305)", () => {
+    // A point written before #305 has no fifth label, and Analytics Engine
+    // reads it as "".
+    const measurements = measurementsFor([
+      { ...row, language: "", weighted_page_views: 7 },
+      { ...row, language: "fr", weighted_page_views: 5 },
+    ]);
+
+    expect(
+      measurements.find(
+        (entry) =>
+          entry.metricKey === "content.page_views" &&
+          entry.dimension.key === "",
+      )?.value,
+    ).toBe(12);
+    expect(languageFacts(measurements)).toEqual([
+      {
+        metricKey: "content.page_views",
+        subjectId: "page_about",
+        language: "fr",
+        value: 5,
+      },
+    ]);
+  });
+
+  it("stores no language the site does not list (#305)", () => {
+    const measurements = measurementsFor([
+      { ...row, language: "de", weighted_page_views: 9 },
+    ]);
+
+    expect(languageFacts(measurements)).toEqual([]);
+    expect(
+      measurements.find(
+        (entry) =>
+          entry.metricKey === "content.page_views" &&
+          entry.dimension.key === "",
+      )?.value,
+    ).toBe(9);
+  });
+
+  it("splits neither the site total nor a page the site does not own by language (#305)", () => {
+    const measurements = measurementsFor([
+      { ...row, content_id: "", language: "fr" },
+      { ...row, language: "fr" },
+    ]);
+
+    expect(
+      languageFacts(measurements).every(
+        (fact) =>
+          fact.metricKey === "content.page_views" &&
+          fact.subjectId === "page_about",
+      ),
+    ).toBe(true);
   });
 
   it("refuses a referrer that is not a bare host or a known channel", () => {

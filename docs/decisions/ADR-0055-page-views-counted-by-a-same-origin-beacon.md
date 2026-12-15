@@ -1,6 +1,6 @@
 # ADR-0055: Page views are counted by a same-origin beacon
 
-- **Status:** Accepted
+- **Status:** Accepted, amended 2026-12-15
 - **Date:** 2026-12-12
 - **Replaces:** [ADR-0047](ADR-0047-web-traffic-counted-in-the-worker.md)
 - **Amends:** [ADR-0003](ADR-0003-unified-privacy-first-analytics.md)
@@ -73,6 +73,12 @@ Next.js, in the same way as MCP. `receivePageViewBeacon` in
   are not counted (`isPublicPagePath`, unchanged from ADR-0047).
 
 ### 3. The stored point
+
+> **Amended 2026-12-15 by
+> [ADR-0068](ADR-0068-page-views-carry-the-language-of-the-published-address.md)
+> (#305).** The point has a fifth label, blob5: the site language of the
+> published address. The Worker takes it from its own table of addresses, not
+> from the beacon. The beacon body does not change.
 
 The point has the same fields as in ADR-0047: four labels and two numbers.
 
