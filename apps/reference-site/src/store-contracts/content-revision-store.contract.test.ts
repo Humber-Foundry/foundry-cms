@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
+  ContentRevisionValidationError,
   ContentWorkspaceAccessError,
   createContentActorId,
   createContentRevisionApplication,
   createContentWorkspaceId,
-  createInMemoryBlogPostSiteLedger,
+  createInMemoryBlogPostSiteState,
   createInMemoryContentRevisionStore,
   type ContentRevisionStore,
   type ContentWorkspaceId,
@@ -50,14 +51,14 @@ const storeFactories: ReadonlyArray<
   {
     name: "in-memory",
     begin() {
-      // The workspaces of one site share one ledger, as they share the D1
-      // site rows.
-      const blogPostSiteLedger = createInMemoryBlogPostSiteLedger();
+      // The workspaces of one site share one site state, as they share the
+      // D1 site rows.
+      const blogPostSiteState = createInMemoryBlogPostSiteState();
       const stores = new Map<ContentWorkspaceId, ContentRevisionStore>();
       return (workspaceId) => {
         let store = stores.get(workspaceId);
         if (store === undefined) {
-          store = createInMemoryContentRevisionStore({ blogPostSiteLedger });
+          store = createInMemoryContentRevisionStore({ blogPostSiteState });
           stores.set(workspaceId, store);
         }
         return store;
@@ -428,16 +429,25 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
       withoutTransitions,
     );
 
-    await expect(
-      broken.commands.save({
+    const refusal: unknown = await broken.commands
+      .save({
         actorId: editorActorId,
         workspaceId,
         schemaVersion: referenceSiteDefinition.schemaVersion,
         baseRevision: 1,
         edits: [{ path: `${postId}.title`, value: "Edited without a transition" }],
         idempotencyKey: "contract-389-edit-without-transition",
-      }),
-    ).rejects.toThrow();
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    // The store refuses the write itself. D1 refuses it with its foreign
+    // key, not with a revision conflict or a validation error.
+    expect(refusal).toBeInstanceOf(Error);
+    expect(refusal).not.toBeInstanceOf(ContentRevisionConflictError);
+    expect(refusal).not.toBeInstanceOf(ContentRevisionValidationError);
 
     await expect(open(workspaceId).getCurrent()).resolves.toEqual(before);
     await expect(open(workspaceId).getRevision(2)).resolves.toBeNull();

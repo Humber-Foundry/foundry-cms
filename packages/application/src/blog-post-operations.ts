@@ -1506,6 +1506,23 @@ export function createBlogPostOperationsApplication({
   });
 }
 
+/**
+ * Newest archive first, as the D1 store orders by
+ * `archived_at DESC, post_id ASC`. SQLite puts a missing time last in a
+ * descending order.
+ */
+function compareArchivedPostsNewestFirst(
+  left: ArchivedBlogPostSummary,
+  right: ArchivedBlogPostSummary,
+): number {
+  if (left.archivedAt !== right.archivedAt) {
+    if (left.archivedAt === null) return 1;
+    if (right.archivedAt === null) return -1;
+    return left.archivedAt < right.archivedAt ? 1 : -1;
+  }
+  return String(left.postId) < String(right.postId) ? -1 : 1;
+}
+
 export function createInMemoryBlogPostOperationsStore(seed: {
   /**
    * Content fields (`title`/`slug`/`excerpt`) are optional and default to
@@ -1727,16 +1744,7 @@ export function createInMemoryBlogPostOperationsStore(seed: {
               ) ?? null,
           })
         )
-        // Newest first, as D1 orders by `archived_at DESC, post_id ASC`.
-        // SQLite puts a missing time last in a descending order.
-        .sort((left, right) => {
-          if (left.archivedAt !== right.archivedAt) {
-            if (left.archivedAt === null) return 1;
-            if (right.archivedAt === null) return -1;
-            return left.archivedAt < right.archivedAt ? 1 : -1;
-          }
-          return String(left.postId) < String(right.postId) ? -1 : 1;
-        });
+        .sort(compareArchivedPostsNewestFirst);
     },
     async findApproval(approvalId) {
       return approvals.get(approvalId) ?? null;

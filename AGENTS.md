@@ -47,11 +47,6 @@ schemas, generated artifacts, executable tests, and runtime behavior remain
 authoritative. The shared graph indexes code only, so agents must still read
 `CONTEXT.md` and relevant ADRs. See `docs/agents/graphify.md`.
 
-### Store contract suites
-
-A new store write gets a case in the shared store contract suite, which runs
-against both the in-memory store and D1. See `docs/agents/store-contracts.md`.
-
 ### Local checks
 
 Before a push, run the local check for every Product CI step. See

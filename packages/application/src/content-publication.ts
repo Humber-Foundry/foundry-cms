@@ -1183,15 +1183,15 @@ export function createInMemoryContentPublicationStore(): ContentPublicationStore
             (current.leaseExpiresAt === null ||
               current.leaseExpiresAt <= options.expectedLeaseValidAt)))
       ) {
-        return current ?? publication;
+        return current;
       }
       if (
         (options?.expectedStatus !== undefined &&
-          current?.status !== options.expectedStatus) ||
+          current.status !== options.expectedStatus) ||
         (options?.expectedUpdatedAt !== undefined &&
-          current?.updatedAt !== options.expectedUpdatedAt)
+          current.updatedAt !== options.expectedUpdatedAt)
       ) {
-        return current ?? publication;
+        return current;
       }
       if (current.status === "verified-live") {
         return current;

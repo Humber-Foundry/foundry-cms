@@ -798,14 +798,14 @@ export function createInMemoryMediaContentCoordinator(): InMemoryMediaContentCoo
  *
  * In D1 these are site rows (`blog_posts`, `blog_post_revisions`), so a post
  * id belongs to the whole site, not to one workspace. Give the stores of one
- * site the same ledger to get that behaviour in memory (#429).
+ * site the same state to get that behaviour in memory (#429).
  */
-export type InMemoryBlogPostSiteLedger = Readonly<{
+export type InMemoryBlogPostSiteState = Readonly<{
   aggregates: Map<BlogPostId, BlogPostAggregateState>;
   postRevisionIds: Set<string>;
 }>;
 
-export function createInMemoryBlogPostSiteLedger(): InMemoryBlogPostSiteLedger {
+export function createInMemoryBlogPostSiteState(): InMemoryBlogPostSiteState {
   return { aggregates: new Map(), postRevisionIds: new Set() };
 }
 
@@ -813,15 +813,15 @@ export function createInMemoryContentRevisionStore({
   isMediaOccurrenceCurrent = async () => true,
   isMediaAssetAvailable = async () => true,
   mediaContentCoordinator,
-  blogPostSiteLedger = createInMemoryBlogPostSiteLedger(),
+  blogPostSiteState = createInMemoryBlogPostSiteState(),
 }: {
   isMediaOccurrenceCurrent?: (
     occurrence: NonNullable<PersistContentRevisionCommand["mediaOccurrence"]>,
   ) => Promise<boolean>;
   isMediaAssetAvailable?: (assetId: string) => Promise<boolean>;
   mediaContentCoordinator?: InMemoryMediaContentCoordinator;
-  /** Share one ledger between the stores of one site. */
-  blogPostSiteLedger?: InMemoryBlogPostSiteLedger;
+  /** Share one site state between the stores of one site. */
+  blogPostSiteState?: InMemoryBlogPostSiteState;
 } = {}): ContentRevisionStore {
   const revisions = new Map<number, ContentRevision>();
   const receipts = new Map<
@@ -831,8 +831,8 @@ export function createInMemoryContentRevisionStore({
   let currentRevision = 0;
   let ownerActorId: ContentActorId | undefined;
   const collaborators = new Set<ContentActorId>();
-  const blogPosts = blogPostSiteLedger.aggregates;
-  const postRevisionIds = blogPostSiteLedger.postRevisionIds;
+  const blogPosts = blogPostSiteState.aggregates;
+  const postRevisionIds = blogPostSiteState.postRevisionIds;
 
   return {
     async initialize(initialRevision, initialOwnerActorId) {
