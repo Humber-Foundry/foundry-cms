@@ -143,8 +143,11 @@ function isOutboxEdit(
     typeof value.baseValue === "string" &&
     (!("language" in value) || typeof value.language === "string") &&
     // The English a French text was checked against (#300). A record
-    // written before #300 has none.
-    (!("basis" in value) || typeof value.basis === "string")
+    // written before #300 has none. `null`: the translation has no basis
+    // (#391).
+    (!("basis" in value) ||
+      typeof value.basis === "string" ||
+      value.basis === null)
   );
 }
 

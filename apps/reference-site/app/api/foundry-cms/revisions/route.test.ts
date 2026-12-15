@@ -11,6 +11,7 @@ import {
 } from "@humber-foundry/application";
 import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 import {
+  createRichTextDocumentFromPlainText,
   homePage,
   referenceSiteDefinition,
   serializeRichTextDocument,
@@ -1259,6 +1260,58 @@ describe("content revision endpoint", () => {
     expect(response.status).toBe(201);
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ edits: [edit] }),
+    );
+  });
+
+  it("passes on basis null for a translation with no basis (#391)", async () => {
+    mocks.save.mockResolvedValue({
+      workspaceId: "workspace_home",
+      revision: 3,
+      bookmark: "d1-bookmark",
+      definition: { schemaVersion: "1.8.0" },
+      inputs: {
+        contentHash: "abc",
+        schemaVersion: "1.8.0",
+        rendererVersion: "renderer-a",
+        productionBase: "published-a",
+      },
+    });
+    const edits = [
+      {
+        path: "section_hero.title",
+        format: "plainText",
+        value: "Titre",
+        language: "fr",
+        basis: null,
+      },
+      {
+        path: "section_contact.body",
+        format: "richText",
+        value: serializeRichTextDocument(
+          createRichTextDocumentFromPlainText("Écrivez-nous."),
+        ),
+        language: "fr",
+        basis: null,
+      },
+    ];
+
+    const response = await POST(
+      request({
+        workspaceId: "workspace_home",
+        schemaVersion: "1.8.0",
+        baseRevision: 2,
+        edits,
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: [
+          expect.objectContaining({ path: "section_hero.title", basis: null }),
+          expect.objectContaining({ path: "section_contact.body", basis: null }),
+        ],
+      }),
     );
   });
 

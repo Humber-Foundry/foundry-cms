@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applySiteDefinitionEdits,
   clearTranslation,
   createDefaultPageSection,
   findTranslation,
@@ -10,6 +11,7 @@ import {
   remapPageSectionNestedIds,
   serializeRichTextDocument,
   toPageComposition,
+  translationSaveChanges,
   toPageCompositionIdentity,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -33,7 +35,9 @@ import {
   recoverStaleEdits,
   resolveStructuralRecovery,
   synchronizeStaleEdits,
+  translationsToCheckNote,
   upgradeLegacyRichTextRecoveryEdit,
+  withFieldCheckedBasis,
   withFieldRecordsFromStructure,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
@@ -1094,6 +1098,55 @@ describe("stale edit recovery", () => {
           value: noTranslation,
         },
       ]);
+    });
+
+    // #391: recovery runs the same field checks as the save. A basis the
+    // field refuses is dropped, the French text is kept, and the next save
+    // does not fail on it. A page's SEO title allows 300 characters.
+    it("asks the owner to check when recovery took out a basis (#391)", () => {
+      const seoTitle = `${homePage(twoLanguages).id}.seo.title`;
+      const edit = {
+        path: seoTitle,
+        language: "fr",
+        format: "plainText" as const,
+        baseValue: noTranslation,
+        value: "Titre en français",
+        basis: "a".repeat(301),
+      };
+
+      expect(withFieldCheckedBasis(twoLanguages, edit)).toEqual({ ...edit, basis: null });
+      expect(
+        withFieldCheckedBasis(twoLanguages, { ...edit, basis: "a".repeat(300) }),
+      ).toEqual({ ...edit, basis: "a".repeat(300) });
+      expect(translationsToCheckNote(true)).toBe(
+        " One or more translations need checking: the text they were checked against no longer fits its field.",
+      );
+      expect(translationsToCheckNote(false)).toBe("");
+    });
+
+    it("drops a recovered basis the field refuses and keeps the French text", () => {
+      const seoTitle = `${homePage(twoLanguages).id}.seo.title`;
+      const recovered = applyRecoveryEdit(twoLanguages, {
+        path: seoTitle,
+        language: "fr",
+        format: "plainText",
+        baseValue: noTranslation,
+        value: "Titre en français",
+        basis: "a".repeat(301),
+      });
+
+      expect(recovered).not.toBeNull();
+      const translation = findTranslation(recovered!, "fr", seoTitle);
+      expect(translation?.value).toBe("Titre en français");
+      expect(translation?.basis).not.toBe("a".repeat(301));
+      expect(
+        applySiteDefinitionEdits(
+          twoLanguages,
+          translationSaveChanges(twoLanguages, recovered!, installedPageComponentRegistry).edits,
+          undefined,
+          installedPageComponentRegistry,
+        ).ok,
+      ).toBe(true);
     });
   });
 });
