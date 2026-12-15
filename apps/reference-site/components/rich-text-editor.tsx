@@ -408,8 +408,9 @@ export function RichTextEditor({
           </button>
         )}
       </div>
-      <EditorContent editor={editor} />
+      {/* Before the body, so a screen reader reads the warning first. */}
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
+      <EditorContent editor={editor} />
       {changedElsewhere ? (
         <ChangedElsewhereNotice
           ref={noticeRef}

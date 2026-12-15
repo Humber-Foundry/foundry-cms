@@ -620,6 +620,88 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
+  // The orchestrator's ruling (#427, Codex round 1): the button drops only
+  // this text's unsent typing. That typing never reached the draft, so there
+  // is no undo step for it. Other edits stay as they are.
+  it("drops only this text's unsent typing when the button is pressed, and keeps the owner's other edit", async () => {
+    const workspaceId = `workspace_canvas_merge_drop_one_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+
+    // The owner changes the eyebrow and leaves it: that edit is in the draft.
+    const eyebrowText = typeWithoutLeaving(editor.host, eyebrow, "Owner's eyebrow", 3);
+    eyebrowText.blur();
+    await waitFor(
+      () => fieldText(route.stored(), eyebrow, language) === "Owner's eyebrow",
+      "the owner's eyebrow to be saved",
+    );
+
+    // Then types in the title without leaving it, and another tab changes it.
+    const typing = typeWithoutLeaving(editor.host, title, "Owner's headline", 5);
+    const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(
+      () => changedMessage(editor.host, title) !== null,
+      "the changed-in-another-tab message",
+    );
+    const revision = route.revision();
+
+    const load = [
+      ...changedMessage(editor.host, title)!.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === useOtherTabText)!;
+    await userEvent.click(load);
+    await waitFor(
+      () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+      "the other tab's headline in the title",
+    );
+    typing.blur();
+    await settle();
+
+    // Nothing was sent: the title keeps the other tab's text, and the
+    // eyebrow keeps the owner's edit, in the draft and on the canvas.
+    expect(route.revision()).toBe(revision);
+    expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+    expect(fieldText(route.stored(), eyebrow, language)).toBe("Owner's eyebrow");
+    expect(canvasText(editor.host, eyebrow)?.textContent).toBe("Owner's eyebrow");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change", async () => {
+    const workspaceId = `workspace_canvas_merge_back_to_start_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    const original = canvasText(editor.host, title)!.textContent!;
+
+    // A click gives the frame the keyboard focus, so Backspace reaches the
+    // text. The owner adds one letter, and another tab changes the title.
+    await userEvent.click(canvasText(editor.host, title)!);
+    const typing = typeWithoutLeaving(editor.host, title, `${original}s`, original.length + 1);
+    const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(
+      () => changedMessage(editor.host, title) !== null,
+      "the changed-in-another-tab message",
+    );
+
+    // After the message, the owner removes the letter: the text is the
+    // title from before the other tab's change. The owner's text wins.
+    await userEvent.keyboard("{Backspace}");
+    expect(typing.textContent).toBe(original);
+    typing.blur();
+    await waitFor(
+      () => fieldText(route.stored(), title, language) === original,
+      "the owner's title to be saved",
+    );
+    expect(canvasText(editor.host, title)?.textContent).toBe(original);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("never shows the message on a text with no conflict", async () => {
     const workspaceId = `workspace_canvas_merge_none_${language}`;
     await clearContentEditorOutbox(workspaceId);
@@ -747,6 +829,26 @@ describe.each([
     expect(bodyMessage(editor.host)).toBeNull();
     await clearContentEditorOutbox(workspaceId);
   });
+  it("puts the rich-text body's status region before the body", async () => {
+    const workspaceId = `workspace_canvas_merge_body_region_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+    const region = canvasOf(editor.host)!.querySelector<HTMLElement>(
+      `[data-rendered-rich-text-editor="${contact}"] [role="status"][aria-live="polite"]`,
+    );
+    expect(region).not.toBeNull();
+    // A screen reader reads the page in order: the warning comes first.
+    expect(
+      region!.compareDocumentPosition(canvasBody(editor.host)!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("saves the owner's typing in the rich-text body over the other tab's text as one undo step", async () => {
     const workspaceId = `workspace_canvas_merge_body_owner_${language}`;
     await clearContentEditorOutbox(workspaceId);
@@ -1142,6 +1244,29 @@ describe.each([
       await settle();
       expect(fieldText(route.stored(), newsletterTitle, language)).toBe("Title from another tab");
       expect(route.revision()).toBe(revision);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_back_to_start_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+      const original = typed.slice(0, -" now".length);
+
+      await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
+      expect(field.value).toBe(original);
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === original,
+        "the owner's title to be saved",
+      );
+      field.blur();
+      await settle();
+      expect(fieldText(route.stored(), newsletterTitle, language)).toBe(original);
+      expect(field.value).toBe(original);
       await clearContentEditorOutbox(workspaceId);
     });
 

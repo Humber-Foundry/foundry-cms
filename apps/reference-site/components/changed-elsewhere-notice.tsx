@@ -35,8 +35,9 @@ export function focusStaysIn(
 /**
  * A polite status region for screen readers, hidden on screen. It is always
  * there and empty while there is nothing to say, so a screen reader reads
- * the message once, when it appears. On the canvas it goes before the
- * text, so the marks after a text ("needs French") stay next to it.
+ * the message once, when it appears. It goes before the text, so a screen
+ * reader reads the warning first, and the marks after a text ("needs
+ * French") stay next to it.
  */
 export function ChangedElsewhereAnnouncer({ shown }: { shown: boolean }) {
   return (

@@ -107,6 +107,10 @@ export function InlineText({
   // owner makes: typing, deleting, pasting, undo, and IME input. A visit
   // with no input commits nothing, whatever the read gives (#357).
   const changed = useRef(false);
+  // True when the owner typed after the message showed. From that keystroke
+  // the owner's text wins, also when it is the text from before the other
+  // tab's change.
+  const typedAfterMessage = useRef(false);
 
   // Puck treats a press on the canvas as the start of a section drag; the
   // portal makes this element interactive instead, exactly like the rich-text
@@ -182,13 +186,15 @@ export function InlineText({
     }
     lastCommitted.current = latest;
     changed.current = false;
+    typedAfterMessage.current = false;
     setChangedElsewhere(false);
   };
 
   /**
    * The message's button: loads the draft's text for this field, which is
-   * the other tab's text, and puts the caret back in the text. Nothing the
-   * owner typed is sent.
+   * the other tab's text, and puts the caret back in the text. It drops this
+   * text's unsent typing with no undo step, because that typing never
+   * reached the draft (the orchestrator's ruling, #427).
    */
   const loadOtherTabText = () => {
     const element = ref.current;
@@ -264,10 +270,15 @@ export function InlineText({
   const commit = () => {
     if (changed.current) {
       const next = readValue();
-      // An edit the owner then removed leaves the stored value as it was. A
-      // text that already says what the editor holds sends nothing.
-      if (next !== lastCommitted.current && next !== latestValue.current) {
+      // An edit the owner then removed leaves the stored value as it was,
+      // unless the owner typed after the message: then the owner's text wins
+      // over the other tab's. A text that already says what the editor holds
+      // sends nothing.
+      const ownerTextWins =
+        next !== lastCommitted.current || typedAfterMessage.current;
+      if (ownerTextWins && next !== latestValue.current) {
         changed.current = false;
+        typedAfterMessage.current = false;
         if (onCommit(next)) {
           lastCommitted.current = next;
           setChangedElsewhere(false);
@@ -320,10 +331,13 @@ export function InlineText({
         // typing is still in the text and is not sent yet.
         if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
+        typedAfterMessage.current = false;
         onSelectSection?.();
       }}
       onInput={() => {
         changed.current = true;
+        // The message element is there only while the message shows.
+        if (messageRef.current !== null) typedAfterMessage.current = true;
       }}
       onBlur={(event) => leave(event.relatedTarget)}
       onClick={(event) => {
