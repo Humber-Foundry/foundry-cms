@@ -56,6 +56,8 @@ export function createBlogPostDefinition(
   if (definition.blog.posts.some(({ slug }) => slug === post.slug)) {
     throw new BlogPostSchemaError("slug_already_exists");
   }
+  const { languages: given, ...fields } = post;
+  const languages = postLanguages(definition, given);
   return requireValid({
     ...definition,
     blog: {
@@ -63,7 +65,8 @@ export function createBlogPostDefinition(
       posts: [
         ...definition.blog.posts,
         {
-          ...post,
+          ...fields,
+          ...(languages === undefined ? {} : { languages }),
           revision: 1,
           collectionState: "active",
           targetVisibility: "public",
@@ -71,6 +74,27 @@ export function createBlogPostDefinition(
       ],
     },
   }, isDefinition);
+}
+
+/**
+ * The `languages` a post stores. A list that names every site language is
+ * stored as no list, because no list means every language (ADR-0056). So a
+ * post the owner shows in every language again has the same stored form as
+ * a post that was never limited (#398). The create and the edit of a post
+ * both store their list through it.
+ */
+function postLanguages(
+  definition: SiteDefinition,
+  languages: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> | undefined {
+  if (languages === undefined) return undefined;
+  const { available } = definition.site.languages;
+  // Only an exact list collapses. A list with an unknown language or a
+  // language named twice stays, so the site validator refuses it.
+  return languages.length === available.length &&
+    available.every((language) => languages.includes(language))
+    ? undefined
+    : languages;
 }
 
 export function editBlogPostDefinition(
@@ -107,7 +131,10 @@ export function editBlogPostDefinition(
   // new main image must not bring that old text back. Then the new post: a
   // translation whose field the replacement no longer has, such as the
   // description of a removed main image, is taken out.
-  const languages = replacement.languages ?? current.languages;
+  const languages = postLanguages(
+    definition,
+    replacement.languages ?? current.languages,
+  );
   const { translations } = prunePostTranslations(definition, postId).blog
     .posts[index]!;
   posts[index] = {

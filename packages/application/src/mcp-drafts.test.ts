@@ -7,6 +7,7 @@ import {
   createRichTextDocumentFromPlainText,
   createSiteId,
   findPageById,
+  findTranslation,
   foundationPageComponentRegistry,
   homePage,
   isMintedPageId,
@@ -15,6 +16,7 @@ import {
   listTranslatableSiteFields,
   mintedPageId,
   referenceSiteDefinition,
+  setTranslationEntry,
   translationWork,
   type PageComponentRegistry,
   type PageSection,
@@ -3678,6 +3680,71 @@ describe("MCP writes in one language", () => {
     );
   }
 
+  it("reads a translation with no basis as out of date, with no basis (#391)", async () => {
+    // A translation whose basis the field refused was stored with none. It
+    // was not checked against any English, so it is listed to check.
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: setTranslationEntry(twoLanguages, "fr", "section_hero.title", {
+        value: "Une bonne idée.",
+      }),
+    });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-language-no-basis-0001" },
+        context,
+      ),
+    );
+
+    const item = (await listed(fixtureValue, opened.workspaceId)).items.find(
+      ({ path }) => path === "section_hero.title",
+    );
+    expect(item).toMatchObject({ status: "outOfDate", value: "Une bonne idée." });
+    expect(item).not.toHaveProperty("basis");
+  });
+
+  it("gives new French text written through MCP the current English as its basis (#391)", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: setTranslationEntry(twoLanguages, "fr", "section_hero.title", {
+        value: "Une bonne idée.",
+      }),
+    });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-language-no-basis-0002" },
+        context,
+      ),
+    );
+    const english = listTranslatableSiteFields(
+      await definitionOf(fixtureValue, opened.workspaceId),
+    ).find(({ path }) => path === "section_hero.title")!.value;
+
+    resultOf(
+      await fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-language-no-basis-0002",
+          operations: [
+            { op: "set", field: "section_hero.title", value: "Une meilleure idée.", language: "fr" },
+          ] as never,
+        },
+        context,
+      ),
+    );
+
+    const after = await definitionOf(fixtureValue, opened.workspaceId);
+    expect(findTranslation(after, "fr", "section_hero.title")).toEqual({
+      value: "Une meilleure idée.",
+      basis: english,
+    });
+    expect(
+      (await listed(fixtureValue, opened.workspaceId)).items.map(({ path }) => path),
+    ).not.toContain("section_hero.title");
+  });
+
   it("lists the missing French texts, writes them, and the list becomes empty", async () => {
     const { fixtureValue, workspaceId, principalValue } = await openedDraft(
       "open-language-list-0001",
@@ -4558,7 +4625,15 @@ describe("MCP blog writes in one language", () => {
     );
 
     const after = await current();
-    expect(stored(after, created.postId).languages).toEqual(["en", "fr"]);
+    // A list that names every site language is stored as no list (#398),
+    // the same as pages. No list means every language, so the post is
+    // shown in English and in French.
+    expect("languages" in stored(after, created.postId)).toBe(false);
+    for (const language of ["en", "fr"]) {
+      expect(
+        languageView(after, language).definition.blog.posts.map(({ id }) => id),
+      ).toContain(created.postId);
+    }
     expect(
       translationWork(after, "fr").find(
         ({ path }) => path === `${created.postId}.title`,
@@ -4572,6 +4647,78 @@ describe("MCP blog writes in one language", () => {
     expect(
       languageView(after, "en").definition.blog.posts.map(({ id }) => id),
     ).toContain(created.postId);
+  });
+
+  it("stores the languages of foundry.blog.update by the page rule (#398)", async () => {
+    const { current, postId, update } = await draftWithPost("blog-languages-rule");
+
+    // Some languages: the list is stored as it is.
+    await update(1, "some", { post: { ...post, languages: ["en"] } });
+    expect(stored(await current(), postId).languages).toEqual(["en"]);
+
+    // No list: the stored list is kept.
+    await update(2, "none", { post });
+    expect(stored(await current(), postId).languages).toEqual(["en"]);
+
+    // Every site language: stored as no list, which means every language.
+    await update(3, "every", { post: { ...post, languages: ["fr", "en"] } });
+    const after = await current();
+    expect("languages" in stored(after, postId)).toBe(false);
+    for (const language of ["en", "fr"]) {
+      expect(
+        languageView(after, language).definition.blog.posts.map(({ id }) => id),
+      ).toContain(postId);
+    }
+  });
+
+  it("stores the languages of foundry.blog.create by the page rule (#398)", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-blog-create-languages" },
+        context,
+      ),
+    );
+    const current = () =>
+      fixtureValue.workspaces
+        .get(workspaceId)!
+        .queries.getCurrent()
+        .then(({ definition }) => definition);
+
+    // Every site language: stored as no list, which means every language.
+    const every = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-languages-every",
+          post: { ...post, languages: ["fr", "en"] },
+        },
+        context,
+      ),
+    );
+    expect("languages" in stored(await current(), every.postId)).toBe(false);
+
+    // French only: stored as it is.
+    const frenchOnly = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "create-blog-languages-french",
+          post: { ...french, slug: "journee-portes-ouvertes", languages: ["fr"] },
+          language: "fr",
+        },
+        context,
+      ),
+    );
+    expect(stored(await current(), frenchOnly.postId).languages).toEqual(["fr"]);
   });
 
   it("refuses a French create that would show the post in English too, and writes nothing", async () => {

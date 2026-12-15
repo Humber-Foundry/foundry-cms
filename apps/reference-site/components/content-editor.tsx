@@ -57,6 +57,8 @@ import { sendContentRevisionAttempt } from "../src/content-revision-client";
 import {
   addRecoveryConflicts,
   applyRecoveryEdit,
+  translationsToCheckNote,
+  withFieldCheckedBasis,
   applyStructuralRecovery,
   clearStaleEdits,
   comparableRecoveryBaseValue,
@@ -82,6 +84,7 @@ import {
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
@@ -111,7 +114,18 @@ import {
   sectionIdOfFieldPath,
 } from "../src/editor-language";
 import { OutOfDateMark } from "./inline-text";
-import { outOfDateLabel, TranslationCheck } from "./translation-check";
+import {
+  notCheckedLabel,
+  outOfDateLabel,
+  TranslationCheck,
+  translationCheckLabel,
+} from "./translation-check";
+import {
+  TranslationFieldCheck,
+  TranslationFieldMarks,
+  translationMarkIds,
+  useOpenTranslationChecks,
+} from "./translation-field-mark";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
 import { DesignDestination } from "./design-destination";
@@ -465,6 +479,17 @@ export function ContentEditor({
   );
   const missingTexts = pageTexts.missing;
   const outOfDateTexts = pageTexts.outOfDate;
+  // The texts among them that were not checked against any default-language
+  // text, so their mark says "Not checked yet" (#391).
+  const notCheckedPaths = useMemo(
+    () =>
+      new Set(
+        [...languageView.outOfDate]
+          .filter(([, check]) => check.basis === undefined)
+          .map(([path]) => path),
+      ),
+    [languageView.outOfDate],
+  );
   const outOfDatePaths = useMemo(
     () => new Set(languageView.outOfDate.keys()),
     [languageView],
@@ -816,6 +841,9 @@ export function ContentEditor({
         const conflicts: StaleRecoveryConflict[] = [];
         const recovered: StaleRecoveryEdit[] = [];
         let alreadyAppliedCount = 0;
+        // Whether a recovered basis failed the field checks and was taken
+        // out (#391). The message then asks the owner to check.
+        let basisTakenOut = false;
         let recoveryDefinition = state.workingDefinition;
         /**
          * Puts recovered edits back into the draft, each where its base value
@@ -829,7 +857,11 @@ export function ContentEditor({
             orderedEdits,
             destinationValues: currentValues,
           } = planStructuralFirstRecovery(recoveryDefinition, editsToApply);
-          for (const edit of orderedEdits) {
+          for (const orderedEdit of orderedEdits) {
+            // The same field checks as the save. A basis the field refuses
+            // is taken out, and the text is kept (#391).
+            const edit = withFieldCheckedBasis(recoveryDefinition, orderedEdit);
+            if (edit !== orderedEdit) basisTakenOut = true;
             const currentValue = currentValues.get(recoveryEditKey(edit));
             if (currentValue === undefined) {
               conflicts.push({
@@ -945,7 +977,9 @@ export function ContentEditor({
         } else if (recovered.length > 0) {
           // The message names any other language, because the owner sees
           // one language at a time (#299).
-          const languages = recoveredLanguagesNote(recovered);
+          const languages =
+            recoveredLanguagesNote(recovered) +
+            translationsToCheckNote(basisTakenOut);
           setMessage(
             record.baseRevision === state.persistedRevision
               ? `Unsaved browser edits were recovered.${languages} Review and save them when ready.`
@@ -1136,7 +1170,11 @@ export function ContentEditor({
         recovery.recovered,
       );
     let recoveryDefinition = state.workingDefinition;
-    for (const edit of orderedRecovered) {
+    let basisTakenOut = false;
+    for (const orderedEdit of orderedRecovered) {
+      // The same field checks as the save (#391).
+      const edit = withFieldCheckedBasis(recoveryDefinition, orderedEdit);
+      if (edit !== orderedEdit) basisTakenOut = true;
       if (isPageCompositionSlotId(edit.path)) {
         const result = resolveStructuralRecovery(
           recoveryDefinition,
@@ -1186,7 +1224,7 @@ export function ContentEditor({
       );
     } else if (applied.length > 0) {
       setMessage(
-        `Unsaved edits were recovered in this fresh workspace.${recoveredLanguagesNote(applied)} Review and save them when ready.`,
+        `Unsaved edits were recovered in this fresh workspace.${recoveredLanguagesNote(applied)}${translationsToCheckNote(basisTakenOut)} Review and save them when ready.`,
       );
     }
     setRecoverySourcesReady(true);
@@ -2551,27 +2589,13 @@ export function ContentEditor({
   }
 
   // EN | FR in the top bar. Only a site with more than one language has it.
-  const languageSwitchNode =
-    siteLanguages.available.length < 2 ? null : (
-      <div
-        className="mode-toggle language-switch"
-        role="group"
-        aria-label="Language"
-      >
-        {siteLanguages.available.map((tag) => (
-          <button
-            key={tag}
-            type="button"
-            aria-pressed={tag === language}
-            aria-label={languageName(tag)}
-            title={`Edit in ${languageName(tag)}`}
-            onClick={() => switchLanguage(tag)}
-          >
-            {tag.toUpperCase()}
-          </button>
-        ))}
-      </div>
-    );
+  const languageSwitchNode = (
+    <LanguageSwitch
+      languages={siteLanguages.available}
+      current={language}
+      onSwitch={switchLanguage}
+    />
+  );
 
   const editedLanguageName = languageName(language);
   const defaultLanguageName = languageName(siteLanguages.default);
@@ -2659,7 +2683,10 @@ export function ContentEditor({
         // The text the caret is in changed in the default language: its old
         // and new text, next to it on the strip (decision 14).
         <div className="language-strip-check">
-          <OutOfDateMark label={outOfDateMarkLabel} labelledElsewhere />
+          <OutOfDateMark
+            label={translationCheckLabel(defaultLanguageName, focusedOutOfDate)}
+            labelledElsewhere
+          />
           <TranslationCheck
             check={focusedOutOfDate}
             defaultLanguage={siteLanguages.default}
@@ -2931,6 +2958,8 @@ export function ContentEditor({
             missingLabel={missingLabel}
             outOfDatePaths={outOfDatePaths}
             outOfDateLabel={outOfDateMarkLabel}
+            notCheckedPaths={notCheckedPaths}
+            notCheckedLabel={notCheckedLabel}
             siteLanguages={siteLanguages}
             onSectionShown={setSectionShown}
             onSectionAdded={(sectionId) => {
@@ -3049,9 +3078,7 @@ function EditorFieldGroups({
   translatedHint?(path: string): string | undefined;
 }) {
   // The out-of-date fields whose old and new text the owner has opened.
-  const [openChecks, setOpenChecks] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const { openChecks, toggleCheck } = useOpenTranslationChecks();
   const highlightedPath = highlight?.highlight?.fieldPath;
   const { highlighted: hasHighlight, ref: highlightRef } =
     useMissingTextHighlight(highlight, highlightedPath);
@@ -3151,49 +3178,18 @@ function EditorFieldGroups({
                     ) : (
                       <span id={labelId}>{field.label}</span>
                     )}
-                    {check === undefined ? null : (
-                      <span className="editor-field-translation">
-                        <button
-                          type="button"
-                          className="check-translation-mark"
-                          id={`${field.path}-outofdate`}
-                          aria-expanded={checkOpen}
-                          aria-controls={`${field.path}-check`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            setOpenChecks((current) => {
-                              const next = new Set(current);
-                              if (next.has(field.path)) next.delete(field.path);
-                              else next.add(field.path);
-                              return next;
-                            });
-                          }}
-                        >
-                          <span aria-hidden="true">↻</span> {outOfDateMark}
-                        </button>
-                      </span>
-                    )}
-                    {missing ? (
-                      <span className="editor-field-translation">
-                        <span
-                          className="needs-translation-mark"
-                          id={`${field.path}-missing`}
-                        >
-                          {missingLabel}
-                        </span>
-                        <button
-                          type="button"
-                          className="editor-field-same"
-                          disabled={editorLocked}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            onSame(field.path);
-                          }}
-                        >
-                          {sameLabel}
-                        </button>
-                      </span>
-                    ) : null}
+                    <TranslationFieldMarks
+                      path={field.path}
+                      check={check}
+                      checkOpen={checkOpen}
+                      onToggleCheck={() => toggleCheck(field.path)}
+                      outOfDateMark={outOfDateMark}
+                      missing={missing}
+                      missingLabel={missingLabel}
+                      sameLabel={sameLabel}
+                      disabled={editorLocked}
+                      onSame={() => onSame(field.path)}
+                    />
                   </>
                 );
                 // While the mark shows, the control is named by its label
@@ -3222,21 +3218,21 @@ function EditorFieldGroups({
                   );
                 // The old and the new default-language text, side by side,
                 // next to the translation (decision 14). Shown on demand.
-                const fieldCheck = checkOpen ? (
-                  <TranslationCheck
-                    id={`${field.path}-check`}
-                    check={check!}
+                const fieldCheck = (
+                  <TranslationFieldCheck
+                    path={field.path}
+                    check={check}
+                    open={checkOpen}
                     defaultLanguage={defaultLanguage}
                     disabled={editorLocked}
                     onStillCorrect={() => onStillCorrect(field.path)}
                   />
-                ) : null;
+                );
                 // A hint a screen reader never reaches is not a hint. Name it
                 // ahead of the error so the control reads out what the field
                 // is for before what is wrong with it.
                 const fieldDescribedBy = [
-                  ...(missing ? [`${field.path}-missing`] : []),
-                  ...(check === undefined ? [] : [`${field.path}-outofdate`]),
+                  ...translationMarkIds(field.path, missing, check !== undefined),
                   ...(hintText === "" ? [] : [`${field.path}-hint`]),
                   `${field.path}-error`,
                 ].join(" ");

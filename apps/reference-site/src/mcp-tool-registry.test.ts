@@ -1443,6 +1443,57 @@ describe("the English a translation was checked against (#300)", () => {
       expect(schemaPropertyNames(input)).not.toContain("basis");
     }
   });
+  it("refuses a translation write that carries basis null (#391)", () => {
+    // Only the page editor's save may store a translation with no basis.
+    const validate = mcpToolInputValidators["foundry.content.patch"]!;
+    const installed = {
+      installedSectionTypes: installedPageComponentRegistry.allowedComponents,
+    };
+    const write = (operation: Record<string, unknown>) => ({
+      workspaceId: "workspace_a",
+      expectedRevision: 0,
+      idempotencyKey: "11111111-1111-4111-8111-111111111111",
+      operations: [
+        { op: "set", field: "section_hero.title", value: "Titre", language: "fr", ...operation },
+      ],
+    });
+
+    expect(validate.call(installed, write({}))).toBe(true);
+    expect(validate.call(installed, write({ basis: null }))).toBe(false);
+  });
+
+  it("returns a translation to check with no basis (#391)", () => {
+    const list = registry()
+      .list(principal([mcpInitialScope, mcpContentDraftScope]))
+      .find(({ name }) => name === "foundry.translation.list")!;
+    const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
+      list.outputSchema,
+    );
+
+    expect(
+      validate({
+        contractVersion: "foundry.mcp.v1",
+        invocationId: "invocation-no-basis",
+        result: {
+          workspaceId: "workspace_a",
+          revision: 1,
+          language: "fr",
+          items: [
+            {
+              path: "section_hero.title",
+              label: "Hero title",
+              owner: { kind: "page", pageId: homePage(referenceSiteDefinition).id },
+              status: "outOfDate",
+              format: "plainText",
+              defaultValue: "A new title",
+              value: "Un titre",
+            },
+          ],
+        },
+        meta: { replayed: false, observedAt: "2026-07-29T20:00:00.000Z" },
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("precompiled MCP tool input validators (#290)", () => {

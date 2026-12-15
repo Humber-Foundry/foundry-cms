@@ -89,13 +89,18 @@ function canonicalJson(value: unknown): string {
  *
  * `basis` is a copy of the default-language value when the translation was
  * written or last confirmed (decision 14). The translation is out of date when
- * the current default-language value is no longer the same.
+ * the current default-language value is no longer the same. A translation
+ * with no `basis` was not checked against any default-language text, so it
+ * is always out of date (#391).
  */
 export function isTranslationOutOfDate(
   translation: Translation,
   currentDefaultValue: TranslationText,
 ): boolean {
-  return canonicalJson(translation.basis) !== canonicalJson(currentDefaultValue);
+  return (
+    translation.basis === undefined ||
+    canonicalJson(translation.basis) !== canonicalJson(currentDefaultValue)
+  );
 }
 
 function ownerTranslations(
@@ -214,7 +219,10 @@ export function setTranslationEntry(
     throw new TranslationRefusedError("translation_field_invalid");
   }
   const plain = field.format === "plainText";
-  if ((typeof value === "string") !== plain || (typeof basis === "string") !== plain) {
+  if (
+    (typeof value === "string") !== plain ||
+    (basis !== undefined && (typeof basis === "string") !== plain)
+  ) {
     throw new TranslationRefusedError("translation_value_invalid");
   }
   return withTranslationEntry(definition, field, language, { value, basis });
@@ -228,10 +236,11 @@ function withTranslationEntry(
   { value, basis }: Translation,
 ): SiteDefinition {
   const path = field.path;
-  const entry: Translation = {
-    value: structuredClone(value),
-    basis: structuredClone(basis),
-  };
+  // A translation with no basis stores no `basis` key (#391).
+  const entry: Translation =
+    basis === undefined
+      ? { value: structuredClone(value) }
+      : { value: structuredClone(value), basis: structuredClone(basis) };
   const withEntry = <Owner extends Readonly<{ translations?: Translations }>>(
     owner: Owner,
   ): Owner => ({
@@ -675,7 +684,11 @@ function requireTranslationType(
   field: Pick<TranslatableSiteField, "format">,
   translation: Translation,
 ): void {
-  for (const text of [translation.value, translation.basis]) {
+  const texts =
+    translation.basis === undefined
+      ? [translation.value]
+      : [translation.value, translation.basis];
+  for (const text of texts) {
     if (field.format === "plainText") {
       if (typeof text !== "string") refuse("translation_type_invalid");
     } else {
@@ -1020,8 +1033,12 @@ export type EditorLanguageView = Readonly<{
 
 /** One translation to check: what it was written against, and what is there now. */
 export type OutOfDateTranslation = Readonly<{
-  /** The default-language text when the translation was written. */
-  basis: TranslationText;
+  /**
+   * The default-language text when the translation was written. Absent when
+   * the translation was not checked against any default-language text
+   * (#391): the editor then shows it as not checked yet.
+   */
+  basis?: TranslationText;
   /** The default-language text now. */
   current: TranslationText;
   /** The translation as it is stored. */
@@ -1071,7 +1088,7 @@ export function editorLanguageView(
       continue;
     }
     outOfDate.set(field.path, {
-      basis: translation.basis,
+      ...(translation.basis === undefined ? {} : { basis: translation.basis }),
       current: field.value,
       value: translation.value,
     });
@@ -1094,8 +1111,11 @@ export type TranslationWorkItem = Readonly<{
     | Readonly<{ status: "missing" }>
     | Readonly<{
         status: "outOfDate";
-        /** The default-language text when the translation was written. */
-        basis: TranslationText;
+        /**
+         * The default-language text when the translation was written.
+         * Absent when it was not checked against any (#391).
+         */
+        basis?: TranslationText;
         /** The translation as it is stored. */
         value: TranslationText;
       }>
@@ -1235,7 +1255,12 @@ export function translationWork(
       const check = outOfDate.get(field.path);
       if (check === undefined) return [];
       return [
-        { ...base, status: "outOfDate", basis: check.basis, value: check.value },
+        {
+          ...base,
+          status: "outOfDate",
+          ...(check.basis === undefined ? {} : { basis: check.basis }),
+          value: check.value,
+        },
       ];
     },
   );
@@ -1372,7 +1397,9 @@ export type TranslationSaveChanges = Readonly<{
  * translation `working` writes becomes a field edit that names its language,
  * with rich text serialized. Each translation it takes out from a stored
  * field is listed in `cleared`. The server sets each `basis` again when it
- * writes, unless the edit carries the `basis` the owner checked (#300).
+ * writes, unless the edit carries the `basis` the owner checked (#300). A
+ * working translation with no `basis` gives `basis: null`, so the server
+ * stores it with no basis and it stays out of date (#391).
  *
  * This is the only function that turns translation changes into save edits.
  * The page editor calls it. The MCP write tools (#298) must call it too.
@@ -1399,13 +1426,18 @@ export function translationSaveChanges(
   const workingTranslations = everyTranslation(working);
   // A translation checked against other text than the save leaves carries
   // that text as its `basis`, compared in its stored form. Otherwise the
-  // server sets the same basis itself, so the edit carries none.
-  const checkedAgainst = (language: string, path: string) => {
-    const basis = workingTranslations.get(JSON.stringify([language, path]))
-      ?.translation.basis;
-    return basis === undefined || canonicalJson(basis) === savedDefault.get(path)
-      ? undefined
-      : basis;
+  // server sets the same basis itself, so the edit carries none. A
+  // translation with no basis carries `null` (#391).
+  const checkedAgainst = (
+    language: string,
+    path: string,
+  ): TranslationText | null | undefined => {
+    const translation = workingTranslations.get(JSON.stringify([language, path]))
+      ?.translation;
+    if (translation === undefined) return undefined;
+    const { basis } = translation;
+    if (basis === undefined) return null;
+    return canonicalJson(basis) === savedDefault.get(path) ? undefined : basis;
   };
   // A translation can only be cleared from a field the stored draft has.
   const storedPaths = new Set(
@@ -1426,14 +1458,19 @@ export function translationSaveChanges(
               language,
               ...(basis === undefined
                 ? {}
-                : { basis: serializeRichTextDocument(basis as RichTextDocument) }),
+                : {
+                    basis:
+                      basis === null
+                        ? null
+                        : serializeRichTextDocument(basis as RichTextDocument),
+                  }),
             }
           : {
               path,
               format,
               value: value as string,
               language,
-              ...(basis === undefined ? {} : { basis: basis as string }),
+              ...(basis === undefined ? {} : { basis: basis as string | null }),
             },
       ];
     }),

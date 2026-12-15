@@ -78,6 +78,13 @@ type CanvasTextContext = Readonly<{
   outOfDatePaths: ReadonlySet<string>;
   /** The out-of-date mark, such as "English changed — check this". */
   outOfDateLabel: string;
+  /**
+   * The field paths among `outOfDatePaths` whose translation was not
+   * checked against any default-language text (#391).
+   */
+  notCheckedPaths: ReadonlySet<string>;
+  /** The mark beside such a text: "Not checked yet — check this". */
+  notCheckedLabel: string;
   /** The site's languages, and the one the owner edits in. */
   siteLanguages: SiteLanguages | undefined;
   language: string | undefined;
@@ -86,12 +93,21 @@ type CanvasTextContext = Readonly<{
   onTextFocus(fieldPath: string): void;
 }>;
 
+/** The mark of one canvas text to check (#391). */
+function canvasCheckLabel(context: CanvasTextContext, fieldPath: string): string {
+  return context.notCheckedPaths.has(fieldPath)
+    ? context.notCheckedLabel
+    : context.outOfDateLabel;
+}
+
 const CanvasText = createContext<CanvasTextContext>({
   page: undefined,
   missingPaths: new Set(),
   missingLabel: "",
   outOfDatePaths: new Set(),
   outOfDateLabel: "",
+  notCheckedPaths: new Set(),
+  notCheckedLabel: "",
   siteLanguages: undefined,
   language: undefined,
   onSectionShown: () => undefined,
@@ -117,7 +133,7 @@ function useCanvasTextProps(section: PageSection) {
           : undefined,
       outOfDateMark:
         fieldPath !== undefined && context.outOfDatePaths.has(fieldPath)
-          ? context.outOfDateLabel
+          ? canvasCheckLabel(context, fieldPath)
           : undefined,
       onFocusText: () => {
         if (fieldPath !== undefined) context.onTextFocus(fieldPath);
@@ -170,7 +186,7 @@ function TranslatableTextHolder({
         <span className="needs-translation-mark">{context.missingLabel}</span>
       ) : null}
       {context.outOfDatePaths.has(fieldPath) ? (
-        <OutOfDateMark label={context.outOfDateLabel} />
+        <OutOfDateMark label={canvasCheckLabel(context, fieldPath)} />
       ) : null}
       {children}
     </div>
@@ -1517,6 +1533,8 @@ export function VisualComponentEditor({
   missingLabel = "",
   outOfDatePaths = noMissingPaths,
   outOfDateLabel = "",
+  notCheckedPaths = noMissingPaths,
+  notCheckedLabel = "",
   siteLanguages,
   onSectionShown = ignoreSectionShown,
   onSectionAdded = ignoreSectionAdded,
@@ -1570,6 +1588,10 @@ export function VisualComponentEditor({
   outOfDatePaths?: ReadonlySet<string>;
   /** The mark beside such a text, such as "English changed — check this". */
   outOfDateLabel?: string;
+  /** The paths among those whose translation was not checked yet (#391). */
+  notCheckedPaths?: ReadonlySet<string>;
+  /** The mark beside such a text: "Not checked yet — check this". */
+  notCheckedLabel?: string;
   /**
    * The site's languages. With more than one, the section menu offers "Hide
    * in French", and a section hidden in the language shown is dimmed with a
@@ -1596,13 +1618,25 @@ export function VisualComponentEditor({
       missingLabel,
       outOfDatePaths,
       outOfDateLabel,
+      notCheckedPaths,
+      notCheckedLabel,
       siteLanguages,
       language,
       onSectionShown: (sectionId, tag, shown) =>
         sectionShownRef.current(sectionId, tag, shown),
       onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),
     }),
-    [page, missingPaths, missingLabel, outOfDatePaths, outOfDateLabel, siteLanguages, language],
+    [
+      page,
+      missingPaths,
+      missingLabel,
+      outOfDatePaths,
+      outOfDateLabel,
+      notCheckedPaths,
+      notCheckedLabel,
+      siteLanguages,
+      language,
+    ],
   );
   const initialData = useMemo(
     () => definitionToPuckData(page, installedPageComponentRegistry),

@@ -1,26 +1,57 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   formatSeoKeywords,
   imageDescriptionHint,
+  languageName,
   parseSeoKeywords,
   parseSerializedRichTextDocument,
   seoFieldHints,
   seoKeywordLimit,
   serializeRichTextDocument,
   toSeoShareImage,
+  translationSaveChanges,
   type BlogPost,
+  type BlogPostId,
+  type OutOfDateTranslation,
   type SeoMetadata,
   type SeoShareImage,
   type SerializedRichTextDocument,
+  type SiteDefinition,
+  type Translations,
+  type TranslationSaveChanges,
 } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  listOfLanguageNames,
+  translatedLanguagesByPath,
+  translationExistsHint,
+} from "../src/editor-language";
+import {
+  postLanguageView,
+  postTextPath,
+  trimmedPostTranslations,
+  withComposerPost,
+  writePostText,
+  type PostTextKey,
+} from "../src/post-composer-language";
 
 import { blogPostPlainText } from "./blog-operations";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
 import { ComposerActions, emptyRichTextBody } from "./composer";
+import { LanguageSwitch } from "./language-switch";
+import { LanguagesField } from "./languages-field";
 import { RichTextEditor } from "./rich-text-editor";
+import { outOfDateLabel } from "./translation-check";
+import {
+  TranslationFieldCheck,
+  TranslationFieldMarks,
+  translationMarkIds,
+  useOpenTranslationChecks,
+} from "./translation-field-mark";
 
 /** What the writing box hands back when the owner saves. */
 export type BlogPostDraft = Readonly<{
@@ -30,7 +61,116 @@ export type BlogPostDraft = Readonly<{
   seo: SeoMetadata;
   mainImage: SeoShareImage | null;
   body: SerializedRichTextDocument;
+  /**
+   * "This post in" (#398): the languages the post is shown in. The composer
+   * of a saved post sends it on every save. A list of every site language
+   * is stored as no list, which means every language.
+   */
+  languages?: ReadonlyArray<string>;
 }>;
+
+/**
+ * What a saved post's composer needs to write the post in each site
+ * language (#398): the draft the post is in, and the post's id.
+ */
+export type BlogPostComposerDraft = Readonly<{
+  definition: SiteDefinition;
+  postId: BlogPostId;
+}>;
+
+/** The language marks of one composer field in a language that is not the default. */
+type FieldLanguage = Readonly<{
+  path: string;
+  check: OutOfDateTranslation | undefined;
+  checkOpen: boolean;
+  onToggleCheck(): void;
+  outOfDateMark: string;
+  missing: boolean;
+  missingLabel: string;
+  sameLabel: string;
+  onSame(): void;
+  onStillCorrect(): void;
+  defaultLanguage: string;
+  disabled: boolean;
+}>;
+
+/**
+ * One text field of the composer. In the default language it is a plain
+ * `<label>` around its input. In another language it carries the page
+ * editor's marks: "needs French" with "Same in French", and the out-of-date
+ * mark that opens the old and the new default-language text. The marks are
+ * buttons, so the field is then a `<div>` and only its name is a `<label>`,
+ * as in the page editor's field list.
+ */
+function ComposerTextField({
+  id,
+  label,
+  className,
+  hint,
+  language,
+  input,
+}: {
+  id: string;
+  label: string;
+  className?: string;
+  hint?: string;
+  language: FieldLanguage | undefined;
+  /** The control. It gets the ids of the marks that describe it. */
+  input(describedBy: string | undefined): ReactNode;
+}) {
+  const hintNode =
+    hint === undefined || hint === "" ? null : (
+      <small className="composer-hint">{hint}</small>
+    );
+  if (language === undefined) {
+    return (
+      <label className={className}>
+        <span>{label}</span>
+        {hintNode}
+        {input(undefined)}
+      </label>
+    );
+  }
+  const describedBy = translationMarkIds(
+    language.path,
+    language.missing,
+    language.check !== undefined,
+  ).join(" ");
+  return (
+    <div
+      className={[className, "composer-field", language.missing ? "editor-field-missing" : ""]
+        .filter((name) => name !== undefined && name !== "")
+        .join(" ")}
+      data-field-path={language.path}
+    >
+      <span className="composer-field-name">
+        <label htmlFor={id}>{label}</label>
+        <TranslationFieldMarks
+          path={language.path}
+          check={language.check}
+          checkOpen={language.checkOpen}
+          onToggleCheck={language.onToggleCheck}
+          outOfDateMark={language.outOfDateMark}
+          missing={language.missing}
+          missingLabel={language.missingLabel}
+          sameLabel={language.sameLabel}
+          disabled={language.disabled}
+          onSame={language.onSame}
+        />
+      </span>
+      {hintNode}
+      <TranslationFieldCheck
+        path={language.path}
+        check={language.check}
+        open={language.checkOpen}
+        defaultLanguage={language.defaultLanguage}
+        disabled={language.disabled}
+        onStillCorrect={language.onStillCorrect}
+      />
+      {input(describedBy === "" ? undefined : describedBy)}
+    </div>
+  );
+}
 
 /** The web address a title suggests: lowercase words joined with hyphens. */
 function blogPostSlugFromTitle(title: string): string {
@@ -75,6 +215,7 @@ function blogPostSummary(
 export function BlogPostComposer({
   editorId,
   initialPost,
+  draft,
   media,
   busy,
   saveLabel,
@@ -84,12 +225,29 @@ export function BlogPostComposer({
   editorId: string;
   initialPost?: Pick<
     BlogPost,
-    "title" | "slug" | "excerpt" | "body" | "seo" | "mainImage"
+    | "title"
+    | "slug"
+    | "excerpt"
+    | "body"
+    | "seo"
+    | "mainImage"
+    | "languages"
+    | "translations"
   >;
+  /**
+   * The draft of a saved post. With it, a site with more than one language
+   * gets the EN | FR switch, the language marks and "This post in" (#398).
+   * A new post has none, so it is written in the default language.
+   */
+  draft?: BlogPostComposerDraft;
   media: EditorMediaContext;
   busy: boolean;
   saveLabel: string;
-  onSave(post: BlogPostDraft): void;
+  /**
+   * Save the post. `translations` holds the text written in the other
+   * languages, when there is any to write or clear.
+   */
+  onSave(post: BlogPostDraft, translations?: TranslationSaveChanges): void;
   /** What the "Cancel" control does. Every Blog screen gives it one. */
   onCancel(): void;
 }) {
@@ -104,9 +262,6 @@ export function BlogPostComposer({
   const [keywords, setKeywords] = useState(
     formatSeoKeywords(initialPost?.seo.keywords ?? []),
   );
-  // The schema refuses a longer list. Say so here, next to the box, rather
-  // than letting the save come back with a generic schema complaint.
-  const tooManyKeywords = parseSeoKeywords(keywords).length > seoKeywordLimit;
   const [shareImageUrl, setShareImageUrl] = useState(
     initialPost?.seo.shareImage?.url ?? "",
   );
@@ -127,85 +282,363 @@ export function BlogPostComposer({
   const [bodyInvalid, setBodyInvalid] = useState(false);
   const effectiveSlug = slugEdited ? slug : blogPostSlugFromTitle(title);
 
+  // The site languages, when the composer has the draft and the site has
+  // more than one. Otherwise the composer writes the default language only,
+  // and draws no language view, no switch and no language name.
+  const siteLanguages = draft?.definition.site.languages;
+  const languages =
+    siteLanguages !== undefined && siteLanguages.available.length > 1
+      ? siteLanguages
+      : undefined;
+  const defaultLanguage = siteLanguages?.default ?? "";
+  const [requestedLanguage, setRequestedLanguage] = useState(defaultLanguage);
+  const language =
+    languages?.available.includes(requestedLanguage) === true
+      ? requestedLanguage
+      : defaultLanguage;
+  const inDefaultLanguage = language === defaultLanguage;
+  // The post's text in the other languages, as the owner writes it. The
+  // form state above is the default-language text.
+  const [translations, setTranslations] = useState<Translations | undefined>(
+    initialPost?.translations,
+  );
+  // "This post in". No stored list means every language.
+  const [shownIn, setShownIn] = useState<ReadonlyArray<string>>(
+    initialPost?.languages ?? siteLanguages?.available ?? [],
+  );
+  const { openChecks, toggleCheck } = useOpenTranslationChecks();
+
+  /** The default-language post the form holds now. */
+  function defaultLanguagePost(): BlogPostDraft {
+    return {
+      title: title.trim(),
+      slug: effectiveSlug,
+      excerpt: blogPostSummary(summary, body, title.trim()),
+      seo: {
+        title: seoTitle.trim(),
+        description: seoDescription.trim(),
+        keywords: parseSeoKeywords(keywords),
+        shareImage: toSeoShareImage(shareImageUrl, shareImageAlt),
+      },
+      mainImage: toSeoShareImage(mainImageUrl, mainImageAlt),
+      body,
+    };
+  }
+
+  // The draft with this post as the form shows it now. The language view,
+  // the marks and the save are all read from it, the same as in the page
+  // editor. Its `languages` is left out, so the post's texts are shown in
+  // every language while the owner writes them.
+  const working =
+    draft === undefined
+      ? undefined
+      : withComposerPost(draft.definition, draft.postId, {
+          ...defaultLanguagePost(),
+          body: parseSerializedRichTextDocument(body),
+          ...(translations === undefined ? {} : { translations }),
+        });
+  const view =
+    working === undefined || draft === undefined || inDefaultLanguage
+      ? undefined
+      : postLanguageView(working, draft.postId, language);
+  // In the default language: which texts have a translation, so the hint
+  // can say that a change marks it for checking (spec #291 section 4.3).
+  const translatedByPath =
+    languages === undefined || !inDefaultLanguage || working === undefined
+      ? undefined
+      : translatedLanguagesByPath(working);
+
+  /** Writes one text in the language shown. */
+  function writeText(key: PostTextKey, value: Parameters<typeof writePostText>[4]) {
+    if (working === undefined || draft === undefined) return;
+    setTranslations(writePostText(working, draft.postId, language, key, value));
+  }
+
+  /**
+   * The value and the change handler of one text: the default-language
+   * form state, or the text in the language shown.
+   */
+  function text(
+    key: PostTextKey,
+    value: string,
+    setValue: (next: string) => void,
+  ): Readonly<{ value: string; onChange(next: string): void }> {
+    if (view === undefined) return { value, onChange: setValue };
+    return {
+      value: view.texts[key] ?? "",
+      onChange: (next) => writeText(key, next),
+    };
+  }
+
+  /** The marks of one text in the language shown, or `undefined`. */
+  function marksOf(key: PostTextKey): FieldLanguage | undefined {
+    if (view === undefined || draft === undefined) return undefined;
+    const editedLanguageName = languageName(language);
+    const path = postTextPath(draft.postId, key);
+    const check = view.outOfDate.get(key);
+    return {
+      path,
+      check,
+      checkOpen: openChecks.has(path),
+      onToggleCheck: () => toggleCheck(path),
+      outOfDateMark: outOfDateLabel(languageName(defaultLanguage)),
+      missing: view.missing.has(key),
+      missingLabel: `needs ${editedLanguageName}`,
+      sameLabel: `Same in ${editedLanguageName}`,
+      onSame: () => writeText(key, view.texts[key] ?? ""),
+      onStillCorrect: () => {
+        if (check !== undefined) writeText(key, check.value);
+      },
+      defaultLanguage,
+      disabled: busy,
+    };
+  }
+
+  /** A field's hint, with "French exists for this text…" in the default language. */
+  function hintOf(key: PostTextKey, hint?: string): string | undefined {
+    const translated =
+      draft === undefined
+        ? undefined
+        : translatedByPath?.get(postTextPath(draft.postId, key));
+    const parts = [
+      hint,
+      translated === undefined || translated.length === 0
+        ? undefined
+        : translationExistsHint(translated),
+    ].filter((part): part is string => part !== undefined);
+    return parts.length === 0 ? undefined : parts.join(" ");
+  }
+
+  const titleText = text("title", title, setTitle);
+  const mainImageAltText = text("mainImageAlt", mainImageAlt, setMainImageAlt);
+  const summaryText = text("excerpt", summary, setSummary);
+  const slugText = text("slug", effectiveSlug, (next) => {
+    setSlugEdited(true);
+    setSlug(next);
+  });
+  const seoTitleText = text("seoTitle", seoTitle, setSeoTitle);
+  const seoDescriptionText = text(
+    "seoDescription",
+    seoDescription,
+    setSeoDescription,
+  );
+  const keywordsText = text("seoKeywords", keywords, setKeywords);
+  const shareImageAltText = text("shareImageAlt", shareImageAlt, setShareImageAlt);
+  const bodyText = text("body", body, (next) =>
+    setBody(next as SerializedRichTextDocument),
+  );
+  // The schema refuses a longer list. Say so here, next to the box, rather
+  // than letting the save come back with a generic schema complaint.
+  const tooManyKeywords =
+    parseSeoKeywords(keywordsText.value).length > seoKeywordLimit;
+  const bodyMarks = marksOf("body");
+  // Photos are shared by every language (spec #291 section 4.5), so another
+  // language shows this note where the photo controls are.
+  const sharedPhotosNote =
+    languages === undefined ? null : (
+      <p className="composer-hint">
+        Photos are shared by {listOfLanguageNames(languages.available)}.
+      </p>
+    );
+
   return (
     <form
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave({
-          title: title.trim(),
-          slug: effectiveSlug,
-          excerpt: blogPostSummary(summary, body, title.trim()),
-          seo: {
-            title: seoTitle.trim(),
-            description: seoDescription.trim(),
-            keywords: parseSeoKeywords(keywords),
-            shareImage: toSeoShareImage(shareImageUrl, shareImageAlt),
-          },
-          mainImage: toSeoShareImage(mainImageUrl, mainImageAlt),
-          body,
-        });
+        const chosen =
+          siteLanguages?.available.filter((tag) => shownIn.includes(tag)) ?? [];
+        const isNew =
+          draft !== undefined &&
+          !draft.definition.blog.posts.some(({ id }) => id === draft.postId);
+        const post: BlogPostDraft = {
+          ...defaultLanguagePost(),
+          // Sent on every save of a saved post, so ticking every box again
+          // shows the post in every language again. A new post with no
+          // list is shown in every language, so a create sends a list only
+          // when some language is not ticked.
+          ...(draft === undefined ||
+          siteLanguages === undefined ||
+          (isNew && chosen.length === siteLanguages.available.length)
+            ? {}
+            : { languages: chosen }),
+        };
+        const saved = trimmedPostTranslations(translations);
+        const changes =
+          draft === undefined
+            ? undefined
+            : translationSaveChanges(
+                draft.definition,
+                withComposerPost(draft.definition, draft.postId, {
+                  ...defaultLanguagePost(),
+                  body: parseSerializedRichTextDocument(body),
+                  ...(saved === undefined ? {} : { translations: saved }),
+                }),
+                installedPageComponentRegistry,
+              );
+        onSave(
+          post,
+          changes === undefined ||
+            (changes.edits.length === 0 && changes.cleared.length === 0)
+            ? undefined
+            : changes,
+        );
       }}
     >
-      <label className="composer-title">
-        <span>Title</span>
-        <input
-          name="title"
-          required
-          maxLength={160}
-          placeholder="Post title"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-        />
-      </label>
-      <div className="composer-main-image">
-        <ChangePhotoField
-          label="Main image — shown large at the top of the post"
-          value={mainImageUrl}
-          onChange={setMainImageUrl}
-          media={media}
-        />
-        <label>
-          <span>Main image description</span>
-          <small className="composer-hint">
-            {imageDescriptionHint}
-          </small>
-          <input
-            name="mainImageAlt"
-            maxLength={300}
-            value={mainImageAlt}
-            onChange={(event) => setMainImageAlt(event.target.value)}
+      {languages === undefined ? null : (
+        <div className="composer-language">
+          <LanguageSwitch
+            languages={languages.available}
+            current={language}
+            onSwitch={(tag) => setRequestedLanguage(tag)}
           />
-        </label>
+        </div>
+      )}
+      <ComposerTextField
+        id={`${editorId}-title`}
+        label="Title"
+        className="composer-title"
+        hint={hintOf("title")}
+        language={marksOf("title")}
+        input={(describedBy) => (
+          <input
+            id={`${editorId}-title`}
+            name="title"
+            required
+            maxLength={160}
+            placeholder="Post title"
+            aria-describedby={describedBy}
+            value={titleText.value}
+            onChange={(event) => titleText.onChange(event.target.value)}
+          />
+        )}
+      />
+      <div className="composer-main-image">
+        {inDefaultLanguage ? (
+          <ChangePhotoField
+            label="Main image — shown large at the top of the post"
+            value={mainImageUrl}
+            onChange={setMainImageUrl}
+            media={media}
+          />
+        ) : (
+          sharedPhotosNote
+        )}
+        {/* A post with no main image has no description in another
+            language: the description belongs to the photo (#374). */}
+        {!inDefaultLanguage && mainImageUrl === "" ? null : (
+          <ComposerTextField
+            id={`${editorId}-main-image-alt`}
+            label="Main image description"
+            hint={hintOf("mainImageAlt", imageDescriptionHint)}
+            language={marksOf("mainImageAlt")}
+            input={(describedBy) => (
+              <input
+                id={`${editorId}-main-image-alt`}
+                name="mainImageAlt"
+                maxLength={300}
+                aria-describedby={describedBy}
+                value={mainImageAltText.value}
+                onChange={(event) => mainImageAltText.onChange(event.target.value)}
+              />
+            )}
+          />
+        )}
       </div>
+      {bodyMarks === undefined ? null : (
+        <div className="composer-field-name" data-field-path={bodyMarks.path}>
+          <TranslationFieldMarks
+            path={bodyMarks.path}
+            check={bodyMarks.check}
+            checkOpen={bodyMarks.checkOpen}
+            onToggleCheck={bodyMarks.onToggleCheck}
+            outOfDateMark={bodyMarks.outOfDateMark}
+            missing={bodyMarks.missing}
+            missingLabel={bodyMarks.missingLabel}
+            sameLabel={bodyMarks.sameLabel}
+            disabled={bodyMarks.disabled}
+            onSame={bodyMarks.onSame}
+          />
+          <TranslationFieldCheck
+            path={bodyMarks.path}
+            check={bodyMarks.check}
+            open={bodyMarks.checkOpen}
+            defaultLanguage={defaultLanguage}
+            disabled={bodyMarks.disabled}
+            onStillCorrect={bodyMarks.onStillCorrect}
+          />
+        </div>
+      )}
       <RichTextEditor
+        // Each language has its own text, so the editor starts again when
+        // the owner switches.
+        key={language}
         id={editorId}
         label="Post body"
-        describedBy={`${editorId}-hint`}
-        value={body}
+        describedBy={[
+          ...(bodyMarks === undefined
+            ? []
+            : translationMarkIds(
+                bodyMarks.path,
+                bodyMarks.missing,
+                bodyMarks.check !== undefined,
+              )),
+          `${editorId}-hint`,
+        ].join(" ")}
+        value={bodyText.value as SerializedRichTextDocument}
         disabled={busy}
         invalid={bodyInvalid}
         media={media}
-        onChange={setBody}
+        onChange={bodyText.onChange}
         onValidationChange={setBodyInvalid}
       />
       <p className="composer-hint" id={`${editorId}-hint`}>
         Write the post here. Use the buttons above for headings, bold text,
         lists, links and photos.
+        {hintOf("body") === undefined ? null : <> {hintOf("body")}</>}
       </p>
       <details className="composer-settings">
-        <summary>Post settings — summary shown in the blog list</summary>
+        <summary>
+          {languages === undefined
+            ? "Post settings — summary shown in the blog list"
+            : "Post settings — summary and languages"}
+        </summary>
         <div>
-          <label>
-            <span>Summary — shown in the blog list</span>
-            <textarea
-              name="excerpt"
-              maxLength={320}
-              placeholder="Left empty, the first lines of the post are used."
-              value={summary}
-              onChange={(event) => setSummary(event.target.value)}
+          <ComposerTextField
+            id={`${editorId}-excerpt`}
+            label="Summary — shown in the blog list"
+            hint={hintOf("excerpt")}
+            language={marksOf("excerpt")}
+            input={(describedBy) => (
+              <textarea
+                id={`${editorId}-excerpt`}
+                name="excerpt"
+                maxLength={320}
+                placeholder="Left empty, the first lines of the post are used."
+                aria-describedby={describedBy}
+                value={summaryText.value}
+                onChange={(event) => summaryText.onChange(event.target.value)}
+              />
+            )}
+          />
+          {languages === undefined ? null : (
+            <LanguagesField
+              legend="This post in"
+              idPrefix={`${editorId}-languages`}
+              className="composer-languages"
+              languages={languages.available.map((tag) => ({
+                tag,
+                name: languageName(tag),
+              }))}
+              chosen={shownIn}
+              // The default language cannot be turned off here. A post stored
+              // without it (for example by an MCP client) can turn it on again.
+              isLocked={(tag) => tag === defaultLanguage && shownIn.includes(tag)}
+              hint={`${languageName(defaultLanguage)} cannot be turned off here.`}
+              error={undefined}
+              onChange={setShownIn}
             />
-          </label>
+          )}
         </div>
       </details>
       <details className="composer-settings">
@@ -215,80 +648,113 @@ export function BlogPostComposer({
             The web address leads this section because it is the owner's only
             control over the post's canonical URL. See ADR-0008.
           */}
-          <label>
-            <span>Web address</span>
-            <span className="composer-slug">
-              <span aria-hidden="true">/blog/</span>
-              <input
-                name="slug"
-                required
-                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                maxLength={120}
-                value={effectiveSlug}
-                onChange={(event) => {
-                  setSlugEdited(true);
-                  setSlug(event.target.value);
-                }}
-              />
-            </span>
-          </label>
-          <label>
-            <span>SEO title</span>
-            <small className="composer-hint">
-              {seoFieldHints.post.title}
-            </small>
-            <input
-              name="seoTitle"
-              maxLength={300}
-              value={seoTitle}
-              onChange={(event) => setSeoTitle(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>SEO description</span>
-            <small className="composer-hint">
-              {seoFieldHints.post.description}
-            </small>
-            <textarea
-              name="seoDescription"
-              maxLength={1000}
-              value={seoDescription}
-              onChange={(event) => setSeoDescription(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>Keywords</span>
-            <small className="composer-hint">{seoFieldHints.keywords}</small>
-            <input
-              name="seoKeywords"
-              value={keywords}
-              aria-invalid={tooManyKeywords}
-              aria-describedby="seo-keywords-error"
-              onChange={(event) => setKeywords(event.target.value)}
-            />
-            <small className="composer-error" id="seo-keywords-error">
-              {tooManyKeywords ? seoFieldHints.tooManyKeywords : ""}
-            </small>
-          </label>
-          <ChangePhotoField
-            label="Thumbnail — shown in the blog list and when the post is shared"
-            value={shareImageUrl}
-            onChange={setShareImageUrl}
-            media={media}
+          <ComposerTextField
+            id={`${editorId}-slug`}
+            label="Web address"
+            hint={hintOf("slug")}
+            language={marksOf("slug")}
+            input={(describedBy) => (
+              <span className="composer-slug">
+                <span aria-hidden="true">/blog/</span>
+                <input
+                  id={`${editorId}-slug`}
+                  name="slug"
+                  required
+                  pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                  maxLength={120}
+                  aria-describedby={describedBy}
+                  value={slugText.value}
+                  onChange={(event) => slugText.onChange(event.target.value)}
+                />
+              </span>
+            )}
           />
-          <p className="composer-hint">{seoFieldHints.shareImageUrl}</p>
-          <label>
-            <span>Thumbnail description</span>
-            <small className="composer-hint">
-              {seoFieldHints.shareImageAlt}
-            </small>
-            <input
-              name="seoShareImageAlt"
-              maxLength={300}
-              value={shareImageAlt}
-              onChange={(event) => setShareImageAlt(event.target.value)}
-            />
-          </label>
+          <ComposerTextField
+            id={`${editorId}-seo-title`}
+            label="SEO title"
+            hint={hintOf("seoTitle", seoFieldHints.post.title)}
+            language={marksOf("seoTitle")}
+            input={(describedBy) => (
+              <input
+                id={`${editorId}-seo-title`}
+                name="seoTitle"
+                maxLength={300}
+                aria-describedby={describedBy}
+                value={seoTitleText.value}
+                onChange={(event) => seoTitleText.onChange(event.target.value)}
+              />
+            )}
+          />
+          <ComposerTextField
+            id={`${editorId}-seo-description`}
+            label="SEO description"
+            hint={hintOf("seoDescription", seoFieldHints.post.description)}
+            language={marksOf("seoDescription")}
+            input={(describedBy) => (
+              <textarea
+                id={`${editorId}-seo-description`}
+                name="seoDescription"
+                maxLength={1000}
+                aria-describedby={describedBy}
+                value={seoDescriptionText.value}
+                onChange={(event) =>
+                  seoDescriptionText.onChange(event.target.value)
+                }
+              />
+            )}
+          />
+          <ComposerTextField
+            id={`${editorId}-seo-keywords`}
+            label="Keywords"
+            hint={hintOf("seoKeywords", seoFieldHints.keywords)}
+            language={marksOf("seoKeywords")}
+            input={(describedBy) => (
+              <>
+                <input
+                  id={`${editorId}-seo-keywords`}
+                  name="seoKeywords"
+                  value={keywordsText.value}
+                  aria-invalid={tooManyKeywords}
+                  aria-describedby={[describedBy, "seo-keywords-error"]
+                    .filter((part) => part !== undefined)
+                    .join(" ")}
+                  onChange={(event) => keywordsText.onChange(event.target.value)}
+                />
+                <small className="composer-error" id="seo-keywords-error">
+                  {tooManyKeywords ? seoFieldHints.tooManyKeywords : ""}
+                </small>
+              </>
+            )}
+          />
+          {inDefaultLanguage ? (
+            <>
+              <ChangePhotoField
+                label="Thumbnail — shown in the blog list and when the post is shared"
+                value={shareImageUrl}
+                onChange={setShareImageUrl}
+                media={media}
+              />
+              <p className="composer-hint">{seoFieldHints.shareImageUrl}</p>
+            </>
+          ) : (
+            sharedPhotosNote
+          )}
+          <ComposerTextField
+            id={`${editorId}-share-image-alt`}
+            label="Thumbnail description"
+            hint={hintOf("shareImageAlt", seoFieldHints.shareImageAlt)}
+            language={marksOf("shareImageAlt")}
+            input={(describedBy) => (
+              <input
+                id={`${editorId}-share-image-alt`}
+                name="seoShareImageAlt"
+                maxLength={300}
+                aria-describedby={describedBy}
+                value={shareImageAltText.value}
+                onChange={(event) => shareImageAltText.onChange(event.target.value)}
+              />
+            )}
+          />
         </div>
       </details>
       <ComposerActions

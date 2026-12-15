@@ -577,8 +577,11 @@ owns rather than the writer: `id`, `revision`, `collectionState` and
 `seo.keywords`; the blog has no separate tag field. An update sends the whole
 post, the way the dashboard's editor saves it, so a field the request leaves
 out is cleared rather than kept. An update keeps every translation of the
-post, and its `languages` unless the post names `languages`. A translation
-whose field is gone is taken out. The main image description
+post, and its `languages` unless the post names `languages`. On a create
+or an update, a `languages` list that names every site language is stored
+as no list, which means every language, as the dashboard's "This page in"
+setting stores a page. So a language added to the site later also shows the
+post. A translation whose field is gone is taken out. The main image description
 (`mainImage.alt`) is a field only while the post has a main image, so an
 update that takes the main image out also takes out the translations of its
 description. An update changes the translations of its own post only. The

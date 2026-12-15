@@ -10,7 +10,9 @@ import {
   replacePage,
   serializeRichTextDocument,
   setTranslation,
+  setTranslationEntry,
   type SiteDefinition,
+  type Translation,
 } from "@humber-foundry/site-definition";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -1495,4 +1497,118 @@ describe("French text edited while a save is running (#299)", () => {
     expect(french(merged.workingDefinition)).toBe(french(twoLanguages));
     expect(merged.status).toBe("saving");
   });
+});
+
+/**
+ * Codex round 1 on #391, finding 1: a merge with a revision saved elsewhere
+ * judges each translation as a whole entry, its text and its basis, with an
+ * absent basis counted as a value. "Still correct" changes only the basis.
+ * If both tabs changed the same entry in different ways, it is a conflict.
+ * If only one tab changed it, that tab's whole entry is kept. A text from one
+ * tab is never put together with a basis from the other.
+ */
+describe("a translation entry changed in two tabs (#391)", () => {
+  const path = "section_hero.title";
+  const english = "Turn a good idea into something people can use.";
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+  };
+  const frenchConflict = {
+    '["fr","section_hero.title"]':
+      "The French text of this field changed elsewhere. Reload latest to reconcile your unsaved French text.",
+  };
+  const withEntry = (definition: SiteDefinition, entry: Translation) =>
+    setTranslationEntry(definition, "fr", path, entry);
+  const entryOf = (definition: SiteDefinition) =>
+    homePage(definition).translations?.fr?.[path];
+  /** "Still correct": the same text, checked against the current English. */
+  const stillCorrect = (definition: SiteDefinition) =>
+    setTranslation(definition, "fr", path, entryOf(definition)!.value);
+
+  function merge(start: SiteDefinition, local: SiteDefinition, elsewhere: SiteDefinition) {
+    const initial = createContentEditorState({ definition: start, revision: 1 });
+    const changed = contentEditorReducer(initial, { type: "compose", definition: local });
+    return contentEditorReducer(changed, {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 2,
+    });
+  }
+
+  for (const [name, startEntry] of [
+    ["with no basis", { value: "Titre" }],
+    ["with an older basis", { value: "Titre", basis: "Old English" }],
+  ] as const) {
+    describe(name, () => {
+      const start = withEntry(twoLanguages, startEntry);
+
+      it("conflicts when this tab checks the text and another tab saves new text", () => {
+        const elsewhere = withEntry(start, { value: "Nouveau titre", basis: english });
+
+        const merged = merge(start, stillCorrect(start), elsewhere);
+
+        expect(merged.status).toBe("conflict");
+        expect(contentEditorStatusLocked(merged.status)).toBe(true);
+        expect(merged.errors).toEqual(frenchConflict);
+        expect(entryOf(merged.persistedDefinition)).toEqual({
+          value: "Nouveau titre",
+          basis: english,
+        });
+        // The working draft holds one tab's whole entry, never a mix.
+        expect([
+          { value: "Titre", basis: english },
+          { value: "Nouveau titre", basis: english },
+        ]).toContainEqual(entryOf(merged.workingDefinition));
+      });
+
+      it("keeps this tab's check when the other tab did not change the entry", () => {
+        const elsewhere = {
+          ...start,
+          site: { ...start.site, footer: "Saved in another tab." },
+        };
+
+        const merged = merge(start, stillCorrect(start), elsewhere);
+
+        expect(merged.status).toBe("dirty");
+        expect(entryOf(merged.workingDefinition)).toEqual({ value: "Titre", basis: english });
+        expect(merged.workingDefinition.site.footer).toBe("Saved in another tab.");
+      });
+
+      it("takes the other tab's check when this tab did not change the entry", () => {
+        const local = { ...start, site: { ...start.site, footer: "Typed here." } };
+
+        const merged = merge(start, local, stillCorrect(start));
+
+        expect(merged.status).not.toBe("conflict");
+        expect(entryOf(merged.workingDefinition)).toEqual({ value: "Titre", basis: english });
+        expect(merged.workingDefinition.site.footer).toBe("Typed here.");
+      });
+
+      it("conflicts when this tab takes the text out and another tab checks it", () => {
+        const merged = merge(
+          start,
+          clearTranslation(start, "fr", path),
+          stillCorrect(start),
+        );
+
+        expect(merged.status).toBe("conflict");
+        expect(merged.errors).toEqual(frenchConflict);
+      });
+
+      it("conflicts when this tab checks the text and another tab takes it out", () => {
+        const merged = merge(
+          start,
+          stillCorrect(start),
+          clearTranslation(start, "fr", path),
+        );
+
+        expect(merged.status).toBe("conflict");
+        expect(merged.errors).toEqual(frenchConflict);
+      });
+    });
+  }
 });
