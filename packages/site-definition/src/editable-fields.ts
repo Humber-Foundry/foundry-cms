@@ -97,9 +97,9 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
  * Why the text an edit carries is refused by the checks one field makes on
  * its own text, or `null` when they accept it: the format, a text that may
  * not be blank, a post's web address, visible rich text, a list of allowed
- * values, and the field's own rule. The final schema check of the whole
- * definition comes after these. A translation's `basis` goes through the
- * same checks (#300).
+ * values, and the field's own rule on plain text. The final schema check of
+ * the whole definition comes after these. A translation's `basis` goes
+ * through the same checks (#300).
  */
 function textRefusal(
   definition: SiteDefinition,
@@ -152,6 +152,8 @@ function basisRefusal(
   if (typeof edit.basis !== "string") {
     return "The checked text does not match the field's format.";
   }
+  // `basis` has the type of `value` in both formats, so the copy is an edit
+  // of the same format. TypeScript cannot follow that through the union.
   return textRefusal(
     definition,
     { ...edit, value: edit.basis } as SiteDefinitionEdit,

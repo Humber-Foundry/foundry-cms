@@ -202,6 +202,50 @@ describe("a basis checked like the text in its field", () => {
     expect(longBasis.errors).toEqual(longValue.errors);
   });
 
+  it("refuses a rich-text basis with a photo description longer than allowed, as it refuses such a text", () => {
+    const english = createRichTextDocumentFromPlainText("Write to us.");
+    const withAlt = (alt: string) =>
+      JSON.stringify({
+        ...english,
+        children: [
+          ...english.children,
+          { type: "image", src: "/api/media/asset_1", alt },
+        ],
+      });
+    const longAlt = withAlt(tooLong);
+    const site = twoLanguageSite();
+    const french = serializeRichTextDocument(
+      createRichTextDocumentFromPlainText("Écrivez-nous."),
+    );
+    const longValue = apply(site, [
+      { path: richPath, format: "richText", value: longAlt as never, language: "fr" },
+    ]);
+    const longBasis = apply(site, [
+      {
+        path: richPath,
+        format: "richText",
+        value: french,
+        language: "fr",
+        basis: longAlt as never,
+      },
+    ]);
+    const shortBasis = apply(site, [
+      {
+        path: richPath,
+        format: "richText",
+        value: french,
+        language: "fr",
+        basis: withAlt("A photo") as never,
+      },
+    ]);
+
+    expect(shortBasis.ok).toBe(true);
+    expect(longValue.ok).toBe(false);
+    expect(longBasis.ok).toBe(false);
+    if (longValue.ok || longBasis.ok) return;
+    expect(longBasis.errors).toEqual(longValue.errors);
+  });
+
   it("accepts a basis as long as the field allows", () => {
     const result = apply(twoLanguageSite(), [
       { path: seoTitle, value: "Titre", language: "fr", basis: "x".repeat(300) },
