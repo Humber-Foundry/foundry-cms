@@ -7,6 +7,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { shellCommands } from "./lib/script-invocations.mjs";
 
+// The scan guards against honest omission, not deliberate evasion. The
+// control is the one helper, which sets the setting last.
+//
+// Known limits. The scan does not follow:
+// - a child-process function re-exported from another module;
+// - a require function made with createRequire();
+// - callers of an allowed wrapper, such as run() in scripts/lib/worker-harness.mjs.
+// Follow-up #455 checks the result instead: test:browser fails if a run
+// creates or changes a Turbopack dev cache file.
+
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 
 // The one file that may start the dev server (#404).
@@ -14,7 +24,7 @@ const helperFile = "scripts/lib/browser-test-dev-server.mjs";
 
 // Folders that hold scripts which can start the reference-site dev server.
 const scannedDirectories = ["scripts", "apps/reference-site/scripts"];
-const scriptExtensions = [".mjs", ".js", ".cjs", ".ts", ".mts"];
+const scriptExtensions = [".mjs", ".js", ".cjs", ".ts", ".mts", ".cts"];
 
 const processModules = new Set(["node:child_process", "child_process", "execa"]);
 const processFunctions = new Set([
@@ -41,7 +51,11 @@ const allowedUnresolvedCalls = new Map([
   ],
   [
     "scripts/publish-foundation-release.mjs: execFileSync(name)",
-    { count: 1, reason: "command() wrapper; its callers run `npm view`, `npm install` and `gh`." },
+    {
+      count: 1,
+      reason:
+        "command() wrapper; its callers run `npm view`, `npm install`, `npm publish`, `npm audit signatures` and `gh`.",
+    },
   ],
   [
     "scripts/verify-foundation-release.mjs: execFileSync(name)",
@@ -57,7 +71,11 @@ const allowedUnresolvedCalls = new Map([
   ],
   [
     "scripts/lib/worker-harness.mjs: spawn(command)",
-    { count: 1, reason: "run() wrapper; its callers run `npm run build`, `build:worker` and `npx wrangler deploy`." },
+    {
+      count: 1,
+      reason:
+        "run() wrapper; its callers run `npm run build`, `build:worker`, `npx wrangler d1` (migrations and execute) and `npx wrangler deploy`.",
+    },
   ],
   [
     "apps/reference-site/scripts/deploy-exact-production.test.mjs: spawn(process.execPath)",
@@ -172,7 +190,8 @@ function classifyCommand(program, words) {
   const known = rest.filter((word) => word !== undefined);
   const someUnknown = known.length < rest.length;
   if (shellPrograms.has(name)) {
-    const flag = rest.indexOf("-c");
+    // -c may be joined with other short flags, as in -lc or -ec.
+    const flag = rest.findIndex((word) => word !== undefined && /^-[A-Za-z]*c[A-Za-z]*$/.test(word));
     if (flag === -1) return someUnknown ? "unresolved" : "other";
     const script = rest[flag + 1];
     return script === undefined ? "unresolved" : classifyShell(script);
@@ -217,7 +236,10 @@ function classifyShell(text) {
       .filter((words) => words.length > 0)
       .map((words) => {
         const start = words.findIndex((word) => !assignment.test(word));
-        return start === -1 ? "other" : classifyCommand(words[start], words.slice(start + 1));
+        if (start === -1) return "other";
+        // A word with $ or a backquote expands at run time, so the scan cannot know it.
+        const known = words.map((word) => (/[$`]/.test(word) ? undefined : word));
+        return classifyCommand(known[start], known.slice(start + 1));
       }),
   );
   if (results.includes("dev")) return "dev";
@@ -232,16 +254,20 @@ function optionsObject(call, declarations) {
   return undefined;
 }
 
-// True unless the options say nothing about a shell, or say `shell: false`.
+// Whether the options turn a shell on: true, false, or "unknown" when a
+// spread or a computed key could set `shell` without the scan seeing it.
 function usesShell(options) {
-  return Boolean(
-    options?.properties.some(
-      (property) =>
-        ts.isPropertyAssignment(property) &&
-        property.name.getText() === "shell" &&
-        property.initializer.kind !== ts.SyntaxKind.FalseKeyword,
-    ),
-  );
+  if (!options) return false;
+  let shell = false;
+  for (const property of options.properties) {
+    if (ts.isSpreadAssignment(property)) return "unknown";
+    const name = property.name;
+    if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return "unknown";
+    if (name.text !== "shell") continue;
+    if (!ts.isPropertyAssignment(property)) return "unknown";
+    shell = property.initializer.kind !== ts.SyntaxKind.FalseKeyword;
+  }
+  return shell;
 }
 
 function classifyCall(functionName, call, declarations) {
@@ -258,7 +284,9 @@ function classifyCall(functionName, call, declarations) {
   const program = functionName === "fork" ? "node" : stringValue(first, declarations);
   const words =
     functionName === "fork" ? [stringValue(first, declarations), ...argumentWords] : argumentWords;
-  if (usesShell(optionsObject(call, declarations))) {
+  const shell = usesShell(optionsObject(call, declarations));
+  if (shell === "unknown") return "unresolved";
+  if (shell) {
     if (program === undefined || words.includes(undefined)) return "unresolved";
     return classifyShell([program, ...words].join(" "));
   }
@@ -447,6 +475,9 @@ describe("childProcessCalls", () => {
     ['spawn("sh", ["-c", "cd app && next dev"])'],
     ['spawn("env", ["A=1", "npm", "run", "dev"])'],
     ['spawn("npm run dev", { shell: true })'],
+    ['spawn("bash", ["-lc", "npm run dev"])'],
+    ['spawn("sh", ["-ec", "next dev"])'],
+    ['spawn("npm run dev", { "shell": true })'],
     ['const args = ["run", "dev"];\nspawn("npm", args, {})'],
     ['spawnSync(process.execPath, [join(root, "node_modules", ".bin", "next"), "dev"])'],
     ['const bin = join(root, "node_modules/.bin/next");\nexecFile(bin, ["dev"])'],
@@ -488,6 +519,11 @@ describe("childProcessCalls", () => {
     ['spawn("sh", ["-c", command])'],
     ['spawn(process.execPath, ["--eval", code])'],
     ['spawn(process.execPath, ["--eval=process.exit()"])'],
+    ['exec("$START_SERVER")'],
+    ['exec("npm run $SCRIPT")'],
+    ['spawn("npm run dev", { ...shellOptions })'],
+    ['spawn("git", ["status"], { ...options })'],
+    ['spawn("npm run dev", { [shellKey]: true })'],
     ['spawn("npm", ["run", ...rest])'],
   ])("cannot read the call, so fails closed: %s", (body) => {
     expect(kinds(withImport(body))).toEqual(["unresolved"]);
