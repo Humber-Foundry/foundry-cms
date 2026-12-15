@@ -1,5 +1,6 @@
 import {
   DuplicateEditableSiteFieldPathError,
+  RepeatedSectionIdError,
   foundationPageComponentRegistry,
   isSectionShownInLanguage,
   isShownInLanguage,
@@ -563,18 +564,29 @@ export class ContentPublicationValidationError extends Error {
     | "restore_artifact_unavailable"
     | "restore_artifact_mismatch"
     | "restore_not_configured"
-    | "site_field_path_duplicate";
-  /** The field path, for `site_field_path_duplicate`. */
+    | "site_field_path_duplicate"
+    | "site_section_id_repeated";
+  /**
+   * The field path, for `site_field_path_duplicate`. The section id, for
+   * `site_section_id_repeated`.
+   */
   readonly path?: string;
+  /**
+   * The sentence for the Owner, for `site_section_id_repeated`. It names the
+   * id and every page that holds it (ADR-0072).
+   */
+  readonly sentence?: string;
 
   constructor(
     code: ContentPublicationValidationError["code"],
     path?: string,
+    sentence?: string,
   ) {
     super(code);
     this.name = "ContentPublicationValidationError";
     this.code = code;
     if (path !== undefined) this.path = path;
+    if (sentence !== undefined) this.sentence = sentence;
   }
 }
 
@@ -592,6 +604,13 @@ function requireUniqueFieldPathsToPublish(
   try {
     requireUniqueSiteFieldPaths(definition, pageComponents);
   } catch (error) {
+    if (error instanceof RepeatedSectionIdError) {
+      throw new ContentPublicationValidationError(
+        "site_section_id_repeated",
+        error.sectionId,
+        error.sentence,
+      );
+    }
     if (!(error instanceof DuplicateEditableSiteFieldPathError)) throw error;
     throw new ContentPublicationValidationError(
       "site_field_path_duplicate",

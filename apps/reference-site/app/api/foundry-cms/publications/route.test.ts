@@ -4,6 +4,7 @@ import {
   AccessDeniedError,
   ContentApprovalInvalidError,
   ContentLanguageSettingsAuthorityError,
+  ContentPublicationValidationError,
 } from "@humber-foundry/application";
 import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 
@@ -205,6 +206,34 @@ describe("content publication endpoint", () => {
       approvalId: `approval_${"1".repeat(32)}`,
       requestedBy: "membership-editor",
       idempotencyKey: "publication-route-publish-1",
+    });
+  });
+
+  it("answers a draft that repeats a section id with 422, the id and the Owner's sentence (#434)", async () => {
+    const sentence =
+      'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    mocks.approve.mockRejectedValue(
+      new ContentPublicationValidationError(
+        "site_section_id_repeated",
+        "section_hero",
+        sentence,
+      ),
+    );
+
+    const response = await POST(
+      request({
+        operation: "approve",
+        workspaceId: "workspace_publish",
+        revision: 3,
+        previewConfirmed: true,
+      }),
+    );
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "site_section_id_repeated",
+      path: "section_hero",
+      message: sentence,
     });
   });
 

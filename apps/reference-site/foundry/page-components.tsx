@@ -2,6 +2,7 @@ import {
   contactFormComponent,
   createPageComponentRegistryFromRegistrations,
   createRegisteredPageComponent,
+  editorSectionId,
   foundationPageComponentRegistry,
   mediaAssetIdFromPublishedPath,
   resolveMediaImageSrc,
@@ -702,14 +703,11 @@ export function createPuckField(field: PageComponentField): Record<string, unkno
 export function asRegisteredPageSection(
   type: string,
   props: Record<string, unknown>,
+  pageId: string,
 ): RegisteredPageSection {
-  const candidateId = String(props.id);
-  const id = /^[a-z][a-z0-9_]*$/u.test(candidateId)
-    ? candidateId
-    : `section_${type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`)}_${candidateId
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/gu, "_")
-        .replace(/^_+|_+$/gu, "")}`;
+  // The same rule the editor save uses, so the canvas draws the section
+  // under the id it is stored under (ADR-0072).
+  const id = editorSectionId(pageId, type, props.id) ?? String(props.id);
   return {
     id,
     type: "registered",

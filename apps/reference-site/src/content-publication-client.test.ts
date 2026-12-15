@@ -7,6 +7,7 @@ import {
   loadContentPublication,
   loadContentPublicationHistory,
   ownerOnlyRefusal,
+  repeatedSectionIdRefusal,
   releaseMarkerRefusal,
   refreshContentPublication,
   restoreContentPublication,
@@ -280,5 +281,26 @@ describe("releaseMarkerRefusal (#386)", () => {
   it("gives nothing for any other answer", () => {
     expect(releaseMarkerRefusal({ error: "approval_stale" })).toBeNull();
     expect(releaseMarkerRefusal(null)).toBeNull();
+  });
+});
+
+describe("repeatedSectionIdRefusal (#434)", () => {
+  it("gives the route's sentence when the draft repeats a section id", () => {
+    const sentence =
+      'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    expect(
+      repeatedSectionIdRefusal({
+        error: "site_section_id_repeated",
+        path: "section_hero",
+        message: sentence,
+      }),
+    ).toBe(sentence);
+  });
+
+  it("gives nothing for any other answer", () => {
+    expect(
+      repeatedSectionIdRefusal({ error: "site_field_path_duplicate", path: "x" }),
+    ).toBeNull();
+    expect(repeatedSectionIdRefusal(null)).toBeNull();
   });
 });
