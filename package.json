@@ -20,6 +20,7 @@
     "provision:deployment-baseline": "npm run provision:deployment-baseline --workspace @humber-foundry/reference-site",
     "generate:site-validator": "npm run generate:validator --workspace @humber-foundry/site-definition",
     "generate:mcp-validators": "node scripts/generate-mcp-tool-input-validators.mjs",
+    "check:section-ids": "node scripts/check-section-ids.mjs",
     "graphify:query": "node scripts/graphify-index.mjs query",
     "graphify:refresh": "node scripts/graphify-index.mjs refresh",
     "graphify:status": "node scripts/graphify-index.mjs status",

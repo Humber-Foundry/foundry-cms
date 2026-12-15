@@ -24,6 +24,14 @@ therefore hold sections with the same id, which a duplicated page produces at
 once. Without a page in the path, the two pages' fields would collide, and the
 duplicate-path guard would refuse the whole definition.
 
+**Superseded in part by [ADR-0072](ADR-0072-a-section-id-is-unique-across-the-whole-site.md):**
+this statement is no longer true: "A section id is unique inside its page and
+nowhere else. Two pages may therefore hold sections with the same id". A
+section id is now unique across the whole site. ADR-0033 section 4 gives the
+reason: "a shared section id is confusing wherever a section is named without
+its page". The page id stays in every field path, so the decision below does
+not change.
+
 An installation must upgrade with no manual step and see no change it did not
 ask for. If the home page's paths changed, the first publish after the upgrade
 would delete every rich-text file and write it again under a new name, and

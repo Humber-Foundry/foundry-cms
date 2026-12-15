@@ -1,3 +1,4 @@
+import { requireUniqueSectionIds } from "./section-ids";
 import {
   RICH_TEXT_VERSION,
   SAFE_RICH_TEXT_LINK_PATTERN,
@@ -1322,6 +1323,9 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
         }
       });
     });
+    // A section id is unique across the whole site, not only on its page
+    // (ADR-0072). JSON Schema cannot compare ids across pages.
+    requireUniqueSectionIds(definition);
     // A `page:` href must name a page that exists. JSON Schema cannot look a
     // value up in another array, so this is a runtime check, the same way
     // duplicate page ids and slugs are checked above. See ADR-0022.
@@ -1379,6 +1383,7 @@ export * from "./design-presets";
 export * from "./blog";
 export * from "./blog-rendering";
 export * from "./page-lifecycle";
+export * from "./section-ids";
 export * from "./seo";
 export * from "./site-href";
 export * from "./languages";

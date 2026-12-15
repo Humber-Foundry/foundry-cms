@@ -1,3 +1,5 @@
+import { isRepeatedSectionIdSentence } from "@humber-foundry/site-definition";
+
 export type ContentRevisionAttempt = Readonly<{
   body: string;
   idempotencyKey: string;
@@ -86,6 +88,21 @@ export async function sendContentRevisionAttempt({
     mutationToken,
     fetcher,
   });
+}
+
+/**
+ * What the editor says when a save is refused field by field. A repeated
+ * section id refusal names no field the editor can highlight, so its
+ * sentence, which names the id and the pages (ADR-0072), is the message.
+ * Any other refusal is shown beside its field.
+ */
+export function saveRefusalMessage(
+  fields: Readonly<Record<string, string>>,
+): string {
+  return (
+    Object.values(fields).find(isRepeatedSectionIdSentence) ??
+    "Review the highlighted fields."
+  );
 }
 
 /** One sentence for a refusal that names no single box. */

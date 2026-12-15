@@ -23,6 +23,7 @@ import {
 
 import {
   languageName,
+  newEditorSectionId,
   parseSerializedRichTextDocument,
   referencedPageComponentIds,
   serializeRichTextDocument,
@@ -366,6 +367,7 @@ function EditableTypedSection({
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const textProps = useCanvasTextProps(section);
+  const { page } = useContext(CanvasText);
 
   const selector = getSelectorForId(section.id);
   const isSelected =
@@ -386,7 +388,14 @@ function EditableTypedSection({
       path.split("."),
       next,
     ) as Record<string, unknown>;
-    const nextSection = puckPropsToSection(registration, section, nextProps);
+    // The page id builds the id of a registered section only. This section
+    // is a typed one, so its id comes from its props as it is.
+    const nextSection = puckPropsToSection(
+      registration,
+      section,
+      nextProps,
+      page?.id ?? "",
+    );
     if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
     dispatch({
       type: "replace",
@@ -606,11 +615,6 @@ function EditableRegisteredSection({
       />
     </div>
   );
-}
-
-function newStableComponentId(type: string): string {
-  const typeSlug = type.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
-  return `section_${typeSlug}_${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 const useVisualPuck = createUsePuck();
@@ -1042,9 +1046,12 @@ function SectionLanguageFrame({
  * its fields are immediately in front of the owner.
  */
 function AddSectionMenu({
+  pageId,
   disabled,
   onAdded,
 }: {
+  /** The page the owner has open. A new section's id starts with it. */
+  pageId: string;
   disabled: boolean;
   /** Told the id of the new section before the canvas reports the change. */
   onAdded(sectionId: string): void;
@@ -1069,7 +1076,7 @@ function AddSectionMenu({
             type="button"
             disabled={disabled}
             onClick={() => {
-              const id = newStableComponentId(type);
+              const id = newEditorSectionId(pageId, type);
               onAdded(id);
               dispatch({
                 type: "insert",
@@ -1155,9 +1162,10 @@ function puckPropsToSection(
   registration: InstalledPageComponentRegistration,
   defaultSection: PageSection,
   props: Record<string, unknown>,
+  pageId: string,
 ): PageSection {
   if (defaultSection.type === "registered") {
-    return asRegisteredPageSection(registration.type, props);
+    return asRegisteredPageSection(registration.type, props, pageId);
   }
   return {
     id: String(props.id),
@@ -1231,7 +1239,7 @@ export function createVisualComponentConfig(
           fields,
           defaultProps,
           render: (props: Record<string, unknown>) => {
-            const section = puckPropsToSection(registration, defaultSection, props);
+            const section = puckPropsToSection(registration, defaultSection, props, getPage().id);
             const drawn =
               section.type === "callToAction" ? (
                 <RenderedCallToActionSection definition={getDefinition()} section={section} disabled={getDisabled()} onValidationChange={onValidationChange} />
@@ -1966,7 +1974,7 @@ export function VisualComponentEditor({
                 />
                 <PanelFields />
                 <PanelWhenEmpty>{panelWhenEmpty}</PanelWhenEmpty>
-                <AddSectionMenu disabled={disabled} onAdded={onSectionAdded} />
+                <AddSectionMenu pageId={page.id} disabled={disabled} onAdded={onSectionAdded} />
               </aside>
             </div>
           </Puck.Layout>

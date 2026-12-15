@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  saveRefusalMessage,
   sendContentRevisionAttempt,
   sendHumanMutationAttempt,
 } from "./content-revision-client";
@@ -92,6 +93,26 @@ describe("content revision client", () => {
       expect.objectContaining({
         headers: expect.objectContaining({ "x-foundry-csrf": "fresh-token" }),
       }),
+    );
+  });
+});
+
+describe("saveRefusalMessage (#434)", () => {
+  it("shows the sentence of a refusal that names no single field", () => {
+    const sentence =
+      'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    expect(saveRefusalMessage({ sections: sentence })).toBe(sentence);
+  });
+
+  it("shows the sentence when the refusal of a reused section id names the section", () => {
+    const sentence =
+      'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+    expect(saveRefusalMessage({ "about_hero.id": sentence })).toBe(sentence);
+  });
+
+  it("points at the highlighted fields for any other refusal", () => {
+    expect(saveRefusalMessage({ "site.name": "Enter a name." })).toBe(
+      "Review the highlighted fields.",
     );
   });
 });
