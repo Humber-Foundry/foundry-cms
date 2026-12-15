@@ -30,12 +30,32 @@ import { productStringsFor } from "./product-strings";
  * No browser code imports it.
  */
 
-/** How the caller builds the signup application, and the page language. */
+/** How the caller builds the signup application, and the page languages. */
 export type NewsletterConfirmPageDependencies = Readonly<{
   loadApplication(): Promise<NewsletterSignupApplication>;
-  /** The language of the page. See `newsletter-language.ts`. */
-  language: string;
+  /** The default language of the site. See `newsletter-language.ts`. */
+  defaultLanguage: string;
+  /** The languages of the site. The link may name one of them. */
+  siteLanguages: ReadonlyArray<string>;
 }>;
+
+/**
+ * The language of the page: the `lang` value of the link when it is a
+ * language of the site, else the default language.
+ *
+ * The confirmation message puts the signup language in the link (#303). The
+ * value is not signed, so it chooses only the words of the page. It never
+ * changes what the page does: the signed token alone decides that.
+ */
+function pageLanguage(
+  request: Request,
+  { defaultLanguage, siteLanguages }: NewsletterConfirmPageDependencies,
+): string {
+  const requested = new URL(request.url).searchParams.get("lang");
+  return requested !== null && siteLanguages.includes(requested)
+    ? requested
+    : defaultLanguage;
+}
 
 function pageFor(language: string) {
   const { text, html } = newsletterPageText(
@@ -55,7 +75,7 @@ export function newsletterConfirmPage(
   request: Request,
   dependencies: NewsletterConfirmPageDependencies,
 ): Response {
-  const { text, html } = pageFor(dependencies.language);
+  const { text, html } = pageFor(pageLanguage(request, dependencies));
   const token = new URL(request.url).searchParams.get("token") ?? "";
   if (token === "") {
     return html(`<main><h1>${text("linkRequired")}</h1></main>`, 400);
@@ -73,7 +93,7 @@ export async function newsletterConfirmAction(
   request: Request,
   dependencies: NewsletterConfirmPageDependencies,
 ): Promise<Response> {
-  const { text, html, expiredPage } = pageFor(dependencies.language);
+  const { text, html, expiredPage } = pageFor(pageLanguage(request, dependencies));
   let token = "";
   try {
     const form = await request.formData();

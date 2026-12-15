@@ -4,7 +4,7 @@ import {
   type NewsletterConfirmPageDependencies,
 } from "../../../src/newsletter-confirm-page";
 import { loadNewsletterSignupApplication } from "../../../src/newsletter-signup-runtime";
-import { newsletterLanguage } from "../../../src/newsletter-language";
+import { newsletterLanguage, newsletterLanguages } from "../../../src/newsletter-language";
 
 /**
  * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
@@ -13,7 +13,8 @@ import { newsletterLanguage } from "../../../src/newsletter-language";
  */
 const dependencies: NewsletterConfirmPageDependencies = {
   loadApplication: loadNewsletterSignupApplication,
-  language: newsletterLanguage,
+  defaultLanguage: newsletterLanguage,
+  siteLanguages: newsletterLanguages,
 };
 
 export async function GET(request: Request) {

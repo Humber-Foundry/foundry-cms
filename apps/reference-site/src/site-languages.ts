@@ -1,4 +1,4 @@
-import type { SiteDefinition } from "@humber-foundry/site-definition";
+import { homePageSlug, type SiteDefinition } from "@humber-foundry/site-definition";
 
 /**
  * The site languages and the address mode. See ADR-0053.
@@ -47,6 +47,52 @@ export function addressLanguage(
     return null;
   }
   return languages.available.includes(firstSegment) ? firstSegment : null;
+}
+
+/**
+ * What the public page routes serve at an address, from its path segments
+ * (ADR-0053, ADR-0061). The routes `app/(home)`, `app/[slug]` and
+ * `app/[slug]/[page]` read an address with this function, and so does the
+ * newsletter signup route when it checks the page a form reports (#303). So
+ * the two cannot disagree on which page an address shows.
+ *
+ * - `chooser`: `/` on a `prefixed` site, the language chooser. It is not a
+ *   page.
+ * - `page`: the page with `slug` in `language` (the home page when `slug` is
+ *   empty). `prefixed` says the address starts with the language.
+ *   On a `single` site: `/` and `/<slug>`, in the default language.
+ *   On a `prefixed` site: `/<lang>/` and `/<lang>/<slug>`, in each language.
+ * - `null`: no page route serves the address.
+ *
+ * The page must still exist in that language; the routes look it up.
+ */
+export type PublicPageAddress =
+  | Readonly<{ kind: "chooser" }>
+  | Readonly<{ kind: "page"; language: string; slug: string; prefixed: boolean }>;
+
+export function publicPageAddress(
+  languages: SiteLanguages,
+  segments: readonly string[],
+): PublicPageAddress | null {
+  const [first, second] = segments;
+  if (first === undefined) {
+    return languages.addressMode === "prefixed"
+      ? { kind: "chooser" }
+      : { kind: "page", language: languages.default, slug: homePageSlug, prefixed: false };
+  }
+  const language = addressLanguage(languages, first);
+  if (second === undefined) {
+    if (language !== null) {
+      return { kind: "page", language, slug: homePageSlug, prefixed: true };
+    }
+    return languages.addressMode === "single"
+      ? { kind: "page", language: languages.default, slug: first, prefixed: false }
+      : null;
+  }
+  if (segments.length === 2 && language !== null && second !== homePageSlug) {
+    return { kind: "page", language, slug: second, prefixed: true };
+  }
+  return null;
 }
 
 /**

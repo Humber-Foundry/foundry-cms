@@ -16,8 +16,30 @@ vi.mock("../../../../src/newsletter-signup-runtime", () => ({
     requestSignup: mocks.requestSignup,
   }),
 }));
-vi.mock("../../../../foundry/newsletter-consent-wordings", () => ({
-  newsletterConsentWordings: () => [consentWording],
+vi.mock("../../../../src/newsletter-consent-wordings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../src/newsletter-consent-wordings")>()),
+  // A prefixed site: `/` is the language chooser, and every page has its
+  // language in its address.
+  newsletterConsentLanguages: () => ({
+    default: "en",
+    available: ["en", "fr"],
+    addressMode: "prefixed",
+  }),
+  newsletterConsentBlocks: () => [
+    block("page_home", "section_newsletter", "en", "", consentWording, "en"),
+    block("page_home", "section_newsletter", "fr", "", frenchConsentWording, "fr"),
+    // A French page whose block has no French sentence shows this one.
+    block("page_about", "section_untranslated", "fr", "a-propos", untranslatedWording, "en"),
+    // Another French page, with a sentence of its own.
+    block("page_news", "section_news", "fr", "nouvelles", newsWording, "fr"),
+    // One page with the same words in two blocks: block A shows its English
+    // default text, block B has the same words typed in as its French text.
+    block("page_twins", "section_a", "fr", "jumeaux", untranslatedWording, "en"),
+    block("page_twins", "section_b", "fr", "jumeaux", untranslatedWording, "fr"),
+    // One page with the same French words in two blocks.
+    block("page_same", "section_c", "fr", "pareil", frenchConsentWording, "fr"),
+    block("page_same", "section_d", "fr", "pareil", frenchConsentWording, "fr"),
+  ],
 }));
 vi.mock("../../../../src/cloudflare-turnstile", () => ({
   createCloudflareTurnstileVerifier: () => ({ verify: mocks.verifyTurnstile }),
@@ -25,11 +47,26 @@ vi.mock("../../../../src/cloudflare-turnstile", () => ({
 
 import { GET, POST } from "./route";
 
+function block(
+  pageId: string,
+  blockId: string,
+  pageLanguage: string,
+  slug: string,
+  wording: string,
+  wordingLanguage: string,
+) {
+  return { pageId, block: blockId, pageLanguage, slug, wording, wordingLanguage };
+}
+
 const secret = "a-secret-value-long-enough-for-this-check";
 const origin = "https://example.test";
 const address = "reader@example.test";
 const consentWording =
   "We send you the newsletter and nothing else. Unsubscribe from any message.";
+const frenchConsentWording =
+  "Nous vous envoyons l’infolettre et rien d’autre. Désabonnez-vous depuis n’importe quel message.";
+const untranslatedWording = "This block has no French sentence yet.";
+const newsWording = "Recevez les nouvelles du studio, et rien d’autre.";
 
 const connected = Object.freeze({
   FOUNDRY_CANONICAL_ORIGIN: origin,
@@ -55,7 +92,7 @@ function body(overrides: Record<string, unknown> = {}) {
     submissionId: "3f6c2b3a-6f0f-4a19-9d2b-2f52f4a2a111",
     email: address,
     consentWording,
-    collectionSurface: `${origin}/#section_newsletter`,
+    collectionSurface: `${origin}/en/#section_newsletter`,
     turnstileToken: "turnstile-token",
     honeypot: "",
     startedAt: new Date(Date.now() - 10_000).toISOString(),
@@ -101,7 +138,9 @@ describe("public newsletter signup route", () => {
   });
 
   it("accepts a signup and says only to check the inbox", async () => {
-    const response = await POST(request(body()));
+    const response = await POST(
+      request(body({ language: "en", block: "section_newsletter" })),
+    );
     expect(response.status).toBe(202);
     expect(await response.json()).toStrictEqual({
       status: "check_your_inbox",
@@ -112,9 +151,215 @@ describe("public newsletter signup route", () => {
       email: address,
       disclosure: {
         wording: consentWording,
-        surface: `${origin}/#section_newsletter`,
+        surface: `${origin}/en/#section_newsletter`,
+        language: "en",
       },
+      language: "en",
     });
+  });
+
+  it("leaves the signup language unknown for a form built before #303", async () => {
+    const response = await POST(request(body()));
+    expect(response.status).toBe(202);
+    const call = mocks.requestSignup.mock.calls[0]![0];
+    expect(call.disclosure).toEqual({
+      wording: consentWording,
+      surface: `${origin}/en/#section_newsletter`,
+      language: "en",
+    });
+    expect(call).not.toHaveProperty("language");
+  });
+
+  it("accepts a French sentence on a French page, and records both languages (#303)", async () => {
+    const response = await POST(
+      request(
+        body({
+          consentWording: frenchConsentWording,
+          collectionSurface: `${origin}/fr/#section_newsletter`,
+          language: "fr",
+          block: "section_newsletter",
+        }),
+      ),
+    );
+    expect(response.status).toBe(202);
+    expect(mocks.requestSignup.mock.calls[0]![0]).toMatchObject({
+      disclosure: { wording: frenchConsentWording, language: "fr" },
+      language: "fr",
+    });
+  });
+
+  it("records the default-language sentence a French page shows in its own language (#303)", async () => {
+    const response = await POST(
+      request(
+        body({
+          consentWording: untranslatedWording,
+          collectionSurface: `${origin}/fr/a-propos`,
+          language: "fr",
+        }),
+      ),
+    );
+    expect(response.status).toBe(202);
+    expect(mocks.requestSignup.mock.calls[0]![0]).toMatchObject({
+      disclosure: { wording: untranslatedWording, language: "en" },
+      language: "fr",
+    });
+  });
+
+  it("refuses a sentence that the page language does not show (#303)", async () => {
+    const french = `${origin}/fr/`;
+    for (const payload of [
+      body({ consentWording: frenchConsentWording, language: "en" }),
+      body({ consentWording: frenchConsentWording }),
+      body({ consentWording, collectionSurface: french, language: "fr" }),
+      body({ consentWording, language: "fr" }),
+      body({ consentWording, language: "de" }),
+      body({ consentWording, language: 7 }),
+      body({ consentWording, block: 7 }),
+    ]) {
+      const response = await POST(request(payload));
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
+  });
+
+  it("checks the sentence against the reported page, not the whole site (#303)", async () => {
+    // The news page shows this sentence. The about page does not.
+    const onAbout = await POST(
+      request(
+        body({
+          consentWording: newsWording,
+          collectionSurface: `${origin}/fr/a-propos`,
+          language: "fr",
+        }),
+      ),
+    );
+    expect(onAbout.status).toBe(400);
+    const onNews = await POST(
+      request(
+        body({
+          consentWording: newsWording,
+          collectionSurface: `${origin}/fr/nouvelles`,
+          language: "fr",
+        }),
+      ),
+    );
+    expect(onNews.status).toBe(202);
+    expect(mocks.requestSignup).toHaveBeenCalledTimes(1);
+    expect(mocks.requestSignup.mock.calls[0]![0].disclosure).toMatchObject({
+      wording: newsWording,
+      surface: `${origin}/fr/nouvelles`,
+    });
+  });
+
+  it("refuses the language chooser and an address with no language on a prefixed site (#303)", async () => {
+    for (const collectionSurface of [`${origin}/`, `${origin}/a-propos`, `${origin}/en/en/`]) {
+      const response = await POST(
+        request(body({ collectionSurface, language: "en", block: "section_newsletter" })),
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
+  });
+
+  it("refuses a page with no newsletter block (#303)", async () => {
+    const response = await POST(
+      request(
+        body({
+          consentWording: frenchConsentWording,
+          collectionSurface: `${origin}/fr/contact`,
+          language: "fr",
+        }),
+      ),
+    );
+    expect(response.status).toBe(400);
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
+  });
+
+  it("refuses a block that is not on the page, or that does not show the sentence (#303)", async () => {
+    for (const payload of [
+      // `section_news` is on the news page, not on the French home page.
+      body({
+        consentWording: frenchConsentWording,
+        collectionSurface: `${origin}/fr/`,
+        language: "fr",
+        block: "section_news",
+      }),
+      // `section_a` is on this page, but shows the English default text.
+      body({
+        consentWording: frenchConsentWording,
+        collectionSurface: `${origin}/fr/jumeaux`,
+        language: "fr",
+        block: "section_a",
+      }),
+    ]) {
+      const response = await POST(request(payload));
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
+  });
+
+  it("records the language of the block the form names, when two blocks show the same words (#303)", async () => {
+    for (const [blockId, language] of [
+      ["section_a", "en"],
+      ["section_b", "fr"],
+    ] as const) {
+      mocks.requestSignup.mockClear();
+      const response = await POST(
+        request(
+          body({
+            consentWording: untranslatedWording,
+            collectionSurface: `${origin}/fr/jumeaux`,
+            language: "fr",
+            block: blockId,
+          }),
+        ),
+      );
+      expect(response.status).toBe(202);
+      expect(mocks.requestSignup.mock.calls[0]![0].disclosure.language).toBe(language);
+    }
+  });
+
+  it("refuses, and logs a fixed reason, when a form with no block reports words two blocks show in different languages (#303)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await POST(
+        request(
+          body({
+            consentWording: untranslatedWording,
+            collectionSurface: `${origin}/fr/jumeaux`,
+            language: "fr",
+          }),
+        ),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toStrictEqual({ error: "signup_rejected" });
+      expect(mocks.requestSignup).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        "newsletter_signup_refused",
+        JSON.stringify({ reason: "sentence_language_ambiguous" }),
+      );
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).not.toContain(untranslatedWording);
+      expect(logged).not.toContain(address);
+      expect(logged).not.toContain("jumeaux");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("accepts a form with no block when every block that shows the words shows them in one language (#303)", async () => {
+    const response = await POST(
+      request(
+        body({
+          consentWording: frenchConsentWording,
+          collectionSurface: `${origin}/fr/pareil`,
+          language: "fr",
+        }),
+      ),
+    );
+    expect(response.status).toBe(202);
+    expect(mocks.requestSignup.mock.calls[0]![0].disclosure.language).toBe("fr");
   });
 
   it("never puts the address in the response", async () => {

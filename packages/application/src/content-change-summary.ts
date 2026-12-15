@@ -1,6 +1,8 @@
 import {
+  isSectionShownInLanguage,
   isShownInLanguage,
   languageName,
+  pageFieldPath,
   translationCounts,
   listEditableSiteFields,
   pageDisplayTitle,
@@ -10,6 +12,7 @@ import {
   type PageComponentRegistry,
   type PageSection,
   type SiteDefinition,
+  type SitePage,
 } from "@humber-foundry/site-definition";
 
 /**
@@ -48,6 +51,12 @@ export type ContentTranslationNeed = Readonly<{
   language: string;
   missing: number;
   outOfDate: number;
+  /**
+   * The consent sentences this page shows in the default language in
+   * `language`, because they have no translation there. Each one is also
+   * counted in `missing`. Absent when there are none (#303).
+   */
+  consentInDefaultLanguage?: Readonly<{ count: number; language: string }>;
 }>;
 
 /**
@@ -84,7 +93,44 @@ export function translationNeedLine(need: ContentTranslationNeed): string {
     ...(need.missing > 0 ? [textCountPhrase(need.missing, "to write")] : []),
     ...(need.outOfDate > 0 ? [textCountPhrase(need.outOfDate, "to check")] : []),
   ];
-  return `${need.title} (${languageName(need.language)}) — ${parts.join(", ")}`;
+  const consentNeed = need.consentInDefaultLanguage;
+  const consent =
+    consentNeed === undefined
+      ? ""
+      : `. ${consentNeed.count} consent ${
+          consentNeed.count === 1 ? "sentence is" : "sentences are"
+        } in ${languageName(consentNeed.language)}.`;
+  return `${need.title} (${languageName(need.language)}) — ${parts.join(", ")}${consent}`;
+}
+
+/**
+ * How many consent sentences `page` shows in the default language in
+ * `language`: a field marked `consent` in a registered section that is shown
+ * there, with default-language text and no translation (#303).
+ */
+function consentSentencesInDefaultLanguage(
+  page: SitePage,
+  language: string,
+  pageComponents: PageComponentRegistry | undefined,
+): number {
+  if (pageComponents === undefined) return 0;
+  const translations = page.translations?.[language];
+  let count = 0;
+  for (const section of page.sections) {
+    if (section.type !== "registered" || !isSectionShownInLanguage(section, language)) {
+      continue;
+    }
+    const fields = pageComponents.components[section.component]?.fields ?? {};
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.consent !== true) continue;
+      const value = (section.props as Record<string, unknown>)[key];
+      if (typeof value !== "string" || value.trim() === "") continue;
+      if (translations?.[`${pageFieldPath(page, section.id)}.props.${key}`] === undefined) {
+        count += 1;
+      }
+    }
+  }
+  return count;
 }
 
 /**
@@ -111,12 +157,21 @@ export function contentTranslationNeeds(
       if (!isShownInLanguage(page, language)) continue;
       const { missing, outOfDate } = count.page(page.id);
       if (missing === 0 && outOfDate === 0) continue;
+      const consent = consentSentencesInDefaultLanguage(page, language, pageComponents);
       needs.push({
         pageId: page.id,
         title: pageDisplayTitle(page),
         language,
         missing,
         outOfDate,
+        ...(consent === 0
+          ? {}
+          : {
+              consentInDefaultLanguage: {
+                count: consent,
+                language: definition.site.languages.default,
+              },
+            }),
       });
     }
   }

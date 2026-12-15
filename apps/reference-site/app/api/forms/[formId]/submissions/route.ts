@@ -7,6 +7,7 @@ import {
   acceptPublicFormSubmission,
   readPublicFormStatus,
 } from "../../../../../src/public-form-runtime";
+import { installedSiteDefinition } from "../../../../../foundry/site-definition";
 
 /**
  * A deployed Worker answers this route in `custom-worker.ts`, before OpenNext
@@ -15,6 +16,7 @@ import {
 const dependencies: PublicFormEndpointDependencies = {
   readStatus: readPublicFormStatus,
   accept: acceptPublicFormSubmission,
+  siteLanguages: installedSiteDefinition.site.languages.available,
 };
 
 export async function GET(

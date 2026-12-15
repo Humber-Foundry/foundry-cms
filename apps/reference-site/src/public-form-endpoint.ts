@@ -27,6 +27,8 @@ export type PublicFormEndpointDependencies = Readonly<{
   accept(
     command: AcceptPublicFormCommand,
   ): Promise<Readonly<{ receiptId: string }>>;
+  /** The site languages. A message may name only one of these. */
+  siteLanguages: ReadonlyArray<string>;
 }>;
 
 const envelopeKeys = [
@@ -45,20 +47,41 @@ type PublicFormEnvelope = Readonly<{
   turnstileToken: string;
   honeypot: string;
   startedAt: string;
+  /** The language of the page the form is on. */
+  language?: string;
 }>;
 
-function isPublicFormEnvelope(value: unknown): value is PublicFormEnvelope {
+/**
+ * Whether a request body is an envelope this route takes.
+ *
+ * `language` is optional. A page cached from before page languages sends the
+ * old keys only, and its message is stored with no language. When `language`
+ * is there, it must name a site language.
+ */
+function isPublicFormEnvelope(
+  value: unknown,
+  siteLanguages: ReadonlyArray<string>,
+): value is PublicFormEnvelope {
   if (
     typeof value !== "object" ||
     value === null ||
     Array.isArray(value) ||
-    Object.keys(value).length !== envelopeKeys.length ||
     envelopeKeys.some((key) => !(key in value))
+  ) {
+    return false;
+  }
+  const hasLanguage = "language" in value;
+  if (
+    Object.keys(value).length !==
+    envelopeKeys.length + (hasLanguage ? 1 : 0)
   ) {
     return false;
   }
   const envelope = value as Record<string, unknown>;
   return (
+    (!hasLanguage ||
+      (typeof envelope.language === "string" &&
+        siteLanguages.includes(envelope.language))) &&
     typeof envelope.schemaVersion === "string" &&
     typeof envelope.submissionId === "string" &&
     typeof envelope.fields === "object" &&
@@ -157,12 +180,16 @@ export async function publicFormSubmissionResponse(
 ): Promise<Response> {
   try {
     const { value, bodySize } = await readBoundedJson(request);
-    if (!isPublicFormEnvelope(value)) {
+    if (!isPublicFormEnvelope(value, dependencies.siteLanguages)) {
       throw new PublicFormRejectedError();
     }
+    const { language, ...envelope } = value;
     const result = await dependencies.accept({
       formId,
-      ...value,
+      ...envelope,
+      // No language means "not known". The key is left out, so the message
+      // is stored with none and its request hash stays as it was.
+      ...(language === undefined ? {} : { pageLanguage: language }),
       origin: request.headers.get("origin") ?? "",
       bodySize,
       abuseKey: `${formId}:${request.headers.get("cf-connecting-ip") ?? "unknown"}`,

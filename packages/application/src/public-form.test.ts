@@ -57,6 +57,7 @@ describe("public form acceptance", () => {
         action: "contact",
       })),
     },
+    hash = async () => "payload-sha256",
   }: {
     store: TestStore;
     rateLimiter?: { allow(input: { key: string; formId: string }): Promise<boolean> };
@@ -66,6 +67,7 @@ describe("public form acceptance", () => {
         idempotencyKey: string;
       }): Promise<{ success: boolean; hostname?: string; action?: string }>;
     };
+    hash?: (value: unknown) => Promise<string>;
   }) {
     return createPublicFormApplication({
       siteId: createSiteId("site_reference"),
@@ -79,8 +81,19 @@ describe("public form acceptance", () => {
       clock: () => new Date("2026-07-27T20:00:00.000Z"),
       createId: (kind) =>
         `${kind}_01J00000000000000000000000`,
-      hash: async () => "payload-sha256",
+      hash,
     });
+  }
+
+  function acceptedStore(): TestStore {
+    return {
+      accept: vi.fn(async () => ({
+        outcome: "accepted" as const,
+        receiptId: createPublicFormReceiptId(
+          "receipt_01J00000000000000000000000",
+        ),
+      })),
+    };
   }
 
   it("returns a receipt only after the complete acceptance transaction commits", async () => {
@@ -309,6 +322,76 @@ describe("public form acceptance", () => {
     ).rejects.toMatchObject({
       code: "persistence_unavailable",
     } satisfies Partial<PublicFormUnavailableError>);
+  });
+
+  it("hashes a message with no page language exactly as before, so an old request hash does not change", async () => {
+    const hashed: unknown[] = [];
+    const store = acceptedStore();
+    const application = createApplication({
+      store,
+      hash: async (value) => {
+        hashed.push(value);
+        return "payload-sha256";
+      },
+    });
+
+    await application.commands.accept(validCommand());
+
+    // The value hashed before page languages existed. A key with the value
+    // `undefined` would change the hash too, so the match is strict.
+    expect(hashed).toStrictEqual([
+      {
+        formId: "contact",
+        schemaVersion: "1.0.0",
+        fields: { name: "Ada", message: "Please tell me more." },
+      },
+    ]);
+    expect(store.accept).toHaveBeenCalledWith(
+      expect.objectContaining({ pageLanguage: null }),
+    );
+  });
+
+  it("records the page language and includes it in the request hash", async () => {
+    const hashed: unknown[] = [];
+    const store = acceptedStore();
+    const application = createApplication({
+      store,
+      hash: async (value) => {
+        hashed.push(value);
+        return "payload-sha256";
+      },
+    });
+
+    await application.commands.accept({ ...validCommand(), pageLanguage: "fr" });
+
+    expect(hashed).toStrictEqual([
+      {
+        formId: "contact",
+        schemaVersion: "1.0.0",
+        fields: { name: "Ada", message: "Please tell me more." },
+        pageLanguage: "fr",
+      },
+    ]);
+    expect(store.accept).toHaveBeenCalledWith(
+      expect.objectContaining({ pageLanguage: "fr" }),
+    );
+  });
+
+  it.each([
+    ["an empty page language", ""],
+    ["a page language that is not text", 7],
+    ["an overlong page language", "x".repeat(36)],
+  ])("rejects %s before durable acceptance", async (_name, pageLanguage) => {
+    const store = { accept: vi.fn() };
+    const application = createApplication({ store });
+
+    await expect(
+      application.commands.accept({
+        ...validCommand(),
+        pageLanguage: pageLanguage as string,
+      }),
+    ).rejects.toBeInstanceOf(PublicFormRejectedError);
+    expect(store.accept).not.toHaveBeenCalled();
   });
 
   it("rejects reuse of a submission identity for different content", async () => {
