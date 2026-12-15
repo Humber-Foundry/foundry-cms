@@ -159,8 +159,10 @@ is open in [#438](https://github.com/Humber-Foundry/foundry-cms/issues/438).
 
 - The preview has the shared language switch. It draws each complete
   language's exact bytes, with the same two changes ADR-0046 allows.
-- The send review shows the exact count of people for each language, and
-  one short line naming the languages with missing translations, for
+- The send review shows the exact count of people for each language that
+  has an email, when there are two or more. A language nobody gets says
+  0 people, so the review always says which email each person gets. It
+  also shows one short line naming the languages with missing translations, for
   example "German has missing translations, so its readers get the English
   email."
 - `foundry.campaign.status` gives the exact count per language of a send

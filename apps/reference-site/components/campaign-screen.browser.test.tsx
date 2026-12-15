@@ -78,6 +78,8 @@ describe("one campaign's screen, browser acceptance", () => {
       fingerprintFollowsSubject?: boolean;
       /** A campaign with a complete French email (ADR-0071). */
       bilingual?: boolean;
+      /** The count of people for each language, when not the usual one. */
+      recipientCountByLanguage?: Readonly<Record<string, number>>;
       /** The verified test recipients, when not the owner alone. */
       testRecipientIds?: ReadonlyArray<string>;
     } = {},
@@ -201,8 +203,10 @@ describe("one campaign's screen, browser acceptance", () => {
           campaignRevisionId: options.sendSummaryRevisionId ?? revision.id,
           recipientCount: 412,
           recipientCountByLanguage:
-            options.bilingual === true ? { en: 400, fr: 12 } : { en: 412 },
+            options.recipientCountByLanguage ??
+            (options.bilingual === true ? { en: 400, fr: 12 } : { en: 412 }),
           defaultLanguage: "en",
+          emailLanguages: options.bilingual === true ? ["en", "fr"] : ["en"],
           incompleteLanguages: options.bilingual === true ? ["de"] : [],
           subject: revision.subject,
           senderName: "Example News",
@@ -1060,6 +1064,44 @@ describe("one campaign's screen, browser acceptance", () => {
     expect(review.textContent).toContain(
       "German has missing translations, so its readers get the English email.",
     );
+  });
+
+  it("names each language's count when every person gets one language, not the default (ADR-0071)", async () => {
+    const server = fakeNewsletterServer({
+      bilingual: true,
+      recipientCountByLanguage: { fr: 412 },
+    });
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(buttonNamed(host, "Send to 412 people now")).toBeDefined(),
+    );
+    const review = host.querySelector(".send-review")!;
+    // The review's subject is the English one, so the review must say that
+    // every person gets the French email.
+    expect(
+      [...review.querySelectorAll(".send-review-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["In English: 0 people.", "In French: 412 people."]);
+  });
+
+  it("adds no language line to a campaign in one language", async () => {
+    const server = fakeNewsletterServer();
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(buttonNamed(host, "Send to 412 people now")).toBeDefined(),
+    );
+    const review = host.querySelector(".send-review")!;
+    expect(review.textContent).toContain("Going to 412 people.");
+    expect(review.querySelector(".send-review-languages")).toBeNull();
   });
 
   it("stops a test before the request when the test recipients do not fit every language", async () => {

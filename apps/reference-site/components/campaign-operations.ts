@@ -120,6 +120,11 @@ export type CampaignSendSummary = Readonly<{
    */
   recipientCountByLanguage: Readonly<Record<string, number>> | null;
   defaultLanguage: string;
+  /**
+   * The languages that have their own email, the default first. Readers of
+   * any other language get the default email.
+   */
+  emailLanguages: ReadonlyArray<string>;
   /** Languages with missing translations; their readers get the default. */
   incompleteLanguages: ReadonlyArray<string>;
   subject: string;

@@ -45,22 +45,19 @@ export function sendLaterLabel(count: number): string {
 }
 
 /**
- * The exact count of people each language's email goes to, one line each,
- * the default language first (ADR-0071). Nothing when everyone gets the one
- * email.
+ * The exact count of people each language's email goes to, one line for each
+ * language that has an email, the default language first (ADR-0071). A
+ * language nobody gets says 0 people, so the review always says which email
+ * each person gets. Nothing when the campaign has one email.
  */
 export function recipientLanguageLines(
   counts: Readonly<Record<string, number>> | null,
-  defaultLanguage: string,
+  emailLanguages: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  if (counts === null || Object.keys(counts).length < 2) return [];
-  const languages = [
-    ...(defaultLanguage in counts ? [defaultLanguage] : []),
-    ...Object.keys(counts).filter((language) => language !== defaultLanguage),
-  ];
-  return languages.map(
+  if (counts === null || emailLanguages.length < 2) return [];
+  return emailLanguages.map(
     (language) =>
-      `In ${languageName(language)}: ${peopleCount(counts[language]!)}.`,
+      `In ${languageName(language)}: ${peopleCount(counts[language] ?? 0)}.`,
   );
 }
 
@@ -114,7 +111,7 @@ export function CampaignSendReview({
   const noSendingAddress = "This site has no sending address yet.";
   const languageLines = recipientLanguageLines(
     summary.recipientCountByLanguage,
-    summary.defaultLanguage,
+    summary.emailLanguages,
   );
   const incompleteLine = incompleteLanguagesSentence(
     summary.incompleteLanguages,

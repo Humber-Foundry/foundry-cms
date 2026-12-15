@@ -602,6 +602,7 @@ export async function GET(request: Request) {
           recipientCountByLanguage:
             rendered.eligibleSubscriberCountByLanguage ?? null,
           defaultLanguage: rendered.defaultLanguage,
+          emailLanguages: rendered.languages.map(({ language }) => language),
           incompleteLanguages: rendered.incompleteLanguages,
           subject: sentRevision.subject,
           senderName: sender?.name ?? null,
