@@ -165,12 +165,34 @@ is open in [#438](https://github.com/Humber-Foundry/foundry-cms/issues/438).
   email."
 - `foundry.campaign.status` gives the exact count per language of a send
   that has run, from its audience snapshot, over authorized MCP. Before a
-  send it gives no count, as before #304. `foundry.campaign.create`, `edit` and `get` take an
-  optional `language`. `get` returns that language's view, the revision's
+  send it gives no count, as before #304. `foundry.campaign.create`, `edit`
+  and `get` take an optional `language`. `get` returns that language's view, the revision's
   languages, and the fields still to translate.
 
 These counts are for the Owner, who holds the data. They stay in D1 and are
 never written to the Git artifact.
+
+### 9. Every link on the site is written as a full address
+
+An email opens outside the site, so a link that starts with `/` cannot
+open. When a campaign is saved, the call-to-action address and each link in
+the email body that starts with `/` is made absolute against the site's
+canonical origin. This uses `absoluteSiteUrl`, the same helper that makes a
+gallery picture absolute. It applies to the default text and to each
+language, so a French reader's "Lire la suite" opens the French post. An
+`https`, `mailto` or `#` link is kept as written, so its bytes do not
+change. If the site has no canonical origin, a save with such a link is
+refused (`campaign_link_needs_site_address`), because a bare path is never
+written into an email. The dashboard always has the site's address. The MCP
+runtime has none today, so over MCP a link must be a full `https` address.
+
+The rule runs when a revision is saved, not when a stored revision is
+rendered. A stored revision keeps its bytes and its fingerprint. A campaign
+whose stored link starts with `/` gets the full address, and so new bytes,
+when it is next saved. That save writes a new revision, which already makes
+an earlier test stale (`bulk_test_stale`), so the Owner sends a new test and
+approves again, as after any edit. Until that save, a stored revision still
+holds the bare path, as it did before #304.
 
 ## Consequences
 

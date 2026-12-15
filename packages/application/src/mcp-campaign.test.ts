@@ -1054,6 +1054,10 @@ describe("mcp campaign languages (ADR-0071)", () => {
       "campaign_shared_field_changed",
       "The images and the link address are the same in every language. Change them in the default language.",
     ],
+    [
+      "campaign_link_needs_site_address",
+      "A link that starts with / needs the site's address, and it is not available here. Write the full address, starting with https://.",
+    ],
   ])("gives the named reason %s and a plain sentence", async (code, message) => {
     const harness = fixture({
       async edit() {

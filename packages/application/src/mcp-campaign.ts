@@ -170,15 +170,17 @@ const campaignSenderDetailsNotConfiguredMessage =
   "The site owner must set the sender details in the dashboard before this can be used.";
 
 /**
- * The named reasons a campaign language refusal carries, each with the plain
- * sentence an agent passes on (ADR-0071).
+ * The named reasons a campaign refusal carries, each with the plain sentence
+ * an agent passes on (ADR-0071).
  */
-const campaignLanguageRefusals: Readonly<Record<string, string>> = {
+const campaignNamedRefusals: Readonly<Record<string, string>> = {
   campaign_language_not_default:
     "A new campaign is written in the site's default language first.",
   campaign_language_unknown: "This campaign is not written in that language.",
   campaign_shared_field_changed:
     "The images and the link address are the same in every language. Change them in the default language.",
+  campaign_link_needs_site_address:
+    "A link that starts with / needs the site's address, and it is not available here. Write the full address, starting with https://.",
 };
 
 /**
@@ -238,9 +240,9 @@ function campaignError(
         );
   }
   if (isCampaignValidationError(error)) {
-    const language = campaignLanguageRefusals[(error as Error).message];
-    if (language !== undefined) {
-      return new McpReadError("VALIDATION_FAILED", language, {
+    const named = campaignNamedRefusals[(error as Error).message];
+    if (named !== undefined) {
+      return new McpReadError("VALIDATION_FAILED", named, {
         reason: (error as Error).message,
       });
     }

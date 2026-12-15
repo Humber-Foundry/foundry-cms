@@ -365,7 +365,7 @@ describe.each(storeFactories)("campaign store ($name)", (factory) => {
     });
     expect(stored).toEqual(created.revision);
     expect(stored?.translations?.fr?.["callToAction.href"]?.value).toBe(
-      "/fr/blogue/harbour-news",
+      "https://example.test/fr/blogue/harbour-news",
     );
   });
 });

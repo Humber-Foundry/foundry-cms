@@ -14,10 +14,7 @@ import {
   type RichTextText,
 } from "@humber-foundry/site-definition";
 
-import {
-  lengthDelimitedText,
-  sha256Text,
-} from "./deterministic-hash";
+import { lengthDelimitedText, sha256Text } from "./deterministic-hash";
 import {
   CampaignValidationError,
   isCampaignValidationError,
@@ -152,26 +149,114 @@ function validateCampaignImage(
 }
 
 /**
- * Make every inline body image absolute, refusing any that cannot be sent. The
- * rich-text validator has already accepted each `src` as a root-relative path
- * or an `https://` address; the same two-form rule as the header and share
- * images applies, so a `/api/media/<assetId>` reference is made absolute and any
- * other path is refused.
+ * Make a link that starts with `/` absolute against the site's canonical
+ * origin, the same way as a gallery picture. An email opens outside the site,
+ * so a bare path is a link that cannot open. An `https`, `mailto` or `#` link
+ * is kept as written. Without the site's address a bare path is refused,
+ * because it must never be written into an email.
  */
-function absoluteEmailContentImages(
+function absoluteCampaignLink(
+  href: string,
+  siteCanonicalOrigin: string,
+  maximum: number,
+): string {
+  if (!href.startsWith("/")) {
+    return href;
+  }
+  const absolute = absoluteSiteUrl(siteCanonicalOrigin, href as `/${string}`);
+  if (absolute === null) {
+    throw new CampaignValidationError("campaign_link_needs_site_address");
+  }
+  if (absolute.length > maximum || !safeLink.test(absolute)) {
+    throw new CampaignValidationError();
+  }
+  return absolute;
+}
+
+/** The longest body link the rich-text validator accepts. */
+const bodyLinkMaxLength = 2_048;
+
+function absoluteTextLinks(
+  children: ReadonlyArray<RichTextText>,
+  siteCanonicalOrigin: string,
+): RichTextText[] {
+  return children.map((text) => ({
+    ...text,
+    marks: text.marks.map((mark) =>
+      typeof mark === "object" && mark.type === "link"
+        ? {
+            ...mark,
+            href: absoluteCampaignLink(
+              mark.href,
+              siteCanonicalOrigin,
+              bodyLinkMaxLength,
+            ),
+          }
+        : mark,
+    ),
+  }));
+}
+
+function absoluteParagraphLinks(
+  paragraph: RichTextParagraph,
+  siteCanonicalOrigin: string,
+): RichTextParagraph {
+  return {
+    ...paragraph,
+    children: absoluteTextLinks(paragraph.children, siteCanonicalOrigin),
+  };
+}
+
+/**
+ * Make every inline body image and every body link absolute, refusing any
+ * that cannot be sent. The rich-text validator has already accepted each image
+ * `src` and each link `href`. An image follows the same two-form rule as the
+ * header and share images: a `/api/media/<assetId>` reference is made absolute
+ * and any other path is refused. A link that starts with `/` is made absolute
+ * (see `absoluteCampaignLink`).
+ */
+function absoluteEmailContent(
   document: RichTextDocument,
   siteCanonicalOrigin: string,
 ): RichTextDocument {
-  const children = document.children.map((block): RichTextBlock => {
-    if (block.type !== "image") {
-      return block;
-    }
-    const src = absoluteCampaignImageAddress(block.src, siteCanonicalOrigin);
-    if (src === null) {
-      throw new CampaignValidationError("campaign_image_invalid");
-    }
-    return { ...block, src };
+  const paragraph = (block: RichTextParagraph) =>
+    absoluteParagraphLinks(block, siteCanonicalOrigin);
+  const list = <
+    List extends Extract<RichTextBlock, { type: "bulletList" | "orderedList" }>,
+  >(
+    block: List,
+  ): List => ({
+    ...block,
+    children: block.children.map((item) => ({
+      ...item,
+      children: item.children.map(paragraph),
+    })),
   });
+  const children = document.children.map((block) =>
+    visitRichTextBlock<RichTextBlock>(block, {
+      paragraph,
+      heading: (heading) => ({
+        ...heading,
+        children: absoluteTextLinks(heading.children, siteCanonicalOrigin),
+      }),
+      blockquote: (quote) => ({
+        ...quote,
+        children: quote.children.map(paragraph),
+      }),
+      bulletList: list,
+      orderedList: list,
+      image: (image) => {
+        const src = absoluteCampaignImageAddress(
+          image.src,
+          siteCanonicalOrigin,
+        );
+        if (src === null) {
+          throw new CampaignValidationError("campaign_image_invalid");
+        }
+        return { ...image, src };
+      },
+    }),
+  );
   return { ...document, children };
 }
 
@@ -207,10 +292,7 @@ export function validateCampaignInput(
   siteCanonicalOrigin = "",
 ): CampaignAuthoringInput {
   try {
-    if (
-      typeof input.callToAction !== "object" ||
-      input.callToAction === null
-    ) {
+    if (typeof input.callToAction !== "object" || input.callToAction === null) {
       throw new CampaignValidationError();
     }
     const subject = requireText(input.subject, 200);
@@ -223,15 +305,16 @@ export function validateCampaignInput(
       input.shareImage,
       siteCanonicalOrigin,
     );
-    const callToAction = Object.freeze({
-      label: requireText(input.callToAction.label, 200),
-      href: requireText(input.callToAction.href, 2_000),
-    });
-    if (!safeLink.test(callToAction.href)) {
+    const href = requireText(input.callToAction.href, 2_000);
+    if (!safeLink.test(href)) {
       throw new CampaignValidationError();
     }
+    const callToAction = Object.freeze({
+      label: requireText(input.callToAction.label, 200),
+      href: absoluteCampaignLink(href, siteCanonicalOrigin, 2_000),
+    });
     const emailContent = deepFreeze(
-      absoluteEmailContentImages(
+      absoluteEmailContent(
         validateRichTextDocument(structuredClone(input.emailContent)),
         siteCanonicalOrigin,
       ),

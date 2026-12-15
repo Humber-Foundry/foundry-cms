@@ -76,7 +76,10 @@ const sourcePost: BlogPost = {
   translations: {
     fr: {
       [`${postId}.slug`]: { value: "nouvelles-du-port", basis: "harbour-news" },
-      [`${postId}.title`]: { value: "Nouvelles du port", basis: "Harbour news" },
+      [`${postId}.title`]: {
+        value: "Nouvelles du port",
+        basis: "Harbour news",
+      },
       [`${postId}.excerpt`]: {
         value: "Ce qui a changé au port.",
         basis: "What changed at the harbour.",
@@ -92,7 +95,10 @@ const englishInput: CampaignEditableInput = {
   previewText: "What changed this month.",
   headerImage: null,
   shareImage: null,
-  callToAction: { label: "Read the update", href: "https://example.com/update" },
+  callToAction: {
+    label: "Read the update",
+    href: "https://example.com/update",
+  },
   emailContent: createRichTextDocumentFromPlainText("Email body."),
 };
 
@@ -146,8 +152,7 @@ function createFixture(
     rendererVersion: "1".repeat(40),
     schemaVersion: "1.8.0",
     clock: () => new Date("2026-12-15T07:00:00.000Z"),
-    createId: () =>
-      `30000000-0000-4000-8000-${String(++id).padStart(12, "0")}`,
+    createId: () => `30000000-0000-4000-8000-${String(++id).padStart(12, "0")}`,
   });
   return application;
 }
@@ -342,7 +347,10 @@ describe("a campaign written for the site's languages", () => {
       expectedVersion: 1,
       input: {
         ...frenchInput,
-        headerImage: { url: "https://cdn.example.com/harbour.png", alt: "Aube" },
+        headerImage: {
+          url: "https://cdn.example.com/harbour.png",
+          alt: "Aube",
+        },
       },
       language: "fr",
     });
@@ -366,7 +374,7 @@ describe("a campaign derived from a post takes every translation of the post", (
 
     expect(created.revision.callToAction).toEqual({
       label: "Read more",
-      href: "/en/blog/harbour-news",
+      href: "https://example.test/en/blog/harbour-news",
     });
     expect(created.revision.translations).toEqual({
       fr: {
@@ -378,8 +386,8 @@ describe("a campaign derived from a post takes every translation of the post", (
         "headerImage.alt": { value: "Le port", basis: "The harbour" },
         "callToAction.label": { value: "Lire la suite", basis: "Read more" },
         "callToAction.href": {
-          value: "/fr/blogue/nouvelles-du-port",
-          basis: "/en/blog/harbour-news",
+          value: "https://example.test/fr/blogue/nouvelles-du-port",
+          basis: "https://example.test/en/blog/harbour-news",
         },
         emailContent: { value: frenchBody, basis: sourcePost.body },
       },
@@ -387,8 +395,33 @@ describe("a campaign derived from a post takes every translation of the post", (
     const rendered = await renderCampaignRevision(created.revision, 2);
     const french = rendered.languages.find(({ language }) => language === "fr");
     expect(french?.html.bytes).toContain(
-      '<a href="/fr/blogue/nouvelles-du-port">Lire la suite</a>',
+      '<a href="https://example.test/fr/blogue/nouvelles-du-port">Lire la suite</a>',
     );
+  });
+
+  it("gives an absolute https link in the HTML and text parts of each language", async () => {
+    const application = createFixture();
+    const created = await application.commands.createFromPost({
+      actor: editor,
+      requestId: "derive-links",
+      sourcePostRevisionId,
+    });
+
+    const rendered = await renderCampaignRevision(created.revision, 2);
+    const links = {
+      en: "https://example.test/en/blog/harbour-news",
+      fr: "https://example.test/fr/blogue/nouvelles-du-port",
+    };
+    expect(rendered.languages.map(({ language }) => language)).toEqual([
+      "en",
+      "fr",
+    ]);
+    for (const { language, html, text } of rendered.languages) {
+      const link = links[language as keyof typeof links];
+      expect(html.bytes).toContain(`href="${link}"`);
+      expect(text.bytes).toContain(link);
+      expect(html.bytes).not.toMatch(/href="\//u);
+    }
   });
 
   it("makes the pictures of a translated body absolute, as the default body's are", async () => {
@@ -428,7 +461,10 @@ describe("a campaign derived from a post takes every translation of the post", (
       translations: {
         fr: {
           ...sourcePost.translations!.fr!,
-          [`${postId}.title`]: { value: "N".repeat(201), basis: "Harbour news" },
+          [`${postId}.title`]: {
+            value: "N".repeat(201),
+            basis: "Harbour news",
+          },
         },
       },
     });
@@ -455,9 +491,9 @@ describe("a campaign derived from a post takes every translation of the post", (
       sourcePostRevisionId,
     });
 
-    expect(created.revision.translations?.fr?.["callToAction.href"]?.value).toBe(
-      "/fr/blogue/harbour-news",
-    );
+    expect(
+      created.revision.translations?.fr?.["callToAction.href"]?.value,
+    ).toBe("https://example.test/fr/blogue/harbour-news");
   });
 
   it("takes only the languages the post is shown in", async () => {
@@ -525,7 +561,9 @@ describe("a campaign derived from a post takes every translation of the post", (
       sourcePostRevisionId,
     });
 
-    expect(created.revision.callToAction.href).toBe("/blog/harbour-news");
+    expect(created.revision.callToAction.href).toBe(
+      "https://example.test/blog/harbour-news",
+    );
     expect(created.revision.translations).toBeUndefined();
   });
 });

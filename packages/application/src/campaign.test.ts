@@ -396,7 +396,7 @@ describe("campaign authoring and rendering", () => {
       previewText: sourcePost.excerpt,
       callToAction: {
         label: "Read more",
-        href: "/blog/independent-campaigns",
+        href: "https://example.test/blog/independent-campaigns",
       },
       emailContent: sourcePost.body,
       provenance: {
