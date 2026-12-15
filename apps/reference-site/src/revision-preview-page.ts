@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -19,6 +20,8 @@ import {
   type PageHrefBuilder,
 } from "@humber-foundry/site-definition";
 
+import { installedPageComponentRegistry } from "@/foundry/page-components";
+
 import { AccessIdentityError } from "./access-identity";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
 import { HumanAccessConfigurationError } from "./human-access-configuration";
@@ -27,10 +30,6 @@ import {
   authorizeAuthenticatedHumanIdentity,
   loadHumanIdentityRequestContext,
 } from "./human-access-runtime";
-import type { Metadata } from "next";
-
-import { installedPageComponentRegistry } from "@/foundry/page-components";
-
 import { PreviewCapabilityError } from "./preview-capability";
 import {
   languagePageMetadata,

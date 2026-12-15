@@ -8,7 +8,7 @@ import { TranslationWarning, translationWarningLine } from "./translation-warnin
 const pageHref = (pageId: string, language: string) =>
   editorPageHref("/dash/pages", pageId, language);
 
-const work = [
+const needs = [
   { pageId: "page_home", title: "Home", language: "fr", missing: 3, outOfDate: 0 },
   { pageId: "page_about", title: "About us", language: "fr", missing: 0, outOfDate: 2 },
   { pageId: "page_about", title: "About us", language: "de", missing: 1, outOfDate: 0 },
@@ -20,7 +20,7 @@ describe("translation warning (#301)", () => {
     expect(translationWarningLine("de", 1)).toBe("German: 1 page needs updating");
 
     const markup = renderToStaticMarkup(
-      <TranslationWarning work={work} pageHref={pageHref} />,
+      <TranslationWarning needs={needs} pageHref={pageHref} />,
     );
     expect(markup).toContain("<li>French: 2 pages need updating</li>");
     expect(markup).toContain("<li>German: 1 page needs updating</li>");
@@ -28,7 +28,7 @@ describe("translation warning (#301)", () => {
 
   it("keeps the list of pages in a closed disclosure", () => {
     const markup = renderToStaticMarkup(
-      <TranslationWarning work={work} pageHref={pageHref} />,
+      <TranslationWarning needs={needs} pageHref={pageHref} />,
     );
     expect(markup).toContain('<details class="translation-warning-pages"><summary>');
     expect(markup).not.toContain("<details open");
@@ -36,7 +36,7 @@ describe("translation warning (#301)", () => {
 
   it("links each page to the page editor in that language", () => {
     const markup = renderToStaticMarkup(
-      <TranslationWarning work={work} pageHref={pageHref} />,
+      <TranslationWarning needs={needs} pageHref={pageHref} />,
     );
     expect(markup).toContain(
       '<a href="/dash/pages?page=page_about&amp;lang=fr">About us (French) — 2 texts to check</a>',
@@ -48,7 +48,7 @@ describe("translation warning (#301)", () => {
 
   it("draws nothing when no page needs a text", () => {
     expect(
-      renderToStaticMarkup(<TranslationWarning work={[]} pageHref={pageHref} />),
+      renderToStaticMarkup(<TranslationWarning needs={[]} pageHref={pageHref} />),
     ).toBe("");
   });
 });

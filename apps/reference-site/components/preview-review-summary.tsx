@@ -74,7 +74,7 @@ export function PreviewReviewSummary({
         <section className="panel" aria-labelledby="review-translations">
           <h2 id="review-translations">Translations</h2>
           <TranslationWarning
-            work={summary.translationNeeds}
+            needs={summary.translationNeeds}
             pageHref={(pageId, language) =>
               editorPageHref("/dash/pages", pageId, language)
             }

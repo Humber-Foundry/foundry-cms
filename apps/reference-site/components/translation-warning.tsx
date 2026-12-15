@@ -15,12 +15,12 @@ export function translationWarningLine(
   } updating`;
 }
 
-/** The work of each language, in the order the languages first appear. */
+/** The needs of each language, in the order the languages first appear. */
 function needsByLanguage(
-  work: ReadonlyArray<ContentTranslationNeed>,
+  needs: ReadonlyArray<ContentTranslationNeed>,
 ): ReadonlyArray<readonly [string, ReadonlyArray<ContentTranslationNeed>]> {
   const groups = new Map<string, ContentTranslationNeed[]>();
-  for (const item of work) {
+  for (const item of needs) {
     const group = groups.get(item.language) ?? [];
     group.push(item);
     groups.set(item.language, group);
@@ -42,22 +42,24 @@ function needsByLanguage(
  * The Draft review screen and the page editor's Publish panel both draw this
  * component from `contentTranslationNeeds`, so the two use the same rule.
  * The review screen counts the draft under review. The Publish panel counts
- * the draft open in the editor. It draws
- * nothing when no page needs a text, so a one-language site shows no warning.
+ * the draft open in the editor.
+ *
+ * It draws nothing when no page needs a text, so a one-language site shows
+ * no warning.
  */
 export function TranslationWarning({
-  work,
+  needs,
   pageHref,
   onOpenPage,
 }: Readonly<{
-  work: ReadonlyArray<ContentTranslationNeed>;
+  needs: ReadonlyArray<ContentTranslationNeed>;
   /** The page editor's address for one page in one language. */
   pageHref: (pageId: string, language: string) => string;
   /** Lets the page editor ask about unsaved edits before it leaves. */
   onOpenPage?: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
 }>) {
-  if (work.length === 0) return null;
-  const groups = needsByLanguage(work);
+  if (needs.length === 0) return null;
+  const groups = needsByLanguage(needs);
   return (
     <div className="translation-warning">
       <p className="translation-warning-title">
@@ -72,7 +74,7 @@ export function TranslationWarning({
       <details className="translation-warning-pages">
         <summary>Show the pages</summary>
         <ul>
-          {work.map((item) => {
+          {needs.map((item) => {
             const href = pageHref(item.pageId, item.language);
             return (
               <li key={`${item.pageId}-${item.language}`}>

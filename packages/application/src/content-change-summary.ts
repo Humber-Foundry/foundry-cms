@@ -79,12 +79,12 @@ function textCountPhrase(count: number, words: string) {
 }
 
 /** One line for one page in one language: "About us (French) — 12 texts to write, 2 texts to check". */
-export function translationNeedLine(work: ContentTranslationNeed): string {
+export function translationNeedLine(need: ContentTranslationNeed): string {
   const parts = [
-    ...(work.missing > 0 ? [textCountPhrase(work.missing, "to write")] : []),
-    ...(work.outOfDate > 0 ? [textCountPhrase(work.outOfDate, "to check")] : []),
+    ...(need.missing > 0 ? [textCountPhrase(need.missing, "to write")] : []),
+    ...(need.outOfDate > 0 ? [textCountPhrase(need.outOfDate, "to check")] : []),
   ];
-  return `${work.title} (${languageName(work.language)}) — ${parts.join(", ")}`;
+  return `${need.title} (${languageName(need.language)}) — ${parts.join(", ")}`;
 }
 
 /**
@@ -105,13 +105,13 @@ export function contentTranslationNeeds(
     (language) =>
       [language, translationCounts(definition, language, pageComponents)] as const,
   );
-  const work: ContentTranslationNeed[] = [];
+  const needs: ContentTranslationNeed[] = [];
   for (const page of definition.pages) {
     for (const [language, count] of counts) {
       if (!isShownInLanguage(page, language)) continue;
       const { missing, outOfDate } = count.page(page.id);
       if (missing === 0 && outOfDate === 0) continue;
-      work.push({
+      needs.push({
         pageId: page.id,
         title: pageDisplayTitle(page),
         language,
@@ -120,7 +120,7 @@ export function contentTranslationNeeds(
       });
     }
   }
-  return work;
+  return needs;
 }
 
 /** The heading for settings that belong to no single page. */

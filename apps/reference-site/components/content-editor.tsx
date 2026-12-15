@@ -2198,7 +2198,7 @@ export function ContentEditor({
           </li>
         </ol>
         <TranslationWarning
-          work={translationNeeds}
+          needs={translationNeeds}
           pageHref={(pageId, tag) =>
             editorPageHref(
               activeWorkspaceUrl,
