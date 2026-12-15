@@ -3,10 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
-import {
-  changedElsewhereMessage,
-  useOtherTabTextLabel,
-} from "@/src/changed-elsewhere-message";
+import { ChangedElsewhereNotice } from "./changed-elsewhere-notice";
 
 /**
  * The text to write into an editable text so that it shows `value` (#357).
@@ -99,7 +96,8 @@ export function InlineText({
   // The latest value from the editor, for the handlers.
   const latestValue = useRef(value);
   latestValue.current = value;
-  // True while another tab's text for this field waits behind the caret.
+  // True while the editor holds another tab's text for this field, and the
+  // text does not show it because it has the caret.
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   // Set by the input event, which the browser sends for every change the
   // owner makes: typing, deleting, pasting, undo, and IME input. A visit
@@ -302,29 +300,7 @@ export function InlineText({
     />
   );
   const message = changedElsewhere ? (
-    <span
-      ref={messageRef}
-      className="inline-text-changed-elsewhere"
-      data-changed-elsewhere=""
-      role="status"
-    >
-      {changedElsewhereMessage}{" "}
-      <button
-        type="button"
-        // The caret stays in the text: a press here must not end the visit,
-        // or the owner's typing would be sent first.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          // Some of this text lives inside real links; the press must not
-          // follow the link.
-          event.preventDefault();
-          event.stopPropagation();
-          showLatest();
-        }}
-      >
-        {useOtherTabTextLabel}
-      </button>
-    </span>
+    <ChangedElsewhereNotice ref={messageRef} onUseOtherTabText={showLatest} />
   ) : null;
   if (needsTranslation === undefined && outOfDateMark === undefined && message === null) {
     return text;

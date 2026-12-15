@@ -17,6 +17,7 @@ import {
   registerOverlayPortal,
   type Config,
   type Data,
+  type PuckAction,
 } from "@puckeditor/core";
 
 import {
@@ -1177,10 +1178,7 @@ function LanguageSync({
       : (content[selected.index]?.props as { id?: unknown } | undefined)?.id;
   const redraw = useCallback(() => {
     canvasLanguage.current = language;
-    dispatch({
-      type: "setData",
-      data: definitionToPuckData(getPage(), installedPageComponentRegistry) as Data,
-    });
+    drawPage(dispatch, getPage());
   }, [canvasLanguage, dispatch, getPage, language]);
   return (
     <PlaceKeeper
@@ -1192,47 +1190,43 @@ function LanguageSync({
 }
 
 /**
+ * Gives the canvas the page again, in place. The sections keep their ids,
+ * so nothing is rebuilt and the selection stays. A language switch and
+ * another tab's save both draw the page this way.
+ */
+function drawPage(dispatch: (action: PuckAction) => void, page: SitePage) {
+  dispatch({
+    type: "setData",
+    data: definitionToPuckData(page, installedPageComponentRegistry) as Data,
+  });
+}
+
+/**
  * Draws another tab's merged text on the canvas in place (#427). The editor
- * counts each merge that changed the draft; at a new count the canvas takes
- * the page again through the same path as a language switch. The sections
- * keep their ids, so nothing is rebuilt: the selection stays, and a text
- * with the caret keeps its words and its caret (`InlineText` does not
- * rewrite a text that has focus).
+ * counts each merge that changed the draft. At a new count the canvas takes
+ * the page again at once. A text with the caret keeps its words and its
+ * caret: `InlineText` and the rich-text editor do not rewrite a text that
+ * has focus, and the side panel's text fields keep their own text while
+ * they have focus.
  *
- * A field in the side panel with the caret is a controlled input, and a new
- * value would move its caret. Those fields send each keystroke at once, so
- * the redraw waits until the field loses focus, and nothing is lost.
+ * The redraw is not held back while a field has the caret. Each change on
+ * the canvas or in the side panel is read from the canvas's whole page, so
+ * a page that is not yet redrawn would write the old text over the merge.
  */
 function MergeSync({
   mergeVersion,
   getPage,
-  panelRef,
 }: {
   mergeVersion: number;
   getPage(): SitePage;
-  panelRef: { current: HTMLElement | null };
 }) {
   const dispatch = useVisualPuck((state) => state.dispatch);
   const drawn = useRef(mergeVersion);
   useEffect(() => {
     if (drawn.current === mergeVersion) return;
-    const redraw = () => {
-      drawn.current = mergeVersion;
-      dispatch({
-        type: "setData",
-        data: definitionToPuckData(getPage(), installedPageComponentRegistry) as Data,
-      });
-    };
-    const active = panelRef.current?.ownerDocument.activeElement;
-    if (
-      (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
-      panelRef.current?.contains(active) === true
-    ) {
-      active.addEventListener("blur", redraw, { once: true });
-      return () => active.removeEventListener("blur", redraw);
-    }
-    redraw();
-  }, [dispatch, getPage, mergeVersion, panelRef]);
+    drawn.current = mergeVersion;
+    drawPage(dispatch, getPage());
+  }, [dispatch, getPage, mergeVersion]);
   return null;
 }
 
@@ -1823,11 +1817,7 @@ export function VisualComponentEditor({
               getPage={getPage}
               canvasLanguage={canvasLanguage}
             />
-            <MergeSync
-              mergeVersion={mergeVersion}
-              getPage={getPage}
-              panelRef={panelRef}
-            />
+            <MergeSync mergeVersion={mergeVersion} getPage={getPage} />
             <MissingTextSelection />
             <EndHighlightOnAction doc={document} />
             {/* The page is the editing surface: the live preview dominates,

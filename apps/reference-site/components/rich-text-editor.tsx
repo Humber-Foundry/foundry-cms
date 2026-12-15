@@ -19,10 +19,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { MediaPicker } from "./media-picker";
-import {
-  changedElsewhereMessage,
-  useOtherTabTextLabel,
-} from "../src/changed-elsewhere-message";
+import { ChangedElsewhereNotice } from "./changed-elsewhere-notice";
 import type { EditorMediaContext } from "./change-photo-field";
 import {
   serializeSupportedTipTapDocument,
@@ -70,7 +67,8 @@ export function RichTextEditor({
 } & RichTextEditorAccessibleName) {
   const [validationMessage, setValidationMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
-  // True while another tab's text waits behind the caret (#427).
+  // True while the editor holds another tab's text, and the text does not
+  // show it because it has the caret (#427).
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const validationMessageId = `${id}-validation`;
   const editorDescribedBy =
@@ -213,7 +211,9 @@ export function RichTextEditor({
       setChangedElsewhere(false);
       return;
     }
-    if (editor.isFocused && current !== null) {
+    // A text that cannot be sent (unsupported content) is not rewritten
+    // either: the owner's work in it is not lost.
+    if (editor.isFocused) {
       setChangedElsewhere(true);
       return;
     }
@@ -352,17 +352,7 @@ export function RichTextEditor({
       </div>
       <EditorContent editor={editor} />
       {changedElsewhere ? (
-        <p className="rich-text-changed-elsewhere" data-changed-elsewhere="" role="status">
-          {changedElsewhereMessage}{" "}
-          <button
-            type="button"
-            // The caret stays in the text until the owner chooses.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={showValue}
-          >
-            {useOtherTabTextLabel}
-          </button>
-        </p>
+        <ChangedElsewhereNotice onUseOtherTabText={showValue} />
       ) : null}
       {validationMessage === "" ? null : (
         <small id={validationMessageId} role="alert">{validationMessage}</small>

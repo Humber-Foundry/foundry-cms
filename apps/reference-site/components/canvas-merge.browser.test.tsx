@@ -371,6 +371,13 @@ function changedMessage(host: HTMLElement, fieldPath: string): HTMLElement | nul
   );
 }
 
+/** A text field of the selected section in the side panel. */
+function panelInput(host: HTMLElement, fieldPath: string): HTMLInputElement | HTMLTextAreaElement | null {
+  return host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `[data-field-path="${fieldPath}"] input, [data-field-path="${fieldPath}"] textarea`,
+  );
+}
+
 /** The contact section's rich-text body on the canvas. */
 function canvasBody(host: HTMLElement): HTMLElement | null {
   return (
@@ -576,6 +583,7 @@ describe.each([
     );
     await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
     expect(changedMessage(editor.host, title)).toBeNull();
+    expect(canvasText(editor.host, title)?.textContent).toBe("Owner's headline");
 
     // One Undo brings back the other tab's text, in the draft and on the canvas.
     await userEvent.click(undoButton(editor.host));
@@ -625,6 +633,51 @@ describe.each([
     expect(fieldText(route.stored(), title, language)).toBe("The same headline");
     await clearContentEditorOutbox(workspaceId);
   });
+  it("keeps another tab's change when the owner types in a side-panel field that had the caret", async () => {
+    const workspaceId = `workspace_canvas_merge_panel_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+
+    // The owner selects the newsletter section and puts the caret in its
+    // title field in the side panel.
+    const newsletterTitle = "section_newsletter.props.title";
+    await userEvent.click(
+      canvasOf(editor.host)!.getElementById("section_newsletter_title")!,
+    );
+    await waitFor(
+      () => panelInput(editor.host, newsletterTitle) !== null,
+      "the newsletter title field",
+    );
+    await userEvent.click(panelInput(editor.host, newsletterTitle)!);
+    const field = panelInput(editor.host, newsletterTitle)!;
+    expect(field.ownerDocument.activeElement).toBe(field);
+    const typedBefore = field.value;
+
+    const elsewhere = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(
+      () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+      "the other tab's eyebrow on the canvas",
+    );
+    expect(field.ownerDocument.activeElement).toBe(field);
+
+    // The owner types in the title field. The save keeps the other tab's
+    // eyebrow.
+    await userEvent.type(field, " now");
+    expect(field.value).toBe(`${typedBefore} now`);
+    await waitFor(
+      () => fieldText(route.stored(), newsletterTitle, language) === `${typedBefore} now`,
+      "the typed title to be saved",
+    );
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    expect(fieldText(route.stored(), eyebrow, language)).toBe("Eyebrow from another tab");
+    expect(canvasText(editor.host, eyebrow)?.textContent).toBe("Eyebrow from another tab");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("does not rewrite the rich-text body that has the caret, and loads the other tab's text on request or on leaving", async () => {
     const workspaceId = `workspace_canvas_merge_body_${language}`;
     await clearContentEditorOutbox(workspaceId);
@@ -671,6 +724,42 @@ describe.each([
       "the second body after leaving",
     );
     expect(bodyMessage(editor.host)).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+  it("saves the owner's typing in the rich-text body over the other tab's text as one undo step", async () => {
+    const workspaceId = `workspace_canvas_merge_body_owner_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+    const body = canvasBody(editor.host)!;
+    const before = body.textContent!;
+
+    body.focus();
+    await waitFor(() => body.ownerDocument.activeElement === body, "the caret in the body");
+    const elsewhere = withBody(route.stored(), language, "Body from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => bodyMessage(editor.host) !== null, "the message on the body");
+
+    // The owner types at the end of the text they see.
+    const last = body.querySelector("p")!.lastChild!;
+    body.ownerDocument.getSelection()!.collapse(last, last.textContent!.length);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => canvasBody(editor.host)?.textContent === `${before}!`,
+      "the owner's typing in the body",
+    );
+    expect(bodyMessage(editor.host)).toBeNull();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+
+    canvasBody(editor.host)!.blur();
+    await userEvent.click(undoButton(editor.host));
+    await waitFor(
+      () => canvasBody(editor.host)?.textContent === "Body from another tab",
+      "the other tab's body after one Undo",
+    );
     await clearContentEditorOutbox(workspaceId);
   });
 });
