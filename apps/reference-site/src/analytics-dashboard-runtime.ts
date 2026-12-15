@@ -27,10 +27,10 @@ import {
 } from "./analytics-reporting-period";
 import { sampleAnalyticsDashboard } from "./analytics-sample-data";
 import { createD1AnalyticsStore } from "./d1-analytics-store";
-import { defaultSiteTimeZone } from "./dashboard-time";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import type { HumanAccessRequestContext } from "./human-access-runtime";
 import { loadSiteTimeZone } from "./site-time-zone";
+import { defaultSiteTimeZone } from "./site-time-zone-setting";
 import { publishedContentRoutes } from "./web-traffic-collector";
 import { selectedWebTrafficSource } from "./web-traffic-source";
 

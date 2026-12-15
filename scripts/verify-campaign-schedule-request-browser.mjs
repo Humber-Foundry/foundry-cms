@@ -65,44 +65,63 @@ function stopServer(child) {
  *
  * The browser also logs "Failed to load resource" for every 4xx answer. The
  * decline below names a request the database does not hold, so its right
- * answer is 404 "schedule_request_not_found", and that one line is expected.
- * It is let through only for the decline address, and only once for each
- * decline the step has checked. Any other such line still fails the run.
+ * answer is 404 "schedule_request_not_found". That answer, and its one console
+ * line, are expected only when the decline step has checked that exact
+ * response. So:
+ *
+ * - any 4xx answer at the decline address that the step has not checked is a
+ *   fault, a GET of the list included;
+ * - a "Failed to load resource" line at that address is let through only up
+ *   to the number of checked declines;
+ * - any other "Failed to load resource" line, such as an image 404, is a
+ *   fault.
  */
 function watchPageFaults(page, declineUrl) {
-  const faults = [];
-  const expectedRefusals = { verified: 0 };
-  page.on("pageerror", (error) => faults.push(`pageerror: ${String(error)}`));
+  const watch = {
+    faults: [],
+    refusedAtDeclineAddress: [],
+    refusalLinesAtDeclineAddress: 0,
+    checkedDeclines: new Set(),
+  };
+  page.on("pageerror", (error) =>
+    watch.faults.push(`pageerror: ${String(error)}`),
+  );
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
     const url = message.location().url;
     if (text.startsWith("Failed to load resource") && url === declineUrl) {
-      faults.push({ refusal: `console: ${text} (${url})` });
+      watch.refusalLinesAtDeclineAddress += 1;
       return;
     }
-    faults.push(`console: ${text}${url ? ` (${url})` : ""}`);
+    watch.faults.push(`console: ${text}${url ? ` (${url})` : ""}`);
   });
   page.on("response", (response) => {
-    if (response.status() >= 500) {
-      faults.push(
-        `status ${response.status()}: ${response.request().method()} ${response.url()}`,
-      );
+    const status = response.status();
+    const method = response.request().method();
+    if (status >= 500) {
+      watch.faults.push(`status ${status}: ${method} ${response.url()}`);
+    } else if (status >= 400 && response.url() === declineUrl) {
+      watch.refusedAtDeclineAddress.push(response.request());
     }
   });
-  return { faults, expectedRefusals };
+  return watch;
 }
 
-function expectNoPageFaults({ faults, expectedRefusals }, step) {
-  let allowed = expectedRefusals.verified;
-  const unexpected = faults.flatMap((fault) => {
-    if (typeof fault === "string") return [fault];
-    if (allowed > 0) {
-      allowed -= 1;
-      return [];
+function expectNoPageFaults(watch, step) {
+  const unexpected = [...watch.faults];
+  for (const request of watch.refusedAtDeclineAddress) {
+    if (!watch.checkedDeclines.has(request)) {
+      unexpected.push(
+        `refused: ${request.method()} ${request.url()} was not the checked decline`,
+      );
     }
-    return [fault.refusal];
-  });
+  }
+  if (watch.refusalLinesAtDeclineAddress > watch.checkedDeclines.size) {
+    unexpected.push(
+      `console: ${watch.refusalLinesAtDeclineAddress} "Failed to load resource" lines at the decline address, for ${watch.checkedDeclines.size} checked decline(s)`,
+    );
+  }
   if (unexpected.length > 0) {
     throw new Error(`page_faults:${step}\n${unexpected.join("\n")}`);
   }
@@ -164,7 +183,7 @@ async function main() {
         viewport: { width, height: 1400 },
       });
       const page = await context.newPage();
-      const faults = watchPageFaults(
+      const watch = watchPageFaults(
         page,
         `${origin}/api/foundry-cms/campaigns`,
       );
@@ -228,7 +247,7 @@ async function main() {
       // A fault on the way here would leave the dev indicator over the
       // button, so it is named before the click rather than as a click that
       // never lands.
-      expectNoPageFaults(faults, `${label}:before-save`);
+      expectNoPageFaults(watch, `${label}:before-save`);
       await page.getByRole("button", { name: "Save email" }).click();
 
       // The save returns to the list, and the list read above supplies the
@@ -276,7 +295,7 @@ async function main() {
           `decline_answer_unexpected:${declineResponse?.status()}:${JSON.stringify(declineAnswer)}`,
         );
       }
-      faults.expectedRefusals.verified += 1;
+      watch.checkedDeclines.add(declineRequest);
 
       // Overview, for the "Needs attention" list this change also writes to.
       // Local development holds no request, so this shows the list as it
@@ -289,7 +308,7 @@ async function main() {
         fullPage: true,
       });
 
-      expectNoPageFaults(faults, `${label}:end`);
+      expectNoPageFaults(watch, `${label}:end`);
       await context.close();
     }
   } catch (error) {

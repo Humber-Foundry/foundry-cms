@@ -9,7 +9,10 @@ import { McpConnectionControls } from "@/components/mcp-connection-controls";
 import { loadMutationToken } from "@/src/dashboard-page-context";
 import { requireAuthorizedSettingsAccess } from "@/src/settings-page-context";
 import { mcpAgentCapabilityDescriptions, mcpAgentNeverDoes } from "@/src/mcp-agent-capabilities";
-import { mcpScopeDisplay } from "@/src/mcp-connection-display";
+import {
+  mcpConnectionRows,
+  mcpScopeDisplay,
+} from "@/src/mcp-connection-display";
 import {
   mcpChatGptInstructions,
   mcpClaudeAiInstructions,
@@ -169,7 +172,8 @@ export default async function ConnectAgentPage() {
           last used and a button to revoke it.
         </p>
         <McpConnectionControls
-          connections={mcpConnections}
+          // The server writes the relative times once (#390).
+          connections={mcpConnectionRows(mcpConnections)}
           csrfToken={mutationToken}
         />
       </section>

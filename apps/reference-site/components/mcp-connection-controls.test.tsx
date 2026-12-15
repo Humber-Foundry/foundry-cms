@@ -1,14 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { McpConnectionSummary } from "@humber-foundry/application";
 import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+
+import {
+  mcpConnectionRows,
+  type McpConnectionRow,
+} from "@/src/mcp-connection-display";
 
 import { McpConnectionTable } from "./mcp-connection-controls";
 
 function connection(
-  overrides: Partial<McpConnectionSummary>,
-): McpConnectionSummary {
+  overrides: Partial<McpConnectionRow>,
+): McpConnectionRow {
   return {
     connectionId: "11111111-1111-4111-8111-111111111111",
     actorId: "22222222-2222-4222-8222-222222222222",
@@ -19,6 +23,8 @@ function connection(
     createdAt: "2026-07-29T18:00:00.000Z",
     revokedAt: null,
     lastUsedAt: null,
+    createdAtText: "3 days ago",
+    lastUsedAtText: null,
     ...overrides,
   };
 }
@@ -91,14 +97,19 @@ describe("Owner MCP connection inventory", () => {
   });
 
   it("reads timestamps as relative time instead of an absolute clock string", () => {
+    // The server writes the relative phrases (see mcpConnectionRows); the
+    // table shows them.
     const markup = renderToStaticMarkup(
       <McpConnectionTable
-        connections={[
-          connection({
-            createdAt: "2020-01-01T00:00:00.000Z",
-            lastUsedAt: "2020-06-01T00:00:00.000Z",
-          }),
-        ]}
+        connections={mcpConnectionRows(
+          [
+            connection({
+              createdAt: "2020-01-01T00:00:00.000Z",
+              lastUsedAt: "2020-06-01T00:00:00.000Z",
+            }),
+          ],
+          new Date("2026-07-29T18:00:00.000Z"),
+        )}
         pendingId={null}
         onRevoke={() => undefined}
       />,
@@ -106,5 +117,29 @@ describe("Owner MCP connection inventory", () => {
 
     expect(markup).toContain("ago");
     expect(markup).not.toMatch(/\d{1,2}\/\d{1,2}\/\d{2,4}/u);
+  });
+
+  it("shows when a connection was made and last used as the server wrote it (#390)", () => {
+    // The server and the browser each read their own clock. If the browser
+    // worked the phrase out again, a minute boundary between the server
+    // render and hydration would change the text.
+    const markup = renderToStaticMarkup(
+      <McpConnectionTable
+        connections={[
+          connection({
+            createdAt: "2020-01-01T00:00:00.000Z",
+            createdAtText: "5 minutes ago",
+            lastUsedAt: "2020-06-01T00:00:00.000Z",
+            lastUsedAtText: "2 minutes ago",
+          }),
+        ]}
+        pendingId={null}
+        onRevoke={() => undefined}
+      />,
+    );
+
+    expect(markup).toContain("5 minutes ago");
+    expect(markup).toContain("2 minutes ago");
+    expect(markup).not.toContain("years ago");
   });
 });

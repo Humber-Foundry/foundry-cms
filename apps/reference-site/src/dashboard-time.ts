@@ -3,7 +3,7 @@
  *
  * Every owner-facing time is written in the site's time zone, the same
  * setting the schedules use (`FOUNDRY_SITE_TIME_ZONE`, read by
- * `site-time-zone.ts`). Analytics ranges and the times next to a message use
+ * `site-time-zone-setting.ts`). Analytics ranges and the times next to a message use
  * it too, so two parts of the CMS never label the same instant with two
  * different days.
  *
@@ -15,8 +15,6 @@
  *
  * This module is browser-safe: it holds no binding, secret or adapter.
  */
-export const defaultSiteTimeZone = "America/Vancouver";
-
 const momentFormats = new Map<string, Intl.DateTimeFormat>();
 
 function momentFormat(timeZone: string): Intl.DateTimeFormat {
@@ -49,5 +47,5 @@ export function formatDashboardMoment(value: string, timeZone: string): string {
   // space. Plain spaces are what the rest of the dashboard copy uses.
   return momentFormat(timeZone)
     .format(new Date(parsed))
-    .replace(/ /gu, " ");
+    .replace(/\u202f/gu, " ");
 }

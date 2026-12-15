@@ -371,6 +371,25 @@ describe("the campaign list, browser acceptance", () => {
       );
     });
   });
+  it("shows the time the server wrote in the site time zone, whatever zone rules this browser holds (#390)", async () => {
+    // This difference does not depend on any time zone database: the site
+    // time zone is Europe/London, and nothing in the browser knows it. The
+    // row must show the server's text.
+    const changed = { ...campaign, updatedAt: "2026-07-21T20:00:00.000Z" };
+    const updatedAtText = await commands.serverDashboardMoment(
+      changed.updatedAt,
+      "Europe/London",
+    );
+    expect(updatedAtText).toBe("21 Jul 2026, 9:00 pm");
+    const entry = { campaign: changed, revision, updatedAtText };
+    fakeNewsletterServer({ campaigns: [entry] });
+    const host = mount([entry]);
+
+    expect(host.querySelector(".dash-row-note")?.textContent).toContain(
+      "last changed 21 Jul 2026, 9:00 pm",
+    );
+  });
+
   it("shows the time the server wrote, even where this browser's zone rules differ (#390)", async () => {
     // From late 2026, Node's time zone data (2026e) and the test browser's
     // older data disagree about America/Vancouver by one hour. The server's

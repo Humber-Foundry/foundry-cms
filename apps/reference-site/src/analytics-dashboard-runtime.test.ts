@@ -6,7 +6,6 @@ vi.mock("server-only", () => ({}));
 const site = vi.hoisted(() => ({ timeZone: "America/Vancouver" }));
 vi.mock("./site-time-zone", () => ({
   loadSiteTimeZone: async () => site.timeZone,
-  siteTimeZoneFrom: () => site.timeZone,
 }));
 
 import { AnalyticsPrivacyViolationError } from "@humber-foundry/application";

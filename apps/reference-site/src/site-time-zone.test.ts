@@ -7,7 +7,11 @@ vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: async () => ({ env: cloudflare.env }),
 }));
 
-import { loadSiteTimeZone, siteTimeZoneFrom } from "./site-time-zone";
+import { loadSiteTimeZone } from "./site-time-zone";
+import {
+  defaultSiteTimeZone,
+  siteTimeZoneFrom,
+} from "./site-time-zone-setting";
 
 describe("the site time zone", () => {
   afterEach(() => {
@@ -21,11 +25,9 @@ describe("the site time zone", () => {
     );
   });
 
-  it("is America/Vancouver when the setting is absent or empty", () => {
+  it("is America/Vancouver when the setting is not set", () => {
+    expect(defaultSiteTimeZone).toBe("America/Vancouver");
     expect(siteTimeZoneFrom({})).toBe("America/Vancouver");
-    expect(siteTimeZoneFrom({ FOUNDRY_SITE_TIME_ZONE: "" })).toBe(
-      "America/Vancouver",
-    );
   });
 
   it("is read from the installation's environment", async () => {

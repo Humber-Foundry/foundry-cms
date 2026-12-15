@@ -127,7 +127,7 @@ The analytics module keeps exporting `defaultReportingTimeZone`, so nothing
 that reads it had to change.
 
 Amended by [ADR-0065](ADR-0065-the-server-writes-each-dashboard-time-once-in-the-site-time-zone.md)
-(2026-12-15): the zone is no longer a fixed value in `src/dashboard-time.ts`.
+(2026-12-14): the zone is no longer a fixed value in `src/dashboard-time.ts`.
 It is the site time zone, `FOUNDRY_SITE_TIME_ZONE`, which the schedules use.
 The server writes each time once, and a client component shows that text.
 

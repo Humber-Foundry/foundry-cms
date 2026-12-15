@@ -7,6 +7,11 @@ import {
 } from "@humber-foundry/application";
 
 vi.mock("server-only", () => ({}));
+// The installation's site time zone. A zone other than the default proves
+// the history writes its times in the setting.
+vi.mock("../../../../src/site-time-zone", () => ({
+  loadSiteTimeZone: async () => "Europe/London",
+}));
 const mocks = vi.hoisted(() => ({
   authorize: vi.fn(),
   loadIdentity: vi.fn(),
@@ -349,6 +354,7 @@ describe("content publication endpoint", () => {
           id: `publish_${"2".repeat(32)}`,
           status: "verified-live",
           commitSha: "c".repeat(40),
+          requestedAt: "2026-07-26T23:00:00.000Z",
         },
         approval: {
           fingerprint: {
@@ -370,7 +376,53 @@ describe("content publication endpoint", () => {
     expect(response.status).toBe(200);
     expect(mocks.listHistory).toHaveBeenCalledTimes(1);
     expect(mocks.requireExistingAccess).not.toHaveBeenCalled();
-    await expect(response.json()).resolves.toEqual({ history });
+    // The stored evidence comes back as it was, with each time also written
+    // as text in the site time zone.
+    await expect(response.json()).resolves.toEqual({
+      history: [
+        {
+          ...history[0],
+          requestedAtText: "27 Jul 2026, 12:00 am",
+          events: [{ ...history[0]!.events[0], occurredAtText: "27 Jul 2026, 1:00 am" }],
+        },
+      ],
+    });
+  });
+
+  it("writes each history time in the site time zone, next to the stored value (#390)", async () => {
+    const history = [
+      {
+        publication: {
+          id: `publish_${"2".repeat(32)}`,
+          status: "verified-live",
+          requestedAt: "2026-07-21T19:00:00.000Z",
+        },
+        events: [
+          { status: "verified-live", occurredAt: "2026-07-21T20:00:00.000Z" },
+        ],
+      },
+    ];
+    mocks.listHistory.mockResolvedValue(history);
+
+    const response = await GET(
+      new Request(
+        "https://foundry.example/api/foundry-cms/publications?view=history",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    // The stored values stay as they were; the text is added beside them.
+    await expect(response.json()).resolves.toEqual({
+      history: [
+        {
+          ...history[0],
+          requestedAtText: "21 Jul 2026, 8:00 pm",
+          events: [
+            { ...history[0]!.events[0], occurredAtText: "21 Jul 2026, 9:00 pm" },
+          ],
+        },
+      ],
+    });
   });
 
   it("restores a verified publication as a new draft through a stable mutation identity", async () => {
