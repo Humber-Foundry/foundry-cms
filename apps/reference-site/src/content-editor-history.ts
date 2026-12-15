@@ -21,6 +21,7 @@ import {
   parseRecoveryEditKey,
   recoveryEditKey,
   translationRecoveryValues,
+  withSiteHiddenLanguages,
 } from "./content-editor-recovery";
 
 /**
@@ -394,12 +395,15 @@ function withLocalSectionLanguages(
         ...target,
         sections: target.sections.map((candidate) => {
           if (candidate.id !== section.id) return candidate;
+          // A language the incoming revision removed from the site is
+          // dropped, so the draft stays valid (#376).
           const { hiddenIn: _incoming, ...rest } = candidate;
-          return (
-            section.hiddenIn === undefined || section.hiddenIn.length === 0
+          return withSiteHiddenLanguages(
+            (section.hiddenIn === undefined || section.hiddenIn.length === 0
               ? rest
-              : { ...rest, hiddenIn: [...section.hiddenIn] }
-          ) as typeof candidate;
+              : { ...rest, hiddenIn: [...section.hiddenIn] }) as typeof candidate,
+            result.site.languages.available,
+          );
         }),
       });
     }

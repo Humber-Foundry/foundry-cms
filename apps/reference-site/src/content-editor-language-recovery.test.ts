@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  changeSiteLanguages,
   editorLanguageView,
+  isSiteDefinition,
   findTranslation,
   homePage,
   referenceSiteDefinition,
@@ -120,6 +122,22 @@ describe("a section's languages in browser recovery (#300)", () => {
     expect(hiddenIn(result.definition)).toEqual(["fr"]);
   });
 
+  it("restores the section without 'Hide in French' when French was removed before the reload", () => {
+    const hidden = setSectionHiddenIn(twoLanguages, homeId, sectionId, "fr", true);
+    const edits = draftRecoveryEdits(twoLanguages, hidden);
+    const withoutFrench = changeSiteLanguages(
+      twoLanguages,
+      { kind: "remove_language", language: "fr" },
+      isSiteDefinition,
+      registry,
+    );
+
+    const result = recover(withoutFrench, edits);
+
+    expect(hiddenIn(result.definition)).toBeUndefined();
+    expect(isSiteDefinition(result.definition)).toBe(true);
+  });
+
   it("restores an unsaved 'Show in French' after a reload", () => {
     const stored = setSectionHiddenIn(twoLanguages, homeId, sectionId, "fr", true);
     const shown = setSectionHiddenIn(stored, homeId, sectionId, "fr", false);
@@ -182,6 +200,29 @@ describe("a section's languages when another tab saves (#300)", () => {
     expect(proof?.type === "proof" ? proof.quote : undefined).toBe(
       "Saved in another tab",
     );
+  });
+
+  it("drops an unsaved 'Hide in French' when another tab removes French from the site", () => {
+    const hidden = setSectionHiddenIn(twoLanguages, homeId, sectionId, "fr", true);
+    const state = contentEditorReducer(
+      createContentEditorState({ definition: twoLanguages, revision: 4 }),
+      { type: "compose", definition: hidden },
+    );
+    const withoutFrench = changeSiteLanguages(
+      twoLanguages,
+      { kind: "remove_language", language: "fr" },
+      isSiteDefinition,
+      registry,
+    );
+
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: withoutFrench,
+      revision: 5,
+    });
+
+    expect(hiddenIn(merged.workingDefinition)).toBeUndefined();
+    expect(isSiteDefinition(merged.workingDefinition)).toBe(true);
   });
 
   it("takes a hide saved in another tab when this tab did not change that section", () => {

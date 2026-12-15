@@ -481,6 +481,23 @@ function languagesOf(section: object): Readonly<{ hiddenIn?: string[] }> {
 }
 
 /**
+ * `section` with only the hidden languages `available` holds. Another tab
+ * can remove a language from the site (#376), and a section may not be
+ * hidden in a language the site does not have. An empty list is taken out.
+ */
+export function withSiteHiddenLanguages<Section extends object>(
+  section: Section,
+  available: ReadonlyArray<string>,
+): Section {
+  if (!("hiddenIn" in section)) return section;
+  const { hiddenIn: _listed, ...rest } = section as Section & { hiddenIn?: unknown };
+  const kept = (languagesOf(section).hiddenIn ?? []).filter((language) =>
+    available.includes(language),
+  );
+  return (kept.length === 0 ? rest : { ...rest, hiddenIn: kept }) as Section;
+}
+
+/**
  * One page's structure as browser recovery compares it: each section's id,
  * type and hidden languages, in order. `comparableRecoveryValue` gives the
  * same form for a stored structure record.
@@ -649,16 +666,20 @@ export function applyStructuralRecovery(
           ) {
             return candidate;
           }
+          const { available } = definition.site.languages;
           const current = currentById.get(candidate.id);
           if (current === undefined || current.type !== candidate.type) {
-            return candidate;
+            return withSiteHiddenLanguages(candidate, available);
           }
           // The current section keeps text saved elsewhere. Its hidden
           // languages are the record's, because the record holds the
-          // owner's "Hide in French" (#300).
+          // owner's "Hide in French" (#300), less any language the site no
+          // longer has.
           const { hiddenIn: _current, ...rest } = current;
-          const languages = languagesOf(candidate);
-          return { ...rest, ...languages };
+          return withSiteHiddenLanguages(
+            { ...rest, ...languagesOf(candidate) },
+            available,
+          );
         }),
         ...(baseIds === null
           ? []
