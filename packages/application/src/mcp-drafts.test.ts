@@ -87,6 +87,37 @@ function fixture(
 ) {
   let activePrincipal = principal(scopes);
   const workspaces = new Map<ContentWorkspaceId, ContentRevisionApplication>();
+  // What this installation runs. `install` changes it, as a publish does: a
+  // new draft starts from it, and an older draft is loaded against it.
+  let installed = { siteDefinition, productionBase };
+  const workspaceStores = new Map<
+    ContentWorkspaceId,
+    ReturnType<typeof createInMemoryContentRevisionStore>
+  >();
+  const workspaceBases = new Map<ContentWorkspaceId, string>();
+  const revisionApplication = (
+    workspaceId: ContentWorkspaceId,
+    actorId: Parameters<typeof createContentRevisionApplication>[0]["actorId"],
+  ) => {
+    let store = workspaceStores.get(workspaceId);
+    if (store === undefined) {
+      store = createInMemoryContentRevisionStore();
+      workspaceStores.set(workspaceId, store);
+    }
+    const application = createContentRevisionApplication({
+      siteDefinition: installed.siteDefinition,
+      ...(pageComponents === undefined ? {} : { pageComponents }),
+      store,
+      workspaceId,
+      actorId,
+      rendererVersion,
+      productionBase: installed.productionBase,
+      now: () => now,
+    });
+    workspaces.set(workspaceId, application);
+    workspaceBases.set(workspaceId, installed.productionBase);
+    return application;
+  };
   const workspaceByKey = new Map<string, ContentWorkspaceId>();
   const audit: string[] = [];
   const auditEvents: McpReadAuditEvent[] = [];
@@ -233,26 +264,20 @@ function fixture(
           );
           workspaceByKey.set(idempotencyKey, workspaceId);
         }
-        let application = workspaces.get(workspaceId);
-        if (application === undefined) {
-          application = createContentRevisionApplication({
-            siteDefinition,
-            ...(pageComponents === undefined ? {} : { pageComponents }),
-            store: createInMemoryContentRevisionStore(),
-            workspaceId,
-            actorId,
-            rendererVersion,
-            productionBase,
-            now: () => now,
-          });
-          workspaces.set(workspaceId, application);
-        }
-        return application;
+        return (
+          workspaces.get(workspaceId) ??
+          revisionApplication(workspaceId, actorId)
+        );
       },
       async load({ actorId, workspaceId }) {
-        const application = workspaces.get(workspaceId);
+        let application = workspaces.get(workspaceId);
         if (application === undefined) {
           throw new ContentWorkspaceAccessError();
+        }
+        // The real runtime loads every draft against the installation it
+        // runs in. After a publish, an older draft meets the new base.
+        if (workspaceBases.get(workspaceId) !== installed.productionBase) {
+          application = revisionApplication(workspaceId, actorId);
         }
         await application.queries.getCurrent();
         expect(actorId).toEqual(createContentActorId("mcp-agent-55"));
@@ -392,6 +417,10 @@ function fixture(
     failureEvents,
     driftDeployment() {
       deploymentCurrent = false;
+    },
+    /** A publish went live: a new installed site at a new production base. */
+    install(next: Readonly<{ siteDefinition: SiteDefinition; productionBase: string }>) {
+      installed = { ...next };
     },
     previewScopesEvaluated,
     setActivePrincipal(next: McpConnectionPrincipal) {
@@ -4597,5 +4626,315 @@ describe("MCP blog writes in one language", () => {
     expect(stored((await current()).definition, created.postId).languages).toEqual([
       "fr",
     ]);
+  });
+});
+
+/**
+ * Issue #382: when MCP is refused because a language is not on, or because
+ * the site changed since a draft started, the refusal says what to do in
+ * plain words. Which writes are refused does not change; only the words do.
+ */
+describe("MCP refusals in plain words", () => {
+  const frenchNotOn =
+    "French is not on in the published site yet. Ask the owner to publish the language change.";
+  const draftBaseOutdated =
+    "The site changed since this draft started. Open a new draft with foundry.workspace.open and make the change there.";
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+  const siteName = `${referenceSiteDefinition.site.id}.name`;
+  const post = {
+    slug: "spring-open-day",
+    title: "Spring open day",
+    excerpt: "What to expect on the day.",
+    seo: {
+      title: "Spring open day",
+      description: "What to expect on the day.",
+      keywords: ["events"],
+      shareImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+    },
+    mainImage: { url: "/api/media/asset_open_day", alt: "The open door" },
+    body: createRichTextDocumentFromPlainText("Doors open at ten."),
+  } as const;
+
+  async function open(
+    fixtureValue: ReturnType<typeof fixture>,
+    key: string,
+  ) {
+    return resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: key },
+        context,
+      ),
+    ).workspaceId;
+  }
+
+  function patch(
+    fixtureValue: ReturnType<typeof fixture>,
+    workspaceId: ContentWorkspaceId,
+    key: string,
+    operation: object,
+    expectedRevision = 0,
+  ) {
+    return fixtureValue.application.patchContent(
+      fixtureValue.activePrincipal,
+      {
+        workspaceId,
+        expectedRevision,
+        idempotencyKey: key,
+        operations: [operation as never],
+      },
+      context,
+    );
+  }
+
+  it("names a language that is not on in the published site, and says who can turn it on", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const workspaceId = await open(fixtureValue, "open-not-on-0001");
+    const refusal = {
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+      message: frenchNotOn,
+    };
+
+    await expect(
+      patch(fixtureValue, workspaceId, "patch-not-on-0001", {
+        op: "set",
+        field: siteName,
+        value: "Le site",
+        language: "fr",
+      }),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      patch(fixtureValue, workspaceId, "patch-not-on-0002", {
+        op: "clear_translation",
+        field: siteName,
+        language: "fr",
+      }),
+    ).rejects.toMatchObject(refusal);
+    // A read is out of scope: the translation list keeps its own words.
+    await expect(
+      fixtureValue.application.listTranslations(
+        fixtureValue.activePrincipal,
+        { workspaceId, language: "fr" },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+      message:
+        'This site holds no translations in fr. Read foundry://site for its languages; the default language is written without "language".',
+    });
+    await expect(
+      fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "blog-not-on-0001",
+          post,
+          language: "fr",
+        },
+        context,
+      ),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      fixtureValue.application.createPage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "page-not-on-0001",
+          title: "À propos",
+          slug: "a-propos",
+          startingLayout: "blank",
+          languages: ["en", "fr"],
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "page_language_unknown",
+      message: frenchNotOn,
+    });
+    await expect(
+      fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "blog-not-on-0002",
+          post: { ...post, languages: ["en", "fr"] },
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "schema_invalid",
+      message: frenchNotOn,
+    });
+    await expect(
+      fixtureValue.application.restructurePage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "restructure-not-on-0001",
+          pageId: homePage(referenceSiteDefinition).id,
+          operations: [
+            { op: "hide_in", sectionId: "section_proof", language: "fr" },
+          ],
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "page_section_language_unknown",
+      message: frenchNotOn,
+    });
+    // Nothing was written.
+    expect(
+      (await fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent())
+        .revision,
+    ).toBe(0);
+  });
+
+  it("does not repeat a language tag it cannot name, and keeps the other words", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const workspaceId = await open(fixtureValue, "open-not-on-0002");
+
+    // `zz` has the shape of a language tag, but no language has that tag.
+    await expect(
+      patch(fixtureValue, workspaceId, "patch-not-on-0003", {
+        op: "set",
+        field: siteName,
+        value: "Text",
+        language: "zz",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+      message:
+        "That language is not on in the published site yet. Ask the owner to publish the language change.",
+    });
+    // The default language is on: it is written without "language".
+    await expect(
+      patch(fixtureValue, workspaceId, "patch-not-on-0004", {
+        op: "clear_translation",
+        field: siteName,
+        language: "en",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+      message:
+        'This site holds no translations in en. Read foundry://site for its languages; the default language is written without "language".',
+    });
+    // A list that names a language twice is a different fault.
+    await expect(
+      fixtureValue.application.createPage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "page-not-on-0002",
+          title: "About",
+          slug: "about-twice",
+          startingLayout: "blank",
+          languages: ["en", "en"],
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "page_language_unknown",
+      message: "Name one or more of this site's languages, each once.",
+    });
+  });
+
+  it("lets a new draft write French after the language publish, and tells an older draft to start again", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const olderDraft = await open(fixtureValue, "open-publish-0001");
+    await patch(fixtureValue, olderDraft, "patch-publish-0001", {
+      op: "set",
+      field: siteName,
+      value: "Studio before the publish",
+    });
+
+    // The Owner publishes French, and the deployment goes live.
+    fixtureValue.install({
+      siteDefinition: twoLanguages,
+      productionBase: "b".repeat(40),
+    });
+
+    // A new draft starts from the installed site, which has French.
+    const newDraft = await open(fixtureValue, "open-publish-0002");
+    await expect(
+      patch(fixtureValue, newDraft, "patch-publish-0002", {
+        op: "set",
+        field: siteName,
+        value: "Le site",
+        language: "fr",
+      }),
+    ).resolves.toMatchObject({ result: { revision: 1 } });
+    expect(
+      languageView(
+        (await fixtureValue.workspaces.get(newDraft)!.queries.getCurrent())
+          .definition,
+        "fr",
+      ).definition.site.name,
+    ).toBe("Le site");
+
+    // The older draft is refused exactly as before; only the words are new.
+    const refusal = {
+      code: "STALE_REVISION",
+      reason: "draft_base_outdated",
+      message: draftBaseOutdated,
+      latestRevision: 1,
+      conflictResource: `foundry://workspaces/${olderDraft}/revisions/1`,
+    };
+    await expect(
+      patch(
+        fixtureValue,
+        olderDraft,
+        "patch-publish-0003",
+        { op: "set", field: siteName, value: "Studio after the publish" },
+        1,
+      ),
+    ).rejects.toMatchObject(refusal);
+    await expect(
+      patch(
+        fixtureValue,
+        olderDraft,
+        "patch-publish-0003",
+        { op: "set", field: siteName, value: "Studio after the publish" },
+        1,
+      ),
+    ).rejects.toMatchObject({ ...refusal, replayed: true });
+    // The older draft keeps its content.
+    const kept = await fixtureValue.workspaces
+      .get(olderDraft)!
+      .queries.getCurrent();
+    expect(kept.revision).toBe(1);
+    expect(kept.definition.site.name).toBe("Studio before the publish");
+
+    // An ordinary revision conflict keeps its own words and no reason.
+    await expect(
+      patch(fixtureValue, newDraft, "patch-publish-0004", {
+        op: "set",
+        field: siteName,
+        value: "Late",
+      }),
+    ).rejects.toMatchObject({
+      code: "STALE_REVISION",
+      reason: null,
+      message: "The workspace revision changed.",
+      latestRevision: 1,
+    });
   });
 });
