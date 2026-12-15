@@ -477,6 +477,21 @@ export type McpUnexpectedFailure = Readonly<{
   errorMessage: string;
 }>;
 
+const errorMessageCode = /^[a-z][a-z0-9_]{0,80}$/u;
+const errorClassName = /^[A-Za-z][A-Za-z0-9_]{0,80}$/u;
+
+/** The error's class name, or `name_withheld` if it is not a plain identifier. */
+function safeErrorName(error: unknown): string {
+  const name = error instanceof Error ? error.name : typeof error;
+  return errorClassName.test(name) ? name : "name_withheld";
+}
+
+/** The error's message if it is a code, or `message_withheld` (#387). */
+function safeErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  return errorMessageCode.test(error.message) ? error.message : "message_withheld";
+}
+
 export function createMcpReadApplication({
   site,
   siteMetadata,
@@ -512,8 +527,12 @@ export function createMcpReadApplication({
   /**
    * Told when an operation fails with an error the MCP contract does not
    * name, so the caller only sees TEMPORARILY_UNAVAILABLE. It gets the
-   * operation name and the error's own class name and message, and nothing
-   * from the request (#387).
+   * operation name, the error's class name and the error's message, and
+   * nothing from the request (#387). An error message can quote stored
+   * content: a JSON.parse SyntaxError quotes the text it read. So the message
+   * passes only when it is a code such as `store_write_failed`, and the class
+   * name passes only when it is a plain identifier. Anything else is
+   * reported as `message_withheld` or `name_withheld`.
    */
   reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 }) {
@@ -521,8 +540,8 @@ export function createMcpReadApplication({
     try {
       reportUnexpectedFailure({
         operation,
-        errorName: error instanceof Error ? error.name : typeof error,
-        errorMessage: error instanceof Error ? error.message : "",
+        errorName: safeErrorName(error),
+        errorMessage: safeErrorMessage(error),
       });
     } catch {
       // A failing report must not change the answer the caller gets.

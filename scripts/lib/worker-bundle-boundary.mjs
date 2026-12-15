@@ -7,6 +7,14 @@
  *
  * The walk does not go into OpenNext's generated `.open-next/` files. Next
  * builds those with its own rules, and they are not the entry's own modules.
+ *
+ * An import that esbuild leaves external has no input of its own, so the walk
+ * does not follow it. It still checks the external specifier itself: an
+ * external `server-only`, Site Definition module or `@opennextjs/cloudflare`
+ * would load at run time.
+ *
+ * Known limit: a dynamic import whose path is not a literal string does not
+ * appear in the metafile, so these helpers cannot see it.
  */
 
 export const serverOnlyThrowText =
@@ -19,10 +27,24 @@ const openNextOutputPattern = /(^|\/)\.open-next\//u;
 
 const workerEntryPattern = /(^|\/)custom-worker\.ts$/u;
 
+const forbiddenExternalPattern =
+  /^server-only(\/|$)|(^|\/)site-definition\.server(\.tsx?)?$/u;
+
 const cloudflareContextPackagePattern =
   /(^|\/)node_modules\/@opennextjs\/cloudflare\//u;
 
-/** Every input the entry reaches, with the input that first imported it. */
+const cloudflareContextExternalPattern = /^@opennextjs\/cloudflare(\/|$)/u;
+
+function isForbidden(path, external) {
+  return external
+    ? forbiddenExternalPattern.test(path)
+    : forbiddenModulePattern.test(path);
+}
+
+/**
+ * Every input the entry reaches, with the input that first imported it, and
+ * every external import of a reached input.
+ */
 function walkFromEntry(metafile) {
   const inputs = metafile?.inputs ?? {};
   const entry = Object.keys(inputs).find((path) =>
@@ -33,12 +55,16 @@ function walkFromEntry(metafile) {
   }
   const parent = new Map();
   const reached = new Set([entry]);
+  const externals = [];
   const queue = [entry];
   while (queue.length > 0) {
     const path = queue.shift();
     for (const imported of inputs[path]?.imports ?? []) {
+      if (imported.external === true) {
+        externals.push({ importer: path, specifier: imported.path });
+        continue;
+      }
       if (
-        imported.external === true ||
         reached.has(imported.path) ||
         openNextOutputPattern.test(imported.path)
       ) {
@@ -49,7 +75,7 @@ function walkFromEntry(metafile) {
       if (inputs[imported.path] !== undefined) queue.push(imported.path);
     }
   }
-  return { reached, parent };
+  return { reached, parent, externals };
 }
 
 /**
@@ -57,15 +83,21 @@ function walkFromEntry(metafile) {
  * input paths. An empty array means the entry reaches none.
  */
 export function forbiddenWorkerModuleChains(metafile) {
-  const { reached, parent } = walkFromEntry(metafile);
-  return [...reached]
-    .filter((path) => forbiddenModulePattern.test(path))
-    .sort()
-    .map((path) => {
-      const chain = [path];
-      while (parent.has(chain[0])) chain.unshift(parent.get(chain[0]));
-      return chain;
-    });
+  const { reached, parent, externals } = walkFromEntry(metafile);
+  const chainTo = (path) => {
+    const chain = [path];
+    while (parent.has(chain[0])) chain.unshift(parent.get(chain[0]));
+    return chain;
+  };
+  const bundled = [...reached]
+    .filter((path) => isForbidden(path, false))
+    .map(chainTo);
+  const external = externals
+    .filter(({ specifier }) => isForbidden(specifier, true))
+    .map(({ importer, specifier }) => [...chainTo(importer), specifier]);
+  return [...bundled, ...external].sort((a, b) =>
+    a.at(-1).localeCompare(b.at(-1)),
+  );
 }
 
 /** The repository's own modules that the entry reaches, sorted. */
@@ -85,7 +117,9 @@ export function cloudflareContextImporters(metafile) {
   const inputs = metafile?.inputs ?? {};
   return reachableOwnWorkerModules(metafile).filter((path) =>
     (inputs[path]?.imports ?? []).some((imported) =>
-      cloudflareContextPackagePattern.test(imported.path),
+      imported.external === true
+        ? cloudflareContextExternalPattern.test(imported.path)
+        : cloudflareContextPackagePattern.test(imported.path),
     ),
   );
 }

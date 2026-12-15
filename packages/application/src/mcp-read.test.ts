@@ -178,14 +178,14 @@ const uninterrupted = {
 };
 
 describe("the report of an unexpected MCP failure (#387)", () => {
-  it("names the operation, the error class and its own message, and the answer holds neither", async () => {
+  it("names the operation, the error class and a message code, and the answer holds neither", async () => {
     const reports: McpUnexpectedFailure[] = [];
     const { application } = fixture({
       reportUnexpectedFailure: (failure) => reports.push(failure),
     });
     class WorkerModuleError extends Error {
       constructor() {
-        super("This module cannot be imported from a Client Component module.");
+        super("server_only_module_reached");
         this.name = "WorkerModuleError";
       }
     }
@@ -209,13 +209,12 @@ describe("the report of an unexpected MCP failure (#387)", () => {
       {
         operation: "foundry.workspace.open",
         errorName: "WorkerModuleError",
-        errorMessage:
-          "This module cannot be imported from a Client Component module.",
+        errorMessage: "server_only_module_reached",
       },
     ]);
     const answered = JSON.stringify(await answer);
     expect(answered).not.toContain("WorkerModuleError");
-    expect(answered).not.toContain("Client Component");
+    expect(answered).not.toContain("server_only_module_reached");
   });
 
   it("does not report request text that an error carries outside its message", async () => {
@@ -248,6 +247,78 @@ describe("the report of an unexpected MCP failure (#387)", () => {
       },
     ]);
     expect(JSON.stringify(reports)).not.toContain(requestText);
+  });
+
+  it("withholds an error message that may quote stored content", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const marker = "Mk7q";
+    let parseError: unknown;
+    try {
+      JSON.parse(`{"a":${marker}}`);
+    } catch (error) {
+      parseError = error;
+    }
+    expect(String(parseError)).toContain(marker);
+
+    for (const thrown of [parseError, new Error(`Row text: ${marker}`)]) {
+      await expect(
+        application.executeScoped({
+          principal,
+          operation: "foundry.content.get",
+          auditInput: {},
+          context: uninterrupted,
+          async run() {
+            throw thrown;
+          },
+        }),
+      ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+    }
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.get",
+        errorName: "SyntaxError",
+        errorMessage: "message_withheld",
+      },
+      {
+        operation: "foundry.content.get",
+        errorName: "Error",
+        errorMessage: "message_withheld",
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(marker);
+  });
+
+  it("withholds an error class name that is not a plain identifier", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const thrown = new Error("store_read_failed");
+    thrown.name = "Stored title: PrivateNameMarker";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.get",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw thrown;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.get",
+        errorName: "name_withheld",
+        errorMessage: "store_read_failed",
+      },
+    ]);
   });
 
   it("reports nothing for an error the MCP contract names", async () => {

@@ -85,6 +85,45 @@ describe("the custom Worker bundle boundary (#387)", () => {
     expect(cloudflareContextImporters(meta)).toEqual(["src/newsletter.ts"]);
   });
 
+  it("names server-only and the Site Definition module when esbuild leaves them external", () => {
+    const meta = metafile({
+      "custom-worker.ts": ["src/mcp-production-runtime.ts"],
+      "src/mcp-production-runtime.ts": [
+        { path: "server-only", kind: "import-statement", external: true },
+        {
+          path: "../foundry/site-definition.server",
+          kind: "dynamic-import",
+          external: true,
+        },
+        { path: "node:crypto", kind: "import-statement", external: true },
+      ],
+    });
+
+    expect(forbiddenWorkerModuleChains(meta)).toEqual([
+      [
+        "custom-worker.ts",
+        "src/mcp-production-runtime.ts",
+        "../foundry/site-definition.server",
+      ],
+      ["custom-worker.ts", "src/mcp-production-runtime.ts", "server-only"],
+    ]);
+  });
+
+  it("names an own module that imports getCloudflareContext's package as an external", () => {
+    const meta = metafile({
+      "custom-worker.ts": ["src/content-ids.ts"],
+      "src/content-ids.ts": [
+        {
+          path: "@opennextjs/cloudflare",
+          kind: "import-statement",
+          external: true,
+        },
+      ],
+    });
+
+    expect(cloudflareContextImporters(meta)).toEqual(["src/content-ids.ts"]);
+  });
+
   it("refuses a metafile without the Worker entry", () => {
     expect(() =>
       forbiddenWorkerModuleChains(metafile({ "other.ts": [] })),
