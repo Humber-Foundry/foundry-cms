@@ -31,7 +31,7 @@ export type OfferedLanguage = Readonly<{ tag: string; name: string }>;
  * Settings' language controls (#376): add or remove a site language, choose
  * the default language, and turn language addresses on or off. With
  * language addresses on, the owner also chooses the blog address word of
- * each language (#302, ADR-0064).
+ * each language (#302, ADR-0065).
  *
  * Every change is one request to the revisions route, saved as a new draft
  * revision (ADR-0004). It reaches the live site only when the owner publishes

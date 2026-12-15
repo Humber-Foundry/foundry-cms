@@ -71,7 +71,7 @@ export function languagePagePath(language, slug) {
 /**
  * The blog word of `language` on a `prefixed` site: its entry in
  * `site.languages.blogWords`, else `blog`. It matches `blogWord` in
- * `@humber-foundry/site-definition` (ADR-0064). Node runs this file without
+ * `@humber-foundry/site-definition` (ADR-0065). Node runs this file without
  * the TypeScript loader, so it holds its own copy, and
  * `verify-prerendered-public-pages.test.mjs` checks that the two agree.
  */
@@ -126,7 +126,7 @@ function languagePageSlugs(definition, languages, language) {
  *
  * In `prefixed` mode each language has its own blog at `/<lang>/<blog word>`
  * and its posts at `/<lang>/<blog word>/<slug>`, and there is no `/blog`
- * (#302, ADR-0064). In `single` mode the blog is at `/blog`, whatever
+ * (#302, ADR-0065). In `single` mode the blog is at `/blog`, whatever
  * `blogWords` holds.
  */
 export function publicHtmlFiles(definition, languages) {

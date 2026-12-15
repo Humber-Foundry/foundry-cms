@@ -630,7 +630,7 @@ function blogPostAlternatePaths(
 /**
  * The head of the blog index at `/<language>/<blog word>`. It follows the
  * rules of `languagePageMetadata`. Its heading is the blog index title in
- * `language` from the product strings (#302, ADR-0064).
+ * `language` from the product strings (#302, ADR-0065).
  */
 export function languageBlogIndexMetadata(
   definition: SiteDefinition,
@@ -651,7 +651,7 @@ export function languageBlogIndexMetadata(
 /**
  * The head of the post `postId` at `/<language>/<blog word>/<slug>`. It
  * follows the rules of `languagePageMetadata`. The share image falls back to
- * the main image, with its description in `language` (#302, ADR-0064).
+ * the main image, with its description in `language` (#302, ADR-0065).
  */
 export function languageBlogPostMetadata(
   definition: SiteDefinition,

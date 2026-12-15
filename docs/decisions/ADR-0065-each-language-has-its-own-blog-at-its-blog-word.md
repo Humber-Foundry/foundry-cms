@@ -1,4 +1,4 @@
-# ADR-0064: Each language of a `prefixed` site has its own blog at `/<lang>/<blog word>`, and `site.languages.blogWords` is added in place at 1.8.0
+# ADR-0065: Each language of a `prefixed` site has its own blog at `/<lang>/<blog word>`, and `site.languages.blogWords` is added in place at 1.8.0
 
 - **Status:** Accepted
 - **Date:** 2026-12-14

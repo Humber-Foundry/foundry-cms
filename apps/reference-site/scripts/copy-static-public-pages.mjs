@@ -614,7 +614,7 @@ async function readPublishedDates(root) {
  * The address of each public post in each language that shows it, with the
  * addresses of the same post in its other languages, then `x-default`: the
  * language chooser at `/`. These are the `hreflang` links of the post's head
- * (#302, ADR-0064). A post hidden in a language has no entry and no
+ * (#302, ADR-0065). A post hidden in a language has no entry and no
  * alternate in it.
  */
 function languagePostEntries(definition, languages, dates) {

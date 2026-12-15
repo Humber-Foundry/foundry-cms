@@ -18,7 +18,7 @@ type BlogPostPageProps = {
 
 /**
  * A post of a `single` site. A `prefixed` site serves its posts at
- * `/<lang>/<blog word>/<slug>` and none at `/blog/<slug>` (#302, ADR-0064).
+ * `/<lang>/<blog word>/<slug>` and none at `/blog/<slug>` (#302, ADR-0065).
  */
 async function loadPost(props: BlogPostPageProps) {
   const definition =

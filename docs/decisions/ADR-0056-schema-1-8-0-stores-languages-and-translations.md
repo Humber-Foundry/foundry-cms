@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Amended:** 2026-12-14 by
-  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
   (`site.languages` may hold `blogWords`, added in place at 1.8.0)
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)

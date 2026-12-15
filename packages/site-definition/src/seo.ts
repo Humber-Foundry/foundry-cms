@@ -266,7 +266,7 @@ export function resolvePageSeo(
  *
  * `path` is where the index is served and `heading` is its heading. They are
  * `/blog` and `Blog` unless the address names a language, as
- * `/<lang>/<blog word>` does (ADR-0064).
+ * `/<lang>/<blog word>` does (ADR-0065).
  */
 export function resolveBlogIndexSeo(
   definition: SiteDefinition,
@@ -289,7 +289,7 @@ export function resolveBlogIndexSeo(
 /**
  * The metadata of one blog post. `path` is where the post is served. It is
  * `/blog/<slug>` unless the address names a language, as
- * `/<lang>/<blog word>/<slug>` does (ADR-0064).
+ * `/<lang>/<blog word>/<slug>` does (ADR-0065).
  */
 export function resolveBlogPostSeo(
   definition: SiteDefinition,

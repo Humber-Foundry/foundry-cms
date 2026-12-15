@@ -5,7 +5,7 @@ export const defaultBlogWord = "blog";
 
 /**
  * The word of the blog addresses in `language`: `/<language>/<word>/<slug>`
- * on a `prefixed` site (decision 5, ADR-0064). A `single` site always serves
+ * on a `prefixed` site (decision 5, ADR-0065). A `single` site always serves
  * `/blog`, so it does not read this.
  */
 export function blogWord(definition: SiteDefinition, language: string): string {
@@ -47,7 +47,7 @@ export function assertBlogWordsValid(
  * The address of the blog index in `language`. A `single` site has one blog,
  * at `/blog`. A `prefixed` site has one in each language, at
  * `/<language>/<word>`, with no trailing slash, the same as a page at
- * `/<language>/<slug>` (ADR-0061, ADR-0064).
+ * `/<language>/<slug>` (ADR-0061, ADR-0065).
  */
 export function blogIndexPath(
   definition: SiteDefinition,

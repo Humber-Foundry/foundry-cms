@@ -17,7 +17,7 @@ import "../public.css";
 
 /**
  * The blog of a `single` site. A `prefixed` site has a blog in each language
- * at `/<lang>/<blog word>` and no `/blog` (#302, ADR-0064).
+ * at `/<lang>/<blog word>` and no `/blog` (#302, ADR-0065).
  */
 async function loadSingleSiteBlog(): Promise<SiteDefinition> {
   const definition = await installedSite.application.queries.getPublishedSite();

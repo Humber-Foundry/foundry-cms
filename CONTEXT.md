@@ -274,12 +274,12 @@ browser and never stored (#299).
 
 **Language settings** — The default language, the site languages, the
 address mode and the blog words of a site, held together. The owner changes
-them on Settings' Languages tab, as a draft change (ADR-0063, ADR-0064).
+them on Settings' Languages tab, as a draft change (ADR-0063, ADR-0065).
 
 **Blog word** — The word of one language's blog address on a site with
 `prefixed` addresses: its blog is at `/<lang>/<blog word>` and its posts
 below it. A language with no word of its own uses `blog`. Two languages may
-share a word. A `single` site always uses `/blog` (ADR-0064). Settings calls
+share a word. A `single` site always uses `/blog` (ADR-0065). Settings calls
 it the "Blog address word".
 
 **Address mode** — How the addresses of a site name a language. `single` is

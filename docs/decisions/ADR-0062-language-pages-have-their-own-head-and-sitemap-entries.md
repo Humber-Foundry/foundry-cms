@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Amended:** 2026-12-14 by
-  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
   (each post is listed once per language, with its alternates; replaces
   item 3 of section 4)
 - **Date:** 2026-12-13
@@ -115,7 +115,7 @@ The static copy step (ADR-0058) writes, in this order:
    plus `x-default` at `/`.
 3. Each public post at `/blog/<stored slug>`, with no alternates. The blog
    has no language addresses until #302, so this is the one address that is
-   served. (Replaced by ADR-0064 section 5: each post is now listed at its
+   served. (Replaced by ADR-0065 section 5: each post is now listed at its
    address in each language that shows it, with its alternates.)
 
 Every address in the sitemap is a file that the static copy step writes.

@@ -15,7 +15,7 @@ import { pageDisplayTitle } from "./seo";
  * The owner's changes to the language settings of a site (#376, spec #291
  * sections 2.5 and 3): add a site language, remove one, choose the default
  * language, choose the address mode, or choose the blog address word of a
- * language (#302, ADR-0064).
+ * language (#302, ADR-0065).
  *
  * Each change gives a new draft definition, or a refusal the owner reads in
  * Settings. Like every other draft change, it reaches the live site only when
@@ -98,7 +98,7 @@ export function sameLanguageSettings(
 /**
  * The language settings with the blog word of `language` set to `word`, or
  * taken out when `word` is `null`. A map left with no word is taken out,
- * because absent is the only way to say "none" (ADR-0064).
+ * because absent is the only way to say "none" (ADR-0065).
  */
 function withBlogWord(
   languages: SiteLanguages,
@@ -517,7 +517,7 @@ function refuseBlogWord(message: string): never {
  * The blog address word of `language`: its blog is at `/<language>/<word>`
  * on a `prefixed` site. The word `blog` is stored as no word, because every
  * language without a word uses it. The word is checked on every site, so it
- * stays valid when the owner turns on language addresses (ADR-0064).
+ * stays valid when the owner turns on language addresses (ADR-0065).
  */
 function setBlogWord(
   definition: SiteDefinition,
@@ -580,7 +580,7 @@ export type AddressModeChange = Readonly<{
  * then shows the language chooser. Turning them off does not list `/`,
  * because `/` then shows the home page again. The blog and each public post
  * come after the pages: a `prefixed` site has a blog in each language, at
- * `/<lang>/<blog word>`, and no `/blog` (#302, ADR-0064).
+ * `/<lang>/<blog word>`, and no `/blog` (#302, ADR-0065).
  * Redirects are out of scope for v1 (spec #291 section 8), so a visitor at an
  * old address gets "page not found".
  */

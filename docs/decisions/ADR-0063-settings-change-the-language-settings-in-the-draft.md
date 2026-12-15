@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Amended:** 2026-12-14 by
-  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
   (the language settings hold the blog words, and blog addresses move with
   the address mode)
 - **Date:** 2026-12-14
@@ -125,7 +125,7 @@ mode changes, the old page addresses show "page not found":
 - `prefixed` to `single`: `/` shows the home page again, each
   `/<default language>/<slug>` moves to `/<slug>`, and the pages of every
   other language have no address of their own.
-- Blog addresses move too (ADR-0064): `/blog` and `/blog/<slug>` move to
+- Blog addresses move too (ADR-0065): `/blog` and `/blog/<slug>` move to
   `/<default language>/<blog word>`, and back. Before #302 they did not
   change.
 

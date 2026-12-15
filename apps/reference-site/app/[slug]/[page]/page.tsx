@@ -35,7 +35,7 @@ import "../../public.css";
  * shown in that language is not found. A `single` site has no such address.
  *
  * When `<slug>` is the blog word of the language, this is the blog index of
- * that language at `/<lang>/<blog word>` (#302, ADR-0064). A blog word is
+ * that language at `/<lang>/<blog word>` (#302, ADR-0065). A blog word is
  * never the web address of a page in its language, so the two never meet.
  *
  * Every address is listed for prerendering, and no other is served, so each

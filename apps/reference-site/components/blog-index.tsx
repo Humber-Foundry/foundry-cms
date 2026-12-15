@@ -126,7 +126,7 @@ export function PublicBlogPostList({
  * language of a `prefixed` site, at `/<lang>/<blog word>`: `definition` is the
  * language view, its texts are in that language, each missing translation
  * and each product string in another language is marked, and the post links
- * go to the posts in that language (spec #291 section 5.5, ADR-0064).
+ * go to the posts in that language (spec #291 section 5.5, ADR-0065).
  */
 export function BlogIndex({
   definition,

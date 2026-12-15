@@ -123,7 +123,7 @@ describe("a one-language site after the main image description became a field", 
 
 /**
  * Issue #302: a `single` site always serves `/blog` and `/blog/<slug>`, even
- * when `site.languages.blogWords` has an entry (ADR-0064). The same files
+ * when `site.languages.blogWords` has an entry (ADR-0065). The same files
  * prove its bytes do not change.
  */
 describe("a one-language site with a blog word", () => {

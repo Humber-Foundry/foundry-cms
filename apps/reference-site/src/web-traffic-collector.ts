@@ -79,7 +79,7 @@ export function isPublicPagePath(path: string): boolean {
  * 5.10). The default-language addresses come first. `/` is the language
  * chooser there, not a page. A post works the same way: it has one address
  * in each language that shows it, `/<lang>/<blog word>/<slug>`, and no
- * `/blog/<slug>` (#302, ADR-0064).
+ * `/blog/<slug>` (#302, ADR-0065).
  */
 export function publishedContentRoutes(
   definition = installedSiteDefinition,

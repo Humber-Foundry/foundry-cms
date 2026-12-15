@@ -144,7 +144,7 @@ export type SeoMetadata = Readonly<{
  * - `blogWords` holds the word of the blog addresses in a language, for
  *   example `{ "fr": "blogue" }` for `/fr/blogue/<slug>`. A language with no
  *   word uses `blog`. Only a `prefixed` site uses it: a `single` site always
- *   serves `/blog` (decision 5, ADR-0064).
+ *   serves `/blog` (decision 5, ADR-0065).
  */
 export type SiteLanguages = Readonly<{
   default: string;
@@ -589,7 +589,7 @@ export const siteDefinitionSchema = {
             "isBaseSiteDefinition checks that each language is a site " +
             "language, that no word is a site language tag, and that no word " +
             "is a page web address in its own language. Only a `prefixed` " +
-            "site uses it. See ADR-0064.",
+            "site uses it. See ADR-0065.",
           type: "object",
           minProperties: 1,
           propertyNames: { $ref: "#/$defs/languageTag" },

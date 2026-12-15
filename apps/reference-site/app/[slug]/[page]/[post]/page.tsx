@@ -20,7 +20,7 @@ import "../../../public.css";
 
 /**
  * The blog post at `/<lang>/<blog word>/<slug>` of a `prefixed` site. See
- * ADR-0064.
+ * ADR-0065.
  *
  * The first segment is the language. Its root layout (`app/[slug]/layout.tsx`)
  * sets `<html lang>` from it. The second segment is the blog word of that
