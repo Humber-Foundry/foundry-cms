@@ -476,11 +476,9 @@ export function createSubscriberLedgerApplication({
     const { preferredLanguage, ...withoutLanguage } = subscriber;
     return store.appendEvent({
       subscriber: {
-        ...(reason === "erased"
+        ...(reason === "erased" || preferredLanguage === undefined
           ? withoutLanguage
-          : preferredLanguage === undefined
-            ? withoutLanguage
-            : { ...withoutLanguage, preferredLanguage }),
+          : { ...withoutLanguage, preferredLanguage }),
         email: reason === "erased" ? null : subscriber.email,
         state: moreRestrictiveState(subscriber.state, reason),
         updatedAt: recordedAt,

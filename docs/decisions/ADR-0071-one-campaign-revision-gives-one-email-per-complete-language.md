@@ -47,7 +47,13 @@ in `revision_json` (so no migration):
   fields are the subject, the preview text, the header image description,
   the call-to-action label and the email body. A derived campaign also has
   a call-to-action address per language, built with `blogPostPath`
-  (ADR-0065), never by hand.
+  (ADR-0065), never by hand. Its default-language call to action uses the
+  same rule: the label is the catalogue's "Read more" in the default
+  language, and the address is `blogPostPath` in the default language. On a
+  one-language `en` site both are the same as before #304. Each derived
+  language goes through the same check as the default text, so a
+  translated body's pictures are made absolute and a translated subject
+  has the same length limit.
 - `emailStrings`: the fixed footer words of each language, such as
   "Unsubscribe", from the product string catalogue (ADR-0060).
 

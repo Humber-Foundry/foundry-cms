@@ -126,9 +126,9 @@ export function createCampaignApplication({
   }
 
   /**
-   * The language parts of a revision written now: the published site's
-   * languages (kept to `restrictTo` when given) and the footer words of each
-   * language. The revision holds them, so it renders the same way later.
+   * The language parts of a revision written now: the languages it is
+   * written for, the footer words of each language, and its translations.
+   * The revision holds them, so it renders the same way later.
    */
   function languageParts(
     languages: CampaignLanguages,
@@ -432,6 +432,12 @@ export function createCampaignApplication({
               languages: written,
               defaultInput: authored,
               readMore: (candidate) => campaignStrings(candidate).readMore,
+              validate: (candidate) =>
+                validateCampaignInput(
+                  candidate,
+                  requireConfiguredChannel(),
+                  siteCanonicalOrigin,
+                ),
             }),
       );
     } catch (error) {

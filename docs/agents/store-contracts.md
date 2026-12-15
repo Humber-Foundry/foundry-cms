@@ -11,6 +11,9 @@ in-memory store cannot accept a write that D1 refuses (#389, #429).
 - `content-revision-store.contract.test.ts`
 - `content-publication-store.contract.test.ts`
 - `blog-post-operations-store.contract.test.ts`
+- `campaign-store.contract.test.ts`
+- `campaign-bulk-state-store.contract.test.ts`
+- `subscriber-ledger-store.contract.test.ts`
 
 Each file runs its cases with `describe.each` over two store factories: the
 in-memory store and the D1 store. The D1 factory uses the D1 test setup

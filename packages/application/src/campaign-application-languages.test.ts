@@ -6,6 +6,7 @@ import {
   createSiteId,
   referenceSiteDefinition,
   type BlogPost,
+  type RichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -388,6 +389,57 @@ describe("a campaign derived from a post takes every translation of the post", (
     expect(french?.html.bytes).toContain(
       '<a href="/fr/blogue/nouvelles-du-port">Lire la suite</a>',
     );
+  });
+
+  it("makes the pictures of a translated body absolute, as the default body's are", async () => {
+    const frenchWithPicture = {
+      version: "1.0.0",
+      type: "document",
+      children: [
+        { type: "image", src: "/api/media/asset_port", alt: "Le port" },
+      ],
+    } as unknown as BlogPost["body"];
+    const application = createFixture(bilingualSite, {
+      ...sourcePost,
+      translations: {
+        fr: {
+          ...sourcePost.translations!.fr!,
+          [`${postId}.body`]: { value: frenchWithPicture },
+        },
+      },
+    });
+    const created = await application.commands.createFromPost({
+      actor: editor,
+      requestId: "derive-picture",
+      sourcePostRevisionId,
+    });
+
+    const body = created.revision.translations!.fr!.emailContent!
+      .value as RichTextDocument;
+    expect(body.children[0]).toMatchObject({
+      type: "image",
+      src: "https://example.test/api/media/asset_port",
+    });
+  });
+
+  it("refuses a translated title longer than a campaign subject may be, as for the default title", async () => {
+    const application = createFixture(bilingualSite, {
+      ...sourcePost,
+      translations: {
+        fr: {
+          ...sourcePost.translations!.fr!,
+          [`${postId}.title`]: { value: "N".repeat(201), basis: "Harbour news" },
+        },
+      },
+    });
+
+    await expect(
+      application.commands.createFromPost({
+        actor: editor,
+        requestId: "derive-long-title",
+        sourcePostRevisionId,
+      }),
+    ).rejects.toMatchObject({ message: "campaign_schema_invalid" });
   });
 
   it("uses the default slug in the French address when the post has no French slug", async () => {

@@ -1,4 +1,5 @@
 import {
+  campaignLegacyLanguage,
   type CampaignBulkDeliveryAdapter,
   type CampaignBulkProviderOutcome,
   type CampaignBulkProviderReconciliation,
@@ -163,7 +164,8 @@ export function createBrevoCampaignBulkDeliveryAdapter({
       // `to` would expose every subscriber address in the delivered header
       // of every message. The body comes from the builder a test uses too.
       const artifact = request.sendArtifact;
-      const defaultLanguage = artifact.defaultLanguage ?? "en";
+      const defaultLanguage =
+        artifact.defaultLanguage ?? campaignLegacyLanguage;
       let body;
       try {
         body = brevoCampaignMessageBody({
@@ -187,13 +189,21 @@ export function createBrevoCampaignBulkDeliveryAdapter({
             `foundry_bulk_operation:${request.operationId}` +
             `|foundry_bulk_proof:${request.providerSendProof}`,
         });
-      } catch {
+      } catch (error) {
         // A recipient whose language has no email in the committed artifact
-        // cannot be sent. Nothing reaches Brevo.
-        return {
-          outcome: "rejected",
-          code: "provider_campaign_fingerprint_mismatch",
-        };
+        // cannot be sent. Nothing reaches Brevo. Any other fault is not this
+        // refusal, so it is thrown on.
+        if (
+          error instanceof Error &&
+          (error.message === "brevo_message_version_language_unknown" ||
+            error.message === "brevo_message_default_email_missing")
+        ) {
+          return {
+            outcome: "rejected",
+            code: "provider_campaign_fingerprint_mismatch",
+          };
+        }
+        throw error;
       }
       try {
         const response = await fetcher(`${endpoint}/smtp/email`, {

@@ -9,6 +9,7 @@ import {
 import {
   CampaignValidationError,
   type CampaignAuthoringInput,
+  type CampaignEditableInput,
   type CampaignEmailStrings,
   type CampaignLanguages,
   type CampaignRevision,
@@ -348,6 +349,11 @@ export function campaignTranslationsWithLanguageEdit(
  * not fully translate stays incomplete and its readers get the default
  * email. The call-to-action address of a language is the post's address in
  * that language, from the site's own address rule (ADR-0065).
+ *
+ * Each language's email goes through `validate`, the same check the default
+ * text goes through. So a translated body's pictures are made absolute, and
+ * a translated subject or preview text has the same length limits. A value
+ * the check refuses refuses the whole derive, as it does for the default.
  */
 export function derivedCampaignTranslations({
   post,
@@ -355,12 +361,14 @@ export function derivedCampaignTranslations({
   languages,
   defaultInput,
   readMore,
+  validate,
 }: {
   post: BlogPost;
   site: SiteDefinition;
   languages: CampaignLanguages;
   defaultInput: CampaignAuthoringInput;
   readMore: (language: string) => string;
+  validate: (input: CampaignEditableInput) => CampaignEditableInput;
 }): CampaignTranslations | undefined {
   const result: Record<
     string,
@@ -401,6 +409,30 @@ export function derivedCampaignTranslations({
     const body = stored[`${post.id}.body`]?.value;
     if (body !== undefined && typeof body !== "string") {
       write("emailContent", validateRichTextDocument(structuredClone(body)));
+    }
+    // Check this language's whole email as the default text is checked, and
+    // keep the checked value of each field it translates.
+    const value = <T>(field: CampaignTranslatableField, fallback: T): T =>
+      (fields[field]?.value as T | undefined) ?? fallback;
+    const checked = validate({
+      subject: value("subject", defaultInput.subject),
+      previewText: value("previewText", defaultInput.previewText),
+      headerImage:
+        defaultInput.headerImage === null
+          ? null
+          : {
+              ...defaultInput.headerImage,
+              alt: value("headerImage.alt", defaultInput.headerImage.alt),
+            },
+      shareImage: defaultInput.shareImage,
+      callToAction: {
+        label: value("callToAction.label", defaultInput.callToAction.label),
+        href: value("callToAction.href", defaultInput.callToAction.href),
+      },
+      emailContent: value("emailContent", defaultInput.emailContent),
+    });
+    for (const field of Object.keys(fields) as CampaignTranslatableField[]) {
+      write(field, campaignDefaultValue(checked, field));
     }
     result[language] = Object.freeze(fields);
   }
