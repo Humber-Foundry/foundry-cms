@@ -355,6 +355,61 @@ describe("the post composer in each language (#398)", () => {
     ]);
   });
 
+  it("marks a French text with no basis Not checked yet, and a save of another field keeps it with no basis (#391)", async () => {
+    const translated = setTranslation(site(["en", "fr"]), "fr", `${postId}.title`, "Notes de marée");
+    // The French title was not checked against any English text.
+    const definition: SiteDefinition = {
+      ...translated,
+      blog: {
+        ...translated.blog,
+        posts: translated.blog.posts.map((candidate) => ({
+          ...candidate,
+          translations: {
+            ...candidate.translations,
+            fr: {
+              ...candidate.translations?.fr,
+              [`${postId}.title`]: { value: "Notes de marée" },
+            },
+          },
+        })),
+      },
+    };
+    const { saved } = render(definition);
+
+    await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    await expect
+      .element(page.getByRole("textbox", { name: "Title" }))
+      .toHaveValue("Notes de marée");
+    await expect
+      .element(page.getByRole("button", { name: "Not checked yet — check this" }))
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "English changed — check this" }))
+      .not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/up to date/iu);
+
+    // The owner changes another French text and saves.
+    const description = page.getByRole("textbox", { name: "Main image description" });
+    await userEvent.clear(description);
+    await userEvent.type(description, "Le mur du port");
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+    const savedBody = await saved();
+
+    // Only the changed text is sent. The French title is not sent, so the
+    // server keeps it as it is stored: with no basis.
+    expect(savedBody.translations?.edits).toEqual([
+      {
+        path: `${postId}.mainImage.alt`,
+        format: "plainText",
+        value: "Le mur du port",
+        language: "fr",
+      },
+    ]);
+    await expect
+      .element(page.getByRole("button", { name: "Not checked yet — check this" }))
+      .toBeInTheDocument();
+  });
+
   it("turns French off for the post with This post in", async () => {
     const { saved } = render(site(["en", "fr"]));
     await userEvent.click(page.getByText("Post settings — summary and languages"));

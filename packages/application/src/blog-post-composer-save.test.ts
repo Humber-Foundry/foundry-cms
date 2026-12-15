@@ -4,6 +4,7 @@ import {
   clearTranslation,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  editorLanguageView,
   referenceSiteDefinition,
   setTranslation,
   translationSaveChanges,
@@ -66,8 +67,7 @@ function twoLanguageSite(): SiteDefinition {
   return site;
 }
 
-async function savedSite() {
-  const siteDefinition = twoLanguageSite();
+async function savedSite(siteDefinition: SiteDefinition = twoLanguageSite()) {
   const revisions = createContentRevisionApplication({
     siteDefinition,
     store: createInMemoryContentRevisionStore(),
@@ -370,6 +370,165 @@ describe("the post composer save (#398)", () => {
       expect(result).not.toBeInstanceOf(Error);
       const stored = postIn((result as { definition: SiteDefinition }).definition, newId);
       expect(stored.translations?.fr?.[`${newId}.title`]?.value).toBe("Promenade au port");
+    });
+  });
+
+  describe("a post translation with no basis (#391)", () => {
+    const titlePath = `${firstId}.title`;
+
+    /**
+     * The two-language site, with a French title of the first post that was
+     * not checked against any English text. A store upgraded by ADR-0069
+     * can hold such an entry.
+     */
+    function siteWithUncheckedTitle(): SiteDefinition {
+      const site = setTranslation(twoLanguageSite(), "fr", titlePath, "Journée portes ouvertes");
+      return {
+        ...site,
+        blog: {
+          ...site.blog,
+          posts: site.blog.posts.map((candidate) => {
+            if (candidate.id !== firstId) return candidate;
+            const french = candidate.translations?.fr ?? {};
+            return {
+              ...candidate,
+              translations: {
+                ...candidate.translations,
+                fr: { ...french, [titlePath]: { value: french[titlePath]!.value } },
+              },
+            };
+          }),
+        },
+      };
+    }
+
+    /** The French title with a new text and still no basis, as recovery gives it. */
+    function withChangedUncheckedTitle(definition: SiteDefinition, value: string): SiteDefinition {
+      return {
+        ...definition,
+        blog: {
+          ...definition.blog,
+          posts: definition.blog.posts.map((candidate) =>
+            candidate.id === firstId
+              ? {
+                  ...candidate,
+                  translations: {
+                    ...candidate.translations,
+                    fr: { ...candidate.translations?.fr, [titlePath]: { value } },
+                  },
+                }
+              : candidate,
+          ),
+        },
+      };
+    }
+
+    it("stores the text with no basis when the save carries basis null", async () => {
+      const { revisions, saved } = await savedSite(siteWithUncheckedTitle());
+      expect(postIn(saved.definition, firstId).translations?.fr?.[titlePath]).toEqual({
+        value: "Journée portes ouvertes",
+      });
+      const working = withChangedUncheckedTitle(saved.definition, "Portes ouvertes");
+      const translations = translationSaveChanges(saved.definition, working, undefined);
+      expect(translations.edits).toEqual([
+        {
+          path: titlePath,
+          format: "plainText",
+          value: "Portes ouvertes",
+          language: "fr",
+          basis: null,
+        },
+      ]);
+
+      const edited = await revisions.commands.editBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        postId: firstId,
+        post: defaultPost(saved.definition, firstId),
+        translations,
+        idempotencyKey: "post-composer-no-basis-1",
+      });
+
+      expect(edited.revision).toBe(saved.revision + 1);
+      const after = postIn(edited.definition, firstId);
+      expect(after.revision).toBe(postIn(saved.definition, firstId).revision + 1);
+      // The text is written. No basis key is stored.
+      expect(after.translations?.fr?.[titlePath]).toEqual({ value: "Portes ouvertes" });
+      // The editor still shows it as not checked yet.
+      const check = editorLanguageView(edited.definition, "fr").outOfDate.get(titlePath);
+      expect(check).toBeDefined();
+      expect(check).not.toHaveProperty("basis");
+      const current = await revisions.queries.getCurrent();
+      expect(current.revision).toBe(edited.revision);
+      expect(postIn(current.definition, firstId).translations?.fr?.[titlePath]).toEqual({
+        value: "Portes ouvertes",
+      });
+    });
+
+    it("keeps the text with no basis when the save changes another French text", async () => {
+      const { revisions, saved } = await savedSite(siteWithUncheckedTitle());
+      const working = setTranslation(saved.definition, "fr", `${firstId}.slug`, "journee-portes-ouvertes");
+      const translations = translationSaveChanges(saved.definition, working, undefined);
+      expect(translations.edits.map(({ path }) => path)).toEqual([`${firstId}.slug`]);
+
+      const edited = await revisions.commands.editBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        postId: firstId,
+        post: defaultPost(saved.definition, firstId),
+        translations,
+        idempotencyKey: "post-composer-no-basis-other-1",
+      });
+
+      const after = postIn(edited.definition, firstId);
+      expect(after.translations?.fr?.[titlePath]).toEqual({ value: "Journée portes ouvertes" });
+      expect(editorLanguageView(edited.definition, "fr").outOfDate.get(titlePath)).not.toHaveProperty(
+        "basis",
+      );
+    });
+
+    it("stores a new post's French text with no basis when the create carries basis null", async () => {
+      // The composer never sends basis null on a create: new text gets the
+      // English text as its basis. This test names what the domain does
+      // when a request carries it anyway.
+      const { revisions, saved } = await savedSite();
+      const newId = createBlogPostId("00000000-0000-4000-8000-000000000402");
+      const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _target, ...fields } =
+        post(newId, "harbour-walk", "Harbour walk");
+      const created = await revisions.commands.createBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        post: { id: newId, ...fields },
+        translations: {
+          edits: [
+            {
+              path: `${newId}.title`,
+              format: "plainText",
+              value: "Promenade au port",
+              language: "fr",
+              basis: null,
+            },
+          ],
+          cleared: [],
+        },
+        idempotencyKey: "post-composer-create-no-basis-1",
+      });
+
+      expect(created.revision).toBe(saved.revision + 1);
+      const stored = postIn(created.definition, newId);
+      expect(stored.translations?.fr?.[`${newId}.title`]).toEqual({ value: "Promenade au port" });
+      expect(
+        editorLanguageView(created.definition, "fr").outOfDate.get(`${newId}.title`),
+      ).not.toHaveProperty("basis");
     });
   });
 
