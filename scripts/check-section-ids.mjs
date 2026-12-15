@@ -6,7 +6,9 @@
  *   npm run check:section-ids -- <file>
  *
  * Exit status: 0 when every section id is used once, 1 when an id is
- * repeated, 2 when the file cannot be read as a site definition.
+ * repeated, 2 when the file is not JSON, or has no list of pages with
+ * sections. It checks only the section ids, not the rest of the site
+ * definition.
  */
 import { readFileSync } from "node:fs";
 
