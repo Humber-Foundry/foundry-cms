@@ -445,3 +445,30 @@ describe("how long the notice about dropped steps stays (#339)", () => {
     expect(second.historyNotice).toBe(undoNotice);
   });
 });
+
+describe("the size of the undo history (#339)", () => {
+  it("keeps at most 100 undo steps and drops the oldest one", () => {
+    let state = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    for (let index = 1; index <= 101; index += 1) {
+      state = edit(state, { path: title, value: `Headline ${index}` });
+    }
+    expect(state.past).toHaveLength(100);
+    // The oldest step held the title before the first edit. It is gone, so
+    // the oldest step left holds "Headline 1".
+    expect(text(state.past[0]!, title)).toBe("Headline 1");
+    expect(text(state.past.at(-1)!, title)).toBe("Headline 100");
+  });
+
+  it("keeps at most 100 redo steps", () => {
+    let state = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    for (let index = 1; index <= 101; index += 1) {
+      state = edit(state, { path: title, value: `Headline ${index}` });
+    }
+    for (let index = 1; index <= 101; index += 1) {
+      state = contentEditorReducer(state, { type: "undo" });
+    }
+    expect(state.past).toEqual([]);
+    expect(state.future).toHaveLength(100);
+    expect(text(state.workingDefinition, title)).toBe("Headline 1");
+  });
+});

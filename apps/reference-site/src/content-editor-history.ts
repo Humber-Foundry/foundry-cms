@@ -781,6 +781,28 @@ export type ContentEditorAction =
       acknowledgedRevision?: number;
     }>;
 
+/**
+ * The most steps Undo, and Redo, each keep (#339). Each save from another
+ * tab merges every step again, so the history has a limit.
+ */
+const HISTORY_STEP_LIMIT = 100;
+
+/** `past` with one more step. Past the limit, the oldest step is dropped. */
+function withUndoStep(
+  past: ReadonlyArray<SiteDefinition>,
+  step: SiteDefinition,
+): ReadonlyArray<SiteDefinition> {
+  return [...past, step].slice(-HISTORY_STEP_LIMIT);
+}
+
+/** `future` with one more step. Past the limit, the last step is dropped. */
+function withRedoStep(
+  future: ReadonlyArray<SiteDefinition>,
+  step: SiteDefinition,
+): ReadonlyArray<SiteDefinition> {
+  return [step, ...future].slice(0, HISTORY_STEP_LIMIT);
+}
+
 export function createContentEditorState({
   definition,
   revision,
@@ -837,7 +859,7 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
         historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
@@ -865,7 +887,7 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
         historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
@@ -887,7 +909,7 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition: action.definition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
         historyNotice: undefined,
         projectionVersion:
@@ -910,7 +932,7 @@ export function contentEditorReducer(
         ...state,
         workingDefinition,
         past: state.past.slice(0, -1),
-        future: [state.workingDefinition, ...state.future],
+        future: withRedoStep(state.future, state.workingDefinition),
         historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
@@ -930,7 +952,7 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future,
         historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
