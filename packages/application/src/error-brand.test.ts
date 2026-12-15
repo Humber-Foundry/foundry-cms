@@ -126,7 +126,8 @@ describe("error guards across module copies", () => {
 
 /**
  * Every `instanceof` check, in the given files, whose right-hand side is a
- * branded class declared in another file. `files` maps a path to its source.
+ * branded class. The class's own file is no exception: it can receive
+ * another copy's error too. `files` maps a path to its source.
  *
  * The TypeScript checker resolves each right-hand side to the class it
  * names, so an aliased import, a renamed re-export and a namespace import are
@@ -211,9 +212,7 @@ function brandedInstanceofChecks(files: ReadonlyMap<string, string>): string[] {
       ? node.right.name
       : node.right;
     const symbol = resolved(right);
-    if (symbol === undefined || !branded.has(symbol)) return;
-    const declaredIn = symbol.declarations?.[0]?.getSourceFile().fileName;
-    if (declaredIn !== file.fileName) {
+    if (symbol !== undefined && branded.has(symbol)) {
       offences.push(`${file.fileName}: instanceof ${symbol.name}`);
     }
   });
@@ -237,7 +236,6 @@ describe("the scan for instanceof checks of a branded class", () => {
       "export class BrandedError extends Error {}",
       'export const isBrandedError = brandErrorClass(BrandedError, "BrandedError");',
       "export class PlainError extends Error {}",
-      "export const ownCheck = (e: unknown) => e instanceof BrandedError;",
     ].join("\n"),
   ] as const;
 
@@ -247,7 +245,24 @@ describe("the scan for instanceof checks of a branded class", () => {
     );
   }
 
-  it("allows a check in the class's own file and a check of a plain class", () => {
+  it("finds a check in the class's own file", () => {
+    // The class's own file can also receive another copy's error, so its
+    // own `instanceof` check is false there too.
+    const [path, source] = brandedModule;
+    expect(
+      brandedInstanceofChecks(
+        new Map([
+          errorsModule,
+          [
+            path,
+            `${source}\nexport const ownCheck = (e: unknown) => e instanceof BrandedError;`,
+          ],
+        ]),
+      ),
+    ).toEqual(["/fixture/errors.ts: instanceof BrandedError"]);
+  });
+
+  it("allows a check of a plain class", () => {
     expect(
       scan([
         "/fixture/plain.ts",
