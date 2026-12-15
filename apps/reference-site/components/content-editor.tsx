@@ -2376,12 +2376,26 @@ export function ContentEditor({
     </>
   );
 
+  // The notice that some Undo or Redo steps were dropped when another tab's
+  // save merged (#339). The screen with the canvas and the screen without
+  // it both show it.
+  const historyNoticeNode =
+    state.historyNotice === undefined ? null : (
+      <p role="status" aria-live="polite" className="editor-message">
+        {state.historyNotice}
+      </p>
+    );
+
   const notesNode =
-    publicationNote !== "" || message !== "" || state.status === "stale" ? (
+    publicationNote !== "" ||
+    message !== "" ||
+    state.historyNotice !== undefined ||
+    state.status === "stale" ? (
       <div className="editor-notes">
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
+        {historyNoticeNode}
         {technicalDetails}
         {state.status === "stale" ? (
           <p className="editor-message">
@@ -2897,6 +2911,7 @@ export function ContentEditor({
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
+          {historyNoticeNode}
           {technicalDetails}
           {state.status === "stale" ? (
             <p className="editor-message">
