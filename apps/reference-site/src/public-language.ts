@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 
 import {
   absoluteSiteUrl,
+  blogIndexPath,
+  blogPostPath,
   findPageById,
   homePage,
   homePageSlug,
@@ -12,11 +14,14 @@ import {
   pageFieldPath,
   postMainImageAltPath,
   parseSiteHref,
+  resolveBlogIndexSeo,
+  resolveBlogPostSeo,
   resolvePageSeo,
   resolveSiteHref,
   type BlogPost,
   type PageComponentRegistry,
   type PageHrefBuilder,
+  type ResolvedSeo,
   type SeoShareImage,
   type SiteDefinition,
   type SiteHref,
@@ -25,6 +30,7 @@ import {
 
 import {
   productStringMarks,
+  productStringsFor,
   type ProductStrings,
 } from "./product-strings";
 import { shareImages } from "./public-metadata";
@@ -63,25 +69,53 @@ export function languagePagePath(language: string, slug: string): `/${string}` {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
+/** Where a link goes, and the language of the page it opens. */
+export type LanguageLinkTarget = Readonly<{ href: string; language: string }>;
+
 /**
  * Where the links of a language page go. The public site uses
  * `publicLanguageAddresses`. The revision preview gives its own, so a link
- * inside the preview stays inside it (ADR-0029, #301).
+ * inside the preview stays inside it and never opens a public address
+ * (ADR-0029, #301).
  */
 export type LanguageAddresses = Readonly<{
   /** The address of the page with web address `slug` in `language`. */
   page(language: string, slug: string): string;
-  /** The Blog link. The blog has no language addresses yet (#302). */
-  blog(defaultLanguage: string): string;
-  /** The address of one post, by the slug that is stored for it. */
-  post(slug: string): string;
+  /** The Blog link of a page in `language`. */
+  blog(definition: SiteDefinition, language: string): LanguageLinkTarget;
+  /**
+   * The link to the post `postId` from a page in `language`, or `null` when
+   * no address shows the post.
+   */
+  post(
+    definition: SiteDefinition,
+    language: string,
+    postId: string,
+  ): LanguageLinkTarget | null;
 }>;
 
-/** The addresses of the public site: `/<lang>/<slug>`, `/blog` and `/blog/<slug>`. */
+/**
+ * The addresses of the public site: `/<lang>/<slug>` for a page, and the
+ * blog of each language at its blog word (#302, ADR-0065). The Blog link
+ * opens the blog index in the page language. A post link opens the post in
+ * the page language. A post that is not shown in the page language opens in
+ * the default language, or in the first site language that shows it.
+ */
 export const publicLanguageAddresses: LanguageAddresses = Object.freeze({
   page: languagePagePath,
-  blog: () => "/blog",
-  post: (slug: string) => `/blog/${slug}`,
+  blog: (definition: SiteDefinition, language: string) => ({
+    href: blogIndexPath(definition, language),
+    language,
+  }),
+  post(definition: SiteDefinition, language: string, postId: string) {
+    const languages = definition.site.languages;
+    for (const candidate of [language, ...languagesDefaultFirst(languages)]) {
+      const slug = postSlugInLanguage(definition, candidate, postId);
+      if (slug === null) continue;
+      return { href: blogPostPath(definition, candidate, slug), language: candidate };
+    }
+    return null;
+  },
 });
 
 /** A link that may go to a page in another language (spec #291 decision 8). */
@@ -111,12 +145,18 @@ export type PublicLanguageContext = Readonly<{
   language: string;
   homeHref: string;
   pageHref: PageHrefBuilder;
-  /** The Blog link. The blog has no language addresses yet (#302). */
+  /**
+   * The Blog link. On the public site it is the blog index in the page
+   * language (#302). The preview keeps its own blog link (ADR-0064).
+   */
   blog: PublicLink;
   /**
-   * The link to one post: its default-language address, `/blog/<slug>`, with
-   * the slug that is stored, not a translated one. The blog has no language
-   * addresses yet (#302), so only that address is served.
+   * The link to one post. On the public site it is the post's address in the
+   * page language, `/<lang>/<blog word>/<slug in that language>` (#302). A
+   * post that is not shown in the page language links to its address in the
+   * default language, or in the first site language that shows it, and says
+   * which language, as a page does (decision 8). The preview keeps its own
+   * post route, in the default language (ADR-0064).
    */
   postLink(postId: string): PublicLink;
   /**
@@ -142,6 +182,18 @@ export type PublicLanguageContext = Readonly<{
   pageInOtherLanguage(pageId: string): PublicLink | null;
   switchLinks: ReadonlyArray<LanguageSwitchLink>;
 }>;
+
+/** The slug of a post in one language, or `null` when it is not shown there. */
+function postSlugInLanguage(
+  definition: SiteDefinition,
+  language: string,
+  postId: string,
+): string | null {
+  const post = languageView(definition, language).definition.blog.posts.find(
+    ({ id }) => id === postId,
+  );
+  return post?.slug ?? null;
+}
 
 /** The slug of a page in one language, or `null` when it is not shown there. */
 function slugInLanguage(
@@ -220,15 +272,21 @@ export function publicLanguageContext(
     target === language
       ? {}
       : { hreflang: target, languageName: languageName(target) };
+  const linkTo = (target: LanguageLinkTarget): PublicLink => ({
+    href: target.href,
+    ...inLanguage(target.language),
+  });
   return {
     language,
     homeHref: addresses.page(language, homePageSlug),
     pageHref: (page) => addresses.page(language, page.slug),
-    blog: { href: addresses.blog(languages.default), ...inLanguage(languages.default) },
+    blog: linkTo(addresses.blog(definition, language)),
     postLink(postId) {
       const post = definition.blog.posts.find(({ id }) => id === postId);
       if (post === undefined) throw new Error(`post_not_found:${postId}`);
-      return { href: addresses.post(post.slug), ...inLanguage(languages.default) };
+      const target = addresses.post(definition, language, postId);
+      if (target === null) throw new Error(`post_not_shown:${postId}`);
+      return linkTo(target);
     },
     defaultText:
       language === languages.default
@@ -262,6 +320,75 @@ export function publicLanguageContext(
         current: candidate === language,
       };
     }),
+  };
+}
+
+/**
+ * The links of a blog page in `language`: the blog index when `postId` is
+ * `null`, else the post. They are the links of the home page in that
+ * language, with a language switch that opens the same blog page in each
+ * language. A post that is not shown in a language switches to that
+ * language's blog index (#302, as ADR-0061 section 3 does for a page).
+ */
+function publicBlogLanguageContext(
+  definition: SiteDefinition,
+  language: string,
+  postId: string | null,
+): PublicLanguageContext {
+  const links = publicLanguageContext(definition, language, homePage(definition).id);
+  return {
+    ...links,
+    switchLinks: definition.site.languages.available.map((candidate) => {
+      const slug = postId === null ? null : postSlugInLanguage(definition, candidate, postId);
+      return {
+        language: candidate,
+        href:
+          slug === null
+            ? blogIndexPath(definition, candidate)
+            : blogPostPath(definition, candidate, slug),
+        name: languageName(candidate),
+        current: candidate === language,
+      };
+    }),
+  };
+}
+
+/**
+ * What the blog index route of `language` draws at `/<language>/<blog word>`:
+ * the language view and the page's links, or `null` when the site does not
+ * have that language (#302).
+ */
+export function publicLanguageBlogIndex(
+  definition: SiteDefinition,
+  language: string,
+): Readonly<{ definition: SiteDefinition; publicLanguage: PublicLanguageContext }> | null {
+  if (!definition.site.languages.available.includes(language)) return null;
+  return {
+    definition: languageView(definition, language).definition,
+    publicLanguage: publicBlogLanguageContext(definition, language, null),
+  };
+}
+
+/**
+ * What the post route of `language` draws at
+ * `/<language>/<blog word>/<slug>`: the stored post whose web address in
+ * that language is `slug`, and the page's links. `null` when no public post
+ * shown in that language has that web address (#302).
+ */
+export function publicLanguageBlogPost(
+  definition: SiteDefinition,
+  language: string,
+  slug: string,
+): Readonly<{ post: BlogPost; publicLanguage: PublicLanguageContext }> | null {
+  if (!definition.site.languages.available.includes(language)) return null;
+  const shown = languageView(definition, language).definition.blog.posts.find(
+    (candidate) => candidate.slug === slug && candidate.targetVisibility === "public",
+  );
+  const post = definition.blog.posts.find(({ id }) => id === shown?.id);
+  if (post === undefined) return null;
+  return {
+    post,
+    publicLanguage: publicBlogLanguageContext(definition, language, post.id),
   };
 }
 
@@ -512,29 +639,125 @@ export function languagePageMetadata(
   const view = languageSeoView(definition, language, pageComponents);
   const page = findPageById(view, pageId);
   if (page === undefined) throw new Error(`page_not_found:${pageId}`);
-  const path = languagePagePath(language, page.slug);
-  const seo = resolvePageSeo(view, page, path);
-  const alternates = languageAlternatePaths(definition, pageId);
+  const seo = resolvePageSeo(view, page, languagePagePath(language, page.slug));
+  // On the home page, `resolvePageSeo` tries only the site name, so the home
+  // page name in the language comes next.
+  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
+  return languageHead(definition, view, language, {
+    seo: { ...seo, title: seo.title || homeName },
+    alternates: languageAlternatePaths(definition, pageId),
+    kind: "website",
+  });
+}
+
+/**
+ * The address of the blog index in each language, in site order, then
+ * `x-default`: the language chooser at `/` (#302).
+ */
+function blogIndexAlternatePaths(
+  definition: SiteDefinition,
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
+  for (const language of definition.site.languages.available) {
+    paths[language] = blogIndexPath(definition, language);
+  }
+  paths["x-default"] = "/";
+  return paths;
+}
+
+/**
+ * The address of the post `postId` in each language that shows it, in site
+ * order, then `x-default`: the language chooser at `/` (#302).
+ */
+function blogPostAlternatePaths(
+  definition: SiteDefinition,
+  postId: string,
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
+  for (const language of definition.site.languages.available) {
+    const slug = postSlugInLanguage(definition, language, postId);
+    if (slug !== null) paths[language] = blogPostPath(definition, language, slug);
+  }
+  paths["x-default"] = "/";
+  return paths;
+}
+
+/**
+ * The head of the blog index at `/<language>/<blog word>`. It follows the
+ * rules of `languagePageMetadata`. Its heading is the blog index title in
+ * `language` from the product strings (#302, ADR-0065).
+ */
+export function languageBlogIndexMetadata(
+  definition: SiteDefinition,
+  language: string,
+): Metadata {
+  const view = languageSeoView(definition, language);
+  return languageHead(definition, view, language, {
+    seo: resolveBlogIndexSeo(
+      view,
+      blogIndexPath(definition, language),
+      productStringsFor(language).blogIndex.title,
+    ),
+    alternates: blogIndexAlternatePaths(definition),
+    kind: "website",
+  });
+}
+
+/**
+ * The head of the post `postId` at `/<language>/<blog word>/<slug>`. It
+ * follows the rules of `languagePageMetadata`. The share image falls back to
+ * the main image, with its description in `language` (#302, ADR-0065).
+ */
+export function languageBlogPostMetadata(
+  definition: SiteDefinition,
+  language: string,
+  postId: string,
+): Metadata {
+  const view = languageSeoView(definition, language);
+  const post = view.blog.posts.find(({ id }) => id === postId);
+  if (post === undefined) throw new Error(`post_not_found:${postId}`);
+  return languageHead(definition, view, language, {
+    seo: resolveBlogPostSeo(view, post, blogPostPath(definition, language, post.slug)),
+    alternates: blogPostAlternatePaths(definition, postId),
+    kind: "article",
+  });
+}
+
+/**
+ * The head of one page at its address in `language`, from its resolved SEO
+ * in the SEO view `view` (ADR-0062). With no title in the language, the
+ * title is the name of the language, in that language.
+ */
+function languageHead(
+  definition: SiteDefinition,
+  view: SiteDefinition,
+  language: string,
+  {
+    seo,
+    alternates,
+    kind,
+  }: Readonly<{
+    seo: ResolvedSeo;
+    alternates: Readonly<Record<string, `/${string}`>>;
+    kind: "website" | "article";
+  }>,
+): Metadata {
   const otherLocales = definition.site.languages.available
     .filter((other) => other !== language && alternates[other] !== undefined)
     .map(openGraphLocale);
   const images = shareImages(seo);
   const description = seo.description === "" ? {} : { description: seo.description };
   const siteName = view.site.name.trim();
-  // A page always has a title. On the home page, `resolvePageSeo` tries
-  // only the site name, so the home page name in the language comes next.
-  // The language name is the last choice. Next.js copies the title into
-  // og:title and twitter:title when they are unset, so they are set to the
-  // same text here.
-  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
-  const title = seo.title || homeName || languageName(language);
+  // Next.js copies the title into og:title and twitter:title when they are
+  // unset, so they are set to the same text here.
+  const title = seo.title || languageName(language);
   return {
     title,
     description: seo.description === "" ? null : seo.description,
     ...(seo.keywords.length === 0 ? {} : { keywords: [...seo.keywords] }),
     ...languageAddresses(definition, seo.canonicalUrl, alternates),
     openGraph: {
-      type: "website",
+      type: kind,
       ...(siteName === "" ? {} : { siteName }),
       title,
       ...description,

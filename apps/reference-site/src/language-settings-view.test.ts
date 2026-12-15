@@ -68,11 +68,14 @@ describe("the address mode confirm", () => {
       addressModeConfirmLines("prefixed", [
         { from: "/", to: "/en/" },
         { from: "/about-us", to: "/en/about-us" },
+        { from: "/blog", to: "/en/blog" },
+        { from: "/blog/open-day", to: "/en/blog/open-day" },
       ]),
     ).toEqual([
       "/ will show a list of the languages. The home page moves to /en/.",
       "/about-us will show “page not found”. It moves to /en/about-us.",
-      "Blog addresses, such as /blog, do not change.",
+      "/blog will show “page not found”. It moves to /en/blog.",
+      "/blog/open-day will show “page not found”. It moves to /en/blog/open-day.",
     ]);
   });
 
@@ -83,6 +86,8 @@ describe("the address mode confirm", () => {
         { from: "/en/about-us", to: "/about-us" },
         { from: "/fr/", to: null },
         { from: "/fr/a-propos", to: null },
+        { from: "/en/blog", to: "/blog" },
+        { from: "/fr/blog", to: null },
       ]),
     ).toEqual([
       "/ will show the home page instead of the list of languages.",
@@ -90,7 +95,8 @@ describe("the address mode confirm", () => {
       "/en/about-us will show “page not found”. It moves to /about-us.",
       "/fr/ will show “page not found”. It has no address of its own any more.",
       "/fr/a-propos will show “page not found”. It has no address of its own any more.",
-      "Blog addresses, such as /blog, do not change.",
+      "/en/blog will show “page not found”. It moves to /blog.",
+      "/fr/blog will show “page not found”. It has no address of its own any more.",
     ]);
   });
 });

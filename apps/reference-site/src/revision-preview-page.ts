@@ -243,14 +243,26 @@ export function buildRevisionPreviewLinks(
         ? `${previewPath}/${encodeURIComponent(pageLanguage)}`
         : `${previewPath}/${encodeURIComponent(pageLanguage)}/${encodeURIComponent(slug)}`,
     );
+  // The public site serves each language's blog at its blog word (#302,
+  // ADR-0065). The preview keeps its own routes, so that no preview link
+  // opens a public address: the blog list is on the default-language home
+  // page of the preview, and a post is at `…/blog/<stored slug>`. Both are
+  // in the default language.
   const languageAddresses: LanguageAddresses = {
     page: languagePage,
-    // The blog list is on the home page, and the blog has no language
-    // addresses yet (#302), so the Blog link opens the default-language
-    // home page at its list.
-    blog: (defaultLanguage) =>
-      `${languagePage(defaultLanguage, homePageSlug)}#blog_index_title`,
-    post: blogPostHref,
+    blog: (definition) => {
+      const defaultLanguage = definition.site.languages.default;
+      return {
+        href: `${languagePage(defaultLanguage, homePageSlug)}#blog_index_title`,
+        language: defaultLanguage,
+      };
+    },
+    post: (definition, _language, postId) => {
+      const post = definition.blog.posts.find(({ id }) => id === postId);
+      return post === undefined
+        ? null
+        : { href: blogPostHref(post.slug), language: definition.site.languages.default };
+    },
   };
   if (language !== undefined) {
     const homeHref = languagePage(language, homePageSlug);

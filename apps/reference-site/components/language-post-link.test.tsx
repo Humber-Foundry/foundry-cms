@@ -20,6 +20,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { generateStaticParams as blogPostParams } from "@/app/blog/[slug]/page";
+import { generateStaticParams as languageBlogPostParams } from "@/app/[slug]/[page]/[post]/page";
 import { installedPageComponentRegistry } from "@/foundry/page-components";
 import { publicLanguageContext, publicLanguagePage } from "@/src/public-language";
 import { twoLanguageSite } from "@/src/test-support/two-language-site";
@@ -41,8 +42,8 @@ const post: BlogPost = {
 
 /**
  * The two-language site with one post. Its English slug is `hello` and its
- * French slug is `bonjour`. The blog has no language addresses until #302,
- * so only `/blog/hello` is served.
+ * French slug is `bonjour`. Since #302 each language of a `prefixed` site has
+ * its own blog, so the French post is served at `/fr/blog/bonjour`.
  */
 function siteWithTranslatedSlug(): SiteDefinition {
   const base = twoLanguageSite();
@@ -71,16 +72,18 @@ function frenchHomePage(definition: SiteDefinition): string {
 }
 
 describe("a post link on a French page, for a post with a French slug", () => {
-  it("goes to the post's served default-language address, marked with hreflang", async () => {
+  it("goes to the post's French address, with no hreflang mark (#302)", async () => {
     const site = siteWithTranslatedSlug();
     const html = frenchHomePage(site);
 
-    expect(html).toContain(
-      '<a href="/blog/hello" hrefLang="en">Bonjour (<span lang="en">English</span>)</a>',
-    );
-    expect(html).not.toContain("/blog/bonjour");
+    expect(html).toContain('<a href="/fr/blog/bonjour">Bonjour</a>');
+    expect(html).not.toContain('"/blog/hello"');
 
     mocks.getPublishedSite.mockResolvedValue(site);
-    expect(await blogPostParams()).toEqual([{ slug: "hello" }]);
+    expect(await blogPostParams()).toEqual([]);
+    expect(await languageBlogPostParams({ params: {} })).toEqual([
+      { slug: "en", page: "blog", post: "hello" },
+      { slug: "fr", page: "blog", post: "bonjour" },
+    ]);
   });
 });

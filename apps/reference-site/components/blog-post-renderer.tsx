@@ -1,5 +1,7 @@
 import {
   createBlogPostRenderModel,
+  languageView,
+  postMainImageAltPath,
   type BlogPost,
   type MediaImageDelivery,
   type PageHrefBuilder,
@@ -9,6 +11,9 @@ import {
 import { RichTextRenderer } from "./rich-text-renderer";
 import { photoSizes, SitePhoto } from "./site-photo";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
+import type { PublicLanguageContext } from "@/src/public-language";
+
+import { langAttribute, languageMarkedText } from "./language-text";
 
 export function BlogPostRenderer({
   definition,
@@ -19,6 +24,8 @@ export function BlogPostRenderer({
   pageHref,
   mediaDelivery = "published",
   mediaAccessToken,
+  language,
+  publicLanguage,
 }: {
   definition: SiteDefinition;
   post: BlogPost;
@@ -35,24 +42,45 @@ export function BlogPostRenderer({
   pageHref?: PageHrefBuilder;
   mediaDelivery?: MediaImageDelivery;
   mediaAccessToken?: string;
+  /**
+   * The language of a post page on a `prefixed` site, with its links
+   * (#302). `definition` and `post` are then the stored ones, with every
+   * translation: the page shows the post in `language` and marks each text
+   * that has no translation with the default language. Absent on a `single`
+   * site and in a preview, which draw the page as before.
+   */
+  language?: string;
+  publicLanguage?: PublicLanguageContext;
 }) {
   const model = createBlogPostRenderModel(
     definition,
     preview && post.targetVisibility === "unpublished"
       ? { ...post, targetVisibility: "public" }
       : post,
+    language,
   );
   if ("absent" in model) {
     return null;
   }
+  // With a language, the header and footer draw the language view, the
+  // default language too, so a link never goes to a page that language does
+  // not show (the same as a page at `/<lang>/<slug>`).
+  const shell =
+    language === undefined
+      ? definition
+      : languageView(definition, language).definition;
+  const defaultText = new Set(model.defaultTextPaths ?? []);
+  const markOf = (path: string) =>
+    defaultText.has(path) ? definition.site.languages.default : undefined;
   const mainImage = model.mainImage;
   return (
     <div className="site-canvas" {...model.designAttributes}>
       <SiteHeader
-        definition={definition}
-        homeHref={homeHref}
+        definition={shell}
+        homeHref={publicLanguage?.homeHref ?? homeHref}
         blogHref={blogHref}
-        pageHref={pageHref}
+        pageHref={publicLanguage?.pageHref ?? pageHref}
+        {...(language === undefined ? {} : { language, publicLanguage })}
       />
       <main id="main-content" className="blog-post" tabIndex={-1}>
         <article>
@@ -65,15 +93,18 @@ export function BlogPostRenderer({
                 accessToken={mediaAccessToken}
                 sizes={photoSizes.blogArticle}
                 loading="eager"
+                lang={markOf(postMainImageAltPath(post.id))}
               />
             </figure>
           )}
           <header>
             <p className="eyebrow">{model.eyebrow}</p>
-            <h1>{model.title}</h1>
-            <p className="blog-post-excerpt">{model.excerpt}</p>
+            <h1>{languageMarkedText(markOf(`${post.id}.title`), model.title)}</h1>
+            <p className="blog-post-excerpt" {...langAttribute(markOf(`${post.id}.excerpt`))}>
+              {model.excerpt}
+            </p>
           </header>
-          <div className="rich-text">
+          <div className="rich-text" {...langAttribute(markOf(`${post.id}.body`))}>
             <RichTextRenderer
               document={model.body}
               mediaDelivery={mediaDelivery}
@@ -85,7 +116,11 @@ export function BlogPostRenderer({
           </div>
         </article>
       </main>
-      <BlogFooter definition={definition} homeHref={homeHref} />
+      <BlogFooter
+        definition={shell}
+        homeHref={publicLanguage?.homeHref ?? homeHref}
+        {...(language === undefined ? {} : { language, publicLanguage })}
+      />
     </div>
   );
 }

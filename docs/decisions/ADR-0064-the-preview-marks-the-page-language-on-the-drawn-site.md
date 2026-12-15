@@ -1,6 +1,11 @@
 # ADR-0064: The exact preview serves each language at `<lang>/<slug>`, and the page language sits on the element around the drawn site
 
 - **Status:** Accepted
+- **Amended:** 2026-12-14 by
+  [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md)
+  (the public site now serves each language's blog at its blog word; the
+  preview keeps the blog routes below, and `LanguageAddresses.blog` and
+  `LanguageAddresses.post` take the page language)
 - **Date:** 2026-12-14
 - **Issue:** [#301](https://github.com/Humber-Foundry/foundry-cms/issues/301)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)

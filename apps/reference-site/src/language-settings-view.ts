@@ -51,8 +51,8 @@ export function defaultLanguageLock(translationCount: number): string | null {
 
 /**
  * The lines of the address mode confirm: what each of this site's addresses
- * shows after the change, and that blog addresses stay. Redirects are out of
- * scope for v1 (spec #291 section 8), so an old address shows "page not
+ * shows after the change, its blog addresses too (#302). Redirects are out
+ * of scope for v1 (spec #291 section 8), so an old address shows "page not
  * found".
  */
 export function addressModeConfirmLines(
@@ -78,6 +78,5 @@ export function addressModeConfirmLines(
   if (addressMode === "single") {
     lines.unshift("/ will show the home page instead of the list of languages.");
   }
-  lines.push("Blog addresses, such as /blog, do not change.");
   return lines;
 }

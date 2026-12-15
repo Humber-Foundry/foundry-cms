@@ -30,8 +30,19 @@ const query = "?capability=cap&bookmark=bookmark";
 const addresses: LanguageAddresses = {
   page: (language, slug) =>
     `${previewPath}/${language}${slug === "" ? "" : `/${slug}`}${query}`,
-  blog: (language) => `${previewPath}/${language}${query}#blog_index_title`,
-  post: (slug) => `${previewPath}/blog/${slug}${query}`,
+  blog: (site) => ({
+    href: `${previewPath}/${site.site.languages.default}${query}#blog_index_title`,
+    language: site.site.languages.default,
+  }),
+  post: (site, _language, postId) => {
+    const post = site.blog.posts.find(({ id }) => id === postId);
+    return post === undefined
+      ? null
+      : {
+          href: `${previewPath}/blog/${post.slug}${query}`,
+          language: site.site.languages.default,
+        };
+  },
 };
 
 const definition = twoLanguageSite();
@@ -61,7 +72,7 @@ function frenchPage(slug: string) {
     ...found,
     links: {
       accessToken: undefined,
-      blogPostHref: addresses.post,
+      blogPostHref: (slug: string) => `${previewPath}/blog/${slug}${query}`,
     },
   };
 }
@@ -147,7 +158,7 @@ describe("a French page in the exact preview (#301)", () => {
       language: found.language,
       publicLanguage: found.publicLanguage,
       mediaDelivery: "authenticated",
-      blogPostHref: addresses.post,
+      blogPostHref: (slug: string) => `${previewPath}/blog/${slug}${query}`,
     });
 
     const wrapped = render(

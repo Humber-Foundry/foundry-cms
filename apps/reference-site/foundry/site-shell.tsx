@@ -7,6 +7,7 @@ import {
 import { createElement, type ReactNode } from "react";
 
 import {
+  langAttribute,
   languageMarkedName,
   languageMarkedText,
   type NamePart,
@@ -166,16 +167,27 @@ export function BlogFooter({
   definition,
   homeHref = "/",
   language = definition.site.languages.default,
+  publicLanguage,
 }: {
   definition: SiteDefinition;
   homeHref?: string;
   /** The language of the page. Defaults to the default language. */
   language?: string;
+  /**
+   * The default-language text of a blog page with a language in its address
+   * (#302). With it, a footer with no translation, and a product string in
+   * another language, are marked with their language (ADR-0061 section 4).
+   */
+  publicLanguage?: PublicLanguageContext;
 }) {
+  const marks = pageProductStringMarks(publicLanguage, "siteShell");
+  const footerLang = defaultTextLanguage(publicLanguage, `${definition.site.id}.footer`);
   return (
     <footer className="lh-blog-footer">
-      <p>{definition.site.footer}</p>
-      <a href={homeHref}>{productStringsFor(language).siteShell.backToSite}</a>
+      <p {...langAttribute(footerLang)}>{definition.site.footer}</p>
+      <a href={homeHref} {...langAttribute(marks.backToSite)}>
+        {productStringsFor(language).siteShell.backToSite}
+      </a>
     </footer>
   );
 }

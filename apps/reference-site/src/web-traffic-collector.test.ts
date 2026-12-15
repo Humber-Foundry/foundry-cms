@@ -14,6 +14,11 @@ import {
   type WebTrafficPoint,
 } from "./web-traffic-collector";
 import {
+  englishOnlyId,
+  siteWithBlog,
+  translatedId,
+} from "./test-support/two-language-blog";
+import {
   aboutPageId,
   teamPageId,
   twoLanguageSite,
@@ -388,6 +393,19 @@ describe("the published addresses the counter knows", () => {
     // The default-language address comes first, so the Visitors screen names
     // a page by it.
     expect([...published].find(([, id]) => id === aboutPageId)?.[0]).toBe("/en/about");
+  });
+
+  it("counts every language address of a post against its one post id on a prefixed site (#302)", () => {
+    const site = siteWithBlog();
+    const published = publishedContentRoutes(site);
+
+    expect(published.get("/en/blog/open-day")).toBe(translatedId);
+    expect(published.get("/fr/blogue/portes-ouvertes")).toBe(translatedId);
+    expect(published.get("/en/blog/english-only")).toBe(englishOnlyId);
+    expect(published.has("/fr/blogue/english-only")).toBe(false);
+    // A prefixed site serves no `/blog/<slug>`.
+    expect(published.has("/blog/open-day")).toBe(false);
+    expect([...published].find(([, id]) => id === translatedId)?.[0]).toBe("/en/blog/open-day");
   });
 
   it("reads a beacon from a French page as a view of its page", () => {
