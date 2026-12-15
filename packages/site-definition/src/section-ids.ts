@@ -20,8 +20,8 @@ export {
 
 /**
  * The key a save refusal puts a repeated section id sentence under. The
- * sentence names no single field, so it has a key of its own, and the editor
- * shows it as the message of the save.
+ * sentence names no single field, so it has a key of its own. The editor does
+ * not read this key: it finds the sentence with isRepeatedSectionIdSentence.
  */
 export const repeatedSectionIdRefusalKey = "sections";
 
