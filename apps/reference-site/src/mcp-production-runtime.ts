@@ -1,5 +1,8 @@
 import {
   createContentActorId,
+  type ContentActorId,
+  type ContentWorkspaceId,
+  type McpUnexpectedFailure,
   createInMemoryPublishedSiteRepository,
   createMcpAnalyticsApplication,
   createMcpBlogApplication,
@@ -53,6 +56,9 @@ import {
 import { createD1BlogPostOperationsStore } from "./d1-blog-post-operations-store";
 import { createD1MediaAssetStore } from "./d1-media-asset-store";
 import { createContentPublicationApplicationForEnvironment } from "./content-publication-environment-runtime";
+import { createContentRevisionApplicationForEnvironment } from "./content-revision-environment-runtime";
+import { contentWorkspaceIdForMutation } from "./content-workspace-ids";
+import { createMediaAssetApplicationForEnvironment } from "./media-asset-environment-runtime";
 import {
   mcpPreviewReviewUrl,
   revisionPreviewGatewayUrl,
@@ -351,6 +357,49 @@ function mediaLibraryRefusal(
   return error;
 }
 
+/**
+ * The Worker's log line for an MCP operation that failed with an error the
+ * MCP contract does not name. It holds the operation, the error class and the
+ * error's own message only: no request data, no content and no secrets.
+ */
+export function logUnexpectedMcpFailure(failure: McpUnexpectedFailure) {
+  console.error("mcp_operation_failed", {
+    operation: failure.operation,
+    errorName: failure.errorName,
+    errorMessage: failure.errorMessage,
+  });
+}
+
+/**
+ * The draft and media applications behind the MCP tools. They are built from
+ * the Worker's own environment only. The custom Worker runs outside Next, so
+ * nothing here may import a `server-only` module or read the Cloudflare
+ * context through `getCloudflareContext` (#387).
+ */
+export function createMcpWorkerApplications(
+  environment: HumanAccessEnvironment,
+) {
+  return {
+    async openDraftRevisions(actorId: ContentActorId, idempotencyKey: string) {
+      return createContentRevisionApplicationForEnvironment(
+        environment,
+        await contentWorkspaceIdForMutation(actorId, idempotencyKey),
+        actorId,
+      );
+    },
+    draftRevisions(workspaceId: ContentWorkspaceId, actorId: ContentActorId) {
+      return createContentRevisionApplicationForEnvironment(
+        environment,
+        workspaceId,
+        actorId,
+      );
+    },
+    mediaLibrary(actorId: ContentActorId) {
+      return createMediaAssetApplicationForEnvironment(environment, actorId);
+    },
+  };
+}
+
 export function createProductionMcpRuntime(
   environment: McpProductionEnvironment,
   context?: Readonly<{ waitUntil(promise: Promise<unknown>): void }>,
@@ -369,6 +418,7 @@ export function createProductionMcpRuntime(
     throw new HumanAccessConfigurationError();
   }
   const store = createD1McpConnectionStore(database);
+  const applications = createMcpWorkerApplications(environment);
   const cursors = createSignedMcpCursorCodec({ secret: signingSecret });
   const site = createSiteApplication({
     siteId: installedSiteDefinition.site.id,
@@ -391,30 +441,18 @@ export function createProductionMcpRuntime(
     connections: store,
     cursors,
     pageComponents: installedPageComponentRegistry,
+    reportUnexpectedFailure: logUnexpectedMcpFailure,
   });
   const draftApplication = createMcpDraftApplication({
     base: readApplication,
     pageComponents: installedPageComponentRegistry,
     runtime: {
       ...createD1McpPreviewStore(database),
-      async open({ actorId, idempotencyKey }) {
-        const {
-          contentWorkspaceIdForMutation,
-          loadContentRevisionApplication,
-        } = await import("./content-revision-runtime");
-        return loadContentRevisionApplication(
-          await contentWorkspaceIdForMutation(actorId, idempotencyKey),
-          actorId,
-        );
+      open({ actorId, idempotencyKey }) {
+        return applications.openDraftRevisions(actorId, idempotencyKey);
       },
-      async load({ actorId, workspaceId }) {
-        const { loadContentRevisionApplication } =
-          await import("./content-revision-runtime");
-        return loadContentRevisionApplication(
-          workspaceId,
-          actorId,
-          environment,
-        );
+      load({ actorId, workspaceId }) {
+        return applications.draftRevisions(workspaceId, actorId);
       },
       async mediaLibraryHoldsAsset({ assetId }) {
         // An address can name anything after `/api/media/`. A name this
@@ -463,10 +501,7 @@ export function createProductionMcpRuntime(
             "This site stores JPEG, PNG and WebP photos only.",
           );
         }
-        const { loadMediaAssetApplication } = await import(
-          "./media-asset-runtime"
-        );
-        const application = await loadMediaAssetApplication(
+        const application = applications.mediaLibrary(
           createMcpContentActorId(principal),
         );
         try {
@@ -498,10 +533,7 @@ export function createProductionMcpRuntime(
         idempotencyKey,
       }) {
         const actorId = createMcpContentActorId(principal);
-        const { loadMediaAssetApplication } = await import(
-          "./media-asset-runtime"
-        );
-        const application = await loadMediaAssetApplication(actorId);
+        const application = applications.mediaLibrary(actorId);
         const asset = await application.queries.getAsset(
           createMediaAssetId(assetId),
         );
@@ -558,13 +590,10 @@ export function createProductionMcpRuntime(
           previewId,
         });
       },
-      async loadRevision({ principal, workspaceId }) {
-        const { loadContentRevisionApplication } =
-          await import("./content-revision-runtime");
-        return loadContentRevisionApplication(
+      loadRevision({ principal, workspaceId }) {
+        return applications.draftRevisions(
           workspaceId,
           createMcpContentActorId(principal),
-          environment,
         );
       },
       loadPublication({ principal, workspaceId }) {

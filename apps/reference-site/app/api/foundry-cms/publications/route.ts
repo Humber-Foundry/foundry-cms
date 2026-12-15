@@ -24,9 +24,11 @@ import {
   loadContentPublicationRestoreApplication,
 } from "../../../../src/content-publication-runtime";
 import {
-  contentWorkspaceIdForMutation,
   requireExistingContentWorkspaceAccess,
 } from "../../../../src/content-revision-runtime";
+import {
+  contentWorkspaceIdForMutation,
+} from "../../../../src/content-workspace-ids";
 import {
   GitHubContentPublisherConfigurationError,
   ReleaseMarkerUnavailableError,

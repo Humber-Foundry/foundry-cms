@@ -58,8 +58,10 @@ vi.mock("../../../../src/media-asset-runtime", () => ({
 vi.mock("../../../../src/content-revision-runtime", () => ({
   loadContentRevisionApplication: mocks.loadContentApplication,
   requireExistingContentWorkspaceAccess: mocks.requireWorkspaceAccess,
-  contentWorkspaceIdForActor: mocks.contentWorkspaceIdForActor,
   latestContentWorkspaceIdForActor: mocks.latestContentWorkspaceIdForActor,
+}));
+vi.mock("../../../../src/content-workspace-ids", () => ({
+  contentWorkspaceIdForActor: mocks.contentWorkspaceIdForActor,
 }));
 
 import { GET, POST } from "./route";

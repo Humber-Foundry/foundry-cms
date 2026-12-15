@@ -60,9 +60,11 @@ import {
   createContentWorkspaceId,
 } from "@humber-foundry/application";
 import {
-  contentWorkspaceIdForActor,
   loadContentRevisionApplication,
 } from "./content-revision-runtime";
+import {
+  contentWorkspaceIdForActor,
+} from "./content-workspace-ids";
 import { createProductionMcpRuntime } from "./mcp-production-runtime";
 import { acceptPublicFormSubmission } from "./public-form-runtime";
 
