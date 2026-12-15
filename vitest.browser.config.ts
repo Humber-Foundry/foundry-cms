@@ -25,6 +25,10 @@ export default defineConfig({
       "react-dom/client",
       "react-dom/server",
       "react/jsx-dev-runtime",
+      // A public route test (#398) imports a route whose installed site
+      // module starts with `import "server-only"`. The test replaces that
+      // module, but the scan still finds the package.
+      "server-only",
     ],
   },
   resolve: {

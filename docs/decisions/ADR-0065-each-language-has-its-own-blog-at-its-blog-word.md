@@ -177,7 +177,10 @@ is `index` stops the build, because Cloudflare redirects
 
 - The post composer in each language: the language switch, the
   out-of-date marks, the "This post in:" control and the French main image
-  description field. Issue #398 owns them.
+  description field. Issue #398 owns them. #398 built them: the composer
+  uses the page editor's switch, marks and language setting, one save
+  writes the post and its translations in one revision, and a `languages`
+  list that names every site language is stored as no list, as for a page.
 - Post preview in each language. The preview keeps its own blog routes
   (ADR-0064): the Blog link opens the list on the default-language home page
   of the preview, and a post opens at `<previewPath>/blog/<stored slug>`, in

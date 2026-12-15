@@ -84,6 +84,7 @@ import {
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
@@ -119,6 +120,12 @@ import {
   TranslationCheck,
   translationCheckLabel,
 } from "./translation-check";
+import {
+  TranslationFieldCheck,
+  TranslationFieldMarks,
+  translationMarkIds,
+  useOpenTranslationChecks,
+} from "./translation-field-mark";
 import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
 import { DesignDestination } from "./design-destination";
@@ -2568,27 +2575,13 @@ export function ContentEditor({
   }
 
   // EN | FR in the top bar. Only a site with more than one language has it.
-  const languageSwitchNode =
-    siteLanguages.available.length < 2 ? null : (
-      <div
-        className="mode-toggle language-switch"
-        role="group"
-        aria-label="Language"
-      >
-        {siteLanguages.available.map((tag) => (
-          <button
-            key={tag}
-            type="button"
-            aria-pressed={tag === language}
-            aria-label={languageName(tag)}
-            title={`Edit in ${languageName(tag)}`}
-            onClick={() => switchLanguage(tag)}
-          >
-            {tag.toUpperCase()}
-          </button>
-        ))}
-      </div>
-    );
+  const languageSwitchNode = (
+    <LanguageSwitch
+      languages={siteLanguages.available}
+      current={language}
+      onSwitch={switchLanguage}
+    />
+  );
 
   const editedLanguageName = languageName(language);
   const defaultLanguageName = languageName(siteLanguages.default);
@@ -3070,9 +3063,7 @@ function EditorFieldGroups({
   translatedHint?(path: string): string | undefined;
 }) {
   // The out-of-date fields whose old and new text the owner has opened.
-  const [openChecks, setOpenChecks] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const { openChecks, toggleCheck } = useOpenTranslationChecks();
   const highlightedPath = highlight?.highlight?.fieldPath;
   const { highlighted: hasHighlight, ref: highlightRef } =
     useMissingTextHighlight(highlight, highlightedPath);
@@ -3172,50 +3163,18 @@ function EditorFieldGroups({
                     ) : (
                       <span id={labelId}>{field.label}</span>
                     )}
-                    {check === undefined ? null : (
-                      <span className="editor-field-translation">
-                        <button
-                          type="button"
-                          className="check-translation-mark"
-                          id={`${field.path}-outofdate`}
-                          aria-expanded={checkOpen}
-                          aria-controls={`${field.path}-check`}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            setOpenChecks((current) => {
-                              const next = new Set(current);
-                              if (next.has(field.path)) next.delete(field.path);
-                              else next.add(field.path);
-                              return next;
-                            });
-                          }}
-                        >
-                          <span aria-hidden="true">↻</span>{" "}
-                          {check.basis === undefined ? notCheckedLabel : outOfDateMark}
-                        </button>
-                      </span>
-                    )}
-                    {missing ? (
-                      <span className="editor-field-translation">
-                        <span
-                          className="needs-translation-mark"
-                          id={`${field.path}-missing`}
-                        >
-                          {missingLabel}
-                        </span>
-                        <button
-                          type="button"
-                          className="editor-field-same"
-                          disabled={editorLocked}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            onSame(field.path);
-                          }}
-                        >
-                          {sameLabel}
-                        </button>
-                      </span>
-                    ) : null}
+                    <TranslationFieldMarks
+                      path={field.path}
+                      check={check}
+                      checkOpen={checkOpen}
+                      onToggleCheck={() => toggleCheck(field.path)}
+                      outOfDateMark={outOfDateMark}
+                      missing={missing}
+                      missingLabel={missingLabel}
+                      sameLabel={sameLabel}
+                      disabled={editorLocked}
+                      onSame={() => onSame(field.path)}
+                    />
                   </>
                 );
                 // While the mark shows, the control is named by its label
@@ -3244,21 +3203,21 @@ function EditorFieldGroups({
                   );
                 // The old and the new default-language text, side by side,
                 // next to the translation (decision 14). Shown on demand.
-                const fieldCheck = checkOpen ? (
-                  <TranslationCheck
-                    id={`${field.path}-check`}
-                    check={check!}
+                const fieldCheck = (
+                  <TranslationFieldCheck
+                    path={field.path}
+                    check={check}
+                    open={checkOpen}
                     defaultLanguage={defaultLanguage}
                     disabled={editorLocked}
                     onStillCorrect={() => onStillCorrect(field.path)}
                   />
-                ) : null;
+                );
                 // A hint a screen reader never reaches is not a hint. Name it
                 // ahead of the error so the control reads out what the field
                 // is for before what is wrong with it.
                 const fieldDescribedBy = [
-                  ...(missing ? [`${field.path}-missing`] : []),
-                  ...(check === undefined ? [] : [`${field.path}-outofdate`]),
+                  ...translationMarkIds(field.path, missing, check !== undefined),
                   ...(hintText === "" ? [] : [`${field.path}-hint`]),
                   `${field.path}-error`,
                 ].join(" ");
