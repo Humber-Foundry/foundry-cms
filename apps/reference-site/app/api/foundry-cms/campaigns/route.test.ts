@@ -366,6 +366,9 @@ describe("campaign endpoint", () => {
       campaignFingerprint: "fingerprint-one",
       revisionNumber: 7,
       eligibleSubscriberCount: 412,
+      eligibleSubscriberCountByLanguage: { en: 400, fr: 12 },
+      defaultLanguage: "en",
+      incompleteLanguages: ["de"],
     });
     mocks.currentEvidence.mockResolvedValue({
       executionId: "40000000-0000-4000-8000-000000000001",
@@ -419,6 +422,10 @@ describe("campaign endpoint", () => {
     expect(body.sendSummary).toEqual({
       campaignRevisionId: sentRevision.id,
       recipientCount: 412,
+      // Exact per-language counts for the Owner's review (ADR-0071).
+      recipientCountByLanguage: { en: 400, fr: 12 },
+      defaultLanguage: "en",
+      incompleteLanguages: ["de"],
       subject: "September news",
       senderName: "Example News",
       senderAddress: "news@example.com",

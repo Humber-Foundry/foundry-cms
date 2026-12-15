@@ -615,7 +615,11 @@ describe("campaign authoring and rendering", () => {
         id: "canonical-consent-and-suppression",
         version: 1,
       }),
-    ).resolves.toEqual({ eligibleSubscriberCount: 1 });
+    ).resolves.toEqual({
+      eligibleSubscriberCount: 1,
+      // Counts by stored language only; never who (ADR-0071).
+      eligibleByPreferredLanguage: [{ preferredLanguage: null, count: 1 }],
+    });
   });
 
   it("links accepted revisions and rejected commands in the audit history", async () => {

@@ -12,10 +12,13 @@ import {
   picturesFromAnotherWebsite,
   refusalMessage,
   testFailureMessage,
+  testRecipientLanguageLimitSentence,
   unsubscribeAddressShown,
 } from "./campaign-operations";
 import {
+  incompleteLanguagesSentence,
   recipientCountSentence,
+  recipientLanguageLines,
   sendLaterLabel,
   sendNowLabel,
 } from "./campaign-send-review";
@@ -243,5 +246,58 @@ describe("what the review says about the list", () => {
     expect(recipientCountSentence(0)).toBe(
       "Nobody is on your list yet, so nobody would get it.",
     );
+  });
+});
+
+describe("a test in every language (ADR-0071)", () => {
+  it("says how many people one test can go to, with the exact words", () => {
+    expect(testRecipientLanguageLimitSentence(2)).toBe(
+      "A test email goes out in every language. This campaign has 2 " +
+        "languages, so one test can go to at most 2 people. Choose fewer " +
+        "test recipients.",
+    );
+    expect(testRecipientLanguageLimitSentence(3)).toBe(
+      "A test email goes out in every language. This campaign has 3 " +
+        "languages, so one test can go to at most 1 person. Choose fewer " +
+        "test recipients.",
+    );
+    expect(testRecipientLanguageLimitSentence(1)).toBe(
+      "A test email goes out in every language. This campaign has 1 " +
+        "language, so one test can go to at most 5 people. Choose fewer " +
+        "test recipients.",
+    );
+  });
+
+  it("gives the same words for the server's refusal", () => {
+    expect(refusalMessage("test_recipient_language_limit", 2)).toBe(
+      "A test email goes out in every language. This campaign has 2 " +
+        "languages, so one test can go to at most 2 people. Choose fewer " +
+        "test recipients. Reason: test_recipient_language_limit.",
+    );
+  });
+});
+
+describe("what the review says about each language", () => {
+  it("gives the exact count of each language when there is more than one", () => {
+    expect(recipientLanguageLines({ en: 3, fr: 1 }, "en")).toEqual([
+      "In English: 3 people.",
+      "In French: 1 person.",
+    ]);
+  });
+
+  it("says nothing more when every person gets the one email", () => {
+    expect(recipientLanguageLines({ en: 412 }, "en")).toEqual([]);
+    expect(recipientLanguageLines(null, "en")).toEqual([]);
+  });
+
+  it("names the languages with missing translations in one short line", () => {
+    expect(incompleteLanguagesSentence(["fr"], "en")).toBe(
+      "French has missing translations, so its readers get the English email.",
+    );
+    expect(incompleteLanguagesSentence(["fr", "de"], "en")).toBe(
+      "French and German have missing translations, so their readers get " +
+        "the English email.",
+    );
+    expect(incompleteLanguagesSentence([], "en")).toBeNull();
   });
 });

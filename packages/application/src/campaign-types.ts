@@ -235,6 +235,23 @@ export type RenderedCampaign = Readonly<{
   incompleteLanguages: ReadonlyArray<string>;
   campaignFingerprint: string;
   eligibleSubscriberCount: number;
+  /**
+   * How many eligible people get each language's email (ADR-0071). Only the
+   * Owner's send review shows it. Set by the render query; absent elsewhere.
+   */
+  eligibleSubscriberCountByLanguage?: Readonly<Record<string, number>>;
+}>;
+
+/**
+ * The eligible audience as counts: the total, and how many people hold each
+ * stored language. `null` is a person with no stored language. It names no
+ * one.
+ */
+export type CampaignAudienceCount = Readonly<{
+  eligibleSubscriberCount: number;
+  eligibleByPreferredLanguage?: ReadonlyArray<
+    Readonly<{ preferredLanguage: string | null; count: number }>
+  >;
 }>;
 
 export type CampaignAuditEvent = Readonly<{
@@ -505,7 +522,7 @@ export type CampaignApplicationDependencies = Readonly<{
   ): Promise<BlogPost | null>;
   resolveAudience(
     definition: CampaignAudienceDefinition,
-  ): Promise<Readonly<{ eligibleSubscriberCount: number }>>;
+  ): Promise<CampaignAudienceCount>;
   /**
    * The published Site Definition. Its languages decide the languages a new
    * revision is written for, and a derived campaign reads its blog addresses.

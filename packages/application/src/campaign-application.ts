@@ -12,6 +12,7 @@ import {
   campaignTranslationsIn,
   campaignTranslationsWithLanguageEdit,
   derivedCampaignTranslations,
+  recipientCampaignLanguage,
 } from "./campaign-languages";
 import { sha256CanonicalJson } from "./deterministic-hash";
 import { AccessDeniedError } from "./human-access";
@@ -1008,10 +1009,28 @@ export function createCampaignApplication({
         throw new CampaignValidationError("campaign_renderer_mismatch");
       }
       const audience = await resolveAudience(revision.audienceDefinition);
-      return renderCampaignRevision(
+      const rendered = await renderCampaignRevision(
         revision,
         audience.eligibleSubscriberCount,
       );
+      if (audience.eligibleByPreferredLanguage === undefined) return rendered;
+      // Each person counts under the language of the email they get: their
+      // stored language when it has an email, else the default (ADR-0071).
+      const withEmail = rendered.languages.map(({ language }) => language);
+      const counts: Record<string, number> = {};
+      for (const { preferredLanguage, count } of audience
+        .eligibleByPreferredLanguage) {
+        const language = recipientCampaignLanguage(
+          preferredLanguage,
+          rendered.defaultLanguage,
+          withEmail,
+        );
+        counts[language] = (counts[language] ?? 0) + count;
+      }
+      return Object.freeze({
+        ...rendered,
+        eligibleSubscriberCountByLanguage: Object.freeze(counts),
+      });
     },
   });
 

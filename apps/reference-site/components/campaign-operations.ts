@@ -21,6 +21,7 @@ import type {
   CampaignTestDeliveryEvidence,
   RenderedCampaign,
 } from "@humber-foundry/application";
+import { campaignTestRecipientLimit } from "@humber-foundry/application";
 import {
   mediaAssetIdFromImageAddress,
   mediaImageSrc,
@@ -109,6 +110,14 @@ type CampaignTestReadiness = Awaited<
 export type CampaignSendSummary = Readonly<{
   campaignRevisionId: string;
   recipientCount: number;
+  /**
+   * The exact count of people each language's email goes to, for the Owner
+   * (ADR-0071). Null when the server sent none.
+   */
+  recipientCountByLanguage: Readonly<Record<string, number>> | null;
+  defaultLanguage: string;
+  /** Languages with missing translations; their readers get the default. */
+  incompleteLanguages: ReadonlyArray<string>;
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
@@ -278,11 +287,33 @@ function plainReason(
 }
 
 /** One refusal, in the words a site owner reads. */
-export function refusalMessage(code: string): string {
+export function refusalMessage(code: string, languageCount = 1): string {
   return plainReason(
-    refusalSentences,
+    {
+      ...refusalSentences,
+      test_recipient_language_limit:
+        testRecipientLanguageLimitSentence(languageCount),
+    },
     "That step did not go through. Nothing was sent.",
     code,
+  );
+}
+
+/**
+ * Why a test cannot go to every test recipient: a test goes out in every
+ * language, and one test holds at most five emails (ADR-0071).
+ */
+export function testRecipientLanguageLimitSentence(
+  languageCount: number,
+): string {
+  const max = campaignTestRecipientLimit(languageCount);
+  const languages =
+    languageCount === 1 ? "1 language" : `${languageCount} languages`;
+  const people = max === 1 ? "1 person" : `${max} people`;
+  return (
+    "A test email goes out in every language. " +
+    `This campaign has ${languages}, so one test can go to at most ` +
+    `${people}. Choose fewer test recipients.`
   );
 }
 

@@ -13,6 +13,7 @@ import {
   configuredCampaignChannel,
   createCampaignApplication,
   renderCampaignRevision,
+  type CampaignApplicationDependencies,
   type CampaignEditableInput,
 } from "./campaign";
 import {
@@ -107,7 +108,13 @@ const strings = {
   fr: { unsubscribe: "Se désabonner", readMore: "Lire la suite" },
 } as const;
 
-function createFixture(site: SiteDefinition = bilingualSite, post = sourcePost) {
+function createFixture(
+  site: SiteDefinition = bilingualSite,
+  post = sourcePost,
+  audience: Awaited<
+    ReturnType<CampaignApplicationDependencies["resolveAudience"]>
+  > = { eligibleSubscriberCount: 2 },
+) {
   let id = 0;
   const application = createCampaignApplication({
     siteId,
@@ -116,7 +123,7 @@ function createFixture(site: SiteDefinition = bilingualSite, post = sourcePost) 
     identifyActor: () => editorMembership.id,
     findPostRevision: async (_siteId, revisionId) =>
       revisionId === sourcePostRevisionId ? post : null,
-    resolveAudience: async () => ({ eligibleSubscriberCount: 2 }),
+    resolveAudience: async () => audience,
     readPublishedSite: async () => site,
     campaignStrings: (language) =>
       strings[language as keyof typeof strings] ?? strings.en,
@@ -468,5 +475,63 @@ describe("a campaign derived from a post takes every translation of the post", (
 
     expect(created.revision.callToAction.href).toBe("/blog/harbour-news");
     expect(created.revision.translations).toBeUndefined();
+  });
+});
+
+describe("the send review counts the people each language's email goes to", () => {
+  const audience = {
+    eligibleSubscriberCount: 4,
+    eligibleByPreferredLanguage: [
+      { preferredLanguage: null, count: 1 },
+      { preferredLanguage: "en", count: 1 },
+      { preferredLanguage: "fr", count: 1 },
+      // No longer a site language: this reader gets the default email.
+      { preferredLanguage: "de", count: 1 },
+    ],
+  };
+
+  it("gives the exact count of each language that has an email", async () => {
+    const application = createFixture(bilingualSite, sourcePost, audience);
+    const created = await application.commands.createStandalone({
+      actor: editor,
+      requestId: "create-counts",
+      input: englishInput,
+    });
+    await application.commands.edit({
+      actor: editor,
+      requestId: "edit-counts-fr",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      input: frenchInput,
+      language: "fr",
+    });
+
+    const rendered = await application.queries.render({
+      actor: editor,
+      campaignId: created.campaign.id,
+    });
+
+    expect(rendered.eligibleSubscriberCount).toBe(4);
+    expect(rendered.eligibleSubscriberCountByLanguage).toEqual({
+      en: 3,
+      fr: 1,
+    });
+  });
+
+  it("counts the readers of an incomplete language in the default language", async () => {
+    const application = createFixture(bilingualSite, sourcePost, audience);
+    const created = await application.commands.createStandalone({
+      actor: editor,
+      requestId: "create-counts-incomplete",
+      input: englishInput,
+    });
+
+    const rendered = await application.queries.render({
+      actor: editor,
+      campaignId: created.campaign.id,
+    });
+
+    expect(rendered.incompleteLanguages).toEqual(["fr"]);
+    expect(rendered.eligibleSubscriberCountByLanguage).toEqual({ en: 4 });
   });
 });

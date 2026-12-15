@@ -597,6 +597,12 @@ export async function GET(request: Request) {
         sendSummary: {
           campaignRevisionId: sentRevision.id,
           recipientCount: rendered.eligibleSubscriberCount,
+          // Exact counts per language, for the Owner only (ADR-0071). The
+          // committed send artifact holds the total alone.
+          recipientCountByLanguage:
+            rendered.eligibleSubscriberCountByLanguage ?? null,
+          defaultLanguage: rendered.defaultLanguage,
+          incompleteLanguages: rendered.incompleteLanguages,
           subject: sentRevision.subject,
           senderName: sender?.name ?? null,
           senderAddress: sender?.email ?? null,
@@ -871,6 +877,7 @@ export async function POST(request: Request) {
       const isTestDeliveryReason =
         error.message === "provider_unhealthy" ||
         error.message === "test_recipient_forbidden" ||
+        error.message === "test_recipient_language_limit" ||
         error.message.startsWith("test_delivery_") ||
         error.message.startsWith("test_confirmation_") ||
         error.message.startsWith("test_receipt_") ||
