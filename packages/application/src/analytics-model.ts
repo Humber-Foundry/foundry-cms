@@ -680,10 +680,12 @@ export const emptyDimension: AnalyticsDimension = Object.freeze({
 /**
  * V1 imports no geographic, demographic, device or campaign-tag breakdown.
  * Referrer detail is reduced to a normalized host or channel before it ever
- * reaches the read model.
+ * reaches the read model. `language` is the site language of the published
+ * address a page view used (ADR-0068). It names the page's language, not the
+ * reader's.
  */
 export const allowedAnalyticsDimensionKeys: ReadonlyArray<string> =
-  Object.freeze(["", "referrer_host", "referrer_channel"]);
+  Object.freeze(["", "referrer_host", "referrer_channel", "language"]);
 
 const referrerChannels: ReadonlySet<string> = new Set([
   "direct",
@@ -694,6 +696,13 @@ const referrerChannels: ReadonlySet<string> = new Set([
   "other",
 ]);
 
+/**
+ * The shape of a site language tag (BCP 47), such as `en`, `fr-CA` or
+ * `zh-Hant-TW`. The projector also refuses a tag the site does not list.
+ */
+const languageTagPattern = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u;
+const maximumLanguageTagLength = 35;
+
 const hostPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+$/u;
 
 export function isAllowedAnalyticsDimension(
@@ -703,6 +712,12 @@ export function isAllowedAnalyticsDimension(
   if (!allowedAnalyticsDimensionKeys.includes(dimension.key)) return false;
   if (dimension.key === "referrer_channel") {
     return referrerChannels.has(dimension.value);
+  }
+  if (dimension.key === "language") {
+    return (
+      dimension.value.length <= maximumLanguageTagLength &&
+      languageTagPattern.test(dimension.value)
+    );
   }
   return dimension.value.length <= 253 && hostPattern.test(dimension.value);
 }
@@ -763,6 +778,37 @@ export function presentSecondaryCell(value: number | null): AnalyticsValue {
     });
   }
   return availableValue(value);
+}
+
+/**
+ * Presents the cells of one split of an exact total, such as the page views
+ * of one page by language (ADR-0068). Each cell follows
+ * `presentSecondaryCell`. When exactly one cell is hidden, the smallest other
+ * cell is hidden too. Otherwise a reader could take the shown cells from the
+ * total and get the hidden cell back. With two cells, that hides both.
+ *
+ * The cells come back in the order they were given.
+ */
+export function presentSplitCells(
+  values: ReadonlyArray<number>,
+): ReadonlyArray<AnalyticsValue> {
+  const cells = values.map((value) => presentSecondaryCell(value));
+  const hidden = cells.filter((cell) => cell.state === "suppressed").length;
+  if (hidden !== 1) return cells;
+  let smallest = -1;
+  values.forEach((value, index) => {
+    if (cells[index].state === "suppressed") return;
+    if (smallest === -1 || value < values[smallest]) smallest = index;
+  });
+  if (smallest === -1) return cells;
+  return cells.map((cell, index) =>
+    index === smallest
+      ? Object.freeze({
+          state: "suppressed" as const,
+          label: "fewer than 5" as const,
+        })
+      : cell,
+  );
 }
 
 export type AnalyticsMeasurementIdentity = Readonly<{

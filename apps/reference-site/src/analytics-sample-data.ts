@@ -138,6 +138,7 @@ export function sampleAnalyticsDashboard({
   siteId,
   contentTitles,
   contentPaths,
+  siteLanguages,
 }: {
   now: string;
   periodDays: ReportingPeriodDays;
@@ -145,6 +146,7 @@ export function sampleAnalyticsDashboard({
   siteId: SiteId;
   contentTitles: Readonly<Record<string, string>>;
   contentPaths: Readonly<Record<string, string>>;
+  siteLanguages: ReadonlyArray<string>;
 }): AnalyticsDashboardData {
   const nowMs = Date.parse(now);
   const toLocalDate = new Date(nowMs).toISOString().slice(0, 10);
@@ -225,6 +227,8 @@ export function sampleAnalyticsDashboard({
       }),
     ],
     vitals: [],
+    languages: [],
+    languageNotRecorded: false,
   }));
 
   return {
@@ -258,6 +262,7 @@ export function sampleAnalyticsDashboard({
     content: { ...envelope, items: contentItems, limit: 10, sources: [] },
     contentTitles,
     contentPaths,
+    siteLanguages,
     forms: { ...envelope, items: [], sources: [] },
     audience: { ...envelope, metrics: [], sources: [] },
     campaigns: { ...envelope, items: [], limit: 10, sources: [] },

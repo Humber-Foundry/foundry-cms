@@ -167,6 +167,12 @@ export type WebTrafficRow = Readonly<{
   content_id: string;
   referrer_key: string;
   referrer_value: string;
+  /**
+   * The site language of the published address, or `""` for a path the site
+   * does not own and for a point written before #305, which has no fifth
+   * label.
+   */
+  language: string;
   /** Already multiplied by `_sample_interval` in the SQL projection. */
   weighted_page_views: number;
   weighted_visits: number;
@@ -198,25 +204,32 @@ function addWeighted(
  * measurements: page views for the whole site, arrivals for the whole site,
  * and page views for each published page. Page views also carry the referrer
  * dimension, which is where the "where visits came from" rows come from.
+ * Page views for each published page also carry the language dimension,
+ * which is where the split by language comes from (ADR-0068).
  *
  * Every row is checked first. A referrer that is not a bare host or a known
  * channel word, or a page id that is not a public id, is refused rather than
- * stored.
+ * stored. A row with no language, or with a language the site does not list
+ * in `siteLanguages`, adds to the page total and to no language row.
  */
 export function normalizeWebTrafficRows({
   rows,
   granularity = "day",
   siteId,
+  siteLanguages,
 }: {
   rows: ReadonlyArray<WebTrafficRow>;
   granularity?: AnalyticsEngineBucketGranularity;
   siteId: string;
+  siteLanguages: ReadonlyArray<string>;
 }): ReadonlyArray<AnalyticsFactMeasurement> {
+  const listedLanguages: ReadonlySet<string> = new Set(siteLanguages);
   type Totals = Map<string, { value: number; sampleInterval: number }>;
   const sitePageViews: Totals = new Map();
   const siteVisits: Totals = new Map();
   const referrerPageViews: Totals = new Map();
   const contentPageViews: Totals = new Map();
+  const contentLanguagePageViews: Totals = new Map();
 
   for (const row of rows) {
     // `bucketInstants` refuses a bucket that is not the expected shape.
@@ -256,6 +269,14 @@ export function normalizeWebTrafficRows({
         pageViews,
         interval,
       );
+      if (listedLanguages.has(row.language)) {
+        addWeighted(
+          contentLanguagePageViews,
+          analyticsCompositeKey([bucket, row.content_id, row.language]),
+          pageViews,
+          interval,
+        );
+      }
     }
   }
 
@@ -325,6 +346,19 @@ export function normalizeWebTrafficRows({
         "content",
         contentId,
         emptyDimension,
+        total,
+      ),
+    );
+  }
+  for (const [key, total] of contentLanguagePageViews) {
+    const [bucket, contentId, language] = splitAnalyticsCompositeKey(key);
+    measurements.push(
+      measurement(
+        "content.page_views",
+        bucket,
+        "content",
+        contentId,
+        { key: "language", value: language },
         total,
       ),
     );
@@ -415,8 +449,9 @@ FORMAT JSON`;
  * The rollup for the page views the page-view beacon counts.
  *
  * blob1 is the event kind, blob2 the published page or post id, blob3 and
- * blob4 the referrer dimension, double1 the page view and double2 the
- * arrival marker. No other column is written, so no other column can be
+ * blob4 the referrer dimension, blob5 the language of the published address,
+ * double1 the page view and double2 the arrival marker. A point written
+ * before #305 has no blob5, and Analytics Engine reads it as "". No other column is written, so no other column can be
  * selected, and none of them can describe a person.
  */
 export function webTrafficRollupSql({
@@ -441,13 +476,14 @@ export function webTrafficRollupSql({
   blob2 AS content_id,
   blob3 AS referrer_key,
   blob4 AS referrer_value,
+  blob5 AS language,
   SUM(double1 * _sample_interval) AS weighted_page_views,
   SUM(double2 * _sample_interval) AS weighted_visits,
   MAX(_sample_interval) AS sample_interval
 FROM ${dataset}
 WHERE ${whereWindow}
   AND blob1 = '${webTrafficEventKind}'
-GROUP BY bucket_start, content_id, referrer_key, referrer_value
+GROUP BY bucket_start, content_id, referrer_key, referrer_value, language
 FORMAT JSON`;
 }
 

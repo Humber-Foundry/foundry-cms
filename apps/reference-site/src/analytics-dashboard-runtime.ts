@@ -31,6 +31,7 @@ import { loadHumanAccessEnvironment } from "./human-access-environment";
 import type { HumanAccessRequestContext } from "./human-access-runtime";
 import { loadSiteTimeZone } from "./site-time-zone";
 import { defaultSiteTimeZone } from "./site-time-zone-setting";
+import { languagesDefaultFirst, siteLanguages } from "./site-languages";
 import { publishedContentRoutes } from "./web-traffic-collector";
 import { selectedWebTrafficSource } from "./web-traffic-source";
 
@@ -165,6 +166,11 @@ export type AnalyticsDashboardData = Readonly<{
   contentTitles: Readonly<Record<string, string>>;
   /** The web address of each content subject, for the top pages list. */
   contentPaths: Readonly<Record<string, string>>;
+  /**
+   * The site languages, the default language first. The top pages list
+   * shows the split by language only when there is more than one.
+   */
+  siteLanguages: ReadonlyArray<string>;
   forms: AnalyticsFormsView;
   audience: AnalyticsAudienceView;
   campaigns: AnalyticsCampaignsView;
@@ -196,10 +202,15 @@ function contentPathsFor(
   definition: SiteDefinition,
 ): Readonly<Record<string, string>> {
   const paths: Record<string, string> = {};
-  for (const [path, contentId] of publishedContentRoutes(definition)) {
+  for (const [path, { contentId }] of publishedContentRoutes(definition)) {
     paths[contentId] ??= path;
   }
   return paths;
+}
+
+/** The site languages, the default language first. */
+function siteLanguagesFor(definition: SiteDefinition): ReadonlyArray<string> {
+  return languagesDefaultFirst(siteLanguages(definition));
 }
 
 /**
@@ -281,6 +292,7 @@ async function readAnalytics<Result>({
           siteId: installedSiteDefinition.site.id,
           contentTitles: contentTitlesFor(installedSiteDefinition),
           contentPaths: contentPathsFor(installedSiteDefinition),
+          siteLanguages: siteLanguagesFor(installedSiteDefinition),
         }),
       );
     }
@@ -368,6 +380,7 @@ export async function loadAnalyticsDashboard(
         content,
         contentTitles: contentTitlesFor(installedSiteDefinition),
         contentPaths: contentPathsFor(installedSiteDefinition),
+        siteLanguages: siteLanguagesFor(installedSiteDefinition),
         forms,
         audience,
         campaigns,

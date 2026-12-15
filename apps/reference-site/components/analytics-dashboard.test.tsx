@@ -116,6 +116,7 @@ function dashboard(
     content: { ...envelope, items: [] },
     contentTitles: {},
     contentPaths: {},
+    siteLanguages: ["en"],
     forms: { ...envelope, items: [] },
     audience: { ...envelope, metrics: [] },
     campaigns: { ...envelope, items: [] },
@@ -287,6 +288,131 @@ describe("the Visitors screen", () => {
     expect(markup).toContain("About");
     expect(markup).toContain("/about");
     expect(markup).toContain("45");
+  });
+
+  function aboutPage(
+    languages: ReadonlyArray<{ language: string; value: unknown }>,
+    languageNotRecorded = false,
+  ) {
+    const signature =
+      "content.page_views|analytics_engine|cloudflare|page_view|1";
+    return {
+      schemaVersion: "foundry.analytics.v1",
+      siteId,
+      range,
+      items: [
+        {
+          subjectId: "page_about",
+          readings: [
+            reading({
+              metricKey: "content.page_views",
+              subjectType: "content",
+              subjectId: "page_about",
+              value: { state: "available", value: 50 },
+              comparabilitySignature: signature,
+            }),
+          ],
+          vitals: [],
+          languages: languages.map((row) => ({
+            ...row,
+            source: "analytics_engine",
+            sourceName: "cloudflare",
+            comparabilitySignature: signature,
+          })),
+          languageNotRecorded,
+        },
+      ],
+    };
+  }
+
+  /** The text of the language split under the About row. */
+  function languageSplitText(markup: string): string {
+    const match = /<ul class="analytics-rank-languages"[^>]*>(.*?)<\/ul>/su.exec(
+      markup,
+    );
+    return (match?.[1] ?? "").replace(/<[^>]+>/gu, " ").replace(/\s+/gu, " ").trim();
+  }
+
+  it("shows one row for a page, with its views split by language (#305)", () => {
+    const markup = renderToStaticMarkup(
+      <AnalyticsDashboard
+        analytics={dashboard({
+          content: aboutPage([
+            { language: "en", value: { state: "available", value: 30 } },
+            { language: "fr", value: { state: "available", value: 20 } },
+          ]),
+          contentTitles: { page_about: "About" },
+          contentPaths: { page_about: "/en/about" },
+          siteLanguages: ["fr", "en"],
+        })}
+      />,
+    );
+
+    const topPages = /<h2>Your most read pages<\/h2><ol[^>]*>(.*?)<\/ol>/su.exec(
+      markup,
+    )?.[1];
+    expect(topPages?.match(/class="analytics-rank-row"/gu)).toHaveLength(1);
+    // The site's own language order: the default language first.
+    expect(languageSplitText(markup)).toBe("French 20 English 30");
+  });
+
+  it("shows a hidden language cell as fewer than 5 (#305)", () => {
+    const markup = renderToStaticMarkup(
+      <AnalyticsDashboard
+        analytics={dashboard({
+          content: aboutPage([
+            { language: "en", value: { state: "suppressed", label: "fewer than 5" } },
+            { language: "fr", value: { state: "suppressed", label: "fewer than 5" } },
+          ]),
+          contentTitles: { page_about: "About" },
+          siteLanguages: ["en", "fr"],
+        })}
+      />,
+    );
+
+    expect(languageSplitText(markup)).toBe(
+      "English fewer than 5 French fewer than 5",
+    );
+  });
+
+  it("shows no language split on a site with one language (#305)", () => {
+    const markup = renderToStaticMarkup(
+      <AnalyticsDashboard
+        analytics={dashboard({
+          content: aboutPage([
+            { language: "en", value: { state: "available", value: 50 } },
+          ]),
+          contentTitles: { page_about: "About" },
+          siteLanguages: ["en"],
+        })}
+      />,
+    );
+
+    expect(markup).not.toContain("analytics-rank-languages");
+  });
+
+  it("says, with no number, that some views have no language (#305)", () => {
+    const markup = renderToStaticMarkup(
+      <AnalyticsDashboard
+        analytics={dashboard({
+          content: aboutPage(
+            [
+              { language: "en", value: { state: "available", value: 30 } },
+              { language: "fr", value: { state: "available", value: 10 } },
+            ],
+            true,
+          ),
+          contentTitles: { page_about: "About" },
+          siteLanguages: ["en", "fr"],
+        })}
+      />,
+    );
+
+    const note = /<p class="analytics-rank-language-note"[^>]*>(.*?)<\/p>/su.exec(
+      markup,
+    )?.[1];
+    expect(note).toBe("Language not recorded for some views.");
+    expect(note).not.toMatch(/\d/u);
   });
 
   it("shows two parts that counted the same thing apart, each named", () => {

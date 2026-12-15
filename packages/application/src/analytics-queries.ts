@@ -22,6 +22,7 @@ import {
   comparabilitySignature,
   earliestInstant,
   presentSecondaryCell,
+  presentSplitCells,
   readingFreshness,
   subtractUtcMonths,
   summableSeries,
@@ -514,6 +515,92 @@ function readReferrers(
       });
     })
     .sort((left, right) => referrerOrder(right) - referrerOrder(left));
+}
+
+/** The page views of one page in one site language. */
+export type AnalyticsLanguageRow = Readonly<{
+  /** The site language tag, such as `fr`. */
+  language: string;
+  value: AnalyticsValue;
+  source: AnalyticsSource;
+  sourceName: string;
+  /** Keeps the split of two sources apart, as for the page total. */
+  comparabilitySignature: string;
+}>;
+
+/**
+ * The page views of one page split by language (ADR-0068).
+ *
+ * The cells of each measurement series are presented together with
+ * `presentSplitCells`, so a small cell cannot be worked out from the page
+ * total. The rows come in language tag order, not by size, so their order
+ * says nothing about a hidden cell.
+ *
+ * `languageNotRecorded` is true when the language rows add up to less than
+ * the page total. That happens when the range has points written before the
+ * language label existed. It is a flag with no number, because the
+ * difference can itself be a small count.
+ */
+function readLanguageSplit(
+  pageFacts: ReadonlyArray<StoredAnalyticsFact>,
+): Readonly<{
+  languages: ReadonlyArray<AnalyticsLanguageRow>;
+  languageNotRecorded: boolean;
+}> {
+  const measured = pageFacts.filter(
+    (fact) => fact.availability === "available" && fact.value !== null,
+  );
+  const series = new Map<
+    string,
+    { totals: StoredAnalyticsFact[]; byLanguage: Map<string, StoredAnalyticsFact[]> }
+  >();
+  for (const fact of measured) {
+    if (fact.dimensionKey !== "" && fact.dimensionKey !== "language") continue;
+    const signature = comparabilitySignature(fact);
+    let entry = series.get(signature);
+    if (entry === undefined) {
+      entry = { totals: [], byLanguage: new Map() };
+      series.set(signature, entry);
+    }
+    if (fact.dimensionKey === "") {
+      entry.totals.push(fact);
+      continue;
+    }
+    const group = entry.byLanguage.get(fact.dimensionValue);
+    if (group === undefined) entry.byLanguage.set(fact.dimensionValue, [fact]);
+    else group.push(fact);
+  }
+
+  const sum = (facts: ReadonlyArray<StoredAnalyticsFact>): number =>
+    summableSeries(facts.map((fact) => ({ ...fact, value: fact.value ?? 0 }))) ??
+    0;
+
+  const languages: AnalyticsLanguageRow[] = [];
+  let languageNotRecorded = false;
+  for (const [signature, entry] of [...series].sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  )) {
+    if (entry.byLanguage.size === 0) continue;
+    const groups = [...entry.byLanguage].sort(([left], [right]) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    );
+    const values = groups.map(([, facts]) => sum(facts));
+    const cells = presentSplitCells(values);
+    groups.forEach(([language, facts], index) => {
+      languages.push(
+        Object.freeze({
+          language,
+          value: cells[index],
+          source: facts[0].source,
+          sourceName: facts[0].sourceName,
+          comparabilitySignature: signature,
+        }),
+      );
+    });
+    const languageTotal = values.reduce((total, value) => total + value, 0);
+    if (sum(entry.totals) > languageTotal) languageNotRecorded = true;
+  }
+  return { languages, languageNotRecorded };
 }
 
 function referrerOrder(row: AnalyticsReferrerRow): number {
@@ -1019,7 +1106,20 @@ export function createAnalyticsQueryApplication<Actor>({
                 ),
               ),
             ).map((group) => buildReading(group, scope, subjectId));
-            return { subjectId, readings, vitals };
+            const { languages, languageNotRecorded } = readLanguageSplit(
+              scope.facts.filter(
+                (fact) =>
+                  fact.metricKey === "content.page_views" &&
+                  fact.subjectId === subjectId,
+              ),
+            );
+            return {
+              subjectId,
+              readings,
+              vitals,
+              languages,
+              languageNotRecorded,
+            };
           })
           .sort(
             (left, right) =>

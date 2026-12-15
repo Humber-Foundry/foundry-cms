@@ -868,6 +868,130 @@ describe("content", () => {
     ]);
   });
 
+  function pageViews(
+    subjectId: string,
+    value: number,
+    language = "",
+  ): StoredAnalyticsFact {
+    return fact({
+      metricKey: "content.page_views",
+      subjectType: "content",
+      subjectId,
+      source: "analytics_engine",
+      sourceName: "cloudflare",
+      sourceMetric: "page_view",
+      dimensionKey: language === "" ? "" : "language",
+      dimensionValue: language,
+      value,
+    });
+  }
+
+  async function languagesOf(subjectId: string) {
+    const content = await application(
+      undefined,
+      "analytics_engine",
+    ).queries.content({ actor, range: july, limit: 10 });
+    const item = content.items.find((entry) => entry.subjectId === subjectId);
+    return {
+      readings: item?.readings.map((entry) => entry.value),
+      languages: item?.languages.map((row) => ({
+        language: row.language,
+        value: row.value,
+      })),
+      languageNotRecorded: item?.languageNotRecorded,
+    };
+  }
+
+  it("counts every language of a page under its one page id, with the split by language (#305)", async () => {
+    facts = [
+      pageViews("content_about", 50),
+      pageViews("content_about", 30, "en"),
+      pageViews("content_about", 20, "fr"),
+    ];
+
+    expect(await languagesOf("content_about")).toEqual({
+      readings: [{ state: "available", value: 50 }],
+      languages: [
+        { language: "en", value: { state: "available", value: 30 } },
+        { language: "fr", value: { state: "available", value: 20 } },
+      ],
+      languageNotRecorded: false,
+    });
+  });
+
+  it("hides both languages of a two-language page when one is small, and keeps the total exact (#305)", async () => {
+    facts = [
+      pageViews("content_about", 7),
+      pageViews("content_about", 5, "en"),
+      pageViews("content_about", 2, "fr"),
+    ];
+
+    expect(await languagesOf("content_about")).toEqual({
+      readings: [{ state: "available", value: 7 }],
+      languages: [
+        { language: "en", value: { state: "suppressed", label: "fewer than 5" } },
+        { language: "fr", value: { state: "suppressed", label: "fewer than 5" } },
+      ],
+      languageNotRecorded: false,
+    });
+  });
+
+  it("hides the smallest other language of a three-language page when one is small (#305)", async () => {
+    facts = [
+      pageViews("content_about", 55),
+      pageViews("content_about", 40, "en"),
+      pageViews("content_about", 3, "es"),
+      pageViews("content_about", 12, "fr"),
+    ];
+
+    expect((await languagesOf("content_about")).languages).toEqual([
+      { language: "en", value: { state: "available", value: 40 } },
+      { language: "es", value: { state: "suppressed", label: "fewer than 5" } },
+      { language: "fr", value: { state: "suppressed", label: "fewer than 5" } },
+    ]);
+  });
+
+  it("hides no language when no language is small (#305)", async () => {
+    facts = [
+      pageViews("content_about", 57),
+      pageViews("content_about", 40, "en"),
+      pageViews("content_about", 5, "es"),
+      pageViews("content_about", 12, "fr"),
+    ];
+
+    expect((await languagesOf("content_about")).languages).toEqual([
+      { language: "en", value: { state: "available", value: 40 } },
+      { language: "es", value: { state: "available", value: 5 } },
+      { language: "fr", value: { state: "available", value: 12 } },
+    ]);
+  });
+
+  it("says, with no number, when some views of a page have no language (#305)", async () => {
+    // Points written before #305 add to the page total and to no language.
+    facts = [
+      pageViews("content_about", 60),
+      pageViews("content_about", 30, "en"),
+      pageViews("content_about", 20, "fr"),
+    ];
+
+    const split = await languagesOf("content_about");
+    expect(split.languageNotRecorded).toBe(true);
+    expect(split.languages).toEqual([
+      { language: "en", value: { state: "available", value: 30 } },
+      { language: "fr", value: { state: "available", value: 20 } },
+    ]);
+  });
+
+  it("gives a page with no language facts no split (#305)", async () => {
+    facts = [pageViews("content_about", 60)];
+
+    expect(await languagesOf("content_about")).toEqual({
+      readings: [{ state: "available", value: 60 }],
+      languages: [],
+      languageNotRecorded: false,
+    });
+  });
+
   it("never sums an estimate into an exact count", async () => {
     facts = [
       fact({

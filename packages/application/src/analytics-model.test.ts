@@ -13,6 +13,7 @@ import {
   emptyDimension,
   isAllowedAnalyticsDimension,
   presentSecondaryCell,
+  presentSplitCells,
   readingFreshness,
   summableSeries,
   unavailableValue,
@@ -183,6 +184,57 @@ describe("dimension allowlist", () => {
     expect(
       isAllowedAnalyticsDimension({ key: "utm_source", value: "news" }),
     ).toBe(false);
+  });
+
+  it("hides both cells of a two-cell split when one cell is small (#305)", () => {
+    // Total 7: showing en 5 would give fr 2 by subtraction.
+    expect(presentSplitCells([5, 2])).toEqual([
+      { state: "suppressed", label: "fewer than 5" },
+      { state: "suppressed", label: "fewer than 5" },
+    ]);
+  });
+
+  it("also hides the smallest other cell when exactly one cell is small (#305)", () => {
+    expect(presentSplitCells([40, 3, 12])).toEqual([
+      { state: "available", value: 40 },
+      { state: "suppressed", label: "fewer than 5" },
+      { state: "suppressed", label: "fewer than 5" },
+    ]);
+  });
+
+  it("hides nothing when no cell is small (#305)", () => {
+    expect(presentSplitCells([40, 5, 12])).toEqual([
+      { state: "available", value: 40 },
+      { state: "available", value: 5 },
+      { state: "available", value: 12 },
+    ]);
+  });
+
+  it("hides no extra cell when two or more cells are already small (#305)", () => {
+    expect(presentSplitCells([40, 3, 2])).toEqual([
+      { state: "available", value: 40 },
+      { state: "suppressed", label: "fewer than 5" },
+      { state: "suppressed", label: "fewer than 5" },
+    ]);
+  });
+
+  it("allows a language dimension that holds a language tag, and nothing else (#305)", () => {
+    for (const value of ["en", "fr", "fr-CA", "zh-Hant-TW"]) {
+      expect(isAllowedAnalyticsDimension({ key: "language", value })).toBe(true);
+    }
+    for (const value of [
+      "",
+      "FR",
+      "fr_CA",
+      "fr-",
+      "someone@example.com",
+      "203.0.113.7",
+      "e".repeat(40),
+    ]) {
+      expect(isAllowedAnalyticsDimension({ key: "language", value })).toBe(
+        false,
+      );
+    }
   });
 
   it("rejects an allowlisted key carrying an unbounded value", () => {

@@ -22,21 +22,24 @@ import { selectedWebTrafficSource } from "./web-traffic-source";
  * Public pages are static files, so the Worker does not see a page view.
  * Each public page sends one beacon to the Worker instead
  * (`page-view-beacon.ts`). There is no cookie and no stored identifier, so
- * nothing here can describe a person. Four things are recorded for one page
+ * nothing here can describe a person. Five things are recorded for one page
  * view: that it was a page view, which published page it was, where the
- * reader came from as a bare host or a channel word, and whether the view was
- * an arrival rather than a move inside the site.
+ * reader came from as a bare host or a channel word, the language of the
+ * published address, and whether the view was an arrival rather than a move
+ * inside the site.
  *
- * The beacon carries only the page path and the referring host. The reader's
- * address, the browser name, the cookies and every other request header are
- * never read here, and never leave this module. See ADR-0055.
+ * The beacon carries only the page path and the referring host. The language
+ * comes from the site's own table of published addresses, not from the
+ * beacon. The reader's address, the browser name, the browser's language, the
+ * cookies and every other request header are never read here, and never leave
+ * this module. See ADR-0055 and ADR-0068.
  *
  * `custom-worker.ts` imports this module, so it must not import
  * `server-only`.
  */
 
 /**
- * One page view, as the four labels and one marker the dataset holds. The
+ * One page view, as the labels and the marker the dataset holds. The
  * referrer is two flat fields because they are two separate dataset columns,
  * which is also how the rollup reads them back.
  */
@@ -46,9 +49,17 @@ export type WebTrafficPoint = Readonly<{
   /** `referrer_host`, `referrer_channel`, or `""` for a move inside the site. */
   referrerKey: string;
   referrerValue: string;
+  /**
+   * The site language of the published address, such as `fr` for
+   * `/fr/a-propos`, or `""` for a path the site does not own.
+   */
+  language: string;
   /** True when the reader arrived from somewhere other than this site. */
   arrival: boolean;
 }>;
+
+/** The page or post a published address shows, and the language it shows it in. */
+export type PublishedRoute = Readonly<{ contentId: string; language: string }>;
 
 /**
  * The first part of every address the public site never serves as a readable
@@ -71,6 +82,7 @@ export function isPublicPagePath(path: string): boolean {
 
 /**
  * Every published web address of each page and post, keyed by the address.
+ * Each address gives the page or post id and the language of the address.
  *
  * On a `prefixed` site, a page has one address in each language that shows
  * it: `/<lang>` for the home page and `/<lang>/<slug>` for the others, with
@@ -79,12 +91,13 @@ export function isPublicPagePath(path: string): boolean {
  * 5.10). The default-language addresses come first. `/` is the language
  * chooser there, not a page. A post works the same way: it has one address
  * in each language that shows it, `/<lang>/<blog word>/<slug>`, and no
- * `/blog/<slug>` (#302, ADR-0065).
+ * `/blog/<slug>` (#302, ADR-0065). On a site without language prefixes,
+ * every address is in the default language.
  */
 export function publishedContentRoutes(
   definition = installedSiteDefinition,
-): ReadonlyMap<string, string> {
-  const routes = new Map<string, string>();
+): ReadonlyMap<string, PublishedRoute> {
+  const routes = new Map<string, PublishedRoute>();
   const languages = definition.site.languages;
   if (languages.addressMode === "prefixed") {
     for (const language of languagesDefaultFirst(languages)) {
@@ -92,22 +105,26 @@ export function publishedContentRoutes(
         // The address as `readablePath` gives it: no trailing slash.
         routes.set(
           page.slug === homePageSlug ? `/${language}` : `/${language}/${page.slug}`,
-          page.id,
+          { contentId: page.id, language },
         );
       }
     }
     for (const language of languagesDefaultFirst(languages)) {
       for (const post of languageView(definition, language).definition.blog.posts) {
-        routes.set(blogPostPath(definition, language, post.slug), post.id);
+        routes.set(blogPostPath(definition, language, post.slug), {
+          contentId: post.id,
+          language,
+        });
       }
     }
     return routes;
   }
+  const language = languages.default;
   for (const page of definition.pages) {
-    routes.set(pagePath(page), page.id);
+    routes.set(pagePath(page), { contentId: page.id, language });
   }
   for (const post of definition.blog.posts) {
-    routes.set(`/blog/${post.slug}`, post.id);
+    routes.set(`/blog/${post.slug}`, { contentId: post.id, language });
   }
   return routes;
 }
@@ -138,7 +155,7 @@ const maximumBeaconBodyLength = 512;
 const maximumHostLength = 253;
 
 /**
- * Reduces one beacon to the four aggregate fields, or `null` when it is not a
+ * Reduces one beacon to the aggregate fields, or `null` when it is not a
  * view of a public page: a dashboard or API path, a body of another shape, or
  * a path that cannot be read.
  *
@@ -152,7 +169,7 @@ export function webTrafficPointFromBeacon({
 }: {
   payload: unknown;
   siteHost: string;
-  routes: ReadonlyMap<string, string>;
+  routes: ReadonlyMap<string, PublishedRoute>;
 }): WebTrafficPoint | null {
   if (typeof payload !== "object" || payload === null) return null;
   // These two fields are read. Everything else in the body is dropped.
@@ -174,10 +191,12 @@ export function webTrafficPointFromBeacon({
     ? { key: "", value: "" }
     : normalizeReferrer(referrerHost);
 
+  const route = routes.get(path);
   return {
-    contentId: routes.get(path) ?? "",
+    contentId: route?.contentId ?? "",
     referrerKey: referrer.key,
     referrerValue: referrer.value,
+    language: route?.language ?? "",
     arrival: !sameSite,
   };
 }
@@ -192,6 +211,7 @@ export function writeWebTrafficPoint(
       point.contentId,
       point.referrerKey,
       point.referrerValue,
+      point.language,
     ],
     doubles: [1, point.arrival ? 1 : 0],
   });
@@ -278,7 +298,7 @@ export async function receivePageViewBeacon({
   request: Request;
   dataset: AnalyticsEngineDataset | undefined;
   trafficSource?: string;
-  routes?: ReadonlyMap<string, string>;
+  routes?: ReadonlyMap<string, PublishedRoute>;
 }): Promise<Response> {
   if (request.method !== "POST") {
     return emptyAnswer(405, { allow: "POST" });
