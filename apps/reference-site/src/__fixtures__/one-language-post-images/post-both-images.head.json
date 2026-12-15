@@ -1,0 +1,32 @@
+{
+  "title": "Post both-images — Foundry Reference",
+  "description": "Summary of both-images.",
+  "metadataBase": "https://foundry.tinyskiff.xyz/",
+  "alternates": {
+    "canonical": "https://foundry.tinyskiff.xyz/blog/both-images"
+  },
+  "openGraph": {
+    "type": "article",
+    "siteName": "Foundry Reference",
+    "title": "Post both-images — Foundry Reference",
+    "description": "Summary of both-images.",
+    "url": "https://foundry.tinyskiff.xyz/blog/both-images",
+    "images": [
+      {
+        "url": "https://foundry.tinyskiff.xyz/foundry-gathering.svg",
+        "alt": "A meeting"
+      }
+    ]
+  },
+  "twitter": {
+    "card": "summary_large_image",
+    "title": "Post both-images — Foundry Reference",
+    "description": "Summary of both-images.",
+    "images": [
+      {
+        "url": "https://foundry.tinyskiff.xyz/foundry-gathering.svg",
+        "alt": "A meeting"
+      }
+    ]
+  }
+}

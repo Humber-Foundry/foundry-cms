@@ -553,8 +553,12 @@ owns rather than the writer: `id`, `revision`, `collectionState` and
 post, the way the dashboard's editor saves it, so a field the request leaves
 out is cleared rather than kept. An update keeps every translation of the
 post, and its `languages` unless the post names `languages`. A translation
-whose field is gone, such as the share image description of a removed share
-image, is taken out.
+whose field is gone is taken out. The main image description
+(`mainImage.alt`) is a field only while the post has a main image, so an
+update that takes the main image out also takes out the translations of its
+description. An update changes the translations of its own post only. The
+share image description stays a field when the share image is removed, so
+today its translations are kept (#384).
 
 Both tools take an optional `language`, the language the post's text is
 written in. Without it, or in the default language, they write the
@@ -563,13 +567,12 @@ default-language post.
 - `foundry.blog.update` in another language writes only that language's
   text, as translations, through the same split the page editor uses. The
   default-language post does not change. The slug, title, summary, body, SEO
-  texts and share image description (`seo.shareImage.alt`) are translatable.
-  A French slug that another post already has in French is refused with
-  `blog_post_refused`, as a clash in the default language is. A write that
-  changes a shared field — the header image or share image address, the
-  post's `languages`, or the header image description — is refused whole
-  with `post_shared_field_in_language`, and nothing is written. The header
-  image description is not yet a translatable field (#374).
+  texts, share image description (`seo.shareImage.alt`) and main image
+  description (`mainImage.alt`) are translatable. A French slug that another
+  post already has in French is refused with `blog_post_refused`, as a clash
+  in the default language is. A write that changes a shared field — the main
+  image or share image address, or the post's `languages` — is refused whole
+  with `post_shared_field_in_language`, and nothing is written.
 - `foundry.blog.create` in another language makes a post shown in that
   language only. Its default-language fields hold the given text, because the
   post has no other text yet. Each text is also stored as a translation with

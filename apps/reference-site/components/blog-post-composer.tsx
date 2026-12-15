@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import {
   formatSeoKeywords,
+  imageDescriptionHint,
   parseSeoKeywords,
   parseSerializedRichTextDocument,
   seoFieldHints,
@@ -167,7 +168,7 @@ export function BlogPostComposer({
         <label>
           <span>Main image description</span>
           <small className="composer-hint">
-            Describe the picture for people who cannot see it.
+            {imageDescriptionHint}
           </small>
           <input
             name="mainImageAlt"

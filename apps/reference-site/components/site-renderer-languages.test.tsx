@@ -5,6 +5,7 @@ import {
   contactFormComponent,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  editBlogPostDefinition,
   referenceSiteDefinition,
   setTranslation,
   type BlogPost,
@@ -304,7 +305,7 @@ function publicPost(
  * The two-language site with three public posts: `english-only` has no
  * French text and a share image; `translated` has a French title, summary
  * and share image description; `main-image` has only a main image, whose
- * description is never translatable.
+ * description has no French text.
  */
 function siteWithPosts(): SiteDefinition {
   const englishOnly = publicPost("00000000-0000-4000-8000-000000000101", "english-only", {
@@ -356,9 +357,60 @@ describe("the post cards on a home page in a language other than the default", (
     expect(card).not.toContain('<span lang="en">Article traduit');
   });
 
-  it("marks a main image description with the default language, because it has no translation", () => {
+  it("marks a main image description with the default language when French has no translation of it", () => {
+    // The post has no share image, so its card shows the main image.
     const card = postCard(renderPage(siteWithPosts(), "fr", ""), "main-image");
     expect(card).toMatch(/<img[^>]*alt="A bench"[^>]*lang="en"|<img[^>]*lang="en"[^>]*alt="A bench"/);
+  });
+
+  it("shows the French main image description with no language mark (#374)", () => {
+    const site = siteWithPosts();
+    const mainImagePost = site.blog.posts.find(({ slug }) => slug === "main-image")!;
+    const translated = setTranslation(
+      site,
+      "fr",
+      `${mainImagePost.id}.mainImage.alt`,
+      "Un établi",
+    );
+    const card = postCard(renderPage(translated, "fr", ""), "main-image");
+    expect(card).toContain('alt="Un établi"');
+    expect(card).not.toContain("A bench");
+    expect(card).not.toMatch(/<img[^>]*lang=/);
+  });
+
+  it("shows the default main image description, marked, after a new picture replaces a removed one (#374)", () => {
+    const site = siteWithPosts();
+    const mainImagePost = site.blog.posts.find(({ slug }) => slug === "main-image")!;
+    const withFrench = setTranslation(
+      site,
+      "fr",
+      `${mainImagePost.id}.mainImage.alt`,
+      "Un établi",
+    );
+    // The picture is taken out with the French description left in place, as
+    // stored content can hold it. Then the composer's save adds a new picture.
+    const pictureGone: SiteDefinition = {
+      ...withFrench,
+      blog: {
+        ...withFrench.blog,
+        posts: withFrench.blog.posts.map((candidate) =>
+          candidate.id === mainImagePost.id ? { ...candidate, mainImage: null } : candidate,
+        ),
+      },
+    };
+    const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _visibility, ...content } =
+      pictureGone.blog.posts.find(({ id }) => id === mainImagePost.id)!;
+    const newPicture = editBlogPostDefinition(
+      pictureGone,
+      pictureGone.site.id,
+      mainImagePost.id,
+      { ...content, mainImage: { url: "/foundry-gathering.svg", alt: "A meeting room" } },
+    );
+    const card = postCard(renderPage(newPicture, "fr", ""), "main-image");
+    expect(card).not.toContain("Un établi");
+    expect(card).toMatch(
+      /<img[^>]*alt="A meeting room"[^>]*lang="en"|<img[^>]*lang="en"[^>]*alt="A meeting room"/,
+    );
   });
 
   it("sends a post link to the default-language blog, marked, as the Blog link does", () => {

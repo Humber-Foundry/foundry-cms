@@ -373,6 +373,38 @@ describe("content change summary", () => {
     ).toEqual(["Blog — First post added"]);
   });
 
+  it("names a changed post main image description by its field label", () => {
+    const withImage = (alt: string): SiteDefinition => ({
+      ...twoPages,
+      blog: {
+        ...twoPages.blog,
+        id: "blog",
+        posts: [
+          {
+            id: createBlogPostId("11111111-1111-4111-8111-111111111374"),
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            slug: "open-day",
+            title: "Open day",
+            excerpt: "What to expect.",
+            seo: { title: "", description: "", keywords: [], shareImage: null },
+            mainImage: { url: "/api/media/asset_open_day", alt },
+            body: createRichTextDocumentFromPlainText("Doors open at ten."),
+          },
+        ],
+      },
+    });
+
+    // Only the description changed; the picture is the same (#374).
+    expect(
+      createContentChangeSummary({
+        base: withImage("The open door"),
+        draft: withImage("The open front door"),
+      }).changedDocuments,
+    ).toEqual(["Blog — Post main image description"]);
+  });
+
   it("covers a change, a new page and a removed page together", () => {
     const threePages: SiteDefinition = {
       ...twoPages,
