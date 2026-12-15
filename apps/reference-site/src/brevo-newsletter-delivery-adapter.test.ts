@@ -7,11 +7,23 @@ import {
   type NewsletterTestRequest,
 } from "@humber-foundry/application";
 
+import { brevoCampaignMessageBody } from "./brevo-campaign-message-request";
 import { createBrevoNewsletterDeliveryAdapter } from "./brevo-newsletter-delivery-adapter";
 import {
   brevoTestRecipientFingerprint,
   type BrevoTestWebhookEvidenceReader,
 } from "./brevo-test-webhook-evidence";
+
+// Spy on the shared request builder without changing what it does, so a test
+// can show the request came from it (ADR-0071).
+vi.mock("./brevo-campaign-message-request", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./brevo-campaign-message-request")>();
+  return {
+    ...actual,
+    brevoCampaignMessageBody: vi.fn(actual.brevoCampaignMessageBody),
+  };
+});
 
 const configurationFingerprint = "a".repeat(64);
 const senderConfiguration = {
@@ -1047,6 +1059,27 @@ describe("a test of a campaign in two languages (ADR-0071)", () => {
       ),
     });
   }
+
+  it("builds the test request with the same builder as a bulk send", async () => {
+    vi.mocked(brevoCampaignMessageBody).mockClear();
+    const fetcher = vi.fn().mockResolvedValue(
+      response(201, { messageIds: [englishId, frenchId] }),
+    );
+    const delivery = adapter(fetcher);
+    await delivery.sendTest(await prepareRequest(delivery, bilingual));
+
+    expect(brevoCampaignMessageBody).toHaveBeenCalledTimes(1);
+    const addresses = bilingual.recipients.map(({ address }) => address);
+    expect(
+      vi.mocked(brevoCampaignMessageBody).mock.calls[0]![0].versions,
+    ).toEqual([
+      { addresses, language: "en" },
+      { addresses, language: "fr" },
+    ]);
+    expect(
+      JSON.parse(String(fetcher.mock.calls[0]![1].body)),
+    ).toEqual(vi.mocked(brevoCampaignMessageBody).mock.results[0]!.value);
+  });
 
   it("sends one version per language, each to every test recipient, in one request", async () => {
     const fetcher = vi.fn().mockResolvedValue(

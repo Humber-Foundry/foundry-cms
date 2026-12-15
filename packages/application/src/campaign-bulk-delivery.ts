@@ -7,6 +7,7 @@ import {
   sha256Text,
 } from "./deterministic-hash";
 import { renderCampaignRevision } from "./campaign-renderer";
+import { recipientCampaignLanguage } from "./campaign-languages";
 import {
   campaignSenderDetailsNotConfiguredReason,
   refuseCommandsExcept,
@@ -83,10 +84,41 @@ export type CampaignBulkSchedule = CampaignBulkResolvedTime &
     updatedAt: string;
   }>;
 
+/**
+ * One recipient in an audience snapshot. `language` is the language of the
+ * email this recipient gets: their own language when the campaign has an
+ * email in it, else the default language (ADR-0071). It is derived from the
+ * subscriber's stored language and kept under the snapshot's own rules. A
+ * snapshot written before #304 has no language; its recipients get the
+ * default-language email.
+ */
 export type CampaignBulkAudienceRecipient = Readonly<{
   subscriberId: string;
   identityKey: string;
   address: string;
+  language?: string;
+}>;
+
+/**
+ * One subscriber the audience resolver admits. `preferredLanguage` is the
+ * subscriber's stored language. It decides the recipient's `language` and is
+ * never stored in the snapshot itself.
+ */
+export type CampaignBulkAudienceCandidate = Readonly<{
+  subscriberId: string;
+  identityKey: string;
+  address: string;
+  preferredLanguage?: string | null;
+}>;
+
+/** The email of one non-default language in a send artifact. */
+export type CampaignBulkSendArtifactLanguage = Readonly<{
+  language: string;
+  subject: string;
+  htmlContent: string;
+  textContent: string;
+  htmlFingerprint: string;
+  textFingerprint: string;
 }>;
 
 export type CampaignBulkAudienceSnapshot = Readonly<{
@@ -98,8 +130,20 @@ export type CampaignBulkAudienceSnapshot = Readonly<{
   resolvedAt: string;
 }>;
 
+/**
+ * The Git-committed record of one send. `subject`, `htmlContent` and
+ * `textContent` are the default-language email. Version 3 adds the default
+ * language and the email of each other complete language (ADR-0071). It
+ * holds the total `recipientCount` only, never a count per language: the
+ * count per language stays in D1. Version 2 is still read, because a send
+ * that opened before #304 keeps its committed artifact.
+ */
 export type CampaignBulkSendArtifact = Readonly<{
-  version: "foundry.campaign-bulk-send-artifact.v2";
+  version:
+    | "foundry.campaign-bulk-send-artifact.v2"
+    | "foundry.campaign-bulk-send-artifact.v3";
+  defaultLanguage?: string;
+  languages?: ReadonlyArray<CampaignBulkSendArtifactLanguage>;
   operationId: string;
   stableSendKey: string;
   siteId: SiteId;
@@ -774,8 +818,8 @@ export function requireResolvedFutureTime(
 }
 
 function sameRecipients(
-  left: ReadonlyArray<CampaignBulkAudienceRecipient>,
-  right: ReadonlyArray<CampaignBulkAudienceRecipient>,
+  left: ReadonlyArray<CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate>,
+  right: ReadonlyArray<CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate>,
 ) {
   return (
     left.length === right.length &&
@@ -792,8 +836,10 @@ function sameRecipients(
   );
 }
 
-function sortedRecipients(
-  recipients: ReadonlyArray<CampaignBulkAudienceRecipient>,
+function sortedRecipients<
+  T extends CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate,
+>(
+  recipients: ReadonlyArray<T>,
 ) {
   return [...recipients].sort((left, right) =>
     left.subscriberId.localeCompare(right.subscriberId),
@@ -950,10 +996,10 @@ export function createCampaignBulkDeliveryApplication({
   validateOwnerAuthority(ownerActorId: string): Promise<boolean>;
   resolveAudience(
     revision: CampaignRevision,
-  ): Promise<ReadonlyArray<CampaignBulkAudienceRecipient>>;
+  ): Promise<ReadonlyArray<CampaignBulkAudienceCandidate>>;
   resolveAudienceByIds(
     subscriberIds: ReadonlyArray<string>,
-  ): Promise<ReadonlyArray<CampaignBulkAudienceRecipient>>;
+  ): Promise<ReadonlyArray<CampaignBulkAudienceCandidate>>;
   /**
    * Apply a provider-reported negative subscriber state. Required, because a
    * wiring that omitted it would silently drop every unsubscribe and bounce
@@ -1452,21 +1498,44 @@ export function createCampaignBulkDeliveryApplication({
       // the previous resolution must be able to remove that recipient, so
       // preparation re-resolves rather than dead-ending on the stale snapshot.
       if (operation.providerSendProof === null) {
-        const recipients = sortedRecipients(
+        const candidates = sortedRecipients(
           await resolveAudience(source.revision),
         );
-        if (recipients.length === 0) {
+        if (candidates.length === 0) {
           throw new CampaignBulkDeliveryError("bulk_audience_empty");
         }
-        if (recipients.length > maximumAudienceRecipients) {
+        if (candidates.length > maximumAudienceRecipients) {
           throw new CampaignBulkDeliveryError("bulk_audience_capacity_exceeded");
         }
         const revalidated = sortedRecipients(
-          await resolveAudienceByIds(recipients.map(({ subscriberId }) => subscriberId)),
+          await resolveAudienceByIds(candidates.map(({ subscriberId }) => subscriberId)),
         );
-        if (!sameRecipients(recipients, revalidated)) {
+        if (!sameRecipients(candidates, revalidated)) {
           throw new CampaignBulkDeliveryError("bulk_suppression_changed");
         }
+        const rendered = await renderCampaignRevision(
+          source.revision,
+          candidates.length,
+        );
+        const renderedLanguages = rendered.languages.map(
+          ({ language }) => language,
+        );
+        // Each recipient gets the email in their own language when the
+        // campaign has one, else the default-language email. Only that
+        // resolved language is kept; the stored preference is not copied.
+        const recipients: ReadonlyArray<CampaignBulkAudienceRecipient> =
+          candidates.map((candidate) =>
+            Object.freeze({
+              subscriberId: candidate.subscriberId,
+              identityKey: candidate.identityKey,
+              address: candidate.address,
+              language: recipientCampaignLanguage(
+                candidate.preferredLanguage,
+                rendered.defaultLanguage,
+                renderedLanguages,
+              ),
+            }),
+          );
         const snapshotFingerprint = await hmacSha256CanonicalJson(
           fingerprintKey,
           {
@@ -1486,10 +1555,6 @@ export function createCampaignBulkDeliveryApplication({
           recipientCount: recipients.length,
           resolvedAt: clock().toISOString(),
         });
-        const rendered = await renderCampaignRevision(
-          source.revision,
-          recipients.length,
-        );
         if (
           rendered.campaignFingerprint !== authorization.campaignFingerprint ||
           rendered.html.fingerprint !== authorization.testHtmlFingerprint ||
@@ -1499,7 +1564,20 @@ export function createCampaignBulkDeliveryApplication({
           throw new CampaignBulkDeliveryError("bulk_test_evidence_invalid");
         }
         const artifact: CampaignBulkSendArtifact = Object.freeze({
-          version: "foundry.campaign-bulk-send-artifact.v2",
+          version: "foundry.campaign-bulk-send-artifact.v3",
+          defaultLanguage: rendered.defaultLanguage,
+          languages: Object.freeze(
+            rendered.languages.slice(1).map((email) =>
+              Object.freeze({
+                language: email.language,
+                subject: email.subject,
+                htmlContent: email.html.bytes,
+                textContent: email.text.bytes,
+                htmlFingerprint: email.html.fingerprint,
+                textFingerprint: email.text.fingerprint,
+              }),
+            ),
+          ),
           operationId,
           stableSendKey: operation.stableSendKey,
           siteId,

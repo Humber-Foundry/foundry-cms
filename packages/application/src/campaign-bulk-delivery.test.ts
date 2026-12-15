@@ -969,7 +969,8 @@ describe("campaign bulk delivery", () => {
       state: "provider_queued",
     });
     expect(requests).toHaveLength(1);
-    expect(requests[0]!.recipients).toEqual([recipient]);
+    // The snapshot keeps each recipient's email language (ADR-0071).
+    expect(requests[0]!.recipients).toEqual([{ ...recipient, language: "en" }]);
     expect(requests[0]!.sendArtifact.recipientCount).toBe(1);
     // A replacement audience gets its own commit; the superseded one is kept.
     expect(new Set(commits).size).toBe(2);
@@ -1810,5 +1811,148 @@ describe("bulk delivery without the sender details", () => {
     await expect(
       application.queries.campaignState({ actor: owner, campaignId }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe("a bulk send in more than one language (ADR-0071)", () => {
+  async function bilingualSource(
+    frenchBody: boolean = true,
+  ): Promise<CampaignBulkSource> {
+    const base = await source();
+    const french = {
+      subject: { value: "Mise à jour exacte", basis: "Exact tested update" },
+      previewText: {
+        value: "Le message exact testé.",
+        basis: "The exact tested message.",
+      },
+      "callToAction.label": { value: "Lire", basis: "Read" },
+      ...(frenchBody
+        ? {
+            emailContent: {
+              value: createRichTextDocumentFromPlainText("Corps exact"),
+              basis: base.revision.emailContent,
+            },
+          }
+        : {}),
+    };
+    const revision = {
+      ...base.revision,
+      languages: { default: "en", available: ["en", "fr"] },
+      emailStrings: {
+        en: { unsubscribe: "Unsubscribe" },
+        fr: { unsubscribe: "Se désabonner" },
+      },
+      translations: { fr: french },
+    };
+    const rendered = await renderCampaignRevision(revision, 1);
+    return {
+      ...base,
+      revision,
+      evidence: {
+        ...base.evidence!,
+        campaignFingerprint: rendered.campaignFingerprint,
+        htmlFingerprint: rendered.html.fingerprint,
+        textFingerprint: rendered.text.fingerprint,
+      },
+    };
+  }
+
+  const french = {
+    subscriberId: "subscriber-2",
+    identityKey: "c".repeat(64),
+    address: "french@example.test",
+    preferredLanguage: "fr",
+  };
+  const german = {
+    subscriberId: "subscriber-3",
+    identityKey: "d".repeat(64),
+    address: "german@example.test",
+    preferredLanguage: "de",
+  };
+
+  async function sendToEveryone(loadSource: () => Promise<CampaignBulkSource>) {
+    const audience = [recipient, french, german];
+    const { application, activeSubscribers, providerRequests } = fixture({
+      knownRecipients: audience,
+      resolveAudience: () => audience,
+      loadSource,
+    });
+    activeSubscribers.add(french.subscriberId);
+    activeSubscribers.add(german.subscriberId);
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-bilingual-send",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const sent = await application.scheduler.execute(requested.operation.id);
+    return { sent, providerRequests };
+  }
+
+  it("gives each recipient the email in their language, and the default language to everyone else", async () => {
+    const { sent, providerRequests } = await sendToEveryone(() =>
+      bilingualSource(),
+    );
+
+    expect(sent.state).toBe("provider_queued");
+    expect(
+      providerRequests[0]!.recipients.map(({ address, language }) => ({
+        address,
+        language,
+      })),
+    ).toEqual([
+      { address: "subscriber@example.test", language: "en" },
+      { address: "french@example.test", language: "fr" },
+      { address: "german@example.test", language: "en" },
+    ]);
+    // Only the resolved language is kept, never the stored preference.
+    expect(JSON.stringify(sent.audienceSnapshot)).not.toContain(
+      "preferredLanguage",
+    );
+  });
+
+  it("commits every language's email in one artifact with only the total recipient count", async () => {
+    const { sent } = await sendToEveryone(() => bilingualSource());
+    const artifact = sent.sendArtifact!;
+
+    expect(artifact.version).toBe("foundry.campaign-bulk-send-artifact.v3");
+    expect(artifact.recipientCount).toBe(3);
+    expect(artifact.defaultLanguage).toBe("en");
+    expect(artifact.subject).toBe("Exact tested update");
+    expect(artifact.languages).toHaveLength(1);
+    expect(Object.keys(artifact.languages![0]!).sort()).toEqual([
+      "htmlContent",
+      "htmlFingerprint",
+      "language",
+      "subject",
+      "textContent",
+      "textFingerprint",
+    ]);
+    expect(artifact.languages![0]).toMatchObject({
+      language: "fr",
+      subject: "Mise à jour exacte",
+    });
+    expect(artifact.languages![0]!.htmlContent).toContain('<html lang="fr">');
+  });
+
+  it("sends the default email to a language that is not complete", async () => {
+    const { providerRequests, sent } = await sendToEveryone(() =>
+      bilingualSource(false),
+    );
+
+    expect(
+      providerRequests[0]!.recipients.every(({ language }) => language === "en"),
+    ).toBe(true);
+    expect(sent.sendArtifact!.languages).toEqual([]);
+  });
+
+  it("gives a campaign in one language the default language for every recipient", async () => {
+    const { providerRequests, sent } = await sendToEveryone(source);
+
+    expect(
+      providerRequests[0]!.recipients.map(({ language }) => language),
+    ).toEqual(["en", "en", "en"]);
+    expect(sent.sendArtifact!.languages).toEqual([]);
   });
 });
