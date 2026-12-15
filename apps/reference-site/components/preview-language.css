@@ -1,0 +1,6 @@
+/* The language of the drawn site in a preview of a site with language
+   addresses (ADR-0064). The element adds no box, so the page keeps the layout
+   it has on the public site. */
+.lh-preview-language {
+  display: contents;
+}

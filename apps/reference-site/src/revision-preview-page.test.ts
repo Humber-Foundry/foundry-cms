@@ -309,3 +309,51 @@ describe("buildRevisionPreviewLinks", () => {
     ).toBe("https://example.com/offsite");
   });
 });
+
+describe("buildRevisionPreviewLinks with a language (#301)", () => {
+  const revision = {
+    workspaceId: createContentWorkspaceId("workspace_home"),
+    revision: 5,
+  };
+  const searchParams = { capability: "cap-123", bookmark: "bookmark-abc" };
+  const query = "?capability=cap-123&bookmark=bookmark-abc";
+
+  it("puts the language after the revision in the home and page addresses", () => {
+    const { about } = withSecondPage();
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    expect(links.previewPath).toBe("/__foundry/preview/workspace_home/5");
+    expect(links.homeHref).toBe(`/__foundry/preview/workspace_home/5/fr${query}`);
+    expect(links.pageHref(about)).toBe(
+      `/__foundry/preview/workspace_home/5/fr/about${query}`,
+    );
+  });
+
+  it("builds the address of a page in any language, for the language switch", () => {
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    expect(links.languageAddresses.page("en", "about")).toBe(
+      `/__foundry/preview/workspace_home/5/en/about${query}`,
+    );
+    expect(links.languageAddresses.page("en", "")).toBe(
+      `/__foundry/preview/workspace_home/5/en${query}`,
+    );
+  });
+
+  it("keeps the blog links inside the preview", () => {
+    const links = buildRevisionPreviewLinks(revision, searchParams, "fr");
+    expect(links.languageAddresses.blog("en")).toBe(
+      `/__foundry/preview/workspace_home/5/en${query}#blog_index_title`,
+    );
+    expect(links.languageAddresses.post("my-post")).toBe(
+      `/__foundry/preview/workspace_home/5/blog/my-post${query}`,
+    );
+  });
+
+  it("gives the same addresses as before when no language is named", () => {
+    const { about } = withSecondPage();
+    const withNone = buildRevisionPreviewLinks(revision, searchParams);
+    expect(withNone.homeHref).toBe(`/__foundry/preview/workspace_home/5${query}`);
+    expect(withNone.pageHref(about)).toBe(
+      `/__foundry/preview/workspace_home/5/about${query}`,
+    );
+  });
+});

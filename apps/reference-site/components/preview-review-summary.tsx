@@ -2,6 +2,8 @@ import type { ContentChangeSummary } from "@humber-foundry/application";
 import { contentChangeVisitorEffect } from "@humber-foundry/application";
 
 import { HelpTip } from "@/components/help-tip";
+import { TranslationWarning } from "@/components/translation-warning";
+import { editorPageHref } from "@/src/editor-page-selection";
 import { mcpRelativeTime } from "@/src/mcp-connection-display";
 
 export type PreviewReviewDecided = Readonly<{
@@ -13,7 +15,8 @@ export type PreviewReviewDecided = Readonly<{
 
 /**
  * What a person reads before they answer: who prepared the draft, which pages
- * and posts changed, the design changes, and what a visitor will get.
+ * and posts changed, the design changes, what a visitor will get, and the
+ * texts still to translate (#301).
  *
  * It renders only. The controls that record an answer are a separate client
  * component, so nothing on this part of the screen can change server state.
@@ -64,6 +67,20 @@ export function PreviewReviewSummary({
         )}
         <p className="review-effect">{contentChangeVisitorEffect(summary)}</p>
       </section>
+
+      {summary.translationNeeds === undefined ? null : (
+        // A warning, not a gate: a page may go out with missing or
+        // out-of-date translations (spec #291 decision 6).
+        <section className="panel" aria-labelledby="review-translations">
+          <h2 id="review-translations">Translations</h2>
+          <TranslationWarning
+            needs={summary.translationNeeds}
+            pageHref={(pageId, language) =>
+              editorPageHref("/dash/pages", pageId, language)
+            }
+          />
+        </section>
+      )}
     </>
   );
 }

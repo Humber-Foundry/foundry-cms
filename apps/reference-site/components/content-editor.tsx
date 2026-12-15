@@ -10,7 +10,10 @@ import {
   useState,
 } from "react";
 
-import type { ContentRevision } from "@humber-foundry/application";
+import {
+  contentTranslationNeeds,
+  type ContentRevision,
+} from "@humber-foundry/application";
 import {
   applyLanguageViewChange,
   editorLanguageView,
@@ -79,6 +82,7 @@ import {
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
+import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
   useContentEditorAutosave,
@@ -446,6 +450,18 @@ export function ContentEditor({
         installedPageComponentRegistry,
       ),
     [state.workingDefinition, languageView, selectedPage.id],
+  );
+  // The pages that still need texts in another language. The Publish panel
+  // warns with them, and the Draft review screen warns with the same list
+  // (`contentTranslationNeeds`, #301). A warning never stops a publish
+  // (spec #291 decision 6).
+  const translationNeeds = useMemo(
+    () =>
+      contentTranslationNeeds(
+        state.workingDefinition,
+        installedPageComponentRegistry,
+      ),
+    [state.workingDefinition],
   );
   const missingTexts = pageTexts.missing;
   const outOfDateTexts = pageTexts.outOfDate;
@@ -2205,6 +2221,23 @@ export function ContentEditor({
             )}
           </li>
         </ol>
+        <TranslationWarning
+          needs={translationNeeds}
+          pageHref={(pageId, tag) =>
+            editorPageHref(
+              activeWorkspaceUrl,
+              pageId,
+              tag === siteLanguages.default ? undefined : tag,
+            )
+          }
+          onOpenPage={(event, href) => {
+            // Unsaved edits live only in this tab, so ask first, as opening
+            // another page does.
+            if (!hasUnsavedEdits) return;
+            event.preventDefault();
+            setAddressToLeaveFor(href);
+          }}
+        />
         {publication !== null && contentPublicationCanRetry(publication) ? (
           <button
             type="button"
