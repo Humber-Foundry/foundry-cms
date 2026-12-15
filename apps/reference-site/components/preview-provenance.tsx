@@ -1,7 +1,8 @@
-import type {
-  ContentChangeSummary,
-  ContentRevisionInputs,
-  ContentWorkspaceId,
+import {
+  translationWorkLine,
+  type ContentChangeSummary,
+  type ContentRevisionInputs,
+  type ContentWorkspaceId,
 } from "@humber-foundry/application";
 
 /**
@@ -99,6 +100,16 @@ export function PreviewProvenance({
               <ReviewLines lines={revision.mcpReview.designChanges} />
             </dd>
           </div>
+          {revision.mcpReview.translationWork === undefined ? null : (
+            <div>
+              <dt>Texts to translate</dt>
+              <dd>
+                <ReviewLines
+                  lines={revision.mcpReview.translationWork.map(translationWorkLine)}
+                />
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Public effect</dt>
             <dd>{revision.mcpReview.publicEffect}</dd>

@@ -173,3 +173,44 @@ describe("Draft review screen", () => {
     ).rejects.toThrow("not_found");
   });
 });
+
+describe("Draft review screen with texts to translate (#301)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const translationWork = [
+    { pageId: "page_about", title: "About us", path: "/about", language: "fr", missing: 12, outOfDate: 2 },
+  ];
+
+  it("warns above the answer, with a closed list of pages", async () => {
+    const markup = await markupFor(review({ translationWork }));
+
+    const warning = markup.indexOf("French: 1 page needs updating");
+    expect(warning).toBeGreaterThan(-1);
+    expect(warning).toBeLessThan(markup.indexOf("Your answer"));
+    expect(markup).toContain(
+      '<a href="/dash/pages?page=page_about&amp;lang=fr">About us (French) — 12 texts to write, 2 texts to check</a>',
+    );
+    expect(markup).not.toContain("<details open");
+  });
+
+  it("does not change the answer controls", async () => {
+    const answer = (markup: string) =>
+      markup.slice(markup.indexOf('aria-labelledby="review-decision"'));
+
+    const withWarning = answer(await markupFor(review({ translationWork })));
+    const without = answer(await markupFor(review()));
+
+    expect(withWarning).toContain("Approve this draft");
+    expect(withWarning).toBe(without);
+  });
+
+  it("shows no warning on a one-language site", async () => {
+    const markup = await markupFor(review());
+
+    expect(markup).not.toContain("translation-warning");
+    expect(markup).not.toContain("Translations</h2>");
+  });
+});
+

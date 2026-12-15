@@ -141,7 +141,9 @@ not a frame (ADR-0009). It is an editing surface.
 **Exact preview** — The saved revision served as a real page at
 `/__foundry/preview/...`, opened from the toolbar's Preview button. It is
 outside the dashboard, so it renders the site as a visitor sees it, including
-the newsletter challenge.
+the newsletter challenge. On a site with `prefixed` addresses each language
+has its own preview address, `…/<revision>/<lang>/<slug>`, and the language
+switch stays inside the preview (ADR-0064).
 
 ## Media
 

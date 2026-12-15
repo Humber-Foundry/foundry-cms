@@ -5100,6 +5100,47 @@ ul.media-photo-uses {
   font-size: var(--dash-text-small);
 }
 
+/* The warning about texts to translate, in the Publish panel and on the
+ * Draft review screen (#301). It takes the draft tint, not the warning
+ * pair, because it does not stop a publish. */
+.translation-warning {
+  display: grid;
+  gap: var(--dash-space-2);
+  padding: 0.75rem;
+  border-radius: var(--dash-field-radius);
+  background: var(--dash-draft-tint);
+  color: var(--dash-draft-ink);
+  font-size: var(--dash-text-small);
+}
+
+.translation-warning p,
+.translation-warning ul {
+  margin: 0;
+}
+
+.translation-warning ul {
+  padding-left: 1.1rem;
+}
+
+.translation-warning-title {
+  font-weight: 600;
+}
+
+.translation-warning-pages > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.translation-warning-pages > ul {
+  display: grid;
+  gap: var(--dash-space-1);
+  margin-top: var(--dash-space-2);
+}
+
+.translation-warning-pages a {
+  color: inherit;
+}
+
 /* Phone layout for the blocks above. This sits after them on purpose: the
  * base rules and these overrides share specificity, so file order decides. */
 @media (max-width: 760px) {

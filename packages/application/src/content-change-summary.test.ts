@@ -8,11 +8,15 @@ import {
   foundationPageComponentRegistry,
   homePage,
   referenceSiteDefinition,
+  setTranslation,
   type SiteDefinition,
   type SitePage,
 } from "@humber-foundry/site-definition";
 
-import { createContentChangeSummary } from "./content-change-summary";
+import {
+  createContentChangeSummary,
+  translationWorkLine,
+} from "./content-change-summary";
 
 function aboutPage(definition: SiteDefinition): SitePage {
   const home = homePage(definition);
@@ -725,3 +729,141 @@ describe("language settings in the review summary (#376)", () => {
     );
   });
 });
+
+/**
+ * Issue #301: the review summary compares the text of each language, and
+ * counts the texts each page still needs in each language.
+ */
+describe("content change summary across languages (#301)", () => {
+  const twoLanguages: SiteDefinition = {
+    ...twoPages,
+    site: {
+      ...twoPages.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+  const heroTitle = "page_about.section_about_hero.title";
+
+  it("names a new French text with its page, language, section and field", () => {
+    const draft = setTranslation(twoLanguages, "fr", heroTitle, "À propos du studio");
+
+    expect(
+      createContentChangeSummary({ base: twoLanguages, draft }).changedDocuments,
+    ).toEqual(["About us (French) — Hero: Hero title"]);
+  });
+
+  it("names a changed and a removed French text", () => {
+    const written = setTranslation(twoLanguages, "fr", heroTitle, "À propos");
+    const changed = setTranslation(twoLanguages, "fr", heroTitle, "Le studio");
+
+    expect(
+      createContentChangeSummary({ base: written, draft: changed }).changedDocuments,
+    ).toEqual(["About us (French) — Hero: Hero title"]);
+    expect(
+      createContentChangeSummary({ base: written, draft: twoLanguages })
+        .changedDocuments,
+    ).toEqual(["About us (French) — Hero: Hero title"]);
+  });
+
+  it("names a French text of the whole site under the site settings", () => {
+    const draft = setTranslation(
+      twoLanguages,
+      "fr",
+      `${twoLanguages.site.id}.name`,
+      "Référence",
+    );
+
+    expect(
+      createContentChangeSummary({ base: twoLanguages, draft }).changedDocuments,
+    ).toEqual(["Site settings (French) — Site settings: Site name"]);
+  });
+
+  it("does not name a French text when only the English text changed", () => {
+    const written = setTranslation(twoLanguages, "fr", heroTitle, "À propos");
+    const draft = editAboutHero(written, { title: "About the new studio" });
+
+    expect(
+      createContentChangeSummary({ base: written, draft }).changedDocuments,
+    ).toEqual(["About us — Hero: Hero title"]);
+  });
+
+  it("counts the texts to write and to check for each page and language", () => {
+    const written = setTranslation(twoLanguages, "fr", heroTitle, "À propos");
+    const draft = editAboutHero(written, { title: "About the new studio" });
+
+    const work = createContentChangeSummary({ base: written, draft }).translationWork;
+    const about = work?.find(({ pageId }) => pageId === "page_about");
+    expect(about).toMatchObject({
+      pageId: "page_about",
+      title: "About us",
+      language: "fr",
+      outOfDate: 1,
+    });
+    expect(about!.missing).toBeGreaterThan(0);
+    expect(work?.map(({ pageId }) => pageId)).toEqual(
+      twoLanguages.pages.map(({ id }) => id),
+    );
+  });
+
+  it("does not count a page that is not shown in the language", () => {
+    const englishOnly: SiteDefinition = {
+      ...twoLanguages,
+      pages: twoLanguages.pages.map((page) =>
+        page.id === "page_about" ? { ...page, languages: ["en"] } : page,
+      ),
+    };
+
+    const work = createContentChangeSummary({
+      base: englishOnly,
+      draft: englishOnly,
+    }).translationWork;
+    expect(work?.map(({ pageId }) => pageId)).not.toContain("page_about");
+  });
+
+  it("writes one line per page and language", () => {
+    expect(
+      translationWorkLine({
+        pageId: "page_about",
+        title: "About us",
+        path: "/about",
+        language: "fr",
+        missing: 12,
+        outOfDate: 1,
+      }),
+    ).toBe("About us (French) — 12 texts to write, 1 text to check");
+    expect(
+      translationWorkLine({
+        pageId: "page_about",
+        title: "About us",
+        path: "/about",
+        language: "fr",
+        missing: 0,
+        outOfDate: 2,
+      }),
+    ).toBe("About us (French) — 2 texts to check");
+  });
+
+  it("keeps the summary of a one-language site as it was", () => {
+    const draft = editAboutHero(twoPages, { title: "About the new studio" });
+
+    const summary = createContentChangeSummary({ base: twoPages, draft });
+    expect(summary).toEqual({
+      pages: [
+        {
+          pageId: "page_about",
+          title: "About us",
+          path: "/about",
+          state: "changed",
+          changedFields: ["Hero: Hero title"],
+        },
+      ],
+      changedDocuments: ["About us — Hero: Hero title"],
+      designChanges: [],
+      publicEffect:
+        "The page at /about changes. " +
+        "This review does not approve or publish anything.",
+    });
+    expect("translationWork" in summary).toBe(false);
+  });
+});
+
