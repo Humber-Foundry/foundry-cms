@@ -10,7 +10,7 @@
 | [ADR-0003](ADR-0003-unified-privacy-first-analytics.md) | Unified privacy-first analytics architecture | Accepted, amended 2026-12-12 | 2026-07-26 |
 | [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md) | Draft, preview and publish pipeline | Accepted, amended 2026-12-12 | 2026-07-26 |
 | [ADR-0005](ADR-0005-human-authentication-authorization-boundary.md) | Human authentication and authorization boundary | Accepted, amended 2026-09-18 | 2026-07-26 |
-| [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md) | Bulk campaign execution boundary | Accepted | 2026-07-30 |
+| [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md) | Bulk campaign execution boundary | Accepted, amended 2026-12-15 | 2026-07-30 |
 | [ADR-0007](ADR-0007-mcp-publication-scope-derivation-boundary.md) | MCP publication scope derivation and enforcement boundary | Accepted | 2026-07-30 |
 | [ADR-0008](ADR-0008-seo-metadata-shared-field-set.md) | One SEO and sharing field set, with a derived canonical URL | Accepted | 2026-08-15 |
 | [ADR-0009](ADR-0009-design-presets-and-token-vocabulary.md) | Preset looks are derived, and the token contract owns the palette | Accepted, amended | 2026-08-15 |
@@ -48,7 +48,7 @@
 | [ADR-0041](ADR-0041-page-creation-belongs-to-an-agent.md) | Adding a page is an agent's job, and the dashboard only lists, renames, copies and deletes pages | Accepted | 2026-09-22 |
 | [ADR-0043](ADR-0043-photos-is-a-library-and-placement-belongs-to-the-editor.md) | Photos is a library, and a photo is placed where it is seen | Accepted | 2026-09-21 |
 | [ADR-0044](ADR-0044-contact-form-component-and-form-to-inbox-contract.md) | The contact form is a foundation page component, and a page block names the declared form it sends to | Accepted | 2026-09-21 |
-| [ADR-0046](ADR-0046-email-preview-draws-the-sent-bytes-and-a-review-precedes-a-send.md) | The email preview draws the bytes that will be sent, and a review is read before a send | Accepted | 2026-09-22 |
+| [ADR-0046](ADR-0046-email-preview-draws-the-sent-bytes-and-a-review-precedes-a-send.md) | The email preview draws the bytes that will be sent, and a review is read before a send | Accepted, amended 2026-12-15 | 2026-09-22 |
 | [ADR-0047](ADR-0047-web-traffic-counted-in-the-worker.md) | Web traffic is counted in the Worker request path, with no beacon and no cookie | Replaced by ADR-0055 | 2026-09-21 |
 | [ADR-0048](ADR-0048-sender-details-are-a-stored-site-setting.md) | The sender details are a stored site setting an Owner edits in Settings, with the environment variables as the per-value fallback | Accepted | 2026-09-22 |
 | [ADR-0049](ADR-0049-dashboard-documents-carry-a-content-security-policy.md) | Every dashboard document carries a Content Security Policy that admits the site's own origin only | Accepted | 2026-09-22 |
@@ -72,3 +72,4 @@
 | [ADR-0067](ADR-0067-store-errors-are-recognised-by-a-brand-not-instanceof.md) | An error that a development store throws is recognised by a brand guard, not by `instanceof` | Accepted | 2026-12-14 |
 | [ADR-0068](ADR-0068-page-views-carry-the-language-of-the-published-address.md) | A page view carries the language of its published address, and a page shows its split by language only when no cell is between 1 and 4 | Accepted | 2026-12-15 |
 | [ADR-0069](ADR-0069-a-translation-basis-the-field-refuses-is-taken-out.md) | A stored translation basis the field refuses is taken out on load, upgrade, restore and recovery, and `basis` is optional in place at 1.8.0 | Accepted | 2026-12-15 |
+| [ADR-0071](ADR-0071-one-campaign-revision-gives-one-email-per-complete-language.md) | One campaign revision gives one email per complete language, and one Brevo request carries every language | Accepted | 2026-12-15 |

@@ -334,6 +334,14 @@ revisions and at most one completed bulk send in v1.
 
 **Campaign revision** — An immutable snapshot of every send-affecting campaign
 input, including content, sender, audience definition and compliance material.
+It holds its default-language text and a translation of each translatable
+field for each other language it is written for. See ADR-0071.
+
+**Complete campaign language** — A language in which every field that holds
+text in the default language is translated. A complete language has its own
+email. A language with missing translations has none, and its readers get the
+default-language email. An email never mixes languages, except that the
+postal address is one text in every language. See ADR-0071.
 
 **Header image** — The picture at the top of the email, chosen through the
 shared media picker. A campaign may have none. Every campaign image is stored as
@@ -350,7 +358,7 @@ as a rich-text `image` block and chosen through the shared media picker. It is
 made absolute and drawn in the sent email and the preview.
 
 **Campaign-referenced asset** — A gallery asset a campaign names through its
-header image, share image or an inline body image. The public media route serves
+header image, share image or an inline body image in any language. The public media route serves
 it, because a campaign image is meant to be seen by every recipient. See
 ADR-0014.
 
@@ -363,7 +371,9 @@ subscribers. It contains no frozen addresses.
 
 **Audience snapshot** — The consent- and suppression-filtered recipient set
 resolved for one execution. It is identified and counted in the CMS; ordinary
-agent access never reveals its addresses.
+agent access never reveals its addresses. Each recipient holds the language of
+the email they get, and that is the only place the language is stored. See
+ADR-0071.
 
 **Delivery readiness** — Whether this installation holds every delivery secret
 that email delivery needs, and the names of the secrets it still lacks. It
@@ -392,8 +402,9 @@ settings are installed; it does not mean GitHub or Cloudflare were reached —
 this check makes no network call. See ADR-0021.
 
 **Test delivery** — A real provider test-send operation for one exact campaign
-fingerprint and explicit test recipients. An on-screen preview is not a test
-delivery.
+fingerprint and explicit test recipients. It sends every complete language's
+email to every test recipient, in one request, and holds at most 5 emails. An
+on-screen preview is not a test delivery.
 
 **Email preview** — The rendered email HTML drawn in the dashboard inside a
 sandboxed frame, at the width the person chooses. It is the exact artifact the
@@ -402,7 +413,8 @@ Content ID beside it fingerprints what the frame shows. The frame runs nothing
 and loads nothing from off the site. See ADR-0046.
 
 **Send review** — What a person reads before an email goes to the whole list:
-the recipient count, the subject, the sending name and address, the reply
+the recipient count and the exact count for each language, the languages with
+missing translations, the subject, the sending name and address, the reply
 address, the footer holding the postal address, and the unsubscribe address.
 Every value is read from the one campaign revision that would be sent. The
 approve, send and schedule controls stay shut until the person confirms they
