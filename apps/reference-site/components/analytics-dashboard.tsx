@@ -502,6 +502,7 @@ export function AnalyticsDashboard({
   // The same rule for a page: one row per series, ordered by what it counted.
   // Each row carries the page's split by language for that same series
   // (ADR-0068). The split shows only on a site with more than one language.
+  // A split with a small cell is not given at all, and the row says so.
   const languageOrder = (language: string) => {
     const index = siteLanguages.indexOf(language);
     return index === -1 ? siteLanguages.length : index;
@@ -525,6 +526,8 @@ export function AnalyticsDashboard({
                     languageOrder(right.language),
                 )
             : [],
+        languageSplitHidden:
+          siteLanguages.length > 1 && item.languageSplitHidden,
         languageNotRecorded:
           siteLanguages.length > 1 && item.languageNotRecorded,
       })),
@@ -634,6 +637,11 @@ export function AnalyticsDashboard({
                       </li>
                     ))}
                   </ul>
+                ) : null}
+                {item.languageSplitHidden ? (
+                  <p className="analytics-rank-language-note">
+                    Too few views to split by language.
+                  </p>
                 ) : null}
                 {item.languageNotRecorded ? (
                   <p className="analytics-rank-language-note">

@@ -13,7 +13,7 @@ import {
   emptyDimension,
   isAllowedAnalyticsDimension,
   presentSecondaryCell,
-  presentSplitCells,
+  splitIsShowable,
   readingFreshness,
   summableSeries,
   unavailableValue,
@@ -186,36 +186,19 @@ describe("dimension allowlist", () => {
     ).toBe(false);
   });
 
-  it("hides both cells of a two-cell split when one cell is small (#305)", () => {
-    // Total 7: showing en 5 would give fr 2 by subtraction.
-    expect(presentSplitCells([5, 2])).toEqual([
-      { state: "suppressed", label: "fewer than 5" },
-      { state: "suppressed", label: "fewer than 5" },
-    ]);
+  it("hides a whole split when any cell is between 1 and 4 (#305)", () => {
+    // Each of these, with an exact total, would let a reader work out a
+    // small cell by subtraction.
+    expect(splitIsShowable([40, 1, 1])).toBe(false);
+    expect(splitIsShowable([40, 4, 4])).toBe(false);
+    expect(splitIsShowable([5, 5, 4])).toBe(false);
+    // en 30, fr 20, and 1 view with no language, of a total of 51.
+    expect(splitIsShowable([30, 20, 1])).toBe(false);
   });
 
-  it("also hides the smallest other cell when exactly one cell is small (#305)", () => {
-    expect(presentSplitCells([40, 3, 12])).toEqual([
-      { state: "available", value: 40 },
-      { state: "suppressed", label: "fewer than 5" },
-      { state: "suppressed", label: "fewer than 5" },
-    ]);
-  });
-
-  it("hides nothing when no cell is small (#305)", () => {
-    expect(presentSplitCells([40, 5, 12])).toEqual([
-      { state: "available", value: 40 },
-      { state: "available", value: 5 },
-      { state: "available", value: 12 },
-    ]);
-  });
-
-  it("hides no extra cell when two or more cells are already small (#305)", () => {
-    expect(presentSplitCells([40, 3, 2])).toEqual([
-      { state: "available", value: 40 },
-      { state: "suppressed", label: "fewer than 5" },
-      { state: "suppressed", label: "fewer than 5" },
-    ]);
+  it("shows a split when every cell is 0 or 5 and over (#305)", () => {
+    expect(splitIsShowable([30, 20, 0])).toBe(true);
+    expect(splitIsShowable([10, 5])).toBe(true);
   });
 
   it("allows a language dimension that holds a language tag, and nothing else (#305)", () => {

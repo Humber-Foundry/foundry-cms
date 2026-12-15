@@ -781,33 +781,15 @@ export function presentSecondaryCell(value: number | null): AnalyticsValue {
 }
 
 /**
- * Presents the cells of one split of an exact total, such as the page views
- * of one page by language (ADR-0068). Each cell follows
- * `presentSecondaryCell`. When exactly one cell is hidden, the smallest other
- * cell is hidden too. Otherwise a reader could take the shown cells from the
- * total and get the hidden cell back. With two cells, that hides both.
- *
- * The cells come back in the order they were given.
+ * True when a split of an exact total may be shown: every cell is 0, or 5
+ * and over. Pass every cell, including the part of the total that no cell
+ * names. When any cell is between 1 and 4, the whole split is hidden. Hiding
+ * one cell is not enough, because a reader could take the shown cells from
+ * the total and get it back (ADR-0068).
  */
-export function presentSplitCells(
-  values: ReadonlyArray<number>,
-): ReadonlyArray<AnalyticsValue> {
-  const cells = values.map((value) => presentSecondaryCell(value));
-  const hidden = cells.filter((cell) => cell.state === "suppressed").length;
-  if (hidden !== 1) return cells;
-  let smallest = -1;
-  values.forEach((value, index) => {
-    if (cells[index].state === "suppressed") return;
-    if (smallest === -1 || value < values[smallest]) smallest = index;
-  });
-  if (smallest === -1) return cells;
-  return cells.map((cell, index) =>
-    index === smallest
-      ? Object.freeze({
-          state: "suppressed" as const,
-          label: "fewer than 5" as const,
-        })
-      : cell,
+export function splitIsShowable(cells: ReadonlyArray<number>): boolean {
+  return cells.every(
+    (cell) => cell === 0 || cell >= analyticsSmallCellThreshold,
   );
 }
 

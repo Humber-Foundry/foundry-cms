@@ -530,9 +530,9 @@ completeness and retry time. Its error code is a stable, non-secret value. No
 provider message or credential is stored in it.
 
 **Small-cell suppression** — Breakdown rows below five are reported as
-"fewer than 5". A business object's own total is still reported exactly. In a
-split of a page's views by language, one hidden cell also hides the smallest
-other cell, so the hidden cell cannot be worked out from the total. See
+"fewer than 5". A business object's own total is still reported exactly. A
+page's split by language is shown whole or not at all: it is shown only when
+every language, and the views with no language, are 0 or 5 and over. See
 ADR-0068.
 
 **Compaction** — Rolling closed hourly facts into one daily fact after 90 days.

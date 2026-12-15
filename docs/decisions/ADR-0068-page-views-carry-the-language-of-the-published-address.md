@@ -70,46 +70,57 @@ rows do not get a language split.
 
 ### 4. Small-cell suppression on the split
 
-Each language cell below five shows "fewer than 5", as for the other
-breakdown rows. The page total stays exact.
+The split adds up to the exact page total. So hiding one small cell is not
+enough: a reader could take the shown cells from the total and get it back.
+A second hidden cell does not close this either. With 40, 1 and 1 of a total
+of 42, the two hidden cells must be 1 and 1.
 
-The split adds up to the page total. So when exactly one cell is hidden, a
-reader could take the shown cells from the total and get the hidden cell
-back. `presentSplitCells` therefore also hides the smallest other cell. With
-two languages, one small cell hides both. With three or more, one more cell
-is hidden. When two or more cells are already hidden, nothing more is hidden.
-The query applies this, so the Visitors screen and the MCP analytics view
-show the same cells. The rows come in language tag order, not by size, so
-their order says nothing about a hidden cell.
+The rule is all or nothing for each page:
+
+- The cells of a page are each language, and the views with no language: the
+  page total less the sum of the language rows.
+- When every cell is 0, or 5 and over, the language rows are shown.
+- Otherwise no language row is given, and the page says "Too few views to
+  split by language." The page total stays exact.
+
+`splitIsShowable` decides it, and the content query applies it. So the
+Visitors screen and the MCP analytics view give the same answer: the MCP
+view gives no language rows for that page, and `languageSplitHidden` is
+true. No language cell is ever labelled "fewer than 5". The rows come in
+language tag order.
 
 ### 5. Views with no language
 
-When the language rows of a page add up to less than its total, the query
-sets `languageNotRecorded`. The screen then says "Language not recorded for
-some views." The note has no number, because the difference can itself be a
-small count.
+When the page total is more than the sum of the language rows, the query
+sets `languageNotRecorded`. This is also true when a page has no language
+rows at all, for example in a range that holds only points written before
+this change. The screen then says "Language not recorded for some views."
+The note has no number, because the difference can itself be a small count.
+
+Only a series from the Analytics Engine source gets a split or a note,
+because the Cloudflare Web Analytics source never records a language.
 
 ### 6. The screen
 
 The top pages list keeps one row per page and per measurement series. Under
 the page name it lists each language by its English name, the default
-language first, with its value. The split shows only on a site with more than
-one language.
+language first, with its value. The split and the notes show only on a site
+with more than one language.
 
 ## Consequences
 
 - A site with two languages sees how many views each language of a page had.
-- A page with few views in one language shows no split for that page, because
-  both cells are hidden.
+- A page with few views in any language shows no split, only its exact total.
 - Each day bucket and each hour bucket can now have one more fact for each
   language of each page. A site with two languages stores at most two more
   facts for each page and bucket.
 - A range that starts before this change shows the note for pages with older
   views. The note goes away once the range holds only new points.
-- The Cloudflare Web Analytics source has no language label, so its rows show
-  no split.
 - The referrer rows can still be worked out from the site total in the same
   way. That is a separate issue and is not changed here.
+- Two date ranges that overlap can still be compared to show a small
+  difference. That is true for every count on the Visitors screen today, not
+  only for the split by language, and this change does not alter it.
 
 ## Alternatives considered
 
@@ -120,5 +131,9 @@ one language.
   page, and ADR-0055 reads no header other than the two it names.
 - **Hide only the small cells, as for referrers.** Rejected: with two
   languages, the hidden cell is the total minus the shown cell.
+- **Also hide the smallest other cell when one cell is small.** Rejected
+  after review: with 40, 1 and 1 of 42, or 5, 5 and 4 of 14, the hidden
+  cells can still be worked out, and the views with no language were outside
+  the rule.
 - **Show the views with no language as a row with a number.** Rejected: the
   number can be small, and it is the total minus the other rows.

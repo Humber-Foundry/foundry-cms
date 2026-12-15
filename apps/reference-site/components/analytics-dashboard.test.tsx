@@ -293,6 +293,7 @@ describe("the Visitors screen", () => {
   function aboutPage(
     languages: ReadonlyArray<{ language: string; value: unknown }>,
     languageNotRecorded = false,
+    languageSplitHidden = false,
   ) {
     const signature =
       "content.page_views|analytics_engine|cloudflare|page_view|1";
@@ -320,6 +321,7 @@ describe("the Visitors screen", () => {
             comparabilitySignature: signature,
           })),
           languageNotRecorded,
+          languageSplitHidden,
         },
       ],
     };
@@ -356,23 +358,25 @@ describe("the Visitors screen", () => {
     expect(languageSplitText(markup)).toBe("French 20 English 30");
   });
 
-  it("shows a hidden language cell as fewer than 5 (#305)", () => {
+  it("hides the whole split of a page with too few views, and says so with no number (#305)", () => {
     const markup = renderToStaticMarkup(
       <AnalyticsDashboard
         analytics={dashboard({
-          content: aboutPage([
-            { language: "en", value: { state: "suppressed", label: "fewer than 5" } },
-            { language: "fr", value: { state: "suppressed", label: "fewer than 5" } },
-          ]),
+          content: aboutPage([], false, true),
           contentTitles: { page_about: "About" },
           siteLanguages: ["en", "fr"],
         })}
       />,
     );
 
-    expect(languageSplitText(markup)).toBe(
-      "English fewer than 5 French fewer than 5",
-    );
+    expect(markup).not.toContain("analytics-rank-languages");
+    expect(markup).not.toContain("fewer than 5");
+    const note = /<p class="analytics-rank-language-note"[^>]*>(.*?)<\/p>/su.exec(
+      markup,
+    )?.[1];
+    expect(note).toBe("Too few views to split by language.");
+    // The page total is still shown exactly.
+    expect(markup).toContain(">50<");
   });
 
   it("shows no language split on a site with one language (#305)", () => {

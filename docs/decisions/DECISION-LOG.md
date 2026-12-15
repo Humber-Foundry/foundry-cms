@@ -70,4 +70,4 @@
 | [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md) | Each language of a `prefixed` site has its own blog at `/<lang>/<blog word>`, and `site.languages.blogWords` is added in place at 1.8.0 | Accepted | 2026-12-14 |
 | [ADR-0066](ADR-0066-the-server-writes-each-dashboard-time-once-in-the-site-time-zone.md) | The server writes each dashboard time once, in the site time zone, and a client component shows that text | Accepted | 2026-12-14 |
 | [ADR-0067](ADR-0067-store-errors-are-recognised-by-a-brand-not-instanceof.md) | An error that a development store throws is recognised by a brand guard, not by `instanceof` | Accepted | 2026-12-14 |
-| [ADR-0068](ADR-0068-page-views-carry-the-language-of-the-published-address.md) | A page view carries the language of its published address, and the split by language hides a second cell when one is small | Accepted | 2026-12-15 |
+| [ADR-0068](ADR-0068-page-views-carry-the-language-of-the-published-address.md) | A page view carries the language of its published address, and a page shows its split by language only when no cell is between 1 and 4 | Accepted | 2026-12-15 |

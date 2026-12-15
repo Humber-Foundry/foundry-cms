@@ -22,8 +22,8 @@ import {
   comparabilitySignature,
   earliestInstant,
   presentSecondaryCell,
-  presentSplitCells,
   readingFreshness,
+  splitIsShowable,
   subtractUtcMonths,
   summableSeries,
   unavailableValue,
@@ -521,6 +521,7 @@ function readReferrers(
 export type AnalyticsLanguageRow = Readonly<{
   /** The site language tag, such as `fr`. */
   language: string;
+  /** Always available: a split with a small cell is not given at all. */
   value: AnalyticsValue;
   source: AnalyticsSource;
   sourceName: string;
@@ -531,30 +532,35 @@ export type AnalyticsLanguageRow = Readonly<{
 /**
  * The page views of one page split by language (ADR-0068).
  *
- * The cells of each measurement series are presented together with
- * `presentSplitCells`, so a small cell cannot be worked out from the page
- * total. The rows come in language tag order, not by size, so their order
- * says nothing about a hidden cell.
+ * Only a series from Analytics Engine can have a language, because only the
+ * page-view beacon route records one. A series from another source gives no
+ * split and no note.
  *
- * `languageNotRecorded` is true when the language rows add up to less than
- * the page total. That happens when the range has points written before the
- * language label existed. It is a flag with no number, because the
- * difference can itself be a small count.
+ * The cells of a series are each language, and the views with no language
+ * (the page total less the language rows). When every cell is 0, or 5 and
+ * over, the language rows are given. Otherwise none of them is given, and
+ * `languageSplitHidden` is true. The page total is not changed. The rows come
+ * in language tag order.
+ *
+ * `languageNotRecorded` is true when the page total is more than the sum of
+ * the language rows, also when there are no language rows. That happens when
+ * the range has points written before the language label existed. It is a
+ * flag with no number, because the difference can itself be a small count.
  */
 function readLanguageSplit(
   pageFacts: ReadonlyArray<StoredAnalyticsFact>,
 ): Readonly<{
   languages: ReadonlyArray<AnalyticsLanguageRow>;
+  languageSplitHidden: boolean;
   languageNotRecorded: boolean;
 }> {
-  const measured = pageFacts.filter(
-    (fact) => fact.availability === "available" && fact.value !== null,
-  );
   const series = new Map<
     string,
     { totals: StoredAnalyticsFact[]; byLanguage: Map<string, StoredAnalyticsFact[]> }
   >();
-  for (const fact of measured) {
+  for (const fact of pageFacts) {
+    if (fact.source !== "analytics_engine") continue;
+    if (fact.availability !== "available" || fact.value === null) continue;
     if (fact.dimensionKey !== "" && fact.dimensionKey !== "language") continue;
     const signature = comparabilitySignature(fact);
     let entry = series.get(signature);
@@ -574,32 +580,38 @@ function readLanguageSplit(
   const sum = (facts: ReadonlyArray<StoredAnalyticsFact>): number =>
     summableSeries(facts.map((fact) => ({ ...fact, value: fact.value ?? 0 }))) ??
     0;
+  const byTag = ([left]: [string, unknown], [right]: [string, unknown]) =>
+    left < right ? -1 : left > right ? 1 : 0;
 
   const languages: AnalyticsLanguageRow[] = [];
+  let languageSplitHidden = false;
   let languageNotRecorded = false;
-  for (const [signature, entry] of [...series].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  )) {
-    const groups = [...entry.byLanguage].sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
+  for (const [signature, entry] of [...series].sort(byTag)) {
+    const groups = [...entry.byLanguage].sort(byTag);
     const values = groups.map(([, facts]) => sum(facts));
-    const cells = presentSplitCells(values);
+    const notRecorded = Math.max(
+      0,
+      sum(entry.totals) - values.reduce((total, value) => total + value, 0),
+    );
+    if (notRecorded > 0) languageNotRecorded = true;
+    if (groups.length === 0) continue;
+    if (!splitIsShowable([...values, notRecorded])) {
+      languageSplitHidden = true;
+      continue;
+    }
     groups.forEach(([language, facts], index) => {
       languages.push(
         Object.freeze({
           language,
-          value: cells[index],
+          value: availableValue(values[index]),
           source: facts[0].source,
           sourceName: facts[0].sourceName,
           comparabilitySignature: signature,
         }),
       );
     });
-    const languageTotal = values.reduce((total, value) => total + value, 0);
-    if (sum(entry.totals) > languageTotal) languageNotRecorded = true;
   }
-  return { languages, languageNotRecorded };
+  return { languages, languageSplitHidden, languageNotRecorded };
 }
 
 function referrerOrder(row: AnalyticsReferrerRow): number {
@@ -1105,7 +1117,8 @@ export function createAnalyticsQueryApplication<Actor>({
                 ),
               ),
             ).map((group) => buildReading(group, scope, subjectId));
-            const { languages, languageNotRecorded } = readLanguageSplit(
+            const { languages, languageSplitHidden, languageNotRecorded } =
+              readLanguageSplit(
               scope.facts.filter(
                 (fact) =>
                   fact.metricKey === "content.page_views" &&
@@ -1117,6 +1130,7 @@ export function createAnalyticsQueryApplication<Actor>({
               readings,
               vitals,
               languages,
+              languageSplitHidden,
               languageNotRecorded,
             };
           })
