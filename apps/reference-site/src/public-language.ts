@@ -63,6 +63,27 @@ export function languagePagePath(language: string, slug: string): `/${string}` {
   return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
 }
 
+/**
+ * Where the links of a language page go. The public site uses
+ * `publicLanguageAddresses`. The revision preview gives its own, so a link
+ * inside the preview stays inside it (ADR-0029, #301).
+ */
+export type LanguageAddresses = Readonly<{
+  /** The address of the page with web address `slug` in `language`. */
+  page(language: string, slug: string): string;
+  /** The Blog link. The blog has no language addresses yet (#302). */
+  blog(defaultLanguage: string): string;
+  /** The address of one post, by the slug that is stored for it. */
+  post(slug: string): string;
+}>;
+
+/** The addresses of the public site: `/<lang>/<slug>`, `/blog` and `/blog/<slug>`. */
+export const publicLanguageAddresses: LanguageAddresses = Object.freeze({
+  page: languagePagePath,
+  blog: () => "/blog",
+  post: (slug: string) => `/blog/${slug}`,
+});
+
 /** A link that may go to a page in another language (spec #291 decision 8). */
 export type PublicLink = Readonly<{
   href: string;
@@ -163,6 +184,7 @@ export function publicLanguageRoutePage(
   language: string,
   slug: string,
   pageComponents?: PageComponentRegistry,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): Readonly<{
   definition: SiteDefinition;
   page: SitePage;
@@ -179,6 +201,7 @@ export function publicLanguageRoutePage(
       language,
       found.page.id,
       pageComponents,
+      addresses,
     ),
   };
 }
@@ -189,6 +212,7 @@ export function publicLanguageContext(
   language: string,
   pageId: string,
   pageComponents?: PageComponentRegistry,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): PublicLanguageContext {
   const languages = definition.site.languages;
   const view = languageView(definition, language, pageComponents);
@@ -198,13 +222,13 @@ export function publicLanguageContext(
       : { hreflang: target, languageName: languageName(target) };
   return {
     language,
-    homeHref: languagePagePath(language, homePageSlug),
-    pageHref: (page) => languagePagePath(language, page.slug),
-    blog: { href: "/blog", ...inLanguage(languages.default) },
+    homeHref: addresses.page(language, homePageSlug),
+    pageHref: (page) => addresses.page(language, page.slug),
+    blog: { href: addresses.blog(languages.default), ...inLanguage(languages.default) },
     postLink(postId) {
       const post = definition.blog.posts.find(({ id }) => id === postId);
       if (post === undefined) throw new Error(`post_not_found:${postId}`);
-      return { href: `/blog/${post.slug}`, ...inLanguage(languages.default) };
+      return { href: addresses.post(post.slug), ...inLanguage(languages.default) };
     },
     defaultText:
       language === languages.default
@@ -225,7 +249,7 @@ export function publicLanguageContext(
         if (!isShownInLanguage(target, candidate)) continue;
         const slug = slugInLanguage(definition, candidate, targetId);
         if (slug === null) continue;
-        return { href: languagePagePath(candidate, slug), ...inLanguage(candidate) };
+        return { href: addresses.page(candidate, slug), ...inLanguage(candidate) };
       }
       return null;
     },
@@ -233,7 +257,7 @@ export function publicLanguageContext(
       const slug = slugInLanguage(definition, candidate, pageId);
       return {
         language: candidate,
-        href: languagePagePath(candidate, slug ?? homePageSlug),
+        href: addresses.page(candidate, slug ?? homePageSlug),
         name: languageName(candidate),
         current: candidate === language,
       };
@@ -368,6 +392,7 @@ export type LanguageChoice = Readonly<{
  */
 export function languageChooser(
   definition: SiteDefinition,
+  addresses: LanguageAddresses = publicLanguageAddresses,
 ): ReadonlyArray<LanguageChoice> {
   // The site name and description are never registered text, so the views
   // need no registry.
@@ -380,7 +405,7 @@ export function languageChooser(
     const description = view.definition.site.description.trim();
     return {
       language,
-      href: languagePagePath(language, homePageSlug),
+      href: addresses.page(language, homePageSlug),
       name: view.definition.site.name,
       nameLanguage: textLanguage(`${siteId}.name`),
       description: description === "" ? null : view.definition.site.description,

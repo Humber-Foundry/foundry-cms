@@ -55,7 +55,7 @@ afterEach(async () => {
   await page.viewport(1024, 768);
 });
 
-function renderScreen() {
+function renderScreen(reviewSummary: ContentChangeSummary = summary) {
   const host = document.createElement("main");
   host.className = "dashboard-main";
   const shell = document.createElement("div");
@@ -70,7 +70,7 @@ function renderScreen() {
           key: "summary",
           agentName: "helper.example",
           preparedAt: new Date(Date.now() - 3_600_000).toISOString(),
-          summary,
+          summary: reviewSummary,
         }),
         createElement(
           "section",
@@ -226,3 +226,63 @@ describe("Draft review screen", () => {
     expect(send?.disabled).toBe(true);
   });
 });
+
+describe("Draft review screen with texts to translate (#301)", () => {
+  const withWork: ContentChangeSummary = {
+    ...summary,
+    translationNeeds: [
+      { pageId: "page_home", title: "Home", language: "fr", missing: 3, outOfDate: 1 },
+      { pageId: "page_about", title: "About us", language: "fr", missing: 12, outOfDate: 0 },
+    ],
+  };
+
+  it("warns above the answer, and lists the pages only when asked", async () => {
+    await page.viewport(1024, 900);
+    const host = renderScreen(withWork);
+
+    const warning = host.querySelector<HTMLElement>(".translation-warning")!;
+    expect(warning).not.toBeNull();
+    expect(warning.textContent).toContain("French: 2 pages need updating");
+    const answer = [...host.querySelectorAll("h2")].find(
+      (heading) => heading.textContent === "Your answer",
+    )!;
+    expect(
+      warning.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const list = warning.querySelector<HTMLDetailsElement>("details")!;
+    const firstPage = list.querySelector<HTMLAnchorElement>("a")!;
+    expect(list.open).toBe(false);
+    expect(firstPage.checkVisibility()).toBe(false);
+
+    flushSync(() => list.querySelector("summary")!.click());
+    expect(list.open).toBe(true);
+    expect(firstPage.checkVisibility()).toBe(true);
+    expect(firstPage.textContent).toBe("Home (French) — 3 texts to write, 1 text to check");
+    expect(firstPage.getAttribute("href")).toBe("/dash/pages?page=page_home&lang=fr");
+    await page.screenshot({
+      path: "../../../.shots/review-screen-translation-warning.png",
+    });
+  });
+
+  it("still turns Approve on with the warning shown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response("<html></html>", { status: 200 }),
+    );
+    const host = renderScreen(withWork);
+    expect(host.querySelector(".translation-warning")).not.toBeNull();
+
+    await openThePreview(host);
+
+    expect(approveButton(host).disabled).toBe(false);
+  });
+
+  it("shows no warning on a one-language site", () => {
+    const host = renderScreen();
+
+    expect(host.querySelector(".translation-warning")).toBeNull();
+    expect(host.textContent).not.toContain("Translations");
+  });
+});
+

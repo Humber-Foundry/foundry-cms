@@ -192,3 +192,94 @@ describe("blog post revision preview route", () => {
     ).rejects.toThrow("not_found");
   });
 });
+
+describe("blog post preview on a site with language addresses (#301)", () => {
+  it("leaves out a navigation item to a page not shown in the default language", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        // The about page is shown in French only.
+        pages: revision.definition.pages.map((page) =>
+          page.id === "page_about" ? { ...page, languages: ["fr"] } : page,
+        ),
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).not.toContain("/en/about");
+    expect(markup).not.toMatch(/<a [^>]*>About<\/a>/u);
+    expect(markup).toContain("Preview post body.");
+  });
+
+  it("sends a page link to the default-language page of the preview", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    const query = "?capability=cap-197&amp;bookmark=bookmark-197";
+    expect(markup).toContain(
+      `href="/__foundry/preview/workspace_blog_197/11/en/about${query}"`,
+    );
+    expect(markup).not.toContain(
+      `href="/__foundry/preview/workspace_blog_197/11/about${query}"`,
+    );
+  });
+});
+
+describe("blog post preview on a French-default site with language addresses (#301)", () => {
+  it("keeps the panel in the dashboard language and marks the post with the default language", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "fr", available: ["fr", "en"], addressMode: "prefixed" },
+        },
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).toMatch(/<aside class="preview-provenance"[^>]* lang="en">/u);
+    expect(markup).toMatch(
+      /<\/aside><div class="lh-preview-language" lang="fr">[\s\S]*Preview post body\./u,
+    );
+  });
+
+  it("does not change the post preview of a one-language site", async () => {
+    mocks.loadRevisionPreview.mockResolvedValue(previewRevision());
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).not.toContain("lh-preview-language");
+    expect(markup).not.toMatch(/<aside[^>]* lang=/u);
+  });
+});
+

@@ -5,7 +5,10 @@ import {
 import { Fragment } from "react";
 
 import { productStringLanguage, productStringsFor } from "@/src/product-strings";
-import { languageChooser } from "@/src/public-language";
+import {
+  languageChooser,
+  type LanguageAddresses,
+} from "@/src/public-language";
 
 /** One part of the chooser heading: a text and the language it is in. */
 type HeadingPart = Readonly<{ text: string; lang: string }>;
@@ -39,8 +42,15 @@ function headingParts(languages: readonly string[]): ReadonlyArray<HeadingPart> 
  * The page is in the default language (`<html lang>`), so each item names
  * its own language, and the heading asks in every language.
  */
-export function LanguageChooser({ definition }: Readonly<{ definition: SiteDefinition }>) {
-  const choices = languageChooser(definition);
+export function LanguageChooser({
+  definition,
+  addresses,
+}: Readonly<{
+  definition: SiteDefinition;
+  /** Where each language link goes. The revision preview gives its own (#301). */
+  addresses?: LanguageAddresses;
+}>) {
+  const choices = languageChooser(definition, addresses);
   return (
     <div className="site-canvas" {...siteDesignAttributes(definition.design)}>
       <main id="main-content" className="lh-language-chooser">

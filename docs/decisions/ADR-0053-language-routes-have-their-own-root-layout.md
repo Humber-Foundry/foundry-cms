@@ -3,7 +3,11 @@
 - **Status:** Accepted
 - **Amended:** 2026-12-13 by
   [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
-  (the language pages replace the temporary language home page of section 2)
+  (the language pages replace the temporary language home page of section 2);
+  2026-12-14 by
+  [ADR-0064](ADR-0064-the-preview-marks-the-page-language-on-the-drawn-site.md)
+  (section 3: the preview keeps its root layout, and the page language sits
+  on the element around the drawn site)
 - **Date:** 2026-12-12
 - **Issue:** [#292](https://github.com/Humber-Foundry/foundry-cms/issues/292)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -49,7 +53,7 @@ layout. The `app/[slug]` root layout reads its own segment and sets
 | `/<segment>` | `app/[slug]/layout.tsx` | the segment when it is a site language in `prefixed` mode, else the default language |
 | `/blog`, `/blog/<slug>` | `app/blog/layout.tsx` | default language |
 | `/dash/…` | `app/dash/layout.tsx` | `en` (the dashboard is English only in v1, decision 10) |
-| `/__foundry/…` | `app/%5F%5Ffoundry/layout.tsx` | default language until #301 (section 3) |
+| `/__foundry/…` | `app/%5F%5Ffoundry/layout.tsx` | default language (section 3, ADR-0064) |
 | no route matches | `app/global-not-found.tsx` | default language |
 
 - `components/root-document.tsx` draws `<html lang>` and `<body>` once.
@@ -80,6 +84,13 @@ Language tags become reserved first segments, beside `__foundry`, `api`,
 `blog`, `dash` and `newsletter`. Schema 1.8.0 (#293) enforces it.
 
 ### 3. The preview
+
+**Amended by ADR-0064.** The plan below cannot work: a layout gets no query
+string, so it cannot check the preview capability or load the revision.
+The preview keeps its root layout and the default language of the published
+site. Each preview page of a `prefixed` revision puts its language on the
+element around the drawn site instead. The text below is the original
+decision.
 
 A preview must draw the same bytes as the public page (ADR-0029), so a French
 preview needs `<html lang="fr">`. Spec #291 section 5.1 gives the preview the

@@ -154,7 +154,9 @@ not a frame (ADR-0009). It is an editing surface.
 **Exact preview** — The saved revision served as a real page at
 `/__foundry/preview/...`, opened from the toolbar's Preview button. It is
 outside the dashboard, so it renders the site as a visitor sees it, including
-the newsletter challenge.
+the newsletter challenge. On a site with `prefixed` addresses each language
+has its own preview address, `…/<revision>/<lang>/<slug>`, and the language
+switch stays inside the preview (ADR-0064).
 
 ## Media
 
@@ -711,7 +713,9 @@ counts them as "to check", and goes to the next one with "Next text to check".
 "Still correct" stores the current default-language text as the translation's
 `basis`. The page list says "French: 12 to write, 2 to check": "to write" is
 the count of missing texts and "to check" the count of out-of-date ones. Code
-says "out of date" (`outOfDate`).
+says "out of date" (`outOfDate`). Before a publish, the Publish panel and the
+Draft review screen say "French: 2 pages need updating": the count of pages
+with a text to write or to check (ADR-0064).
 
 **Revision** — Kept as a word, because support and an agent both refer to an
 exact revision number. The dashboard never shows a bare number; a help tip
