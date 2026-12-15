@@ -702,6 +702,72 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
+  /**
+   * The owner has the caret at the end of the title. Another tab changes it
+   * to "Headline from another tab", and the owner types a letter and
+   * removes it. Another tab then saves the title the owner started from,
+   * which clears the message, and then a third title, which shows it again.
+   */
+  async function keystrokeUnderAnEarlierMessage(workspaceId: string) {
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    const original = canvasText(editor.host, title)!.textContent!;
+    // A click gives the frame the keyboard focus, so the keys reach the text.
+    await userEvent.click(canvasText(editor.host, title)!);
+    const typing = typeWithoutLeaving(editor.host, title, undefined, original.length);
+
+    const first = withFieldText(route.stored(), title, language, "Headline from another tab");
+    editor.receive(first, route.saveElsewhere(first));
+    await waitFor(() => changedMessage(editor.host, title) !== null, "the first message");
+    await userEvent.keyboard("s{Backspace}");
+    expect(typing.textContent).toBe(original);
+
+    const back = withFieldText(route.stored(), title, language, original);
+    editor.receive(back, route.saveElsewhere(back));
+    await waitFor(() => changedMessage(editor.host, title) === null, "the message to go");
+
+    const third = withFieldText(route.stored(), title, language, "Third headline");
+    editor.receive(third, route.saveElsewhere(third));
+    await waitFor(() => changedMessage(editor.host, title) !== null, "the message again");
+    return { route, editor, typing, original };
+  }
+
+  it("keeps a later change from another tab when the owner typed only under an earlier message", async () => {
+    const workspaceId = `workspace_canvas_merge_earlier_message_${language}`;
+    const { route, editor, typing } = await keystrokeUnderAnEarlierMessage(workspaceId);
+    const revision = route.revision();
+
+    // No keystroke after this message: leaving keeps the other tab's text.
+    typing.blur();
+    await waitFor(
+      () => canvasText(editor.host, title)?.textContent === "Third headline",
+      "the third headline on the canvas",
+    );
+    await settle();
+    expect(fieldText(route.stored(), title, language)).toBe("Third headline");
+    expect(route.revision()).toBe(revision);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves the owner's text after a keystroke under the current message, after an earlier message went", async () => {
+    const workspaceId = `workspace_canvas_merge_current_message_${language}`;
+    const { route, editor, typing, original } = await keystrokeUnderAnEarlierMessage(workspaceId);
+
+    // A keystroke after this message: the owner's text wins on leaving.
+    await userEvent.keyboard("s{Backspace}");
+    expect(typing.textContent).toBe(original);
+    typing.blur();
+    await waitFor(
+      () => fieldText(route.stored(), title, language) === original,
+      "the owner's title to be saved",
+    );
+    expect(canvasText(editor.host, title)?.textContent).toBe(original);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("never shows the message on a text with no conflict", async () => {
     const workspaceId = `workspace_canvas_merge_none_${language}`;
     await clearContentEditorOutbox(workspaceId);

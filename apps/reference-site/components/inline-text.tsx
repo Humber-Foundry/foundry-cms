@@ -107,10 +107,19 @@ export function InlineText({
   // owner makes: typing, deleting, pasting, undo, and IME input. A visit
   // with no input commits nothing, whatever the read gives (#357).
   const changed = useRef(false);
-  // True when the owner typed after the message showed. From that keystroke
-  // the owner's text wins, also when it is the text from before the other
-  // tab's change.
+  // True when the owner typed after the message on screen now showed. From
+  // that keystroke the owner's text wins, also when it is the text from
+  // before the other tab's change. Only setMessage clears it.
   const typedAfterMessage = useRef(false);
+
+  /**
+   * Shows or clears the message. A keystroke counts only for the message
+   * on screen now, so each new message and each clear starts again.
+   */
+  const setMessage = (shown: boolean) => {
+    typedAfterMessage.current = false;
+    setChangedElsewhere(shown);
+  };
 
   // Puck treats a press on the canvas as the start of a section drag; the
   // portal makes this element interactive instead, exactly like the rich-text
@@ -154,21 +163,21 @@ export function InlineText({
         element.textContent = textForValue(value);
       }
       lastCommitted.current = value;
-      setChangedElsewhere(false);
+      setMessage(false);
       return;
     }
     // The text has the caret. A new value that the text already shows, or
     // that it started from, is no change made elsewhere.
     if (value === lastCommitted.current) {
-      setChangedElsewhere(false);
+      setMessage(false);
       return;
     }
     if (readValue() === value) {
       lastCommitted.current = value;
-      setChangedElsewhere(false);
+      setMessage(false);
       return;
     }
-    setChangedElsewhere(true);
+    setMessage(true);
     // readValue and ownerIsHere read the elements only, so they are left out
     // of the dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -186,8 +195,7 @@ export function InlineText({
     }
     lastCommitted.current = latest;
     changed.current = false;
-    typedAfterMessage.current = false;
-    setChangedElsewhere(false);
+    setMessage(false);
   };
 
   /**
@@ -278,10 +286,9 @@ export function InlineText({
         next !== lastCommitted.current || typedAfterMessage.current;
       if (ownerTextWins && next !== latestValue.current) {
         changed.current = false;
-        typedAfterMessage.current = false;
         if (onCommit(next)) {
           lastCommitted.current = next;
-          setChangedElsewhere(false);
+          setMessage(false);
           return;
         }
       }
@@ -331,7 +338,6 @@ export function InlineText({
         // typing is still in the text and is not sent yet.
         if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
-        typedAfterMessage.current = false;
         onSelectSection?.();
       }}
       onInput={() => {
