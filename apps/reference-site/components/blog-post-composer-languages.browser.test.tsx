@@ -355,7 +355,7 @@ describe("the post composer in each language (#398)", () => {
     ]);
   });
 
-  it("marks a French text with no basis Not checked yet, and a save of another field keeps it with no basis (#391)", async () => {
+  it("marks a French text with no basis Not checked yet, and a save of another field does not send it (#391)", async () => {
     const translated = setTranslation(site(["en", "fr"]), "fr", `${postId}.title`, "Notes de marée");
     // The French title was not checked against any English text.
     const definition: SiteDefinition = {
