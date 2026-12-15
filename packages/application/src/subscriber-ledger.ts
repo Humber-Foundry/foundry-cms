@@ -457,9 +457,15 @@ export function createSubscriberLedgerApplication({
   }) {
     validateEventTimestamp(occurredAt);
     const recordedAt = clock().toISOString();
+    // Erasure removes the language as it removes the email (#304, ADR-0071).
+    const { preferredLanguage, ...withoutLanguage } = subscriber;
     return store.appendEvent({
       subscriber: {
-        ...subscriber,
+        ...(reason === "erased"
+          ? withoutLanguage
+          : preferredLanguage === undefined
+            ? withoutLanguage
+            : { ...withoutLanguage, preferredLanguage }),
         email: reason === "erased" ? null : subscriber.email,
         state: moreRestrictiveState(subscriber.state, reason),
         updatedAt: recordedAt,
