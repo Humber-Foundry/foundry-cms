@@ -988,4 +988,202 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
   });
+
+  describe("in a side-panel field", () => {
+    const newsletterTitle = "section_newsletter.props.title";
+
+    /**
+     * Selects the newsletter section, types in its title field in the side
+     * panel, and lets another tab change the same field, or another field.
+     */
+    async function typedPanelTitle(workspaceId: string, changed: string, elsewhereText: string) {
+      await clearContentEditorOutbox(workspaceId);
+      const start = startSite(language);
+      const route = fakeRevisionsRoute(start);
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+      await userEvent.click(canvasOf(editor.host)!.getElementById("section_newsletter_title")!);
+      await waitFor(
+        () => panelInput(editor.host, newsletterTitle) !== null,
+        "the newsletter title field",
+      );
+      await userEvent.click(panelInput(editor.host, newsletterTitle)!);
+      const field = panelInput(editor.host, newsletterTitle)!;
+      await userEvent.type(field, " now");
+      const typed = field.value;
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === typed,
+        "the typed title to be saved",
+      );
+      const elsewhere = withFieldText(route.stored(), changed, language, elsewhereText);
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      return { route, editor, field, typed };
+    }
+
+    function panelMessage(host: HTMLElement): HTMLElement | null {
+      return (
+        [
+          ...host.querySelectorAll<HTMLElement>(
+            `[data-field-path="${newsletterTitle}"] [data-changed-elsewhere]`,
+          ),
+        ].find((element) => element.textContent?.includes(changedElsewhere) === true) ?? null
+      );
+    }
+
+    function panelLoadButton(host: HTMLElement): HTMLButtonElement | undefined {
+      return [...(panelMessage(host)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+        (button) => button.textContent?.trim() === useOtherTabText,
+      );
+    }
+
+    it("shows the message on the field, and the button loads the other tab's text with the caret at the end", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_load_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+      expect(field.value).toBe(typed);
+      expect(field.ownerDocument.activeElement).toBe(field);
+
+      await userEvent.click(panelLoadButton(editor.host)!);
+      await waitFor(() => field.value === "Title from another tab", "the other tab's title in the field");
+      await waitFor(() => field.ownerDocument.activeElement === field, "the caret back in the field");
+      expect(field.selectionStart).toBe("Title from another tab".length);
+      expect(panelMessage(editor.host)).toBeNull();
+      await settle();
+      expect(fieldText(route.stored(), newsletterTitle, language)).toBe("Title from another tab");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("saves a keystroke after the message as one undo step, and Undo brings back the other tab's text", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_undo_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+
+      await userEvent.keyboard("!");
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === `${typed}!`,
+        "the owner's text to be saved",
+      );
+      // The message stays until the owner leaves the field.
+      expect(panelMessage(editor.host)).not.toBeNull();
+      field.blur();
+      await waitFor(() => panelMessage(editor.host) === null, "the message to go on leaving");
+
+      await userEvent.click(undoButton(editor.host));
+      await waitFor(
+        () => fieldText(route.stored(), newsletterTitle, language) === "Title from another tab",
+        "the other tab's title after one Undo",
+      );
+      // Undo draws the page again, so the canvas shows the text.
+      await waitFor(
+        () =>
+          canvasOf(editor.host)?.getElementById("section_newsletter_title")?.textContent ===
+          "Title from another tab",
+        "the other tab's title on the canvas",
+      );
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("never shows the message when another tab changed another field or saved the same text", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_none_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        eyebrow,
+        "Eyebrow from another tab",
+      );
+      await waitFor(
+        () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+        "the other tab's eyebrow on the canvas",
+      );
+      const same = withFieldText(route.stored(), newsletterTitle, language, typed);
+      editor.receive(same, route.saveElsewhere(same));
+      await settle();
+      expect(panelMessage(editor.host)).toBeNull();
+      expect(field.value).toBe(typed);
+      expect(field.ownerDocument.activeElement).toBe(field);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("lets a keyboard owner Tab to the button and back without a change, and Enter loads the other tab's text", async () => {
+      const workspaceId = `workspace_canvas_merge_panel_key_${language}`;
+      const { route, editor, field, typed } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => field.ownerDocument.activeElement === panelLoadButton(editor.host),
+        "the focus on the button",
+      );
+      await settle();
+      expect(field.value).toBe(typed);
+      expect(fieldText(route.stored(), newsletterTitle, language)).toBe("Title from another tab");
+
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await waitFor(() => field.ownerDocument.activeElement === field, "the focus back in the field");
+      await settle();
+      expect(field.value).toBe(typed);
+      expect(panelMessage(editor.host)).not.toBeNull();
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => field.ownerDocument.activeElement === panelLoadButton(editor.host),
+        "the focus on the button again",
+      );
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => field.value === "Title from another tab", "the other tab's title in the field");
+      await waitFor(() => field.ownerDocument.activeElement === field, "the caret back in the field");
+      expect(panelMessage(editor.host)).toBeNull();
+      await settle();
+      expect(fieldText(route.stored(), newsletterTitle, language)).toBe("Title from another tab");
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    // Tab from the button goes to the next field in the panel. Focus can
+    // also go to something that is not a panel field, such as the page.
+    it.each([
+      { way: "Tab", leave: () => userEvent.keyboard("{Tab}") },
+      {
+        way: "a blur",
+        leave: async () => (document.activeElement as HTMLElement).blur(),
+      },
+    ])("takes a later change from another tab after the owner leaves the button by $way", async ({ way, leave }) => {
+      const workspaceId = `workspace_canvas_merge_panel_past_${way === "Tab" ? "tab" : "blur"}_${language}`;
+      const { route, editor, field } = await typedPanelTitle(
+        workspaceId,
+        newsletterTitle,
+        "Title from another tab",
+      );
+      await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
+
+      await userEvent.keyboard("{Tab}");
+      await waitFor(
+        () => field.ownerDocument.activeElement === panelLoadButton(editor.host),
+        "the focus on the button",
+      );
+      await leave();
+      await waitFor(() => panelMessage(editor.host) === null, "the message to go on leaving");
+      expect(field.contains(field.ownerDocument.activeElement)).toBe(false);
+
+      const second = withFieldText(route.stored(), newsletterTitle, language, "Second title from another tab");
+      editor.receive(second, route.saveElsewhere(second));
+      await waitFor(
+        () => field.value === "Second title from another tab",
+        "the second change in the field",
+      );
+      await settle();
+      expect(panelMessage(editor.host)).toBeNull();
+      await clearContentEditorOutbox(workspaceId);
+    });
+  });
 });

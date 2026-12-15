@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,11 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  isDomNode,
+} from "./changed-elsewhere-notice";
 import { InlineText, MissingTranslationText, OutOfDateMark } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
@@ -209,18 +215,121 @@ function useSelectedSectionFieldPath(name: string): string | undefined {
   return inlineFieldPath(page, section, name.replace(/\[(\d+)\]/gu, ".$1"));
 }
 
-/** A plain text field of the selected section, in the side panel. */
+/**
+ * A plain text field of the selected section, in the side panel. Puck gives
+ * a text field its value and `onChange`; the rich-text body handles another
+ * tab's change itself, so it gives neither.
+ */
 function PanelTextField({
   name,
+  value,
+  onChange,
   children,
 }: {
   name: string;
+  value?: unknown;
+  onChange?(value: unknown): void;
   children: ReactNode;
 }) {
   return (
     <TranslatableTextHolder fieldPath={useSelectedSectionFieldPath(name)}>
-      {children}
+      {onChange === undefined ? (
+        children
+      ) : (
+        <PanelChangedElsewhere
+          value={typeof value === "string" ? value : ""}
+          onChange={onChange}
+        >
+          {children}
+        </PanelChangedElsewhere>
+      )}
     </TranslatableTextHolder>
+  );
+}
+
+/**
+ * Another tab's change to a side-panel text field that has the caret
+ * (#427). Puck does not write a new value into a field that has the caret,
+ * so the owner's typing stays. A message then says another tab changed the
+ * text, with a button that loads it. The owner's next keystroke sends the
+ * owner's text, as one undo step. The message stays until the owner leaves
+ * the field and its button.
+ */
+function PanelChangedElsewhere({
+  value,
+  onChange,
+  children,
+}: {
+  value: string;
+  onChange(value: unknown): void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const otherTabValue = useRef(value);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const field = () =>
+    box.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      "input, textarea",
+    ) ?? null;
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    const input = field();
+    if (element === null || input === null) return;
+    if (!element.contains(element.ownerDocument.activeElement)) {
+      setChangedElsewhere(false);
+    } else if (input.value !== value) {
+      otherTabValue.current = value;
+      setChangedElsewhere(true);
+    }
+  }, [value]);
+
+  /**
+   * Puck loads the page's value into a field only while the field does not
+   * have the caret. So the button leaves the field, sends the other tab's
+   * text again if the owner typed after it came (one new undo step), and
+   * puts the caret back at the end when the field shows the text.
+   */
+  const loadOtherTabText = () => {
+    const input = field();
+    if (input === null) return;
+    const text = otherTabValue.current;
+    setChangedElsewhere(false);
+    (input.ownerDocument.activeElement as HTMLElement | null)?.blur();
+    if (value !== text) onChange(text);
+    let frames = 0;
+    const putCaretBack = () => {
+      if (input.value !== text && frames++ < 10) {
+        requestAnimationFrame(putCaretBack);
+        return;
+      }
+      input.focus();
+      input.setSelectionRange(text.length, text.length);
+    };
+    requestAnimationFrame(putCaretBack);
+  };
+
+  return (
+    <div
+      ref={box}
+      style={{ display: "contents" }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (isDomNode(next) && box.current?.contains(next) === true) {
+          // Between the field and its button, the owner is still in the
+          // field: Puck must not load the page's value into it yet.
+          event.stopPropagation();
+          return;
+        }
+        setChangedElsewhere(false);
+      }}
+    >
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
+      {children}
+      {changedElsewhere ? (
+        <ChangedElsewhereNotice onUseOtherTabText={loadOtherTabText} />
+      ) : null}
+    </div>
   );
 }
 
