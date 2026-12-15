@@ -4,7 +4,7 @@ import { createBlogPostArtifactFingerprints } from "@humber-foundry/application"
 
 import { CampaignList } from "@/components/campaign-list";
 import { campaignListEntries } from "@/src/campaign-list-entries";
-import { loadCampaignRequestContext } from "@/src/campaign-runtime";
+import { loadDashboardCampaignRequestContext } from "@/src/dashboard-request-contexts";
 import { loadPendingCampaignScheduleRequests } from "@/src/campaign-schedule-request-runtime";
 import {
   loadDashboardWorkspace,
@@ -38,7 +38,7 @@ export default async function DashboardCampaignsPage({
   const definition = await loadPublishedDefinition();
   const mutationToken = await loadMutationToken();
 
-  const campaignContext = await loadCampaignRequestContext(await headers());
+  const campaignContext = await loadDashboardCampaignRequestContext(await headers());
   const campaigns = await campaignContext.application.queries.listCampaigns({
     actor: access.identity,
   });

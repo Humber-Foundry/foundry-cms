@@ -22,8 +22,38 @@ import {
 import { campaignListEntries } from "../../../../src/campaign-list-entries";
 import { formatDashboardMoment } from "../../../../src/dashboard-time";
 import { loadPendingCampaignScheduleRequests } from "../../../../src/campaign-schedule-request-runtime";
+import {
+  AccessIdentityError,
+  AccessIdentityUnavailableError,
+} from "../../../../src/access-identity";
+import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
 import { verifyHumanMutation } from "../../../../src/human-mutation-runtime";
+import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
 import { loadSiteTimeZone } from "../../../../src/site-time-zone";
+
+/**
+ * The answer when the person cannot be loaded or the request check fails.
+ * These are the answers the other dashboard API routes give (#413). Without
+ * them, a missing or invalid Access identity escaped the route as a 500.
+ */
+function requestCheckResponse(error: unknown): Response | null {
+  if (
+    error instanceof AccessIdentityError ||
+    error instanceof HumanRequestIntegrityError
+  ) {
+    return Response.json({ error: "request_check_failed" }, { status: 403 });
+  }
+  if (
+    error instanceof AccessIdentityUnavailableError ||
+    error instanceof HumanAccessConfigurationError
+  ) {
+    return Response.json(
+      { error: "request_check_unavailable" },
+      { status: 503 },
+    );
+  }
+  return null;
+}
 
 type CampaignCommand =
   | Readonly<{
@@ -579,6 +609,8 @@ export async function GET(request: Request) {
       { headers: { "cache-control": "private, no-store" } },
     );
   } catch (error) {
+    const refused = requestCheckResponse(error);
+    if (refused !== null) return refused;
     if (
       error instanceof AccessDeniedError ||
       error instanceof CampaignNotFoundError
@@ -818,6 +850,8 @@ export async function POST(request: Request) {
       headers: { "cache-control": "private, no-store" },
     });
   } catch (error) {
+    const refused = requestCheckResponse(error);
+    if (refused !== null) return refused;
     if (error instanceof AccessDeniedError) {
       // Only an Owner may originate bulk authority, so naming that requirement
       // tells an Editor or agent what is missing rather than only that it was
