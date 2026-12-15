@@ -16,8 +16,8 @@ vi.mock("../../../../src/newsletter-signup-runtime", () => ({
     requestSignup: mocks.requestSignup,
   }),
 }));
-vi.mock("../../../../foundry/newsletter-consent-wordings", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../../foundry/newsletter-consent-wordings")>()),
+vi.mock("../../../../src/newsletter-consent-wordings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../src/newsletter-consent-wordings")>()),
   newsletterConsentWordings: () => [
     { pageLanguage: "en", wording: consentWording, wordingLanguage: "en" },
     { pageLanguage: "fr", wording: frenchConsentWording, wordingLanguage: "fr" },

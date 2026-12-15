@@ -44,7 +44,7 @@
 >
 > - The signup form sends the language of its page. The route takes the
 >   consent sentence only when a page in that language shows it
->   (`foundry/newsletter-consent-wordings.ts`). A body with no language is a
+>   (`src/newsletter-consent-wordings.ts`). A body with no language is a
 >   page from before #303 and counts as the default language.
 > - The fingerprint rule does not change: it is a fingerprint of the trimmed
 >   sentence alone. So every fingerprint stored before #303 stays the same, and

@@ -1,5 +1,7 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
+import { isLanguageTag } from "./language-tag";
+
 declare const publicFormIdBrand: unique symbol;
 
 export type PublicFormId = string & {
@@ -241,8 +243,6 @@ export type AcceptPublicFormCommand = Readonly<{
   pageLanguage?: string;
 }>;
 
-/** The longest page language a message may carry. A BCP 47 tag is shorter. */
-const pageLanguageMaximumLength = 35;
 
 export type PublicFormApplication = Readonly<{
   commands: Readonly<{
@@ -381,9 +381,7 @@ export function createPublicFormApplication({
           command.turnstileToken.length < 1 ||
           command.turnstileToken.length > 2_048 ||
           (command.pageLanguage !== undefined &&
-            (typeof command.pageLanguage !== "string" ||
-              command.pageLanguage.length < 1 ||
-              command.pageLanguage.length > pageLanguageMaximumLength))
+            !isLanguageTag(command.pageLanguage))
         ) {
           reject();
         }

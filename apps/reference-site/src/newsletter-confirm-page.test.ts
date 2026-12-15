@@ -20,8 +20,8 @@ function dependencies(confirm = vi.fn().mockResolvedValue({ outcome: "confirmed"
       ({ confirmSignup: confirm }) as unknown as Awaited<
         ReturnType<NewsletterConfirmPageDependencies["loadApplication"]>
       >,
-    language: "en",
-    languages: ["en", "fr"],
+    defaultLanguage: "en",
+    siteLanguages: ["en", "fr"],
   };
   return { value, confirm };
 }

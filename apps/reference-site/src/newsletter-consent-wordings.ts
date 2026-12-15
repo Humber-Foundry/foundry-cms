@@ -5,8 +5,8 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
-import { newsletterSignupComponent } from "./page-components";
-import { installedSiteDefinition } from "./site-definition";
+import { newsletterSignupComponent } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 /**
  * One consent sentence that one page language shows.
@@ -68,12 +68,15 @@ export function newsletterConsentWordingsOf(
             : translation.value;
         if (typeof note !== "string" || note.trim() === "") continue;
         const wording = note.trim();
-        const wordingLanguage = translation === undefined ? defaultLanguage : pageLanguage;
-        found.set(JSON.stringify([pageLanguage, wording]), {
-          pageLanguage,
-          wording,
-          wordingLanguage,
-        });
+        const key = JSON.stringify([pageLanguage, wording]);
+        // The same words can be the translation on one block and the
+        // default text on another. The owner wrote them as text of the page
+        // language, so the page language wins, whatever the block order.
+        const wordingLanguage =
+          translation !== undefined || found.get(key)?.wordingLanguage === pageLanguage
+            ? pageLanguage
+            : defaultLanguage;
+        found.set(key, { pageLanguage, wording, wordingLanguage });
       }
     }
   }

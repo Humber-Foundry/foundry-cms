@@ -284,6 +284,8 @@ describe("encrypted R2 form backup vault", () => {
       ["unknown-49", { ...row, page_language: null }],
       ["number-49", { ...row, page_language: 7 }],
       ["extra-49", { ...row, page_language: "fr", note: "x" }],
+      // A backup written before 0041 has no page language at all.
+      ["old-49", row],
     ] as const) {
       await backup.saveEncrypted({
         backupId,
@@ -299,6 +301,8 @@ describe("encrypted R2 form backup vault", () => {
     await expect(
       recovery.readDecrypted({ backupId: "unknown-49", siteId }),
     ).resolves.toMatchObject({ submissions: [{ page_language: null }] });
+    const old = await recovery.readDecrypted({ backupId: "old-49", siteId });
+    expect(old.submissions).toStrictEqual([row]);
     await expect(
       recovery.readDecrypted({ backupId: "number-49", siteId }),
     ).rejects.toThrow("public_form_privacy_recovery_backup_invalid");

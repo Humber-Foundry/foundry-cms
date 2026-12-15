@@ -34,9 +34,9 @@ import { productStringsFor } from "./product-strings";
 export type NewsletterConfirmPageDependencies = Readonly<{
   loadApplication(): Promise<NewsletterSignupApplication>;
   /** The default language of the site. See `newsletter-language.ts`. */
-  language: string;
+  defaultLanguage: string;
   /** The languages of the site. The link may name one of them. */
-  languages: ReadonlyArray<string>;
+  siteLanguages: ReadonlyArray<string>;
 }>;
 
 /**
@@ -49,10 +49,12 @@ export type NewsletterConfirmPageDependencies = Readonly<{
  */
 function pageLanguage(
   request: Request,
-  { language, languages }: NewsletterConfirmPageDependencies,
+  { defaultLanguage, siteLanguages }: NewsletterConfirmPageDependencies,
 ): string {
   const requested = new URL(request.url).searchParams.get("lang");
-  return requested !== null && languages.includes(requested) ? requested : language;
+  return requested !== null && siteLanguages.includes(requested)
+    ? requested
+    : defaultLanguage;
 }
 
 function pageFor(language: string) {

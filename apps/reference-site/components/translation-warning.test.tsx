@@ -56,14 +56,14 @@ describe("translation warning (#301)", () => {
             language: "fr",
             missing: 3,
             outOfDate: 0,
-            consentInDefaultLanguage: { count: 1, language: "en" },
+            consentInDefaultLanguage: { count: 2, language: "en" },
           },
         ]}
         pageHref={pageHref}
       />,
     );
     expect(markup).toContain(
-      "Home (French) — 3 texts to write. The newsletter signup asks for consent in English.",
+      "Home (French) — 3 texts to write. 2 consent sentences are in English.",
     );
     // A warning, never a block: the panel still says publishing is allowed.
     expect(markup).toContain("You can still publish");

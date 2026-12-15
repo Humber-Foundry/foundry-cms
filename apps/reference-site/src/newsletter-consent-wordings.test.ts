@@ -9,13 +9,13 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
-import { untranslatedTwoLanguageSite } from "../src/test-support/two-language-site";
+import { untranslatedTwoLanguageSite } from "./test-support/two-language-site";
 
 import {
   findNewsletterConsentWording,
   newsletterConsentWordingsOf,
 } from "./newsletter-consent-wordings";
-import { installedPageComponentRegistry, newsletterSignupComponent } from "./page-components";
+import { installedPageComponentRegistry, newsletterSignupComponent } from "../foundry/page-components";
 
 const englishSentence = "We send you the newsletter and nothing else.";
 const frenchSentence = "Nous vous envoyons l’infolettre et rien d’autre.";
@@ -123,6 +123,36 @@ describe("newsletterConsentWordingsOf", () => {
     const wordings = newsletterConsentWordingsOf(single);
     expect(wordings.every(({ pageLanguage }) => pageLanguage === "en")).toBe(true);
     expect(wordings).toHaveLength(4);
+  });
+});
+
+describe("one sentence that is a translation on one page and default text on another", () => {
+  // The French text of `section_translated` is written to be the same words
+  // as the untranslated sentence of `section_untranslated`. A French page
+  // then shows those words both as French text and as English text.
+  function siteWithTwinSentence(): SiteDefinition {
+    const definition = siteWithSignups();
+    const about = definition.pages.find(({ id }) => id === "page_about")!;
+    return setTranslation(
+      definition,
+      "fr",
+      `${pageFieldPath(about, "section_translated")}.props.consentNote`,
+      untranslatedSentence,
+      installedPageComponentRegistry,
+    );
+  }
+
+  it("records the page language whatever the order of the blocks (#303)", () => {
+    const definition = siteWithTwinSentence();
+    const reversed = {
+      ...definition,
+      pages: definition.pages.map((page) => ({ ...page, sections: [...page.sections].reverse() })),
+    };
+    for (const candidate of [definition, reversed]) {
+      expect(
+        findNewsletterConsentWording(newsletterConsentWordingsOf(candidate), "fr", untranslatedSentence),
+      ).toEqual({ wording: untranslatedSentence, wordingLanguage: "fr" });
+    }
   });
 });
 

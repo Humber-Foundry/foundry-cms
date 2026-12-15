@@ -1,6 +1,7 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import { sha256Text } from "./deterministic-hash";
+import { isLanguageTag } from "./language-tag";
 
 import {
   InvalidSubscriberEmailError,
@@ -313,14 +314,9 @@ function validateDisclosure(disclosure: NewsletterSignupDisclosure) {
   }
 }
 
-const languageTagPattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
-
-/** Absent, or a short BCP 47-shaped tag. The route checks the site languages. */
+/** Absent, or a language tag. The route checks the site languages. */
 function isOptionalLanguage(value: unknown): value is string | undefined {
-  return (
-    value === undefined ||
-    (typeof value === "string" && value.length <= 35 && languageTagPattern.test(value))
-  );
+  return value === undefined || isLanguageTag(value);
 }
 
 /**

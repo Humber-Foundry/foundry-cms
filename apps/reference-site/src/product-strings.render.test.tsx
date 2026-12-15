@@ -205,7 +205,7 @@ describe("each product string, rendered in fr", () => {
   });
 
   it("draws every state of the confirmation page", async () => {
-    const options = { language: "fr", languages: ["fr"], loadApplication: async () => { throw new Error("not_used"); } };
+    const options = { defaultLanguage: "fr", siteLanguages: ["fr"], loadApplication: async () => { throw new Error("not_used"); } };
     const pages = [
       newsletterConfirmPage(
         new Request("https://example.test/newsletter/confirm"),

@@ -83,7 +83,7 @@ function retryableStatus(status: number) {
 export function createBrevoNewsletterConfirmationSender({
   apiKey,
   senders,
-  language,
+  defaultLanguage,
   fetcher = fetch,
   baseUrl = defaultBaseUrl,
 }: {
@@ -94,7 +94,7 @@ export function createBrevoNewsletterConfirmationSender({
    * language, and in this language when it has none (a signup from before
    * #303).
    */
-  language: string;
+  defaultLanguage: string;
   fetcher?: Fetcher;
   baseUrl?: string;
 }): NewsletterConfirmationSender {
@@ -111,7 +111,7 @@ export function createBrevoNewsletterConfirmationSender({
       }
       const { subject, text } = newsletterConfirmationEmail(
         message,
-        message.language ?? language,
+        message.language ?? defaultLanguage,
       );
       let response: Response;
       try {

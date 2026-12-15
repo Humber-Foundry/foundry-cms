@@ -93,12 +93,13 @@ export function translationNeedLine(need: ContentTranslationNeed): string {
     ...(need.missing > 0 ? [textCountPhrase(need.missing, "to write")] : []),
     ...(need.outOfDate > 0 ? [textCountPhrase(need.outOfDate, "to check")] : []),
   ];
+  const consentNeed = need.consentInDefaultLanguage;
   const consent =
-    need.consentInDefaultLanguage === undefined
+    consentNeed === undefined
       ? ""
-      : `. The newsletter signup asks for consent in ${languageName(
-          need.consentInDefaultLanguage.language,
-        )}.`;
+      : `. ${consentNeed.count} consent ${
+          consentNeed.count === 1 ? "sentence is" : "sentences are"
+        } in ${languageName(consentNeed.language)}.`;
   return `${need.title} (${languageName(need.language)}) — ${parts.join(", ")}${consent}`;
 }
 

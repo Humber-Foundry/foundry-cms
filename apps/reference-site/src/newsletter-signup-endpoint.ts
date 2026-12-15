@@ -6,7 +6,7 @@ import {
 import {
   findNewsletterConsentWording,
   newsletterConsentWordings,
-} from "../foundry/newsletter-consent-wordings";
+} from "./newsletter-consent-wordings";
 
 import {
   newsletterSignupMaximumBodySize,

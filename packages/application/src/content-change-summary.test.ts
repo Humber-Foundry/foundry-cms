@@ -910,7 +910,7 @@ describe("a consent sentence with no translation (#303)", () => {
     const need = about(withSignup)!;
     expect(need.consentInDefaultLanguage).toEqual({ count: 1, language: "en" });
     expect(translationNeedLine(need)).toMatch(
-      /^About us \(French\) — \d+ texts to write\. The newsletter signup asks for consent in English\.$/u,
+      /^About us \(French\) — \d+ texts to write\. 1 consent sentence is in English\.$/u,
     );
   });
 

@@ -114,8 +114,8 @@ function confirmDependencies(
   return {
     loadApplication: async () =>
       newsletterSignupApplicationFromBindings(environment),
-    language: newsletterLanguage,
-    languages: newsletterLanguages,
+    defaultLanguage: newsletterLanguage,
+    siteLanguages: newsletterLanguages,
   };
 }
 

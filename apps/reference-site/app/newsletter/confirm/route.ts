@@ -13,8 +13,8 @@ import { newsletterLanguage, newsletterLanguages } from "../../../src/newsletter
  */
 const dependencies: NewsletterConfirmPageDependencies = {
   loadApplication: loadNewsletterSignupApplication,
-  language: newsletterLanguage,
-  languages: newsletterLanguages,
+  defaultLanguage: newsletterLanguage,
+  siteLanguages: newsletterLanguages,
 };
 
 export async function GET(request: Request) {
