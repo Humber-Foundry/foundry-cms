@@ -4604,6 +4604,56 @@ describe("MCP blog writes in one language", () => {
     }
   });
 
+  it("stores the languages of foundry.blog.create by the page rule (#398)", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-blog-create-languages" },
+        context,
+      ),
+    );
+    const current = () =>
+      fixtureValue.workspaces
+        .get(workspaceId)!
+        .queries.getCurrent()
+        .then(({ definition }) => definition);
+
+    // Every site language: stored as no list, which means every language.
+    const every = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-languages-every",
+          post: { ...post, languages: ["fr", "en"] },
+        },
+        context,
+      ),
+    );
+    expect("languages" in stored(await current(), every.postId)).toBe(false);
+
+    // French only: stored as it is.
+    const frenchOnly = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        principalValue,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "create-blog-languages-french",
+          post: { ...french, slug: "journee-portes-ouvertes", languages: ["fr"] },
+          language: "fr",
+        },
+        context,
+      ),
+    );
+    expect(stored(await current(), frenchOnly.postId).languages).toEqual(["fr"]);
+  });
+
   it("refuses a French create that would show the post in English too, and writes nothing", async () => {
     const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
       siteDefinition: twoLanguages,

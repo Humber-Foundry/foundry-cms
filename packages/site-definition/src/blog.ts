@@ -56,6 +56,8 @@ export function createBlogPostDefinition(
   if (definition.blog.posts.some(({ slug }) => slug === post.slug)) {
     throw new BlogPostSchemaError("slug_already_exists");
   }
+  const { languages: given, ...fields } = post;
+  const languages = postLanguages(definition, given);
   return requireValid({
     ...definition,
     blog: {
@@ -63,7 +65,8 @@ export function createBlogPostDefinition(
       posts: [
         ...definition.blog.posts,
         {
-          ...post,
+          ...fields,
+          ...(languages === undefined ? {} : { languages }),
           revision: 1,
           collectionState: "active",
           targetVisibility: "public",
@@ -77,7 +80,8 @@ export function createBlogPostDefinition(
  * The `languages` a post stores. A list that names every site language is
  * stored as no list, because no list means every language (ADR-0056). So a
  * post the owner shows in every language again has the same stored form as
- * a post that was never limited (#398).
+ * a post that was never limited (#398). The create and the edit of a post
+ * both store their list through it.
  */
 function postLanguages(
   definition: SiteDefinition,
