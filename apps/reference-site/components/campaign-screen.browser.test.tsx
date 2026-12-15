@@ -887,6 +887,32 @@ describe("one campaign's screen, browser acceptance", () => {
     );
   });
 
+  it("shows a send the link check stopped as a failed send with the Owner's words (ADR-0071)", async () => {
+    // The state report gives `blocked` and the sentence for
+    // `bulk_send_link_cannot_open` (campaignBulkStateReport).
+    const notSent =
+      "This campaign was not sent, because it has a link that cannot open " +
+      "in an email. It cannot be sent again. Make a new campaign to send " +
+      "this text.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000001",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: "2026-09-25T16:00:00.000Z",
+      recipientCount: null,
+      detail: notSent,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${notSent}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeDefined();
+  });
+
   it("tells an Editor which steps belong to the site owner", async () => {
     const server = fakeNewsletterServer();
     const host = mount(server.revision, "editor");

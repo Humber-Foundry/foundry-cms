@@ -490,9 +490,10 @@ export type CampaignBulkStateStore = Readonly<{
     now: string;
   }): Promise<void>;
   /**
-   * End a send that was refused before any provider request as `blocked`,
-   * the state a send stopped before the provider already takes. Its `detail`
-   * names the reason, and the dashboard shows it as a failed send. Only this
+   * End a send that was refused before any provider request as `blocked`.
+   * `blocked` is the existing state for a send stopped before any provider
+   * request. Its `detail` names the reason, and the dashboard shows it as a
+   * failed send. Only this
    * executor's own lease on an operation still in `preparing`, with no
    * provider proof, can be ended this way. Anything else is refused with
    * `bulk_execution_lease_lost`.
@@ -968,7 +969,7 @@ export const bulkSendLinkCannotOpenSentence =
 /**
  * Refuse a stored revision that still holds a link that starts with `/`.
  * Approval, scheduling and a send now refuse it while the Owner is present;
- * the bulk send records it as a failed send instead (ADR-0071).
+ * the bulk send ends the operation as `blocked` instead (ADR-0071).
  */
 function requireLinksThatOpen(revision: CampaignRevision) {
   if (campaignRevisionHasLinkThatCannotOpen(revision)) {

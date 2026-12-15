@@ -220,8 +220,8 @@ The text differs from the one above because a campaign has at most one send
 operation (`campaign_bulk_send_one_logical_operation`, migration 0023), and
 that operation stays bound to the old revision. After a save, the blocked
 operation can never be claimed again, and no new one can be made. The same
-dead end already exists for an operation blocked by an edit
-(`campaign_revision_changed`). Foundry has no command that copies a
+refusal, with no way to send again, already exists for an operation
+blocked by an edit (`campaign_revision_changed`). Foundry has no command that copies a
 campaign. [#440](https://github.com/Humber-Foundry/foundry-cms/issues/440)
 tracks a way to send such a campaign again.
 
