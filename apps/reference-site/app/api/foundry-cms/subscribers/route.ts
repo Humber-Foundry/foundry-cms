@@ -1,10 +1,10 @@
 import {
   AccessDeniedError,
-  ErasedSubscriberError,
+  isErasedSubscriberError,
   InvalidSubscriberEventTimestampError,
   InvalidSubscriberEmailError,
   MissingConsentEvidenceError,
-  SubscriberAlreadyExistsError,
+  isSubscriberAlreadyExistsError,
   SubscriberNotFoundError,
   type ConsentEvidence,
   type SuppressionReason,
@@ -115,13 +115,13 @@ function subscriberErrorResponse(error: unknown): Response | null {
   if (error instanceof SubscriberNotFoundError) {
     return Response.json({ error: "subscriber_not_found" }, { status: 404 });
   }
-  if (error instanceof SubscriberAlreadyExistsError) {
+  if (isSubscriberAlreadyExistsError(error)) {
     return Response.json(
       { error: "subscriber_already_exists" },
       { status: 409 },
     );
   }
-  if (error instanceof ErasedSubscriberError) {
+  if (isErasedSubscriberError(error)) {
     return Response.json(
       { error: "erased_subscriber_cannot_be_reactivated" },
       { status: 409 },

@@ -5,6 +5,7 @@ import {
   MediaMutationInProgressError,
   MediaAssetReferencedError,
 } from "@humber-foundry/application";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 import { AccessIdentityUnavailableError } from "../../../../src/access-identity";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
 
@@ -932,6 +933,83 @@ describe("media endpoint", () => {
       usages: ["another_members_draft"],
     });
     expect(mocks.delete).toHaveBeenCalledOnce();
+  });
+
+  describe("an error thrown by another module copy of the application package", () => {
+    // The development media stores live on `globalThis` and can throw another
+    // module copy's error class (#409). The route still answers with the
+    // error's 4xx and reads the same fields.
+    type OtherCopy = Awaited<ReturnType<typeof loadSecondApplicationCopy>>;
+    it.each<[string, (copy: OtherCopy) => Error, number, unknown]>([
+      [
+        "MediaAssetReferencedError",
+        (copy) =>
+          new copy.MediaAssetReferencedError("asset_french" as never, 1, [
+            { kind: "published" },
+          ]),
+        409,
+        {
+          error: "media_asset_referenced",
+          references: 1,
+          usages: ["published_site"],
+        },
+      ],
+      [
+        "MediaOccurrenceConflictError",
+        (copy) => new copy.MediaOccurrenceConflictError(4),
+        409,
+        { error: "media_revision_conflict", currentRevision: 4 },
+      ],
+      [
+        "MediaValidationError",
+        (copy) => new copy.MediaValidationError("assetId"),
+        422,
+        { error: "validation_failed" },
+      ],
+      [
+        "MediaSiteAccessError",
+        (copy) => new copy.MediaSiteAccessError(),
+        403,
+        { error: "request_check_failed" },
+      ],
+      [
+        "ContentWorkspaceAccessError",
+        (copy) => new copy.ContentWorkspaceAccessError(),
+        403,
+        { error: "request_check_failed" },
+      ],
+      [
+        "ContentRevisionConflictError",
+        (copy) => new copy.ContentRevisionConflictError(5),
+        409,
+        { error: "content_revision_conflict", currentRevision: 5 },
+      ],
+      [
+        "ContentRevisionValidationError",
+        (copy) => new copy.ContentRevisionValidationError({ assetId: "Choose a photo." }),
+        422,
+        { error: "validation_failed", fields: { assetId: "Choose a photo." } },
+      ],
+    ])("maps another copy's %s on a delete", async (_name, makeError, status, body) => {
+      const otherCopy = await loadSecondApplicationCopy();
+      mocks.delete.mockRejectedValue(makeError(otherCopy));
+
+      const response = await POST(
+        new Request("https://foundry.example/api/foundry-cms/media", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": "delete-other-copy-0001",
+          },
+          body: JSON.stringify({ operation: "delete", assetId: "asset_french" }),
+        }),
+      );
+
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status,
+        body,
+      });
+    });
   });
 
   it("deletes a photo that neither the published site nor the caller's draft uses", async () => {

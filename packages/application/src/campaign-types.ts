@@ -9,6 +9,7 @@ import type {
 
 import type { CampaignChannelConfigurationState } from "./campaign-channel-state";
 import type { ExternalHumanIdentity } from "./human-access";
+import { brandErrorClass } from "./error-brand";
 
 declare const campaignIdBrand: unique symbol;
 declare const campaignRevisionIdBrand: unique symbol;
@@ -448,6 +449,12 @@ export class CampaignValidationError extends Error {
   }
 }
 
+/** True for a CampaignValidationError from any module copy (ADR-0067). */
+export const isCampaignValidationError = brandErrorClass(
+  CampaignValidationError,
+  "CampaignValidationError",
+);
+
 export class CampaignIdempotencyError extends Error {
   readonly code:
     | "campaign_idempotency_key_invalid"
@@ -459,6 +466,12 @@ export class CampaignIdempotencyError extends Error {
     this.code = code;
   }
 }
+
+/** True for a CampaignIdempotencyError from any module copy (ADR-0067). */
+export const isCampaignIdempotencyError = brandErrorClass(
+  CampaignIdempotencyError,
+  "CampaignIdempotencyError",
+);
 
 export type NewsletterUnsubscribeResolution = Readonly<{
   identityKey: string;

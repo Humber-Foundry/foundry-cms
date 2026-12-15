@@ -12,6 +12,7 @@ import { sha256CanonicalJson } from "./deterministic-hash";
 
 import {
   ContentApprovalInvalidError,
+  ContentPublicationIdempotencyError,
   createContentActorId,
   createContentApprovalId,
   createContentPublicationId,
@@ -751,6 +752,33 @@ describe("MCP publication orchestration", () => {
         reason: "APPROVAL_REQUIRED",
       }),
     ]);
+  });
+
+  it("reports a reused key when another module copy's publication store refuses it", async () => {
+    // In development the publication store lives on `globalThis` and can
+    // throw another module copy's error class (#409, ADR-0067).
+    const { application, publish } = await fixture();
+    vi.resetModules();
+    const otherCopy = await import("./index");
+    expect(otherCopy.ContentPublicationIdempotencyError).not.toBe(
+      ContentPublicationIdempotencyError,
+    );
+    publish.mockImplementationOnce(() => {
+      throw new otherCopy.ContentPublicationIdempotencyError();
+    });
+
+    await expect(
+      application.requestPublication(
+        principal,
+        {
+          workspaceId,
+          revision: 1,
+          approvalId,
+          idempotencyKey: "99999999-9999-4999-8999-999999999999",
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
   });
 
   it("refuses to schedule an approval that is not a blog artifact", async () => {

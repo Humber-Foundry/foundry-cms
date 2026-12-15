@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 
 vi.mock("server-only", () => ({}));
 
@@ -352,6 +353,38 @@ describe("blog post operations endpoint", () => {
       postId,
       proposalId: "schedule_proposal_route",
       idempotencyKey: "route-decline-schedule-proposal",
+    });
+  });
+
+  it("answers 422 with the code and details of another copy's blog error", async () => {
+    // A development store can throw another module copy's error class
+    // (#409). The route still reads its code and details.
+    const otherCopy = await loadSecondApplicationCopy();
+    const application = await mocks.loadApplication();
+    application.commands.declineScheduleProposal.mockRejectedValue(
+      new otherCopy.BlogPostOperationError("schedule_proposal_not_found", {
+        proposalId: "schedule_proposal_unknown",
+      }),
+    );
+    mocks.loadApplication.mockResolvedValue(application);
+
+    const response = await POST(
+      request(
+        {
+          operation: "decline_schedule_proposal",
+          postId,
+          proposalId: "schedule_proposal_unknown",
+        },
+        "route-decline-other-copy",
+      ),
+    );
+
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 422,
+      body: {
+        error: "schedule_proposal_not_found",
+        details: { proposalId: "schedule_proposal_unknown" },
+      },
     });
   });
 });

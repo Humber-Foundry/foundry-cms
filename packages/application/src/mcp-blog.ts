@@ -1,5 +1,5 @@
 import {
-  BlogPostOperationError,
+  isBlogPostOperationError,
   resolvePostPublicationInstant,
   type BlogPostArchiveResult,
   type BlogPostOperationalState,
@@ -105,7 +105,7 @@ function blogOperationError(
   requiredScopes: ReadonlyArray<string>,
 ): McpReadError {
   if (error instanceof McpReadError) return error;
-  if (error instanceof BlogPostOperationError) {
+  if (isBlogPostOperationError(error)) {
     if (
       error.code === "mcp_blog_authority_required" ||
       error.code === "mcp_schedule_authority_required" ||

@@ -8,6 +8,7 @@ import type {
   ContentApprovalId,
 } from "./content-publication";
 import type { McpLinkedPublicationAudit } from "./mcp-read";
+import { brandErrorClass } from "./error-brand";
 
 export type BlogPostCollectionState = "active" | "archiving" | "archived";
 
@@ -228,6 +229,12 @@ export class BlogPostOperationError extends Error {
     this.name = "BlogPostOperationError";
   }
 }
+
+/** True for a BlogPostOperationError from any module copy (ADR-0067). */
+export const isBlogPostOperationError = brandErrorClass(
+  BlogPostOperationError,
+  "BlogPostOperationError",
+);
 
 export type BlogPostOperationsStore = Readonly<{
   findPost(
@@ -624,7 +631,7 @@ function requireResolvedCivilTime(input: {
       );
     }
   } catch (error) {
-    if (error instanceof BlogPostOperationError) {
+    if (isBlogPostOperationError(error)) {
       throw error;
     }
     throw new BlogPostOperationError("iana_time_zone_invalid");
@@ -676,7 +683,7 @@ export function createBlogPostOperationsApplication({
         ...input,
         outcome: "rejected",
         reasonCode:
-          error instanceof BlogPostOperationError
+          isBlogPostOperationError(error)
             ? error.code
             : "blog_post_operation_rejected",
         beforeState: before,
