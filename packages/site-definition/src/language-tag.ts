@@ -31,6 +31,10 @@ export function isLanguageTag(value: unknown): value is string {
  * `Hant`) and a two-letter region part in upper case (`ca` to `CA`). A
  * three-digit region and every other character are not changed.
  *
+ * It changes only the ASCII letters `A` to `Z` and `a` to `z`. A non-ASCII
+ * letter stays as it is, even one whose case mapping is an ASCII letter, such
+ * as U+212A KELVIN SIGN. So `isLanguageTag` still refuses it.
+ *
  * It does not trim, remove or add anything, and it refuses nothing. Call
  * `isLanguageTag` on the result.
  */
@@ -38,12 +42,22 @@ export function normalizeLanguageTag(value: string): string {
   return value
     .split("-")
     .map((part, index) => {
-      if (index === 0) return part.toLowerCase();
+      if (index === 0) return asciiLowerCase(part);
       if (/^[A-Za-z]{4}$/u.test(part)) {
-        return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+        return asciiUpperCase(part.slice(0, 1)) + asciiLowerCase(part.slice(1));
       }
-      if (/^[A-Za-z]{2}$/u.test(part)) return part.toUpperCase();
+      if (/^[A-Za-z]{2}$/u.test(part)) return asciiUpperCase(part);
       return part;
     })
     .join("-");
+}
+
+/** `text` with each ASCII capital letter in lower case. */
+function asciiLowerCase(text: string): string {
+  return text.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
+}
+
+/** `text` with each ASCII small letter in upper case. */
+function asciiUpperCase(text: string): string {
+  return text.replace(/[a-z]/gu, (letter) => letter.toUpperCase());
 }

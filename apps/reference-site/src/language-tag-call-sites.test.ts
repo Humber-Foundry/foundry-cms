@@ -94,6 +94,9 @@ const values = [
   "fr_CA",
   "",
   "x".repeat(36),
+  // U+212A KELVIN SIGN, which lower-cases to an ASCII `k`.
+  "\u212AO",
+  "\u212Aa-CA",
 ] as const;
 
 type Value = (typeof values)[number];
@@ -122,7 +125,9 @@ type CallSite = (typeof callSites)[number];
 
 /** The #303 rule refused only these values of the table. */
 function byRule303(value: Value): Outcome {
-  return ["fr_CA", "", "x".repeat(36)].includes(value) ? refused : kept(value);
+  return ["fr_CA", "", "x".repeat(36), "\u212AO", "\u212Aa-CA"].includes(value)
+    ? refused
+    : kept(value);
 }
 
 /** The Site Definition schema rule accepted only these values of the table. */

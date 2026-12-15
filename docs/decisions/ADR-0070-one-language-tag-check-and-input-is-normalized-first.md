@@ -42,8 +42,10 @@ public input, and it runs before the check.**
 3. `normalizeLanguageTag` changes only the case of a part: the language part
    in lower case, a four-letter script part in title case, a two-letter region
    part in upper case. A three-digit region and every other character stay
-   as they are. It refuses nothing, and running it twice gives the same
-   result. A value that is still not in the stored form after it is refused by
+   as they are. It changes only the ASCII letters `A` to `Z` and `a` to `z`:
+   a non-ASCII letter whose case mapping is an ASCII letter, such as U+212A
+   KELVIN SIGN, stays as it is, so the check refuses it. It refuses nothing,
+   and running it twice gives the same result. A value that is still not in the stored form after it is refused by
    `isLanguageTag`. It is never changed into some other tag.
 4. The public form service and the newsletter signup service normalize their
    language input, check it, and store the normalized tag. So a stored row
