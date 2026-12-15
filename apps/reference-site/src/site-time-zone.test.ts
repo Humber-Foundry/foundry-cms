@@ -30,6 +30,14 @@ describe("the site time zone", () => {
     expect(siteTimeZoneFrom({})).toBe("America/Vancouver");
   });
 
+  it("passes an empty setting through, as the schedules always have", () => {
+    // The MCP runtime has always read the setting with `??`, so an empty
+    // value is kept, not replaced. The dashboard reads it the same way, so the
+    // two can never name different zones. Changing this rule would change MCP
+    // output, which #390 must not do.
+    expect(siteTimeZoneFrom({ FOUNDRY_SITE_TIME_ZONE: "" })).toBe("");
+  });
+
   it("is read from the installation's environment", async () => {
     vi.stubEnv("NODE_ENV", "production");
     cloudflare.env = { FOUNDRY_SITE_TIME_ZONE: "Asia/Tokyo" };

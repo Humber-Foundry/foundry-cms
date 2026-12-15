@@ -77,13 +77,12 @@ export function McpConnectionTable({
             <span role="cell" className="state-label">
               {mcpConnectionStatusDisplayLabel[connection.status]}
               <small>
-                {connection.lastUsedAt === null ||
-                connection.lastUsedAtText === null ? (
+                {connection.lastUsedAtText === null ? (
                   "Never used"
                 ) : (
                   <>
                     Last used{" "}
-                    <time dateTime={connection.lastUsedAt}>
+                    <time dateTime={connection.lastUsedAt ?? undefined}>
                       {connection.lastUsedAtText}
                     </time>
                   </>
