@@ -19,10 +19,10 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  * 5. The public home page still shows English, because the draft is not
  *    published.
  *
- * This script does not check MCP: `foundry.workspace.open` fails on a built
- * Worker (#387). The browser test
+ * This script does not check MCP. `verify-mcp-tool-call-whole-path.mjs`
+ * checks MCP draft writes on the built Worker. The browser test
  * `apps/reference-site/components/mcp-language-write.browser.test.tsx`
- * (#298) proves the MCP-plus-editor path on the dev path.
+ * (#298) proves the MCP-plus-editor language path on the dev path.
  *
  * The second language comes only from the Settings control. No tracked file
  * is changed to set it up.

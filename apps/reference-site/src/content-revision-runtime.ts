@@ -20,6 +20,7 @@ import {
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import type { SiteDefinition } from "@humber-foundry/site-definition";
 
+import { contentWorkspaceIdForActor } from "./content-workspace-ids";
 import {
   createD1ContentRevisionStore,
   findLatestContentWorkspaceIdForActor,
@@ -55,19 +56,6 @@ localRuntime.__foundryLocalRendererVersion ??=
   `local-runtime:${crypto.randomUUID()}`;
 
 export { ContentRevisionConfigurationError };
-
-export async function contentWorkspaceIdForActor(
-  actorId: ContentActorId,
-): Promise<ContentWorkspaceId> {
-  return contentWorkspaceIdFromSeed(actorId);
-}
-
-export async function contentWorkspaceIdForMutation(
-  actorId: ContentActorId,
-  idempotencyKey: string,
-): Promise<ContentWorkspaceId> {
-  return contentWorkspaceIdFromSeed(`${actorId}:${idempotencyKey}`);
-}
 
 /**
  * The idempotency key the dashboard uses when it opens the default workspace
@@ -164,22 +152,6 @@ export async function latestContentWorkspaceIdForActor(
     installedSiteDefinition.site.id,
     actorId,
   );
-}
-
-async function contentWorkspaceIdFromSeed(
-  seed: string,
-): Promise<ContentWorkspaceId> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(
-      `${installedSiteDefinition.site.id}:${seed}`,
-    ),
-  );
-  const suffix = [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("")
-    .slice(0, 24);
-  return createContentWorkspaceId(`workspace_${suffix}`);
 }
 
 function applicationFor({

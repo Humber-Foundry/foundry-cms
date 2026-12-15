@@ -26,6 +26,7 @@ import {
   createSiteApplication,
   type McpConnectionGrant,
   type McpReadAuditEvent,
+  type McpUnexpectedFailure,
 } from "./index";
 
 const siteId = referenceSiteDefinition.site.id;
@@ -117,6 +118,7 @@ function fixture(overrides: {
   locale?: string;
   onFind?: () => void;
   resolveConnection?: () => McpConnectionGrant | null;
+  reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 } = {}) {
   const audit: McpReadAuditEvent[] = [];
   const connection = overrides.connection ?? activeConnection();
@@ -162,9 +164,131 @@ function fixture(overrides: {
       },
       createInvocationId: () => "invocation-1",
       now: () => "2026-07-29T18:00:00.000Z",
+      ...(overrides.reportUnexpectedFailure === undefined
+        ? {}
+        : { reportUnexpectedFailure: overrides.reportUnexpectedFailure }),
     }),
   };
 }
+
+const uninterrupted = {
+  throwIfExpired() {},
+  run: <Result>(operation: () => Promise<Result>) => operation(),
+  finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
+};
+
+describe("the report of an unexpected MCP failure (#387)", () => {
+  it("names the operation, the error class and its own message, and the answer holds neither", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    class WorkerModuleError extends Error {
+      constructor() {
+        super("This module cannot be imported from a Client Component module.");
+        this.name = "WorkerModuleError";
+      }
+    }
+
+    const answer = application
+      .executeScoped({
+        principal,
+        operation: "foundry.workspace.open",
+        auditInput: { idempotencyKey: "open-1" },
+        context: uninterrupted,
+        async run() {
+          throw new WorkerModuleError();
+        },
+      })
+      .catch((error: unknown) => error);
+
+    await expect(answer).resolves.toMatchObject({
+      code: "TEMPORARILY_UNAVAILABLE",
+    });
+    expect(reports).toEqual([
+      {
+        operation: "foundry.workspace.open",
+        errorName: "WorkerModuleError",
+        errorMessage:
+          "This module cannot be imported from a Client Component module.",
+      },
+    ]);
+    const answered = JSON.stringify(await answer);
+    expect(answered).not.toContain("WorkerModuleError");
+    expect(answered).not.toContain("Client Component");
+  });
+
+  it("does not report request text that an error carries outside its message", async () => {
+    const reports: McpUnexpectedFailure[] = [];
+    const { application } = fixture({
+      reportUnexpectedFailure: (failure) => reports.push(failure),
+    });
+    const requestText = "Secret draft title from the request";
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.patch",
+        auditInput: { value: requestText },
+        context: uninterrupted,
+        async run() {
+          throw Object.assign(new Error("store_write_failed"), {
+            input: { value: requestText },
+            cause: new Error(requestText),
+          });
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+
+    expect(reports).toEqual([
+      {
+        operation: "foundry.content.patch",
+        errorName: "Error",
+        errorMessage: "store_write_failed",
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(requestText);
+  });
+
+  it("reports nothing for an error the MCP contract names", async () => {
+    const reportUnexpectedFailure = vi.fn();
+    const { application } = fixture({ reportUnexpectedFailure });
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.content.patch",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw new McpReadError("STALE_REVISION", "The workspace revision changed.");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "STALE_REVISION" });
+
+    expect(reportUnexpectedFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the answer when the report itself fails", async () => {
+    const { application } = fixture({
+      reportUnexpectedFailure: () => {
+        throw new Error("log_sink_failed");
+      },
+    });
+
+    await expect(
+      application.executeScoped({
+        principal,
+        operation: "foundry.workspace.open",
+        auditInput: {},
+        context: uninterrupted,
+        async run() {
+          throw new Error("store_unavailable");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "TEMPORARILY_UNAVAILABLE" });
+  });
+});
 
 describe("site-scoped MCP read application", () => {
   it("returns typed site and schema data through the shared published-site boundary", async () => {

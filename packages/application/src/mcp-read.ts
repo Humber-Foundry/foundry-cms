@@ -470,6 +470,13 @@ function siteSectionTypes(registry: PageComponentRegistry) {
   });
 }
 
+/** What `reportUnexpectedFailure` gets. */
+export type McpUnexpectedFailure = Readonly<{
+  operation: string;
+  errorName: string;
+  errorMessage: string;
+}>;
+
 export function createMcpReadApplication({
   site,
   siteMetadata,
@@ -478,6 +485,7 @@ export function createMcpReadApplication({
   pageComponents = foundationPageComponentRegistry,
   createInvocationId = () => crypto.randomUUID(),
   now = () => new Date().toISOString(),
+  reportUnexpectedFailure = () => {},
 }: {
   site: SiteApplication;
   siteMetadata: Readonly<{
@@ -501,7 +509,26 @@ export function createMcpReadApplication({
   pageComponents?: PageComponentRegistry;
   createInvocationId?: () => string;
   now?: () => string;
+  /**
+   * Told when an operation fails with an error the MCP contract does not
+   * name, so the caller only sees TEMPORARILY_UNAVAILABLE. It gets the
+   * operation name and the error's own class name and message, and nothing
+   * from the request (#387).
+   */
+  reportUnexpectedFailure?: (failure: McpUnexpectedFailure) => void;
 }) {
+  function reportUnexpectedFailureSafely(operation: string, error: unknown) {
+    try {
+      reportUnexpectedFailure({
+        operation,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: error instanceof Error ? error.message : "",
+      });
+    } catch {
+      // A failing report must not change the answer the caller gets.
+    }
+  }
+
   const uninterruptedContext: McpExecutionContext = {
     throwIfExpired() {},
     run: (operation) => operation(),
@@ -663,6 +690,12 @@ export function createMcpReadApplication({
               "TEMPORARILY_UNAVAILABLE",
               "The request could not be completed safely.",
             );
+      if (
+        !(error instanceof McpReadError) &&
+        safeError.code === "TEMPORARILY_UNAVAILABLE"
+      ) {
+        reportUnexpectedFailureSafely(operation, error);
+      }
       const scopesEvaluated =
         safeError.requiredScopes.length > 0
           ? safeError.requiredScopes

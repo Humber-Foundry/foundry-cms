@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   HumanAccessConfigurationError,
@@ -6,6 +6,7 @@ import {
 import {
   checkMcpAccessBoundary,
   isMcpProductionRequest,
+  logUnexpectedMcpFailure,
   mcpAccessBoundary,
   mcpMediaAssetId,
   readMcpRegisteredClients,
@@ -182,5 +183,34 @@ describe("production MCP configuration", () => {
         new Request("https://foundry.example/api/foundry-cms/content"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("the Worker's log line for an unexpected MCP failure (#387)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("logs the operation, the error class and the message, and nothing else", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = {
+      operation: "foundry.workspace.open",
+      errorName: "Error",
+      errorMessage: "store_write_failed",
+      // A caller that passes more cannot get it into the log.
+      input: { value: "Draft text from the request" },
+    };
+
+    logUnexpectedMcpFailure(failure);
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith("mcp_operation_failed", {
+      operation: "foundry.workspace.open",
+      errorName: "Error",
+      errorMessage: "store_write_failed",
+    });
+    expect(JSON.stringify(error.mock.calls)).not.toContain(
+      "Draft text from the request",
+    );
   });
 });
