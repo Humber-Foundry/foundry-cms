@@ -120,3 +120,47 @@ describe("a one-language site after the main image description became a field", 
     },
   );
 });
+
+/**
+ * Issue #302: a `single` site always serves `/blog` and `/blog/<slug>`, even
+ * when `site.languages.blogWords` has an entry (ADR-0064). The same files
+ * prove its bytes do not change.
+ */
+describe("a one-language site with a blog word", () => {
+  const stored = oneLanguageSite();
+  const definition: SiteDefinition = {
+    ...stored,
+    site: {
+      ...stored.site,
+      languages: { ...stored.site.languages, blogWords: { en: "news" } },
+    },
+  };
+
+  it("renders the same home page bytes", async () => {
+    await expect(
+      renderToStaticMarkup(
+        <SiteRenderer definition={definition} page={homePage(definition)} />,
+      ),
+    ).toMatchFileSnapshot(fixture("home.html"));
+  });
+
+  it("renders the same blog index bytes", async () => {
+    await expect(
+      renderToStaticMarkup(<BlogIndex definition={definition} />),
+    ).toMatchFileSnapshot(fixture("blog-index.html"));
+  });
+
+  it.each(definition.blog.posts.map((candidate) => [candidate.slug, candidate]))(
+    "renders the same bytes and head for the post %s",
+    async (slug, candidate) => {
+      await expect(
+        renderToStaticMarkup(
+          <BlogPostRenderer definition={definition} post={candidate} />,
+        ),
+      ).toMatchFileSnapshot(fixture(`post-${slug}.html`));
+      await expect(
+        `${JSON.stringify(blogPostMetadata(definition, candidate), null, 2)}\n`,
+      ).toMatchFileSnapshot(fixture(`post-${slug}.head.json`));
+    },
+  );
+});

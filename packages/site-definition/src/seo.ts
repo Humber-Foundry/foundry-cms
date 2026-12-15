@@ -263,12 +263,20 @@ export function resolvePageSeo(
  * The blog index has no editable metadata of its own, because it is a listing
  * rather than a piece of content an owner writes. It borrows the site's name,
  * description and share image so its link previews still look right.
+ *
+ * `path` is where the index is served and `heading` is its heading. They are
+ * `/blog` and `Blog` unless the address names a language, as
+ * `/<lang>/<blog word>` does (ADR-0064).
  */
-export function resolveBlogIndexSeo(definition: SiteDefinition): ResolvedSeo {
+export function resolveBlogIndexSeo(
+  definition: SiteDefinition,
+  path: `/${string}` = "/blog",
+  heading = "Blog",
+): ResolvedSeo {
   return {
-    title: headingWithSiteName(definition, "Blog"),
+    title: headingWithSiteName(definition, heading),
     description: definition.site.description.trim(),
-    canonicalUrl: canonicalUrlFor(definition, "/blog"),
+    canonicalUrl: canonicalUrlFor(definition, path),
     keywords: [],
     shareImage: resolveShareImage(
       definition,
@@ -278,9 +286,15 @@ export function resolveBlogIndexSeo(definition: SiteDefinition): ResolvedSeo {
   };
 }
 
+/**
+ * The metadata of one blog post. `path` is where the post is served. It is
+ * `/blog/<slug>` unless the address names a language, as
+ * `/<lang>/<blog word>/<slug>` does (ADR-0064).
+ */
 export function resolveBlogPostSeo(
   definition: SiteDefinition,
   post: BlogPost,
+  path: `/${string}` = `/blog/${post.slug}`,
 ): ResolvedSeo {
   return {
     title: firstFilled(
@@ -292,7 +306,7 @@ export function resolveBlogPostSeo(
       post.excerpt,
       definition.site.description,
     ),
-    canonicalUrl: canonicalUrlFor(definition, `/blog/${post.slug}`),
+    canonicalUrl: canonicalUrlFor(definition, path),
     keywords: post.seo.keywords,
     shareImage: resolveShareImage(
       definition,

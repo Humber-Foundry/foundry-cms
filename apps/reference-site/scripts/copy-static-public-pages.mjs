@@ -9,8 +9,11 @@ import { mediaAssetIdFromPublishedPath } from "@humber-foundry/site-definition/m
 
 import {
   homePageSlug,
+  languageBlogWord,
   languagePagePath,
   languagePages,
+  languagePostPath,
+  languagePosts,
   publicHtmlFiles,
   publishedSiteLanguages,
   readPublishedDefinition,
@@ -486,11 +489,13 @@ function rewriteEmbeddedFlight(html, photos, canonicalOrigin) {
  *   Cloudflare redirects `/index` to `/` (307).
  * - A page at `/404`: its file would be the site's not-found page, and
  *   Cloudflare serves `/404` from `404.html` with status 200.
- * - A post at `/blog/index`: Cloudflare redirects it to `/blog/` (307).
+ * - A post at `/blog/index`: Cloudflare redirects it to `/blog/` (307). On a
+ *   `prefixed` site the same is true of a post whose web address in a
+ *   language is `index`, at `/<lang>/<blog word>/index` (#302).
  *
  * The schema allows these slugs today, so the build stops with a clear reason.
  */
-function staticPathConflicts(definition) {
+function staticPathConflicts(definition, languages) {
   const conflicts = [];
   for (const page of definition.pages ?? []) {
     if (page.slug === "index") {
@@ -503,6 +508,19 @@ function staticPathConflicts(definition) {
         'The page "404" cannot be a static file: 404.html is the site\'s not-found page. Give the page another web address.',
       );
     }
+  }
+  if (languages.addressMode === "prefixed") {
+    for (const language of languages.available) {
+      const blog = `/${language}/${languageBlogWord(languages, language)}`;
+      for (const { slug } of languagePosts(definition, languages, language)) {
+        if (slug === "index") {
+          conflicts.push(
+            `The post "index" cannot be a static file: Cloudflare redirects ${blog}/index to ${blog}/. Give the post another web address in ${language}.`,
+          );
+        }
+      }
+    }
+    return conflicts;
   }
   for (const post of definition.blog?.posts ?? []) {
     if (post.targetVisibility === "public" && post.slug === "index") {
@@ -593,6 +611,30 @@ async function readPublishedDates(root) {
 }
 
 /**
+ * The address of each public post in each language that shows it, with the
+ * addresses of the same post in its other languages, then `x-default`: the
+ * language chooser at `/`. These are the `hreflang` links of the post's head
+ * (#302, ADR-0064). A post hidden in a language has no entry and no
+ * alternate in it.
+ */
+function languagePostEntries(definition, languages, dates) {
+  const alternatesById = new Map();
+  for (const language of languages.available) {
+    for (const { id, slug } of languagePosts(definition, languages, language)) {
+      if (!alternatesById.has(id)) alternatesById.set(id, []);
+      alternatesById.get(id).push({ language, path: languagePostPath(languages, language, slug) });
+    }
+  }
+  return languages.available.flatMap((language) =>
+    languagePosts(definition, languages, language).map(({ id, slug }) => ({
+      path: languagePostPath(languages, language, slug),
+      date: dates?.posts[id],
+      alternates: [...alternatesById.get(id), { language: "x-default", path: "/" }],
+    })),
+  );
+}
+
+/**
  * The address of each page in each language that shows it, with the
  * addresses of the same page in its other languages, then `x-default`: the
  * language chooser at `/` (spec #291 section 5.4, ADR-0062). The chooser
@@ -631,14 +673,14 @@ function searchAssetContents(definition, languages, dates) {
         date: dates?.pages[page.id],
         alternates: [],
       }));
-  const entries = [
-    ...pageEntries,
-    // The blog has no language addresses yet (#302), so a post is listed at
-    // the one address that is served: `/blog/<stored slug>`.
-    ...(definition.blog?.posts ?? [])
-      .filter((post) => post.targetVisibility === "public")
-      .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], alternates: [] })),
-  ];
+  // A prefixed site lists each post at its address in each language (#302).
+  // A single site lists it at `/blog/<slug>`.
+  const postEntries = prefixed
+    ? languagePostEntries(definition, languages, dates)
+    : (definition.blog?.posts ?? [])
+        .filter((post) => post.targetVisibility === "public")
+        .map((post) => ({ path: `/blog/${post.slug}`, date: dates?.posts[post.id], alternates: [] }));
+  const entries = [...pageEntries, ...postEntries];
   const address = (path) => escapeXml(`${origin}${path}`);
   const urls = origin === "" ? [] : entries.map(({ path, date, alternates }) =>
     `<url><loc>${address(path)}</loc>${date ? `<lastmod>${date}</lastmod>` : ""}${alternates
@@ -671,7 +713,7 @@ export async function copyStaticPublicPages(root, options = {}) {
   const settings = options.addressMode
     ? options
     : options.languages ?? publishedSiteLanguages(definition);
-  const conflicts = staticPathConflicts(definition);
+  const conflicts = staticPathConflicts(definition, settings);
   if (conflicts.length > 0) {
     throw new Error(conflicts.join("\n"));
   }

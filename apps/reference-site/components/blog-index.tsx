@@ -177,7 +177,8 @@ export function BlogIndex({
 
 /**
  * The blog of one language of a `prefixed` site, at `/<lang>/<blog word>`,
- * with the site header (and its language switch) and the blog footer.
+ * with the site header (and its language switch) and the blog footer, in
+ * the same page frame as `/blog`.
  */
 export function LanguageBlogIndex({
   definition,
@@ -189,7 +190,7 @@ export function LanguageBlogIndex({
   publicLanguage: PublicLanguageContext;
 }) {
   return (
-    <>
+    <div className="site-canvas">
       <SiteHeader
         definition={definition}
         homeHref={publicLanguage.homeHref}
@@ -207,6 +208,6 @@ export function LanguageBlogIndex({
         homeHref={publicLanguage.homeHref}
         language={language}
       />
-    </>
+    </div>
   );
 }

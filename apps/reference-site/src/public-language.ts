@@ -14,11 +14,14 @@ import {
   pageFieldPath,
   postMainImageAltPath,
   parseSiteHref,
+  resolveBlogIndexSeo,
+  resolveBlogPostSeo,
   resolvePageSeo,
   resolveSiteHref,
   type BlogPost,
   type PageComponentRegistry,
   type PageHrefBuilder,
+  type ResolvedSeo,
   type SeoShareImage,
   type SiteDefinition,
   type SiteHref,
@@ -27,6 +30,7 @@ import {
 
 import {
   productStringMarks,
+  productStringsFor,
   type ProductStrings,
 } from "./product-strings";
 import { shareImages } from "./public-metadata";
@@ -580,29 +584,125 @@ export function languagePageMetadata(
   const view = languageSeoView(definition, language, pageComponents);
   const page = findPageById(view, pageId);
   if (page === undefined) throw new Error(`page_not_found:${pageId}`);
-  const path = languagePagePath(language, page.slug);
-  const seo = resolvePageSeo(view, page, path);
-  const alternates = languageAlternatePaths(definition, pageId);
+  const seo = resolvePageSeo(view, page, languagePagePath(language, page.slug));
+  // On the home page, `resolvePageSeo` tries only the site name, so the home
+  // page name in the language comes next.
+  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
+  return languageHead(definition, view, language, {
+    seo: { ...seo, title: seo.title || homeName },
+    alternates: languageAlternatePaths(definition, pageId),
+    kind: "website",
+  });
+}
+
+/**
+ * The address of the blog index in each language, in site order, then
+ * `x-default`: the language chooser at `/` (#302).
+ */
+function blogIndexAlternatePaths(
+  definition: SiteDefinition,
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
+  for (const language of definition.site.languages.available) {
+    paths[language] = blogIndexPath(definition, language);
+  }
+  paths["x-default"] = "/";
+  return paths;
+}
+
+/**
+ * The address of the post `postId` in each language that shows it, in site
+ * order, then `x-default`: the language chooser at `/` (#302).
+ */
+function blogPostAlternatePaths(
+  definition: SiteDefinition,
+  postId: string,
+): Readonly<Record<string, `/${string}`>> {
+  const paths: Record<string, `/${string}`> = {};
+  for (const language of definition.site.languages.available) {
+    const slug = postSlugInLanguage(definition, language, postId);
+    if (slug !== null) paths[language] = blogPostPath(definition, language, slug);
+  }
+  paths["x-default"] = "/";
+  return paths;
+}
+
+/**
+ * The head of the blog index at `/<language>/<blog word>`. It follows the
+ * rules of `languagePageMetadata`. Its heading is the blog index title in
+ * `language` from the product strings (#302, ADR-0064).
+ */
+export function languageBlogIndexMetadata(
+  definition: SiteDefinition,
+  language: string,
+): Metadata {
+  const view = languageSeoView(definition, language);
+  return languageHead(definition, view, language, {
+    seo: resolveBlogIndexSeo(
+      view,
+      blogIndexPath(definition, language),
+      productStringsFor(language).blogIndex.title,
+    ),
+    alternates: blogIndexAlternatePaths(definition),
+    kind: "website",
+  });
+}
+
+/**
+ * The head of the post `postId` at `/<language>/<blog word>/<slug>`. It
+ * follows the rules of `languagePageMetadata`. The share image falls back to
+ * the main image, with its description in `language` (#302, ADR-0064).
+ */
+export function languageBlogPostMetadata(
+  definition: SiteDefinition,
+  language: string,
+  postId: string,
+): Metadata {
+  const view = languageSeoView(definition, language);
+  const post = view.blog.posts.find(({ id }) => id === postId);
+  if (post === undefined) throw new Error(`post_not_found:${postId}`);
+  return languageHead(definition, view, language, {
+    seo: resolveBlogPostSeo(view, post, blogPostPath(definition, language, post.slug)),
+    alternates: blogPostAlternatePaths(definition, postId),
+    kind: "article",
+  });
+}
+
+/**
+ * The head of one page at its address in `language`, from its resolved SEO
+ * in the SEO view `view` (ADR-0062). With no title in the language, the
+ * title is the name of the language, in that language.
+ */
+function languageHead(
+  definition: SiteDefinition,
+  view: SiteDefinition,
+  language: string,
+  {
+    seo,
+    alternates,
+    kind,
+  }: Readonly<{
+    seo: ResolvedSeo;
+    alternates: Readonly<Record<string, `/${string}`>>;
+    kind: "website" | "article";
+  }>,
+): Metadata {
   const otherLocales = definition.site.languages.available
     .filter((other) => other !== language && alternates[other] !== undefined)
     .map(openGraphLocale);
   const images = shareImages(seo);
   const description = seo.description === "" ? {} : { description: seo.description };
   const siteName = view.site.name.trim();
-  // A page always has a title. On the home page, `resolvePageSeo` tries
-  // only the site name, so the home page name in the language comes next.
-  // The language name is the last choice. Next.js copies the title into
-  // og:title and twitter:title when they are unset, so they are set to the
-  // same text here.
-  const homeName = page.slug === homePageSlug ? page.title.trim() : "";
-  const title = seo.title || homeName || languageName(language);
+  // Next.js copies the title into og:title and twitter:title when they are
+  // unset, so they are set to the same text here.
+  const title = seo.title || languageName(language);
   return {
     title,
     description: seo.description === "" ? null : seo.description,
     ...(seo.keywords.length === 0 ? {} : { keywords: [...seo.keywords] }),
     ...languageAddresses(definition, seo.canonicalUrl, alternates),
     openGraph: {
-      type: "website",
+      type: kind,
       ...(siteName === "" ? {} : { siteName }),
       title,
       ...description,

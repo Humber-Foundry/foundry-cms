@@ -26,6 +26,8 @@ import {
   type SitePage,
 } from "@humber-foundry/site-definition";
 
+import { siteWithBlog } from "@/src/test-support/two-language-blog";
+
 import BlogPostPage, { generateMetadata, generateStaticParams } from "./page";
 
 /**
@@ -147,5 +149,39 @@ describe("public blog post route", () => {
     await expect(
       BlogPostPage({ params: Promise.resolve({ slug: "public-post" }) }),
     ).rejects.toThrow("not_found");
+  });
+});
+
+describe("the /blog/<slug> route and site languages (#302)", () => {
+  it("serves nothing on a prefixed site, where each language has its own blog", async () => {
+    mocks.getPublishedSite.mockResolvedValue(siteWithBlog());
+
+    expect(await generateStaticParams()).toEqual([]);
+    await expect(
+      BlogPostPage({ params: Promise.resolve({ slug: "open-day" }) }),
+    ).rejects.toThrow("not_found");
+  });
+
+  it("keeps /blog/<slug> on a single site with a blog word, byte for byte", async () => {
+    const definition = definitionWithPublishedPost();
+    mocks.getPublishedSite.mockResolvedValue(definition);
+    const before = renderToStaticMarkup(
+      await BlogPostPage({ params: Promise.resolve({ slug: "public-post" }) }),
+    );
+    const withWord: SiteDefinition = {
+      ...definition,
+      site: {
+        ...definition.site,
+        languages: { ...definition.site.languages, blogWords: { en: "news" } },
+      },
+    };
+    mocks.getPublishedSite.mockResolvedValue(withWord);
+
+    expect(await generateStaticParams()).toEqual([{ slug: "public-post" }]);
+    expect(
+      renderToStaticMarkup(
+        await BlogPostPage({ params: Promise.resolve({ slug: "public-post" }) }),
+      ),
+    ).toBe(before);
   });
 });

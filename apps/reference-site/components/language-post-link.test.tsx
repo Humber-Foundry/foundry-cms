@@ -20,6 +20,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { generateStaticParams as blogPostParams } from "@/app/blog/[slug]/page";
+import { generateStaticParams as languageBlogPostParams } from "@/app/[slug]/[page]/[post]/page";
 import { installedPageComponentRegistry } from "@/foundry/page-components";
 import { publicLanguageContext, publicLanguagePage } from "@/src/public-language";
 import { twoLanguageSite } from "@/src/test-support/two-language-site";
@@ -79,6 +80,10 @@ describe("a post link on a French page, for a post with a French slug", () => {
     expect(html).not.toContain('"/blog/hello"');
 
     mocks.getPublishedSite.mockResolvedValue(site);
-    expect(await blogPostParams()).toEqual([{ slug: "hello" }]);
+    expect(await blogPostParams()).toEqual([]);
+    expect(await languageBlogPostParams({ params: {} })).toEqual([
+      { slug: "en", page: "blog", post: "hello" },
+      { slug: "fr", page: "blog", post: "bonjour" },
+    ]);
   });
 });

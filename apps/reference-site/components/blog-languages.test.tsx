@@ -1,19 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import {
-  createBlogPostId,
-  createRichTextDocumentFromPlainText,
-  setTranslation,
-  type BlogPost,
-  type SiteDefinition,
-} from "@humber-foundry/site-definition";
+import type { SiteDefinition } from "@humber-foundry/site-definition";
 
 import {
   publicLanguageBlogIndex,
   publicLanguageBlogPost,
 } from "@/src/public-language";
-import { twoLanguageSite } from "@/src/test-support/two-language-site";
+import { siteWithBlog } from "@/src/test-support/two-language-blog";
 
 import { LanguageBlogIndex } from "./blog-index";
 import { BlogPostRenderer } from "./blog-post-renderer";
@@ -22,65 +16,6 @@ import { BlogPostRenderer } from "./blog-post-renderer";
  * Issue #302: the blog of a `prefixed` site in each language. The French
  * text is written into the test definition, not through an editor.
  */
-const translatedId = createBlogPostId("00000000-0000-4000-8000-000000000201");
-const englishOnlyId = createBlogPostId("00000000-0000-4000-8000-000000000202");
-const untranslatedId = createBlogPostId("00000000-0000-4000-8000-000000000203");
-
-function post(id: BlogPost["id"], slug: string, extra: Partial<BlogPost> = {}): BlogPost {
-  return {
-    id,
-    revision: 1,
-    collectionState: "active",
-    targetVisibility: "public",
-    slug,
-    title: `Post ${slug}`,
-    excerpt: `Summary of ${slug}.`,
-    seo: { title: "", description: "", keywords: [], shareImage: null },
-    mainImage: { url: "/foundry-workshop.svg", alt: "A workbench" },
-    body: createRichTextDocumentFromPlainText(`Body of ${slug}.`),
-    ...extra,
-  };
-}
-
-/**
- * Three public posts: `translated` has French text and a French web address,
- * `english-only` is shown in English only, and `untranslated` is shown in
- * French with no French text. The French blog word is `blogue`.
- */
-function siteWithBlog(): SiteDefinition {
-  const base = twoLanguageSite();
-  let site: SiteDefinition = {
-    ...base,
-    site: {
-      ...base.site,
-      languages: { ...base.site.languages, blogWords: { fr: "blogue" } },
-    },
-    blog: {
-      ...base.blog,
-      posts: [
-        post(translatedId, "open-day"),
-        post(englishOnlyId, "english-only", { languages: ["en"] }),
-        post(untranslatedId, "untranslated"),
-      ],
-    },
-  };
-  for (const [field, value] of [
-    ["slug", "portes-ouvertes"],
-    ["title", "Journée portes ouvertes"],
-    ["excerpt", "Ce qui vous attend."],
-    ["mainImage.alt", "Un établi"],
-  ] as const) {
-    site = setTranslation(site, "fr", `${translatedId}.${field}`, value);
-  }
-  site = setTranslation(
-    site,
-    "fr",
-    `${translatedId}.body`,
-    createRichTextDocumentFromPlainText("Les portes ouvrent à dix heures."),
-  );
-  return site;
-}
-
 function renderIndex(definition: SiteDefinition, language: string): string {
   const found = publicLanguageBlogIndex(definition, language);
   if (found === null) throw new Error("blog_index_not_found");

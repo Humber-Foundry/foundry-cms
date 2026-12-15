@@ -131,6 +131,7 @@ describe("static public output", () => {
 
   describe("the sitemap of a prefixed site", () => {
     const postId = "00000000-0000-4000-8000-000000000001";
+    const englishPostId = "00000000-0000-4000-8000-000000000002";
     const origin = "https://example.org";
 
     /** The two-language fixture of #296, built as the static copy step sees it. */
@@ -139,19 +140,31 @@ describe("static public output", () => {
       const published = {
         ...definition,
         site: { ...definition.site, canonicalOrigin: origin },
-        blog: { posts: [{ id: postId, slug: "first-post", targetVisibility: "public" }] },
+        blog: {
+          posts: [
+            {
+              id: postId,
+              slug: "first-post",
+              targetVisibility: "public",
+              translations: { fr: { [`${postId}.slug`]: { value: "premier-article", basis: "first-post" } } },
+            },
+            { id: englishPostId, slug: "english-only", targetVisibility: "public", languages: ["en"] },
+          ],
+        },
       };
       const root = await fixture({
         files: [
-          "index.html", "blog.html", "_not-found.html", "blog/first-post.html",
+          "index.html", "_not-found.html",
           "en.html", "en/about.html", "en/team.html", "fr.html", "fr/a-propos.html",
+          "en/blog.html", "en/blog/first-post.html", "en/blog/english-only.html",
+          "fr/blog.html", "fr/blog/premier-article.html",
         ],
       });
       await writeFile(join(root, "foundry/published-site.json"), JSON.stringify(published));
       await writeFile(join(root, "foundry/published-dates.json"), JSON.stringify({
         version: 1,
         pages: { [aboutPageId]: "2026-12-02", page_home: "2026-12-01" },
-        posts: {},
+        posts: { [postId]: "2026-12-03" },
       }));
       const written = await copyStaticPublicPages(root);
       return { written, sitemap: await asset(root, "sitemap.xml") };
@@ -186,7 +199,9 @@ describe("static public output", () => {
         `${origin}/en/team`,
         `${origin}/fr/`,
         `${origin}/fr/a-propos`,
-        `${origin}/blog/first-post`,
+        `${origin}/en/blog/first-post`,
+        `${origin}/en/blog/english-only`,
+        `${origin}/fr/blog/premier-article`,
       ]);
     });
 
@@ -232,9 +247,21 @@ describe("static public output", () => {
       expect(teamPageId).toBe("page_team");
     });
 
-    it("lists a post at its stored address, with no alternates, until the blog has language addresses", async () => {
+    it("lists each post once per language it is shown in, with its alternates in each of them (#302)", async () => {
       const found = entries((await prefixedSite()).sitemap);
-      expect(found.at(-1)).toEqual({ loc: `${origin}/blog/first-post`, lastmod: undefined, alternates: {} });
+      const firstPost = {
+        en: `${origin}/en/blog/first-post`,
+        fr: `${origin}/fr/blog/premier-article`,
+        "x-default": `${origin}/`,
+      };
+      for (const loc of [firstPost.en, firstPost.fr]) {
+        expect(found.find((entry) => entry.loc === loc)).toEqual({ loc, lastmod: "2026-12-03", alternates: firstPost });
+      }
+      expect(found.find(({ loc }) => loc === `${origin}/en/blog/english-only`).alternates).toEqual({
+        en: `${origin}/en/blog/english-only`,
+        "x-default": `${origin}/`,
+      });
+      expect(found.map(({ loc }) => loc)).not.toContain(`${origin}/blog/first-post`);
     });
   });
 
@@ -563,21 +590,27 @@ describe("static public output", () => {
         "en.html",
         "en/about.html",
         "en/team.html",
+        "en/blog.html",
+        "en/blog/first-post.html",
         "fr.html",
         "fr/a-propos.html",
+        "fr/blog.html",
+        "fr/blog/first-post.html",
       ],
     });
     const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
 
     await expect(copyStaticPublicPages(root, prefixed)).resolves.toEqual([
       "index.html",
-      "blog.html",
       "en/index.html",
       "en/about.html",
       "en/team.html",
+      "en/blog.html",
+      "en/blog/first-post.html",
       "fr/index.html",
       "fr/a-propos.html",
-      "blog/first-post.html",
+      "fr/blog.html",
+      "fr/blog/first-post.html",
       "404.html",
       "sitemap.xml",
       "robots.txt",
@@ -587,12 +620,15 @@ describe("static public output", () => {
     expect(await asset(root, "fr/a-propos.html")).toBe("<html>fr/a-propos.html</html>");
     await expect(asset(root, "about.html")).rejects.toThrow();
     await expect(asset(root, "fr/team.html")).rejects.toThrow();
+    // A prefixed site has no /blog (#302), even when Next.js wrote the file.
+    await expect(asset(root, "blog.html")).rejects.toThrow();
+    await expect(asset(root, "blog/first-post.html")).rejects.toThrow();
   });
 
   it("fails and writes nothing when a published language page has no HTML file", async () => {
     const root = await fixture({
       pages: [{ slug: "" }, { id: "page_about", slug: "about" }],
-      files: ["index.html", "blog.html", "blog/first-post.html", "_not-found.html", "en.html", "en/about.html", "fr.html"],
+      files: ["index.html", "_not-found.html", "en.html", "en/about.html", "en/blog.html", "en/blog/first-post.html", "fr.html"],
     });
     const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
     await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow(
@@ -605,7 +641,7 @@ describe("static public output", () => {
     const root = await fixture({
       pages: [{ slug: "", sections: [{ imageSrc: "/api/media/asset_shared" }] }],
       posts: [],
-      files: ["index.html", "blog.html", "en.html", "fr.html", "_not-found.html"],
+      files: ["index.html", "en.html", "en/blog.html", "fr.html", "fr/blog.html", "_not-found.html"],
       html: {
         "en.html": '<img src="/api/media/asset_shared">',
         "fr.html": '<img src="/api/media/asset_shared">',
@@ -624,10 +660,31 @@ describe("static public output", () => {
   });
 
   it("fails and writes nothing when a language home page has no HTML file", async () => {
-    const root = await fixture({ pages: [{ slug: "" }], files: [...builtFiles, "en.html"] });
+    const root = await fixture({
+      pages: [{ slug: "" }],
+      files: [...builtFiles, "en.html", "en/blog.html", "en/blog/first-post.html"],
+    });
     const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
     await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow("fr.html");
     await expect(asset(root, "en/index.html")).rejects.toThrow();
+  });
+
+  it("fails and names the post when its web address in a language is index", async () => {
+    const root = await fixture({
+      posts: [
+        {
+          id: "post_one",
+          slug: "first-post",
+          targetVisibility: "public",
+          translations: { fr: { "post_one.slug": { value: "index", basis: "first-post" } } },
+        },
+      ],
+      files: ["index.html", "_not-found.html", "en.html", "en/blog.html", "en/blog/first-post.html", "fr.html", "fr/blog.html", "fr/blog/index.html"],
+    });
+    const prefixed = { default: "en", available: ["en", "fr"], addressMode: "prefixed" };
+    await expect(copyStaticPublicPages(root, prefixed)).rejects.toThrow(
+      /post "index".*redirects \/fr\/blog\/index to \/fr\/blog\//su,
+    );
   });
 
   it("allows an unpublished post with the slug index", async () => {
