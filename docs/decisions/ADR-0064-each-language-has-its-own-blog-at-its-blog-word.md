@@ -124,8 +124,11 @@ same as on a `single` site.
 ### 6. The fingerprint
 
 The post render model is built per language. On a one-language site, the
-post fingerprint hashes the one default-language model, exactly as before,
-so no fingerprint or approval changes. On a site with more languages, it
+post fingerprint hashes the one default-language model, as before. On a
+`single` site the model is the same, so no fingerprint or approval changes.
+On a one-language `prefixed` site the model's route moves from
+`/blog/<slug>` to `/<lang>/<blog word>/<slug>`, so its post fingerprints
+change once and its open post approvals go stale. On a site with more languages, it
 hashes the list of every language's model. So a French-only edit makes an
 approval stale, and one approval and one schedule publish every language.
 
@@ -159,6 +162,11 @@ is `index` stops the build, because Cloudflare redirects
   French-only site serves its blog at `/blog`, because a `single` site does
   not read `blogWords`.
 - **(b)** Changing the word on a live site breaks old links, in either mode.
+- **(c)** The analytics projection's route history (`currentRouteHistory`)
+  lists only `/blog/<slug>` for a post and `pagePath` for a page. It does not
+  list language addresses. That gap came with the language pages of #296.
+  The page-view beacon counts language posts through
+  `publishedContentRoutes`.
   There are no redirects in v1 (spec #291 section 8). Redirects for a
   changed word belong to #377.
 

@@ -6,7 +6,10 @@
   (a language home page is served from `<lang>/index.html`), and 2026-12-12 by
   [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) (responsive photo copies are long-cached static files), and 2026-12-13 by
   [ADR-0061](ADR-0061-prefixed-language-pages-and-the-language-chooser.md)
-  (a language page is served from `<lang>/<slug>.html`)
+  (a language page is served from `<lang>/<slug>.html`), and 2026-12-14 by
+  [ADR-0064](ADR-0064-each-language-has-its-own-blog-at-its-blog-word.md)
+  (a `prefixed` site serves each language's blog from `<lang>/<blog word>.html`
+  and `<lang>/<blog word>/<slug>.html`, and has no `blog.html`)
 - **Issue:** [#283](https://github.com/Humber-Foundry/foundry-cms/issues/283)
 - **Spec:** [#280](https://github.com/Humber-Foundry/foundry-cms/issues/280)
 - **Related:** [ADR-0004](ADR-0004-draft-preview-publish-pipeline.md),
@@ -53,6 +56,9 @@ the installation `build:worker`). It copies each prerendered HTML file from
 | `/<slug>` | `<slug>.html` |
 | `/blog` | `blog.html` |
 | `/blog/<slug>` | `blog/<slug>.html` |
+
+On a `prefixed` site, `/blog` and `/blog/<slug>` are replaced by
+`/<lang>/<blog word>` and `/<lang>/<blog word>/<slug>` (ADR-0064).
 
 It also copies the site's not-found page (`_not-found.html`) to `404.html`.
 

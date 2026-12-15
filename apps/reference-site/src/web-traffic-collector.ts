@@ -1,4 +1,5 @@
 import {
+  blogPostPath,
   homePageSlug,
   languageView,
   pagePath,
@@ -76,7 +77,9 @@ export function isPublicPagePath(path: string): boolean {
  * the web address in that language. All of them name the one page id, so
  * every language of a page counts against that page (spec #291 section
  * 5.10). The default-language addresses come first. `/` is the language
- * chooser there, not a page.
+ * chooser there, not a page. A post works the same way: it has one address
+ * in each language that shows it, `/<lang>/<blog word>/<slug>`, and no
+ * `/blog/<slug>` (#302, ADR-0064).
  */
 export function publishedContentRoutes(
   definition = installedSiteDefinition,
@@ -93,10 +96,15 @@ export function publishedContentRoutes(
         );
       }
     }
-  } else {
-    for (const page of definition.pages) {
-      routes.set(pagePath(page), page.id);
+    for (const language of languagesDefaultFirst(languages)) {
+      for (const post of languageView(definition, language).definition.blog.posts) {
+        routes.set(blogPostPath(definition, language, post.slug), post.id);
+      }
     }
+    return routes;
+  }
+  for (const page of definition.pages) {
+    routes.set(pagePath(page), page.id);
   }
   for (const post of definition.blog.posts) {
     routes.set(`/blog/${post.slug}`, post.id);
