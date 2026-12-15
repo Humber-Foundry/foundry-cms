@@ -17,6 +17,7 @@ import {
 } from "./index";
 import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
 import { requireUniqueSectionIds } from "./section-ids";
+import { repeatedSectionIds } from "./section-ids-core.mjs";
 import {
   designContract,
   designTokenFieldPath,
@@ -1264,17 +1265,22 @@ function editableFieldBindings(
     );
   });
 
+  // A section whose id is on the site more than once has no fields. Its
+  // copies share every field path, so a path could not name one copy. The
+  // draft still opens, and the Owner removes a copy (ADR-0072).
+  const repeatedIds = new Set(
+    repeatedSectionIds(definition).map(({ sectionId }) => sectionId),
+  );
   /**
    * Every content section of every page, home page first, each one carrying
    * the page it belongs to and that page's position in `pages`.
    */
   const pageSections = pagesInFieldOrder.flatMap(({ page, pageIndex }) =>
-    page.sections.map((section, sectionIndex) => ({
-      page,
-      pageIndex,
-      section,
-      sectionIndex,
-    })),
+    page.sections.flatMap((section, sectionIndex) =>
+      repeatedIds.has(section.id)
+        ? []
+        : [{ page, pageIndex, section, sectionIndex }],
+    ),
   );
 
   pageSections.forEach(({ page, pageIndex, section, sectionIndex }) => {

@@ -722,6 +722,11 @@ function SelectedSectionActions({
   const label =
     installedPageComponentRegistry.components[item.type]?.label ?? item.type;
   const id = String(item.props.id);
+  // A protected section may go when another copy with its id stays, so the
+  // Owner can remove a repeated section id (ADR-0072).
+  const removalProtected =
+    protectedComponentIds.has(id) &&
+    content.filter(({ props }) => String(props.id) === id).length < 2;
   const moveSelected = (destinationIndex: number) => {
     dispatch({
       type: "move",
@@ -788,7 +793,7 @@ function SelectedSectionActions({
         </button>
         <button
           type="button"
-          disabled={disabled || protectedComponentIds.has(id)}
+          disabled={disabled || removalProtected}
           aria-label="Remove section"
           onClick={() => {
             dispatch({

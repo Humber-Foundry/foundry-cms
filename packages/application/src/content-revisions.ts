@@ -8,6 +8,7 @@ import {
   RepeatedSectionIdError,
   repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
+  sectionIdRepairRefusal,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -646,32 +647,6 @@ function fieldPathConflictAsValidationError(error: unknown): unknown {
   return new ContentRevisionValidationError({
     [error.path]: `Two parts of the site use the field ${error.path}. Give one of them another id.`,
   });
-}
-
-/**
- * The posts a save's edits write to. A stored draft that holds one section id
- * twice on one page gives a field path twice, and the paths cannot be read.
- * The repeated section id is the cause, so the save is refused with the
- * sentence that names it and its page (ADR-0072).
- */
-function blogPostIdsOfEdits(
-  definition: SiteDefinition,
-  edits: ReadonlyArray<SiteDefinitionEdit>,
-): ReadonlyArray<BlogPostId> {
-  try {
-    return blogPostIdsForSiteDefinitionEdits(definition, edits);
-  } catch (error) {
-    const sentence =
-      error instanceof DuplicateEditableSiteFieldPathError
-        ? repeatedSectionIdSentence(definition)
-        : null;
-    if (sentence !== null) {
-      throw new ContentRevisionValidationError({
-        [repeatedSectionIdRefusalKey]: sentence,
-      });
-    }
-    throw error;
-  }
 }
 
 /**
@@ -1595,6 +1570,18 @@ export function createContentRevisionApplication({
       }
       composedDefinition = composed.definition;
     }
+    const repairRefusal = sectionIdRepairRefusal(
+      baseDefinition,
+      composedDefinition,
+      edits.length > 0 || clearedTranslations.length > 0,
+    );
+    if (repairRefusal !== null) throw repairRefusal;
+    // A repair that leaves a section id repeated is saved as it is. Its
+    // repeated sections list no fields, so a prune would take their
+    // translations away (ADR-0072).
+    if (repeatedSectionIdSentence(composedDefinition) !== null) {
+      return composedDefinition;
+    }
     // The layout is shared by every language, so a section or a list item a
     // composition removed takes its translations with it (ADR-0056).
     if (compositions.length > 0) {
@@ -1669,7 +1656,7 @@ export function createContentRevisionApplication({
     // field edit is, so the save runs as an edit of each such post (#389).
     const blogPostIds = [
       ...new Set([
-        ...blogPostIdsOfEdits(fieldDefinition, command.edits),
+        ...blogPostIdsForSiteDefinitionEdits(fieldDefinition, command.edits),
         ...postsWithClearedTranslations(
           fieldDefinition,
           command.clearedTranslations ?? [],

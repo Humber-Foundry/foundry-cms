@@ -26,6 +26,7 @@ import {
   setTranslation,
   pageCompositionSlotId,
   pageTranslationTexts,
+  repeatedSectionIdSentence,
   translationSaveChanges,
   toPageComposition,
   updateEditableSiteField,
@@ -2391,12 +2392,26 @@ export function ContentEditor({
       </p>
     );
 
+  // A draft that uses a section id more than once still opens. Both screens
+  // name the id and its pages, and the Owner removes a copy (ADR-0072).
+  const repeatedSectionIdNotice = repeatedSectionIdSentence(
+    state.workingDefinition,
+  );
+  const repeatedSectionIdNode =
+    repeatedSectionIdNotice === null ? null : (
+      <p role="alert" className="editor-message">
+        {repeatedSectionIdNotice}
+      </p>
+    );
+
   const notesNode =
     publicationNote !== "" ||
     message !== "" ||
+    repeatedSectionIdNotice !== null ||
     state.historyNotice !== undefined ||
     state.status === "stale" ? (
       <div className="editor-notes">
+        {repeatedSectionIdNode}
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
@@ -2913,6 +2928,7 @@ export function ContentEditor({
           * the autosave cycle, and mounting it in and out made the canvas jump
           * on every edit. */}
         <div className="editor-notes editor-notes-immersive">
+          {repeatedSectionIdNode}
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
@@ -2951,8 +2967,10 @@ export function ContentEditor({
             // recovery). Saves advance persistedRevision without touching
             // what the canvas shows, so a save — including the automatic
             // ones — must not remount the editor and destroy the owner's
-            // selection mid-edit.
-            key={`projection:${selectedPage.id}:${state.projectionVersion}`}
+            // selection mid-edit. The canvas also rebuilds once a repeated
+            // section id is removed: its copies share one React key, so
+            // the canvas cannot draw the copy that stays (ADR-0072).
+            key={`projection:${selectedPage.id}:${state.projectionVersion}:${repeatedSectionIdNotice ?? ""}`}
             // The canvas draws the view of the language the owner edits in.
             // A language switch is not in the key: the canvas draws the new
             // text in place and keeps the selection and the scroll position.

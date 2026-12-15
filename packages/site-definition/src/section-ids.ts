@@ -80,7 +80,12 @@ export function installedSiteDefinitionError(value: unknown): TypeError {
  * on this page or with another page. `submittedIds` is every submitted
  * section id in order, with its repeats, so the sentence counts each copy:
  * "twice" for two copies on this page, "Remove all but one" for three or more
- * copies on the site (ADR-0072). Returns null when the id is not repeated.
+ * copies on the site (ADR-0072).
+ *
+ * Returns null when the save gives the id no more copies on the site than
+ * the stored draft has, or than one. So a draft that already repeats the id
+ * can still save a page that keeps or removes copies; `sectionIdRepairRefusal`
+ * judges the whole save.
  */
 export function repeatedSubmittedSectionIdSentence(
   definition: SiteDefinition,
@@ -88,13 +93,64 @@ export function repeatedSubmittedSectionIdSentence(
   submittedIds: ReadonlyArray<string>,
   sectionId: string,
 ): string | null {
-  return repeatedSectionIdSentence({
-    pages: definition.pages.map((page) => ({
-      ...page,
-      sections:
-        page.id === pageId
-          ? submittedIds.filter((id) => id === sectionId).map((id) => ({ id }))
-          : page.sections.filter(({ id }) => id === sectionId),
-    })),
-  });
+  const pages = definition.pages.map((page) => ({
+    ...page,
+    sections:
+      page.id === pageId
+        ? submittedIds.filter((id) => id === sectionId).map((id) => ({ id }))
+        : page.sections.filter(({ id }) => id === sectionId),
+  }));
+  const copiesAfter = sectionIdCopies({ pages }).get(sectionId) ?? 0;
+  const copiesBefore = sectionIdCopies(definition).get(sectionId) ?? 0;
+  return copiesAfter <= Math.max(copiesBefore, 1)
+    ? null
+    : repeatedSectionIdSentence({ pages });
+}
+
+/**
+ * The refusal for a save that turns the draft `stored` into `result`, judged
+ * by the section id rule alone (ADR-0072). Returns null when the save may go
+ * on.
+ *
+ * A result whose section ids are all unique may go on. A result that repeats
+ * a section id is refused, with one exception. When the stored draft already
+ * repeats a section id, a repair is accepted: every section id has no more
+ * copies than before, one repeated id has fewer, and the save `carriesEdits`
+ * is false. So the Owner can remove the copies one page save at a time, and
+ * every other change waits until no section id is repeated.
+ */
+export function sectionIdRepairRefusal(
+  stored: SiteDefinition,
+  result: SiteDefinition,
+  carriesEdits: boolean,
+): RepeatedSectionIdError | null {
+  const sentence = repeatedSectionIdSentence(result);
+  if (sentence === null) return null;
+  const refusal = new RepeatedSectionIdError(
+    repeatedSectionIds(result)[0]!.sectionId,
+    sentence,
+  );
+  if (carriesEdits) return refusal;
+  const before = sectionIdCopies(stored);
+  const after = sectionIdCopies(result);
+  const noIdGains = [...after].every(
+    ([id, copies]) => copies <= Math.max(before.get(id) ?? 0, 1),
+  );
+  const oneRepeatShrinks = [...before].some(
+    ([id, copies]) => copies > 1 && (after.get(id) ?? 0) < copies,
+  );
+  return noIdGains && oneRepeatShrinks ? null : refusal;
+}
+
+/** How many sections on the site hold each section id. */
+function sectionIdCopies(
+  definition: Readonly<{
+    pages: ReadonlyArray<Readonly<{ sections: ReadonlyArray<{ id: string }> }>>;
+  }>,
+): Map<string, number> {
+  const copies = new Map<string, number>();
+  for (const { sections } of definition.pages) {
+    for (const { id } of sections) copies.set(id, (copies.get(id) ?? 0) + 1);
+  }
+  return copies;
 }

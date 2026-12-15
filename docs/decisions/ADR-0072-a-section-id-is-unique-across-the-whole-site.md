@@ -109,6 +109,12 @@ on one page or across pages, and names the id and every page that holds it.**
   refused first as a repeated section id, which names the cause. The field
   path check still runs after it, for a repeat with another cause, such as
   two list items with one item id.
+- A stored draft that repeats a section id still opens in the editor. The
+  editor shows the sentence, and the copies of the repeated id list no fields,
+  so no field path has to guess a copy. A page save that removes copies and
+  adds none is accepted with no field edits, one page at a time. Any other
+  save waits until no id repeats. A save whose result repeats no id is an
+  ordinary save.
 - A new section made in the editor has an id that starts with its page id,
   where before it started with `section_`. Ids already stored do not change.
 - The public site is not affected. Visitors get the static files of the last

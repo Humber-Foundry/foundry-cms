@@ -124,10 +124,21 @@ describe("published media delivery", () => {
 
   it("answers 503 with a reason, and logs it, when no language view of the published site can be made", async () => {
     const home = homePage(referenceSiteDefinition);
-    const contact = home.sections.find(({ id }) => id === "section_contact")!;
-    // Two shown calls to action with one id give one field path twice.
+    // Two list items with one id give one field path twice.
     const twice = siteWithPages({
-      pages: [{ ...home, sections: [...home.sections, contact] }],
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.type !== "services"
+              ? section
+              : {
+                  ...section,
+                  items: [section.items[0]!, { ...section.items[1]!, id: section.items[0]!.id }],
+                },
+          ),
+        },
+      ],
     });
     mocks.published.mockResolvedValue({
       ...twice,
@@ -145,7 +156,7 @@ describe("published media delivery", () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toStrictEqual({ error: "published_site_invalid" });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining("field path section_contact."));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("field path service_shape."));
     expect(mocks.getPublishedSource).not.toHaveBeenCalled();
     log.mockRestore();
   });

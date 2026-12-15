@@ -904,7 +904,12 @@ describe("reference Site Definition", () => {
     const duplicate = structuredClone(
       referenceSiteDefinition,
     ) as unknown as Record<string, any>;
-    duplicate.pages[0].sections[1].id = duplicate.pages[0].sections[0].id;
+    // Two list items with one id give one field path twice. A repeated
+    // section id lists no fields instead (ADR-0072), so it is not used here.
+    const services = duplicate.pages[0].sections.find(
+      ({ type }: { type: string }) => type === "services",
+    );
+    services.items[1].id = services.items[0].id;
 
     expect(() =>
       listEditableSiteFields(duplicate as SiteDefinition),
