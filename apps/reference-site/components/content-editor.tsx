@@ -2338,12 +2338,25 @@ export function ContentEditor({
     </>
   );
 
+  // Undo or Redo steps a save from another tab took away (#339). Both the
+  // screen with the canvas and the screen without it show it.
+  const historyNoticeNode =
+    state.historyNotice === undefined ? null : (
+      <p role="status" aria-live="polite" className="editor-message">
+        {state.historyNotice}
+      </p>
+    );
+
   const notesNode =
-    publicationNote !== "" || message !== "" || state.status === "stale" ? (
+    publicationNote !== "" ||
+    message !== "" ||
+    state.historyNotice !== undefined ||
+    state.status === "stale" ? (
       <div className="editor-notes">
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
+        {historyNoticeNode}
         {technicalDetails}
         {state.status === "stale" ? (
           <p className="editor-message">
@@ -2870,6 +2883,7 @@ export function ContentEditor({
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
+          {historyNoticeNode}
           {technicalDetails}
           {state.status === "stale" ? (
             <p className="editor-message">
