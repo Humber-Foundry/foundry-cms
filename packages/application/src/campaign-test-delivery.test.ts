@@ -1,5 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/**
+ * The link check of ADR-0071, real by default. A case may turn it off to start
+ * a test as a release without the check did, then turn it back on.
+ */
+const linkCheck = vi.hoisted(() => ({ on: true }));
+vi.mock("./campaign-renderer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./campaign-renderer")>();
+  return {
+    ...actual,
+    campaignRevisionHasLinkThatCannotOpen: (
+      ...input: Parameters<typeof actual.campaignRevisionHasLinkThatCannotOpen>
+    ) => linkCheck.on && actual.campaignRevisionHasLinkThatCannotOpen(...input),
+  };
+});
+
 import {
   referenceSiteDefinition,
   type SiteDefinition,
@@ -2037,6 +2052,88 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
         ],
       } as CampaignRevision["emailContent"],
     });
+  });
+
+  it("still reconciles a test that started before the check, and sends nothing new", async () => {
+    const adapter = capableAdapter({
+      sendTest: vi.fn().mockResolvedValue({
+        outcome: "ambiguous",
+        providerCampaignId: "brevo-campaign-17",
+        foundrySendProof: "9".repeat(64),
+        code: "provider_rate_limited",
+      }),
+      reconcileTest: vi.fn().mockResolvedValue({
+        outcome: "accepted",
+        providerCampaignId: "brevo-campaign-17",
+        providerMessageId: testProviderMessageId,
+        foundrySendProof: "9".repeat(64),
+        providerReceipt: testProviderReceipt(),
+      }),
+    });
+    const { application, campaignApplication } = createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const request = {
+      actor,
+      requestId: "site-path-link-in-flight",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    };
+    linkCheck.on = false;
+    try {
+      const started = await application.commands.requestTest(request);
+      expect(started.state).toBe("ambiguous");
+    } finally {
+      linkCheck.on = true;
+    }
+
+    const reconciled = await application.commands.requestTest(request);
+
+    expect(reconciled.state).toBe("accepted");
+    expect(adapter.sendTest).toHaveBeenCalledTimes(1);
+    expect(adapter.reconcileTest).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a new provider request for a started test the provider never got", async () => {
+    // The first preparation ends with no provider campaign and no send
+    // proof, so nothing reached the provider and a retry would start anew.
+    const adapter = capableAdapter({
+      prepareTest: vi
+        .fn()
+        .mockResolvedValueOnce({ outcome: "ambiguous" })
+        .mockResolvedValue({
+          outcome: "prepared",
+          providerCampaignId: "brevo-campaign-17",
+          foundrySendProof: "9".repeat(64),
+        }),
+    });
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const request = {
+      actor,
+      requestId: "site-path-link-not-sent",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    };
+    linkCheck.on = false;
+    try {
+      const started = await application.commands.requestTest(request);
+      expect(started).toMatchObject({
+        state: "ambiguous",
+        providerCampaignId: null,
+        foundrySendProof: null,
+      });
+    } finally {
+      linkCheck.on = true;
+    }
+    const reservations = deliveryStore.listBudgetReservations();
+
+    await expect(application.commands.requestTest(request)).rejects.toThrow(
+      "campaign_link_cannot_open",
+    );
+    expect(adapter.prepareTest).toHaveBeenCalledTimes(1);
+    expect(adapter.sendTest).not.toHaveBeenCalled();
+    expect(deliveryStore.listBudgetReservations()).toEqual(reservations);
   });
 
   it("refuses the test with the Owner's words, storing, reserving and sending nothing", async () => {

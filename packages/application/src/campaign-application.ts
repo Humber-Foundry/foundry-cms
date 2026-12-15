@@ -872,7 +872,7 @@ export function createCampaignApplication({
         // A save makes every stored link that starts with `/` absolute, in
         // the default text and in each language, so saving a campaign fixes
         // a link that cannot open in an email (ADR-0071).
-        const stored = campaignRevisionWithAbsoluteLinks(
+        const withAbsoluteLinks = campaignRevisionWithAbsoluteLinks(
           currentRevision,
           siteCanonicalOrigin,
         );
@@ -888,14 +888,18 @@ export function createCampaignApplication({
             : undefined,
         );
         if (language === undefined || language === written.default) {
-          languageWrite = languageParts(written, stored.translations);
+          languageWrite = languageParts(written, withAbsoluteLinks.translations);
         } else {
           if (!written.available.includes(language)) {
             throw new CampaignValidationError("campaign_language_unknown");
           }
           languageWrite = languageParts(
             written,
-            campaignTranslationsWithLanguageEdit(stored, language, authored),
+            campaignTranslationsWithLanguageEdit(
+              withAbsoluteLinks,
+              language,
+              authored,
+            ),
           );
           // A language edit writes only that language's text. The default
           // text stays as it is.
@@ -905,8 +909,8 @@ export function createCampaignApplication({
             previewText: currentRevision.previewText,
             headerImage: currentRevision.headerImage ?? null,
             shareImage: currentRevision.shareImage ?? null,
-            callToAction: stored.callToAction,
-            emailContent: stored.emailContent,
+            callToAction: withAbsoluteLinks.callToAction,
+            emailContent: withAbsoluteLinks.emailContent,
           });
         }
       } catch (error) {

@@ -189,8 +189,9 @@ function absoluteCampaignLink(
 
 /**
  * Give every body link and every body picture of a document to `change`, and
- * return the document with the values it gives back. This is the one walk over
- * the blocks that hold links: paragraph, heading, blockquote and both lists.
+ * return the document with the values it gives back. Every function that reads
+ * or changes body links uses it. It covers each block that holds links:
+ * paragraph, heading, blockquote and both lists.
  */
 function mapEmailContentAddresses(
   document: RichTextDocument,
@@ -320,13 +321,14 @@ function mapCampaignRevisionLinks<Revision extends CampaignRevisionLinks>(
   };
 }
 
-/**
- * What the Owner reads when a stored revision holds a link that cannot open
- * in an email (`campaign_link_cannot_open`). The dashboard, MCP and the bulk
- * send status all show these words.
- */
+/** The reason code when a stored revision holds a link that cannot open. */
 export const campaignLinkCannotOpenReason = "campaign_link_cannot_open";
 
+/**
+ * What the Owner reads when a stored revision holds a link that cannot open
+ * in an email. The dashboard, MCP and the bulk send status all show these
+ * words.
+ */
 export const campaignLinkCannotOpenSentence =
   "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
 

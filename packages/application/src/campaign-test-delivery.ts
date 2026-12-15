@@ -849,9 +849,12 @@ export function createCampaignTestDeliveryApplication({
     }
     const { campaign, revision } = current;
     // A revision saved before #304 can hold a link that starts with `/`. It
-    // cannot open in an email, so the test is refused before anything is
-    // stored, reserved or sent (ADR-0071).
-    if (campaignRevisionHasLinkThatCannotOpen(revision)) {
+    // cannot open in an email (ADR-0071). A new test is refused before
+    // anything is stored, reserved or sent. A test that started before this
+    // check still reconciles below, and is refused only before a new
+    // provider request.
+    const linkCannotOpen = campaignRevisionHasLinkThatCannotOpen(revision);
+    if (linkCannotOpen && existing === null) {
       throw new CampaignValidationError(campaignLinkCannotOpenReason);
     }
     const capabilities = await adapter.capabilities();
@@ -1140,6 +1143,9 @@ export function createCampaignTestDeliveryApplication({
     }
     if (operation.state === "attempting" && !attemptExpired) {
       return operation;
+    }
+    if (linkCannotOpen) {
+      throw new CampaignValidationError(campaignLinkCannotOpenReason);
     }
     const attemptStartedAt = clock();
     const attempt = await store.beginAttempt({

@@ -500,7 +500,7 @@ export type CampaignBulkStateStore = Readonly<{
    */
   recordPreparationRefusal(input: {
     operation: CampaignBulkSendOperation;
-    reason: string;
+    reason: typeof campaignLinkCannotOpenReason;
     now: string;
   }): Promise<CampaignBulkSendOperation>;
   beginProviderAttempt(input: {

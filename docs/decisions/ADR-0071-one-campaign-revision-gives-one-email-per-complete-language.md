@@ -211,8 +211,8 @@ existing state for a send stopped before any provider request. Its `detail`
 holds `campaign_link_cannot_open`, and the send status shows the sentence
 above in the dashboard and in `foundry.campaign.status`. The dashboard shows
 a `blocked` send as a failed send. It is never a silent skip. A send whose
-provider attempt has opened is never ended this way; it is refused and sends
-nothing. The guard changes no stored data and no fingerprint. Saving the
+provider attempt has opened is never ended this way. It is refused, and it
+sends nothing. The guard changes no stored data and no fingerprint. Saving the
 campaign writes a new revision, and the Owner sends a new test and approves
 again, as after any edit.
 

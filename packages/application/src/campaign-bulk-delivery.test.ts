@@ -2170,6 +2170,93 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     expect(providerRequests).toHaveLength(0);
   });
 
+  it("still reconciles an opened attempt to its real outcome, and sends nothing new", async () => {
+    let linkCannotOpen = false;
+    let sends = 0;
+    const { application } = fixture({
+      providerCampaignId: "provider-campaign-opened",
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-opened",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          return {
+            outcome: "verified",
+            providerCampaignId: "provider-campaign-opened",
+            providerMessageIds: ["provider-message-opened"],
+            facts: [],
+          };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-opened-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    expect(opened.state).toBe("ambiguous");
+    // The stored revision is read with a link that cannot open from here on.
+    linkCannotOpen = true;
+
+    const reconciled = await application.scheduler.execute(opened.id);
+
+    // The provider's answer is recorded. Delivery events then finish it.
+    expect(reconciled).toMatchObject({
+      state: "ambiguous",
+      providerCampaignId: "provider-campaign-opened",
+      providerVerification: {
+        providerMessageIds: ["provider-message-opened"],
+      },
+    });
+    expect(sends).toBe(1);
+  });
+
+  it("makes no new provider request for an opened attempt the provider never got", async () => {
+    let linkCannotOpen = false;
+    let sends = 0;
+    const { application } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-52",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          return { outcome: "not_sent" };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-opened-0002",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    linkCannotOpen = true;
+
+    await expect(
+      application.scheduler.execute(opened.id),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    expect(sends).toBe(1);
+  });
+
   it("ends a send scheduled before the change as blocked, with words the Owner can read", async () => {
     let linkCannotOpen = false;
     const { published, publisher } = publisherSpy();
