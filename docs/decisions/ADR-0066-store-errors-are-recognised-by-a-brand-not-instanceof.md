@@ -81,7 +81,7 @@ name, or when the branded classes differ from the list above.
 A class that a development store starts to throw later is added to the list,
 branded, and checked by its guard.
 
-## Considered options
+## Alternatives considered
 
 - **`Symbol.hasInstance` on each class.** It would make every `instanceof`
   check correct without a change. It was not chosen: it changes what

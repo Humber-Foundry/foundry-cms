@@ -294,7 +294,7 @@ export class ErasedSubscriberError extends Error {
   }
 }
 
-/** True for a ErasedSubscriberError from any module copy (ADR-0066). */
+/** True for an ErasedSubscriberError from any module copy (ADR-0066). */
 export const isErasedSubscriberError = brandErrorClass(
   ErasedSubscriberError,
   "ErasedSubscriberError",
