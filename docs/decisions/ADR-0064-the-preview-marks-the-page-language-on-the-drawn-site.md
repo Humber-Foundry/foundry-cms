@@ -88,10 +88,10 @@ published site, from `app/%5F%5Ffoundry/layout.tsx`, as before.
 Each preview page of a `prefixed` revision puts the drawn site inside
 `<div class="lh-preview-language" lang="<page language>">`
 (`PreviewLanguage`). The chooser and a post get the revision's default
-language. The
-element has `display: contents`, so it adds no box and the page keeps its
-layout. A screen reader reads the page in its language. A default-language
-text inside it keeps its own `lang` mark (ADR-0061 section 4).
+language. The element has `display: contents`, so it adds no box and the
+page keeps its layout. A screen reader reads the page in its language. A
+default-language text inside it keeps its own `lang` mark (ADR-0061
+section 4).
 
 The preview's own panel (`PreviewProvenance`) stays outside the element.
 On a `prefixed` revision it carries `lang="<dashboard language>"` itself
