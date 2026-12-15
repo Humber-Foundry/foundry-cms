@@ -982,14 +982,23 @@ describe("content", () => {
     ]);
   });
 
-  it("gives a page with no language facts no split (#305)", async () => {
+  it("gives a page with only views that have no language no split, and says so (#305)", async () => {
+    // A range that holds only points written before #305.
     facts = [pageViews("content_about", 60)];
 
     expect(await languagesOf("content_about")).toEqual({
       readings: [{ state: "available", value: 60 }],
       languages: [],
-      languageNotRecorded: false,
+      languageNotRecorded: true,
     });
+  });
+
+  it("does not say views have no language when the page has no views (#305)", async () => {
+    facts = [pageViews("content_about", 0)];
+
+    expect((await languagesOf("content_about")).languageNotRecorded).toBe(
+      false,
+    );
   });
 
   it("never sums an estimate into an exact count", async () => {

@@ -580,7 +580,6 @@ function readLanguageSplit(
   for (const [signature, entry] of [...series].sort(([left], [right]) =>
     left < right ? -1 : left > right ? 1 : 0,
   )) {
-    if (entry.byLanguage.size === 0) continue;
     const groups = [...entry.byLanguage].sort(([left], [right]) =>
       left < right ? -1 : left > right ? 1 : 0,
     );
