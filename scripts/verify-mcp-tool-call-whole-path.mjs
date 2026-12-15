@@ -95,14 +95,14 @@ async function writeThroughMcp(harness, visitor) {
     cursor: null,
   });
   const page = pages.items?.[0];
-  if (typeof page?.id !== "string") {
+  if (typeof page?.contentId !== "string") {
     throw new Error(`mcp_content_list_pages:${JSON.stringify(pages)}`);
   }
   const placed = await callTool("foundry.media.place", {
     workspaceId: opened.workspaceId,
     expectedRevision: patched.revision,
     idempotencyKey: randomUUID(),
-    pageId: page.id,
+    pageId: page.contentId,
     slot: "hero",
     assetId: uploaded.assetId,
   });
