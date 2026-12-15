@@ -602,6 +602,19 @@ function historyNotice(
     : `${opening} Undo cannot go back past them, because an earlier change of yours changed the same part of the page.`;
 }
 
+/**
+ * What the owner is told when a change to section languages saved in
+ * another tab cleared the history (#339). That change may be to a section
+ * this tab never touched, so the text names only the languages change.
+ */
+function languagesClearedNotice(
+  cleared: Readonly<{ undo: boolean; redo: boolean }>,
+): string {
+  const which =
+    cleared.undo && cleared.redo ? "Undo and Redo" : cleared.redo ? "Redo" : "Undo";
+  return `Another tab changed which languages some sections show in. Your ${which} history was cleared so that change is kept.`;
+}
+
 function mergeExternalRevision(
   state: ContentEditorState,
   incoming: SiteDefinition,
@@ -1092,18 +1105,20 @@ export function contentEditorReducer(
       );
       // A step holds a whole draft, and the merge puts a step's list of
       // hidden languages back whole. So a change to any section's languages
-      // saved elsewhere clears the history; the owner is told when there
-      // were steps to clear (#339, Codex round 2).
-      const hadSteps = state.past.length > 0 || state.future.length > 0;
+      // saved elsewhere clears the history; the owner is told which steps
+      // were cleared, if there were any (#339, Codex round 2).
+      const clearedUndo = state.past.length > 0;
+      const clearedRedo = state.future.length > 0;
       const history = hasConflict
         ? { past: [], future: [], notice: undefined }
         : sectionLanguagesChangedElsewhere(state, action.definition, action.sent)
           ? {
               past: [],
               future: [],
-              notice: hadSteps
-                ? historyNotice({ undo: true, redo: true })
-                : undefined,
+              notice:
+                clearedUndo || clearedRedo
+                  ? languagesClearedNotice({ undo: clearedUndo, redo: clearedRedo })
+                  : undefined,
             }
           : rebaseHistory(
               state,
