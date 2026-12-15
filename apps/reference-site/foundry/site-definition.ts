@@ -15,7 +15,10 @@ import { installedPageComponentRegistry } from "./page-components";
  * Site Definition. Keep secrets, provider bindings, and server adapters out of
  * this module because its definition may be serialized into browser props.
  */
-const installedCandidate = createReferenceSiteDefinition(publishedSite);
+const installedCandidate = createReferenceSiteDefinition(
+  publishedSite,
+  installedPageComponentRegistry,
+);
 if (!isSiteDefinitionWithPageComponents(
   installedCandidate,
   installedPageComponentRegistry,
@@ -30,7 +33,7 @@ export function isInstalledSiteDefinition(value: unknown): value is SiteDefiniti
 }
 
 export function upgradeInstalledSiteDefinition(value: unknown): SiteDefinition {
-  const upgraded = upgradeSiteDefinition(value);
+  const upgraded = upgradeSiteDefinition(value, installedPageComponentRegistry);
   if (!isInstalledSiteDefinition(upgraded)) {
     throw new TypeError("installed_site_definition_invalid");
   }

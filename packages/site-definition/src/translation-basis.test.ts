@@ -6,10 +6,12 @@ import {
   editorLanguageView,
   createRichTextDocumentFromPlainText,
   findTranslation,
+  homePage,
   referenceSiteDefinition,
   serializeRichTextDocument,
   setTranslation,
   setTranslationEntry,
+  translationBasisRefusal,
   translationSaveChanges,
   updateEditableSiteField,
   type SiteDefinition,
@@ -392,5 +394,74 @@ describe("a post's main image description and the English it was checked against
       language: "fr",
       basis: "The open door",
     });
+  });
+});
+
+/**
+ * #391: a basis is checked with every limit the field's text meets, through
+ * one shared check. The save, load, upgrade, restore and recovery all call
+ * it. A page's SEO title allows at most 300 characters.
+ */
+describe("the shared check of a stored basis (#391)", () => {
+  const seoTitle = `${homePage(referenceSiteDefinition).id}.seo.title`;
+
+  it("refuses a basis one character longer than the field allows", () => {
+    expect(
+      translationBasisRefusal(twoLanguageSite(), "fr", seoTitle, "a".repeat(301)),
+    ).not.toBeNull();
+  });
+
+  it("accepts a basis at the field's limit", () => {
+    expect(
+      translationBasisRefusal(twoLanguageSite(), "fr", seoTitle, "a".repeat(300)),
+    ).toBeNull();
+  });
+
+  it("is the check the save makes on a basis", () => {
+    const result = apply(twoLanguageSite(), [
+      { path: seoTitle, value: "Titre", language: "fr", basis: "a".repeat(301) },
+    ]);
+
+    expect(result.ok).toBe(false);
+  });
+});
+
+/**
+ * #391: a translation with no basis stays without one through a save. The
+ * page editor's save carries `basis: null`, so the server does not set the
+ * current English as its basis and mark it as checked.
+ */
+describe("a translation with no basis (#391)", () => {
+  it("is saved with basis null, and stored with no basis", () => {
+    const persisted = twoLanguageSite();
+    const working = setTranslationEntry(persisted, "fr", path, { value: "Titre" });
+
+    const { edits } = translationSaveChanges(persisted, working, undefined);
+    expect(edits).toEqual([
+      { path, format: "plainText", value: "Titre", language: "fr", basis: null },
+    ]);
+
+    const result = apply(persisted, edits);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(findTranslation(result.definition, "fr", path)).toEqual({ value: "Titre" });
+    expect(editorLanguageView(result.definition, "fr").outOfDate.has(path)).toBe(true);
+  });
+
+  it("refuses basis null on an edit of the default-language text", () => {
+    const result = apply(twoLanguageSite(), [{ path, value: "English", basis: null }]);
+
+    expect(result.ok).toBe(false);
+  });
+
+  it("sends a rich-text translation with no basis as basis null", () => {
+    const persisted = twoLanguageSite();
+    const working = setTranslationEntry(persisted, "fr", richPath, {
+      value: createRichTextDocumentFromPlainText("Écrivez-nous."),
+    });
+
+    expect(translationSaveChanges(persisted, working, undefined).edits).toContainEqual(
+      expect.objectContaining({ path: richPath, language: "fr", basis: null }),
+    );
   });
 });
