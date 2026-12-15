@@ -163,8 +163,9 @@ is open in [#438](https://github.com/Humber-Foundry/foundry-cms/issues/438).
   one short line naming the languages with missing translations, for
   example "German has missing translations, so its readers get the English
   email."
-- `foundry.campaign.status` gives the same exact counts per language over
-  authorized MCP. `foundry.campaign.create`, `edit` and `get` take an
+- `foundry.campaign.status` gives the exact count per language of a send
+  that has run, from its audience snapshot, over authorized MCP. Before a
+  send it gives no count, as before #304. `foundry.campaign.create`, `edit` and `get` take an
   optional `language`. `get` returns that language's view, the revision's
   languages, and the fields still to translate.
 

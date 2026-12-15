@@ -1,6 +1,5 @@
 import {
   blogPostPath,
-  validateRichTextDocument,
   type BlogPost,
   type RichTextDocument,
   type SiteDefinition,
@@ -408,7 +407,8 @@ export function derivedCampaignTranslations({
     );
     const body = stored[`${post.id}.body`]?.value;
     if (body !== undefined && typeof body !== "string") {
-      write("emailContent", validateRichTextDocument(structuredClone(body)));
+      // `validate` below checks the body and makes its pictures absolute.
+      write("emailContent", body);
     }
     // Check this language's whole email as the default text is checked, and
     // keep the checked value of each field it translates.

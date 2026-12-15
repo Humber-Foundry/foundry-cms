@@ -192,7 +192,7 @@ export function createBrevoCampaignBulkDeliveryAdapter({
       } catch (error) {
         // A recipient whose language has no email in the committed artifact
         // cannot be sent. Nothing reaches Brevo. Any other fault is not this
-        // refusal, so it is thrown on.
+        // refusal, so the adapter throws it again.
         if (
           error instanceof Error &&
           (error.message === "brevo_message_version_language_unknown" ||
