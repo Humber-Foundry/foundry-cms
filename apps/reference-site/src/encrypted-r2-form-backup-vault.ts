@@ -83,7 +83,16 @@ async function sha256(value: Uint8Array) {
   ).join("")}`;
 }
 
-type Shape = Readonly<Record<string, "string" | "number" | "nullable-string">>;
+/**
+ * `optional-nullable-string` is a key an older backup may not have. When the
+ * key is there, it holds text or null.
+ */
+type Shape = Readonly<
+  Record<
+    string,
+    "string" | "number" | "nullable-string" | "optional-nullable-string"
+  >
+>;
 
 function hasShape(value: unknown, shape: Shape): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -91,10 +100,13 @@ function hasShape(value: unknown, shape: Shape): value is Record<string, unknown
   }
   const record = value as Record<string, unknown>;
   return (
-    Object.keys(record).length === Object.keys(shape).length &&
+    Object.keys(record).every((key) => Object.hasOwn(shape, key)) &&
     Object.entries(shape).every(([key, kind]) => {
+      if (kind === "optional-nullable-string" && !Object.hasOwn(record, key)) {
+        return true;
+      }
       const candidate = record[key];
-      return kind === "nullable-string"
+      return kind === "nullable-string" || kind === "optional-nullable-string"
         ? candidate === null || typeof candidate === "string"
         : typeof candidate === kind;
     })
@@ -131,6 +143,8 @@ const submissionShape = {
   fields_json: "string",
   accepted_at: "string",
   payload_deleted_at: "nullable-string",
+  // A backup written before 0041 has no page language.
+  page_language: "optional-nullable-string",
 } as const;
 const classificationShape = {
   id: "string",

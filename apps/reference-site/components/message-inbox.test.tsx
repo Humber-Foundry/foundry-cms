@@ -21,6 +21,7 @@ function message(
     replyAddress: "ada@example.com",
     preview: "Please call me back about the quote.",
     payloadDeleted: false,
+    pageLanguage: null,
     ...overrides,
   };
 }
@@ -49,6 +50,27 @@ describe("message inbox", () => {
     );
 
     expect(markup).toContain("21 Jul 2026, 9:00 pm");
+  });
+
+  it("names the language of the page a message was sent from, in English", () => {
+    const markup = renderToStaticMarkup(
+      <MessageInbox
+        messages={[message({ pageLanguage: "fr" })]}
+        olderCursor={null}
+        timeZone="America/Vancouver"
+      />,
+    );
+
+    expect(markup).toContain("Language: French");
+  });
+
+  it("says nothing about the language when it is not known", () => {
+    const markup = renderToStaticMarkup(
+      <MessageInbox messages={[message()]} olderCursor={null}
+        timeZone="America/Vancouver" />,
+    );
+
+    expect(markup).not.toContain("Language:");
   });
 
   it("marks a message nobody has opened yet", () => {

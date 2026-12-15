@@ -63,8 +63,8 @@ export function createD1PublicFormAcceptanceStore(
           .prepare(
             `INSERT INTO public_form_submissions (
                site_id, form_id, submission_id, schema_version, receipt_id,
-               request_hash, fields_json, accepted_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               request_hash, fields_json, accepted_at, page_language
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (site_id, form_id, submission_id) DO NOTHING`,
           )
           .bind(
@@ -76,6 +76,7 @@ export function createD1PublicFormAcceptanceStore(
             acceptance.requestHash,
             JSON.stringify(acceptance.fields),
             acceptance.acceptedAt,
+            acceptance.pageLanguage,
           ),
         database
           .prepare(

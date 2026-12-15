@@ -177,11 +177,35 @@ describe("newsletter confirmation token", () => {
       requestId: createNewsletterSignupRequestId(requestId),
       identityKey,
       expiresAt,
+      language: null,
     });
     const parsed = new URL(url);
     expect(parsed.origin).toBe("https://example.test");
     expect(parsed.pathname).toBe("/newsletter/confirm");
     expect(parsed.searchParams.get("token")).not.toBeNull();
+    expect(parsed.searchParams.has("lang")).toBe(false);
+  });
+
+  it("names the signup language on the link, outside the signed token (#303)", async () => {
+    const links = createSignedNewsletterConfirmationLinks({
+      canonicalOrigin: "https://example.test",
+      secret,
+    });
+    const input = {
+      requestId: createNewsletterSignupRequestId(requestId),
+      identityKey,
+      expiresAt,
+    };
+    const french = new URL(await links.createConfirmationUrl({ ...input, language: "fr" }));
+    expect(french.searchParams.get("lang")).toBe("fr");
+    // The token carries no language, so it is the same token with or without one.
+    await expect(
+      verifyNewsletterConfirmationToken({
+        token: french.searchParams.get("token")!,
+        secret,
+        now: before,
+      }),
+    ).resolves.toStrictEqual({ requestId, identityKey });
   });
 
   it("refuses to build links on an address that is not https", () => {

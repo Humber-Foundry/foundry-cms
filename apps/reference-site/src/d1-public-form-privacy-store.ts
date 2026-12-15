@@ -217,7 +217,9 @@ async function snapshotRows(
     version: 1,
     siteId: siteId as PublicFormBackupSnapshot["siteId"],
     createdAt,
-    submissions: resultRows<PublicFormBackupSubmissionRow>(0),
+    submissions: resultRows<PublicFormBackupSubmissionRow>(0).map(
+      withoutUnknownPageLanguage,
+    ),
     classifications: resultRows<PublicFormBackupClassificationRow>(1),
     deliveries: resultRows<PublicFormBackupDeliveryRow>(2),
     outboxEvents: resultRows<PublicFormBackupOutboxRow>(3),
@@ -281,6 +283,27 @@ function jsonChunks(rows: ReadonlyArray<unknown>) {
   return chunks;
 }
 
+/**
+ * A submission row with no known page language leaves out the
+ * `page_language` key. A backup in which every page language is unknown then
+ * has exactly the shape a backup written before 0041 has, so the recovery
+ * release before #303 can still check and restore it. A row with a page
+ * language keeps the key, and only a release with 0041 can restore it.
+ *
+ * Every snapshot this store reads goes through this function: the backup it
+ * writes, and the rows it reads back after a restore. So the hashes of the
+ * two match whatever release wrote the backup.
+ */
+function withoutUnknownPageLanguage(
+  row: PublicFormBackupSubmissionRow,
+): PublicFormBackupSubmissionRow {
+  if (!Object.hasOwn(row, "page_language") || row.page_language !== null) {
+    return row;
+  }
+  const { page_language: _unknown, ...known } = row;
+  return known;
+}
+
 const snapshotTableDefinitions = [
   {
     key: "submissions",
@@ -294,6 +317,10 @@ const snapshotTableDefinitions = [
       "fields_json",
       "accepted_at",
       "payload_deleted_at",
+      // A row with no known page language has no `page_language` key (see
+      // `withoutUnknownPageLanguage`). The restore gives it null, which means
+      // "not known".
+      "page_language",
     ],
   },
   {
@@ -567,6 +594,8 @@ export function createD1PublicFormPrivacyStore(
                )`,
           )
           .bind(now, siteId, receiptId),
+        // Erasure clears what the person wrote. It keeps `page_language`,
+        // because the language of the page is not content the person wrote.
         database
           .prepare(
             `UPDATE public_form_submissions
@@ -638,6 +667,8 @@ export function createD1PublicFormPrivacyStore(
                )`,
           )
           .bind(now, siteId, spamCutoff, acceptedCutoff),
+        // The retention expiry keeps `page_language` for the same reason as
+        // erasure: it is not content the person wrote.
         database
           .prepare(
             `UPDATE public_form_submissions
@@ -828,7 +859,11 @@ export function createD1PublicFormPrivacyStore(
         throw new Error("form_backup_claim_lost");
       }
     },
-    async restoreBackupSnapshot({ snapshot, verification }) {
+    async restoreBackupSnapshot({ snapshot: backup, verification }) {
+      const snapshot: PublicFormBackupSnapshot = {
+        ...backup,
+        submissions: backup.submissions.map(withoutUnknownPageLanguage),
+      };
       const expectedHash = await sha256(JSON.stringify(snapshot));
       const expectedEvidence = {
         submissions: snapshot.submissions.length,

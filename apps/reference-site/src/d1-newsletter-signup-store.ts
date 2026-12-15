@@ -16,6 +16,9 @@ type SignupRow = {
   identity_key: string;
   email: string | null;
   disclosure_version: string;
+  disclosure_wording: string | null;
+  disclosure_language: string | null;
+  signup_language: string | null;
   collection_surface: string;
   requested_at: string;
   expires_at: string;
@@ -31,6 +34,7 @@ type JobRow = {
   expires_at: string;
   attempts: number;
   first_available_at: string;
+  language: string | null;
 };
 
 function pendingSignup(row: SignupRow): PendingNewsletterSignup {
@@ -41,6 +45,9 @@ function pendingSignup(row: SignupRow): PendingNewsletterSignup {
     identityKey: row.identity_key,
     email: row.email,
     disclosureVersion: row.disclosure_version,
+    disclosureWording: row.disclosure_wording,
+    disclosureLanguage: row.disclosure_language,
+    signupLanguage: row.signup_language,
     collectionSurface: row.collection_surface,
     requestedAt: row.requested_at,
     expiresAt: row.expires_at,
@@ -58,6 +65,7 @@ function confirmationJob(row: JobRow): NewsletterConfirmationJob {
     expiresAt: row.expires_at,
     attempts: row.attempts,
     firstAvailableAt: row.first_available_at,
+    language: row.language,
   });
 }
 
@@ -106,9 +114,13 @@ export function createD1NewsletterSignupStore(
             `INSERT INTO newsletter_signup_requests (
                id, site_id, submission_id, identity_key, email,
                disclosure_version, collection_surface, requested_at,
-               expires_at, state, settled_at
+               expires_at, state, settled_at,
+               disclosure_wording, disclosure_language, signup_language
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', NULL)
+             VALUES (
+               ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', NULL,
+               ?10, ?11, ?12
+             )
              ON CONFLICT (site_id, submission_id) DO NOTHING`,
           )
           .bind(
@@ -121,6 +133,9 @@ export function createD1NewsletterSignupStore(
             pending.collectionSurface,
             pending.requestedAt,
             pending.expiresAt,
+            pending.disclosureWording,
+            pending.disclosureLanguage,
+            pending.signupLanguage,
           ),
         database
           .prepare(
@@ -256,10 +271,16 @@ export function createD1NewsletterSignupStore(
 
       const claimed = await database
         .prepare(
-          `SELECT request_id, site_id, address, identity_key, expires_at,
-                  attempts - 1 AS attempts, first_available_at
-           FROM newsletter_confirmation_jobs
-           WHERE site_id = ?1 AND status = 'processing' AND lease_token = ?2`,
+          // The job table has no language. The language is the signup
+          // language of the job's request.
+          `SELECT job.request_id, job.site_id, job.address, job.identity_key,
+                  job.expires_at, job.attempts - 1 AS attempts,
+                  job.first_available_at, request.signup_language AS language
+           FROM newsletter_confirmation_jobs AS job
+           LEFT JOIN newsletter_signup_requests AS request
+             ON request.id = job.request_id
+           WHERE job.site_id = ?1 AND job.status = 'processing'
+             AND job.lease_token = ?2`,
         )
         .bind(siteId, leaseToken)
         .all<JobRow>();

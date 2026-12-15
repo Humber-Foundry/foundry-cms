@@ -417,7 +417,22 @@ describe("the public contact form", () => {
       },
       turnstileToken: "browser-token",
       honeypot: "",
+      // A page that names no language is in the default language, `en`.
+      language: "en",
     });
+  });
+
+  it("sends the language of its page, so the inbox can show it", async () => {
+    const sends = answerStatus(workingStatus);
+    acceptTheCheck();
+    render({ language: "fr" });
+    await readyForm();
+    type("name", "Ada");
+    type("message", "Pouvez-vous me rappeler ?");
+    document.querySelector("form")!.requestSubmit();
+
+    const request = await waitFor(() => sends[0]);
+    expect(await request.json()).toMatchObject({ language: "fr" });
   });
 
   it("leaves a blank address out of the message it sends", async () => {

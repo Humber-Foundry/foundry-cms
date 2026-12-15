@@ -35,7 +35,7 @@
 | [ADR-0028](ADR-0028-connect-agent-screen-and-consent-restyle.md) | One connect-agent screen, one scope-phrase source of truth, and a readable consent failure page | Accepted | 2026-09-18 |
 | [ADR-0029](ADR-0029-page-scoped-revision-preview.md) | The revision preview gets one route per page, and the preview's own page-href builder keeps a link inside it | Accepted | 2026-09-20 |
 | [ADR-0030](ADR-0030-campaign-channel-configuration-is-a-value.md) | The campaign channel configuration is a value, and there is no default compliance footer | Accepted | 2026-09-19 |
-| [ADR-0031](ADR-0031-newsletter-signup-pending-request.md) | A newsletter signup is a pending request, not a subscriber | Accepted, amended 2026-12-13 | 2026-09-19 |
+| [ADR-0031](ADR-0031-newsletter-signup-pending-request.md) | A newsletter signup is a pending request, not a subscriber | Accepted, amended 2026-12-14 | 2026-09-19 |
 | [ADR-0032](ADR-0032-page-composition-slot-per-page.md) | Every page has its own section slot, and the editor writes only to the page it has open | Accepted | 2026-09-19 |
 | [ADR-0033](ADR-0033-page-lifecycle-operations.md) | A page is created, renamed, duplicated and deleted by one set of application operations, and its name and web address are ordinary editable fields | Accepted | 2026-09-20 |
 | [ADR-0034](ADR-0034-mcp-addresses-every-page.md) | MCP reads and writes every page, and a content field path is checked against the draft rather than against the installed site | Accepted | 2026-09-20 |
@@ -57,7 +57,7 @@
 | [ADR-0052](ADR-0052-multi-language-sites-share-one-layout-and-translate-text.md) | A multi-language site shares one layout, and only its text is translated | Accepted | 2026-12-12 |
 | [ADR-0053](ADR-0053-language-routes-have-their-own-root-layout.md) | Each top-level route has its own root layout, so the address language sets `<html lang>` | Accepted, amended 2026-12-13 and 2026-12-14 | 2026-12-12 |
 | [ADR-0054](ADR-0054-design-projection-covers-site-languages.md) | The design projection covers the site languages and where each page and section is shown | Accepted | 2026-12-12 |
-| [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) | Page views are counted by a same-origin beacon that writes the same point as before, with no cookie and no identifier | Accepted | 2026-12-12 |
+| [ADR-0055](ADR-0055-page-views-counted-by-a-same-origin-beacon.md) | Page views are counted by a same-origin beacon that writes the same point as before, with no cookie and no identifier | Accepted, amended 2026-12-15 | 2026-12-12 |
 | [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md) | Schema 1.8.0 stores the languages and the translations, with no new serialization version | Accepted, amended 2026-12-14 | 2026-12-12 |
 | [ADR-0057](ADR-0057-responsive-photo-copies-are-made-at-build-time.md) | Responsive photo copies are made at build time by the static copy step | Accepted | 2026-12-12 |
 | [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md) | Publication dates feed the static sitemap | Accepted, amended 2026-12-13 | 2026-12-13 |
@@ -70,3 +70,4 @@
 | [ADR-0065](ADR-0065-each-language-has-its-own-blog-at-its-blog-word.md) | Each language of a `prefixed` site has its own blog at `/<lang>/<blog word>`, and `site.languages.blogWords` is added in place at 1.8.0 | Accepted | 2026-12-14 |
 | [ADR-0066](ADR-0066-the-server-writes-each-dashboard-time-once-in-the-site-time-zone.md) | The server writes each dashboard time once, in the site time zone, and a client component shows that text | Accepted | 2026-12-14 |
 | [ADR-0067](ADR-0067-store-errors-are-recognised-by-a-brand-not-instanceof.md) | An error that a development store throws is recognised by a brand guard, not by `instanceof` | Accepted | 2026-12-14 |
+| [ADR-0068](ADR-0068-page-views-carry-the-language-of-the-published-address.md) | A page view carries the language of its published address, and a page shows its split by language only when no cell is between 1 and 4 | Accepted | 2026-12-15 |

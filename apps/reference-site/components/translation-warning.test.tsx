@@ -46,6 +46,29 @@ describe("translation warning (#301)", () => {
     );
   });
 
+  it("says when a page language asks for consent in the default language (#303)", () => {
+    const markup = renderToStaticMarkup(
+      <TranslationWarning
+        needs={[
+          {
+            pageId: "page_home",
+            title: "Home",
+            language: "fr",
+            missing: 3,
+            outOfDate: 0,
+            consentInDefaultLanguage: { count: 2, language: "en" },
+          },
+        ]}
+        pageHref={pageHref}
+      />,
+    );
+    expect(markup).toContain(
+      "Home (French) — 3 texts to write. 2 consent sentences are in English.",
+    );
+    // A warning, never a block: the panel still says publishing is allowed.
+    expect(markup).toContain("You can still publish");
+  });
+
   it("draws nothing when no page needs a text", () => {
     expect(
       renderToStaticMarkup(<TranslationWarning needs={[]} pageHref={pageHref} />),

@@ -1,6 +1,7 @@
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import { sha256Text } from "./deterministic-hash";
+import { isLanguageTag } from "./language-tag";
 
 import {
   InvalidSubscriberEmailError,
@@ -56,6 +57,24 @@ export type PendingNewsletterSignup = Readonly<{
   /** Cleared as soon as the request stops being pending. */
   email: string | null;
   disclosureVersion: string;
+  /**
+   * The exact consent sentence the person saw, trimmed. `disclosureVersion`
+   * is the fingerprint of this same sentence. `null` on a request written
+   * before #303, which kept the fingerprint only.
+   */
+  disclosureWording: string | null;
+  /**
+   * The language the sentence is written in. A page with no translation of
+   * its sentence shows the default-language sentence, so this can differ
+   * from `signupLanguage`. `null` when it is not known.
+   */
+  disclosureLanguage: string | null;
+  /**
+   * The language of the page the person signed up on. The confirmation
+   * message and the confirmation page use it, and a confirmed signup gives it
+   * to the subscriber. `null` when it is not known: the default language.
+   */
+  signupLanguage: string | null;
   collectionSurface: string;
   requestedAt: string;
   expiresAt: string;
@@ -76,6 +95,8 @@ export type NewsletterConfirmationJob = Readonly<{
   expiresAt: string;
   attempts: number;
   firstAvailableAt: string;
+  /** The signup language of the request (`signupLanguage`). */
+  language: string | null;
 }>;
 
 export type NewsletterConfirmationMessage = Readonly<{
@@ -86,6 +107,11 @@ export type NewsletterConfirmationMessage = Readonly<{
   /** The same legal footer a campaign carries. */
   legalFooter: string;
   expiresAt: string;
+  /**
+   * The language to write the message in: the signup language. `null` when
+   * it is not known, and the sender then uses the default language.
+   */
+  language: string | null;
 }>;
 
 export type NewsletterConfirmationOutcome =
@@ -104,6 +130,8 @@ export interface NewsletterConfirmationLinkFactory {
     requestId: NewsletterSignupRequestId;
     identityKey: string;
     expiresAt: string;
+    /** The signup language, for the page the link opens. */
+    language: string | null;
   }): Promise<string>;
   consumeConfirmationToken(token: string): Promise<
     Readonly<{ requestId: NewsletterSignupRequestId; identityKey: string }>
@@ -123,6 +151,12 @@ export interface NewsletterConfirmationLinkFactory {
 export type NewsletterSignupDisclosure = Readonly<{
   wording: string;
   surface: string;
+  /**
+   * The language the sentence is written in. Absent when it is not known.
+   * The fingerprint does not include it: one sentence has one fingerprint,
+   * so every fingerprint stored before #303 stays the same.
+   */
+  language?: string;
 }>;
 
 /**
@@ -273,10 +307,16 @@ function validateDisclosure(disclosure: NewsletterSignupDisclosure) {
     disclosure.wording.length > maximumWordingLength ||
     typeof disclosure.surface !== "string" ||
     disclosure.surface.trim() === "" ||
-    disclosure.surface.length > maximumSurfaceLength
+    disclosure.surface.length > maximumSurfaceLength ||
+    !isOptionalLanguage(disclosure.language)
   ) {
     throw new NewsletterSignupRejectedError("invalid_request");
   }
+}
+
+/** Absent, or a language tag. The route checks the site languages. */
+function isOptionalLanguage(value: unknown): value is string | undefined {
+  return value === undefined || isLanguageTag(value);
 }
 
 /**
@@ -338,11 +378,16 @@ export function createNewsletterSignupApplication({
     submissionId: string;
     email: unknown;
     disclosure: NewsletterSignupDisclosure;
+    /** The language of the signup page. Absent when it is not known. */
+    language?: string;
   }): Promise<NewsletterSignupResult> {
     if (!submissionIdPattern.test(input.submissionId)) {
       throw new NewsletterSignupRejectedError("invalid_request");
     }
     validateDisclosure(input.disclosure);
+    if (!isOptionalLanguage(input.language)) {
+      throw new NewsletterSignupRejectedError("invalid_request");
+    }
 
     // Checked before the address is touched. An installation that cannot send
     // a confirmation message must not hold an address it can never confirm.
@@ -398,9 +443,15 @@ export function createNewsletterSignupApplication({
         submissionId: input.submissionId,
         identityKey,
         email,
+        // The fingerprint and the sentence come from the same value in the
+        // same step, so a record can never hold the fingerprint of one
+        // sentence beside the text of another.
         disclosureVersion: await newsletterConsentWordingVersion(
           input.disclosure.wording,
         ),
+        disclosureWording: input.disclosure.wording.trim(),
+        disclosureLanguage: input.disclosure.language ?? null,
+        signupLanguage: input.language ?? null,
         collectionSurface: input.disclosure.surface.trim(),
         requestedAt: requestedAtText,
         expiresAt,
@@ -415,9 +466,27 @@ export function createNewsletterSignupApplication({
         expiresAt,
         attempts: 0,
         firstAvailableAt: requestedAtText,
+        language: input.language ?? null,
       }),
     });
     return Object.freeze({ outcome: "check_your_inbox" as const });
+  }
+
+  /**
+   * The language of one confirmation message and its link. A request from a
+   * form that sent no language has no signup language. Its message then uses
+   * the language the person already has on the list, if any. `null` means the
+   * site's default language.
+   */
+  async function confirmationLanguage(
+    job: NewsletterConfirmationJob,
+  ): Promise<string | null> {
+    if (job.language !== null) return job.language;
+    const subscriber = await ledgerStore.findByIdentityKey({
+      siteId: job.siteId,
+      identityKey: job.identityKey,
+    });
+    return subscriber?.preferredLanguage ?? null;
   }
 
   async function confirmSignup(input: {
@@ -466,6 +535,14 @@ export function createNewsletterSignupApplication({
       // The moment the person confirmed, not the moment they typed the address.
       occurredAt: recordedAt,
       disclosureVersion: pending.disclosureVersion,
+      // A request written before #303 has no sentence. Its evidence is then
+      // written exactly as it was before, with the fingerprint only.
+      ...(pending.disclosureWording === null
+        ? {}
+        : { disclosureWording: pending.disclosureWording }),
+      ...(pending.disclosureLanguage === null
+        ? {}
+        : { disclosureLanguage: pending.disclosureLanguage }),
       collectionSurface: pending.collectionSurface,
       evidenceReference: `newsletter-signup:${pending.id}`,
     });
@@ -493,6 +570,9 @@ export function createNewsletterSignupApplication({
         identityKey: pending.identityKey,
         email: pending.email,
         state: "active",
+        ...(pending.signupLanguage === null
+          ? {}
+          : { preferredLanguage: pending.signupLanguage }),
         createdAt: recordedAt,
         updatedAt: recordedAt,
       };
@@ -506,6 +586,11 @@ export function createNewsletterSignupApplication({
           ...subscriber,
           email: pending.email,
           state: "active",
+          // A confirmed signup is the person's latest choice of language. A
+          // request with no language keeps the language the subscriber has.
+          ...(pending.signupLanguage === null
+            ? {}
+            : { preferredLanguage: pending.signupLanguage }),
           updatedAt: recordedAt,
         },
         event: event(subscriber.id),
@@ -550,10 +635,12 @@ export function createNewsletterSignupApplication({
     for (const job of jobs) {
       let outcome: NewsletterConfirmationOutcome;
       try {
+        const language = await confirmationLanguage(job);
         const confirmationUrl = await confirmationLinks.createConfirmationUrl({
           requestId: job.requestId,
           identityKey: job.identityKey,
           expiresAt: job.expiresAt,
+          language,
         });
         outcome = (
           await sender.send({
@@ -563,6 +650,7 @@ export function createNewsletterSignupApplication({
             senderIdentityId: delivery.senderIdentityId,
             legalFooter: delivery.legalFooter,
             expiresAt: job.expiresAt,
+            language,
           })
         ).outcome;
       } catch {

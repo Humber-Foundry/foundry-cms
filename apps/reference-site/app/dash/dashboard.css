@@ -4503,6 +4503,28 @@ button.check-translation-mark[aria-expanded="true"] {
   white-space: nowrap;
 }
 
+.analytics-rank-languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  color: var(--dash-ink-soft);
+  font-weight: 400;
+  list-style: none;
+}
+
+.analytics-rank-language-value {
+  color: var(--dash-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-rank-language-note {
+  margin: 0;
+  color: var(--dash-ink-soft);
+  font-weight: 400;
+}
+
 .analytics-rank-value {
   flex: none;
   font-size: var(--dash-h2);

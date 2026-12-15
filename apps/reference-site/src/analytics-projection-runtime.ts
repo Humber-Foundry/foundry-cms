@@ -425,11 +425,13 @@ export async function runScheduledAnalyticsProjection(
           rows: dailyTraffic,
           granularity: "day",
           siteId,
+          siteLanguages: installedSiteDefinition.site.languages.available,
         }),
         ...normalizeWebTrafficRows({
           rows: hourlyTraffic,
           granularity: "hour",
           siteId,
+          siteLanguages: installedSiteDefinition.site.languages.available,
         }),
       ];
     },

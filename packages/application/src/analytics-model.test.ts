@@ -13,6 +13,7 @@ import {
   emptyDimension,
   isAllowedAnalyticsDimension,
   presentSecondaryCell,
+  splitIsShowable,
   readingFreshness,
   summableSeries,
   unavailableValue,
@@ -183,6 +184,40 @@ describe("dimension allowlist", () => {
     expect(
       isAllowedAnalyticsDimension({ key: "utm_source", value: "news" }),
     ).toBe(false);
+  });
+
+  it("hides a whole split when any cell is between 1 and 4 (#305)", () => {
+    // Each of these, with an exact total, would let a reader work out a
+    // small cell by subtraction.
+    expect(splitIsShowable([40, 1, 1])).toBe(false);
+    expect(splitIsShowable([40, 4, 4])).toBe(false);
+    expect(splitIsShowable([5, 5, 4])).toBe(false);
+    // en 30, fr 20, and 1 view with no language, of a total of 51.
+    expect(splitIsShowable([30, 20, 1])).toBe(false);
+  });
+
+  it("shows a split when every cell is 0 or 5 and over (#305)", () => {
+    expect(splitIsShowable([30, 20, 0])).toBe(true);
+    expect(splitIsShowable([10, 5])).toBe(true);
+  });
+
+  it("allows a language dimension that holds a language tag, and nothing else (#305)", () => {
+    for (const value of ["en", "fr", "fr-CA", "zh-Hant-TW"]) {
+      expect(isAllowedAnalyticsDimension({ key: "language", value })).toBe(true);
+    }
+    for (const value of [
+      "",
+      "FR",
+      "fr_CA",
+      "fr-",
+      "someone@example.com",
+      "203.0.113.7",
+      "e".repeat(40),
+    ]) {
+      expect(isAllowedAnalyticsDimension({ key: "language", value })).toBe(
+        false,
+      );
+    }
   });
 
   it("rejects an allowlisted key carrying an unbounded value", () => {

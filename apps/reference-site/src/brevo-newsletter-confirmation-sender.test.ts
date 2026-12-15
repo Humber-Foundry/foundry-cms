@@ -18,6 +18,7 @@ const message = Object.freeze({
   senderIdentityId: "primary",
   legalFooter: "Studio · 1 Street, Town · Contact: https://example.test/contact",
   expiresAt: "2026-03-02T10:00:00.000Z",
+  language: null,
 });
 
 function okResponse() {
@@ -50,7 +51,7 @@ describe("brevo newsletter confirmation sender", () => {
     const fetcher = vi.fn(async () => okResponse());
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
-      language: "en",
+      defaultLanguage: "en",
       senders,
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -69,11 +70,44 @@ describe("brevo newsletter confirmation sender", () => {
     expect(body.sender.email).toBe("news@example.test");
   });
 
+  it("writes the message in the signup language, and in the default language when it has none (#303)", async () => {
+    const sent: Array<{ subject: string; textContent: string }> = [];
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return okResponse();
+    });
+    const sender = createBrevoNewsletterConfirmationSender({
+      apiKey: "api-key",
+      defaultLanguage: "en",
+      senders,
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    await sender.send({ ...message, language: "fr" });
+    await sender.send(message);
+
+    const [french, english] = sent;
+    expect(french!.subject).toBe(
+      "Veuillez confirmer votre inscription à l’infolettre",
+    );
+    expect(french!.textContent).toContain(
+      "Quelqu’un a demandé d’ajouter cette adresse à notre infolettre.",
+    );
+    expect(french!.textContent).toContain(
+      "Sinon, ignorez ce message. Rien ne se passera sans le lien.",
+    );
+    expect(french!.textContent).toContain("Le lien est valide jusqu’au 2 mars 2026");
+    expect(french!.textContent).toContain(message.legalFooter);
+    expect(english!.subject).toBe("Please confirm your newsletter signup");
+    expect(english!.textContent).toContain(
+      "Somebody asked to add this address to our newsletter.",
+    );
+  });
+
   it("gives up rather than retry when the sender identity is unknown", async () => {
     const fetcher = vi.fn(async () => okResponse());
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
-      language: "en",
+      defaultLanguage: "en",
       senders: {},
       fetcher: fetcher as unknown as typeof fetch,
     });
@@ -88,7 +122,7 @@ describe("brevo newsletter confirmation sender", () => {
       const sender = createBrevoNewsletterConfirmationSender({
         apiKey: "api-key",
         senders,
-        language: "en",
+        defaultLanguage: "en",
         fetcher: (async () =>
           new Response("", { status })) as unknown as typeof fetch,
       });
@@ -99,7 +133,7 @@ describe("brevo newsletter confirmation sender", () => {
   it("asks to retry when the request never completes", async () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
-      language: "en",
+      defaultLanguage: "en",
       senders,
       fetcher: (async () => {
         throw new Error("network");
@@ -111,7 +145,7 @@ describe("brevo newsletter confirmation sender", () => {
   it("gives up on a refusal the provider will repeat", async () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "api-key",
-      language: "en",
+      defaultLanguage: "en",
       senders,
       fetcher: (async () =>
         new Response("", { status: 400 })) as unknown as typeof fetch,
@@ -126,7 +160,7 @@ describe("brevo newsletter confirmation sender", () => {
       createBrevoNewsletterConfirmationSender({
         apiKey: "  ",
         senders,
-        language: "en",
+        defaultLanguage: "en",
       }),
     ).toThrow("brevo_api_key_missing");
   });
@@ -136,7 +170,7 @@ describe("brevo newsletter confirmation sender", () => {
     const sender = createBrevoNewsletterConfirmationSender({
       apiKey: "a-secret-api-key",
       senders,
-      language: "en",
+      defaultLanguage: "en",
       fetcher: fetcher as unknown as typeof fetch,
     });
     await sender.send(message);

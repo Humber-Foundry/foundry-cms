@@ -19,7 +19,14 @@ const address = "reader@example.test";
 const requestedAt = "2026-03-01T10:00:00.000Z";
 const expiresAt = "2026-03-02T10:00:00.000Z";
 
-const { database } = useMigratedTestDatabase(["0029_newsletter_signup.sql"]);
+const { database } = useMigratedTestDatabase([
+  "0002_subscriber_ledger.sql",
+  "0003_public_forms.sql",
+  "0004_public_form_notifications.sql",
+  "0006_public_form_privacy.sql",
+  "0029_newsletter_signup.sql",
+  "0041_form_and_newsletter_languages.sql",
+]);
 
 function store() {
   return createD1NewsletterSignupStore(
@@ -37,6 +44,9 @@ function pending(
     identityKey,
     email: address,
     disclosureVersion: "newsletter-consent-1.0.0",
+    disclosureWording: null,
+    disclosureLanguage: null,
+    signupLanguage: null,
     collectionSurface: "https://example.test/#section_newsletter",
     requestedAt,
     expiresAt,
@@ -57,6 +67,7 @@ function job(
     expiresAt,
     attempts: 0,
     firstAvailableAt: requestedAt,
+    language: null,
     ...overrides,
   };
 }
@@ -83,6 +94,32 @@ async function jobAddresses() {
 }
 
 describe("the durable newsletter signup store", () => {
+  it("keeps the sentence, its language and the signup language, and gives the job that language (#303)", async () => {
+    const french = {
+      disclosureWording: "Nous vous envoyons l’infolettre.",
+      disclosureLanguage: "fr",
+      signupLanguage: "fr",
+    };
+    await store().savePendingSignup({
+      pending: pending(french),
+      job: job({ language: "fr" }),
+    });
+    expect(
+      await store().findPendingSignupById({
+        siteId,
+        requestId: createNewsletterSignupRequestId("newsletter_signup-1"),
+      }),
+    ).toMatchObject(french);
+    const [claimed] = await store().claimDueConfirmationJobs({
+      siteId,
+      now: requestedAt,
+      leaseToken: "lease-language",
+      leaseUntil: expiresAt,
+      limit: 5,
+    });
+    expect(claimed).toMatchObject({ language: "fr" });
+  });
+
   it("writes the request and its confirmation job together", async () => {
     expect(
       await store().savePendingSignup({ pending: pending(), job: job() }),

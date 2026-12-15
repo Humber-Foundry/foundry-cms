@@ -91,12 +91,14 @@ const store: AnalyticsReadStore = {
 function application(
   now = "2026-07-03T00:00:00.000Z",
   trafficSource?: "analytics_engine" | "cloudflare_web",
+  siteLanguageCount?: number,
 ) {
   return createAnalyticsQueryApplication({
     siteId,
     store,
     reportingTimeZone: timeZone,
     trafficSource,
+    siteLanguageCount,
     now: () => now,
     authorize: async (_actor, capability) => {
       authorized.push(capability);
@@ -866,6 +868,205 @@ describe("content", () => {
       "content_about",
       "content_home",
     ]);
+  });
+
+  function pageViews(
+    subjectId: string,
+    value: number,
+    language = "",
+    source: "analytics_engine" | "cloudflare_web" = "analytics_engine",
+  ): StoredAnalyticsFact {
+    return fact({
+      metricKey: "content.page_views",
+      subjectType: "content",
+      subjectId,
+      source,
+      sourceName: "cloudflare",
+      sourceMetric: source === "analytics_engine" ? "page_view" : "pageViews",
+      dimensionKey: language === "" ? "" : "language",
+      dimensionValue: language,
+      value,
+    });
+  }
+
+  async function languagesOf(
+    subjectId: string,
+    trafficSource: "analytics_engine" | "cloudflare_web" = "analytics_engine",
+    siteLanguageCount = 2,
+  ) {
+    const content = await application(
+      undefined,
+      trafficSource,
+      siteLanguageCount,
+    ).queries.content({ actor, range: july, limit: 10 });
+    const item = content.items.find((entry) => entry.subjectId === subjectId);
+    return {
+      readings: item?.readings.map((entry) => entry.value),
+      languages: item?.languages.map((row) => ({
+        language: row.language,
+        value: row.value,
+      })),
+      // A flag is given only when it is true. A missing flag stays missing.
+      ...(item !== undefined && "languageSplitHidden" in item
+        ? { languageSplitHidden: item.languageSplitHidden }
+        : {}),
+      ...(item !== undefined && "languageNotRecorded" in item
+        ? { languageNotRecorded: item.languageNotRecorded }
+        : {}),
+    };
+  }
+
+  /** Page views of one page: the total, then each language. */
+  function page(
+    total: number,
+    languages: Readonly<Record<string, number>>,
+  ): StoredAnalyticsFact[] {
+    return [
+      pageViews("content_about", total),
+      ...Object.entries(languages).map(([language, value]) =>
+        pageViews("content_about", value, language),
+      ),
+    ];
+  }
+
+  it("counts every language of a page under its one page id, with the split by language (#305)", async () => {
+    facts = page(50, { en: 30, fr: 20 });
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 50 }],
+      languages: [
+        { language: "en", value: { state: "available", value: 30 } },
+        { language: "fr", value: { state: "available", value: 20 } },
+      ],
+    });
+  });
+
+  it.each([
+    ["40, 1 and 1", page(42, { en: 40, es: 1, fr: 1 })],
+    ["40, 4 and 4", page(48, { en: 40, es: 4, fr: 4 })],
+    ["5, 5 and 4", page(14, { en: 5, es: 5, fr: 4 })],
+    ["30 and 20, with 1 view not recorded", page(51, { en: 30, fr: 20 })],
+  ])(
+    "hides the whole split of a page with a small cell (%s), and keeps the total exact (#305)",
+    async (_name, pageFacts) => {
+      facts = pageFacts;
+      const total = pageFacts[0].value;
+
+      expect(await languagesOf("content_about")).toStrictEqual({
+        readings: [{ state: "available", value: total }],
+        languages: [],
+        languageSplitHidden: true,
+      });
+    },
+  );
+
+  it.each([
+    ["30, 20 and 0", page(50, { en: 30, es: 0, fr: 20 })],
+    ["10 and 5", page(15, { en: 10, fr: 5 })],
+  ])(
+    "shows the split when every cell is 0 or 5 and over (%s) (#305)",
+    async (_name, pageFacts) => {
+      facts = pageFacts;
+
+      const split = await languagesOf("content_about");
+      expect("languageSplitHidden" in split).toBe(false);
+      expect("languageNotRecorded" in split).toBe(false);
+      expect(split.languages).toEqual(
+        pageFacts.slice(1).map((entry) => ({
+          language: entry.dimensionValue,
+          value: { state: "available", value: entry.value },
+        })),
+      );
+    },
+  );
+
+  it("says, with no number, when some views of a page have no language (#305)", async () => {
+    // Points written before #305 add to the page total and to no language.
+    facts = page(60, { en: 30, fr: 20 });
+
+    const split = await languagesOf("content_about");
+    expect(split.languageNotRecorded).toBe(true);
+    expect("languageSplitHidden" in split).toBe(false);
+    expect(split.languages).toEqual([
+      { language: "en", value: { state: "available", value: 30 } },
+      { language: "fr", value: { state: "available", value: 20 } },
+    ]);
+  });
+
+  it("hides the split of a page with 1 view and no language, with no note (#305)", async () => {
+    facts = page(1, {});
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 1 }],
+      languages: [],
+      languageSplitHidden: true,
+    });
+  });
+
+  it("hides the split of a page with 4 views and no language (#305)", async () => {
+    facts = page(4, {});
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 4 }],
+      languages: [],
+      languageSplitHidden: true,
+    });
+  });
+
+  it("shows the split of en 30, fr 20 and 5 views with no language, with the note (#305)", async () => {
+    facts = page(55, { en: 30, fr: 20 });
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 55 }],
+      languages: [
+        { language: "en", value: { state: "available", value: 30 } },
+        { language: "fr", value: { state: "available", value: 20 } },
+      ],
+      languageNotRecorded: true,
+    });
+  });
+
+  it("gives no split and no flag on a site with one language (#305)", async () => {
+    facts = page(60, { en: 40 });
+
+    expect(
+      await languagesOf("content_about", "analytics_engine", 1),
+    ).toStrictEqual({
+      readings: [{ state: "available", value: 60 }],
+      languages: [],
+    });
+  });
+
+  it("gives no split and no flag when the site languages are not given (#305)", async () => {
+    facts = page(60, { en: 40 });
+
+    const content = await application(
+      undefined,
+      "analytics_engine",
+    ).queries.content({ actor, range: july, limit: 10 });
+    const item = content.items[0];
+    expect(item?.languages).toEqual([]);
+    expect("languageSplitHidden" in (item ?? {})).toBe(false);
+    expect("languageNotRecorded" in (item ?? {})).toBe(false);
+  });
+
+  it("does not say views have no language when the page has no views (#305)", async () => {
+    facts = page(0, {});
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 0 }],
+      languages: [],
+    });
+  });
+
+  it("gives a page counted by Cloudflare Web Analytics no split and no note (#305)", async () => {
+    // That source never records a language.
+    facts = [pageViews("content_about", 60, "", "cloudflare_web")];
+
+    expect(await languagesOf("content_about", "cloudflare_web")).toStrictEqual({
+      readings: [{ state: "available", value: 60 }],
+      languages: [],
+    });
   });
 
   it("never sums an estimate into an exact count", async () => {

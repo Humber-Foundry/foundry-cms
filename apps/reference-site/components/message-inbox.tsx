@@ -3,12 +3,27 @@ import {
   type PublicFormInboxMessage,
   type PublicFormReceiptId,
 } from "@humber-foundry/application";
+import { languageName } from "@humber-foundry/site-definition";
 
 import { formatDashboardMoment } from "@/src/dashboard-time";
 
 /**
+ * The English name of the language a message's page was in, such as "French".
+ * The dashboard is English only. A stored tag that names no language is shown
+ * as it is, so one bad row never stops the whole inbox from drawing.
+ */
+function pageLanguageName(tag: string): string {
+  try {
+    return languageName(tag);
+  } catch {
+    return tag;
+  }
+}
+
+/**
  * The inbox list. One row is one message a visitor sent: who wrote it, when it
- * arrived, which form it came from, and the first line of what they said.
+ * arrived, which form it came from, the language of its page when that is
+ * known, and the first line of what they said.
  * Opening a row shows the whole message and marks it read.
  */
 export function MessageInbox({
@@ -57,6 +72,10 @@ export function MessageInbox({
               </span>
               <span className="message-meta">
                 {message.formId} form · {formatDashboardMoment(message.acceptedAt, timeZone)}
+                {/* Nothing is shown when the language is not known. */}
+                {message.pageLanguage === null
+                  ? null
+                  : ` · Language: ${pageLanguageName(message.pageLanguage)}`}
               </span>
             </a>
             {message.replyAddress !== null &&
