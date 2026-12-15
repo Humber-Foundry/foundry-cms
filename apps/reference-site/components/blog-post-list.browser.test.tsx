@@ -560,6 +560,23 @@ describe("blog posts list browser acceptance", () => {
     expect(nestedButtons).toHaveLength(0);
   });
 
+  it("shows when the draft was saved in the site time zone, whatever zone rules this browser holds (#390)", async () => {
+    // This difference does not depend on any time zone database: the site
+    // time zone is Europe/London, and nothing in the browser knows it. The
+    // list must show the server's text.
+    const createdAt = "2026-07-21T20:00:00.000Z";
+    const draftSavedText = await commands.serverDashboardMoment(
+      createdAt,
+      "Europe/London",
+    );
+    expect(draftSavedText).toBe("21 Jul 2026, 9:00 pm");
+    const host = renderWithPendingSchedule({ createdAt, draftSavedText });
+
+    expect(host.querySelector(".dash-list-note")?.textContent).toContain(
+      "You last saved this draft on 21 Jul 2026, 9:00 pm.",
+    );
+  });
+
   it("shows when the draft was saved as the server wrote it, even where this browser's zone rules differ (#390)", async () => {
     // From late 2026, Node's time zone data (2026e) and the test browser's
     // older data disagree about America/Vancouver by one hour. The server's
