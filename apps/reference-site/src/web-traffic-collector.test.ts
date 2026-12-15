@@ -18,6 +18,7 @@ import {
   siteWithBlog,
   translatedId,
 } from "./test-support/two-language-blog";
+import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   aboutPageId,
   teamPageId,
@@ -42,9 +43,9 @@ function recordingDataset() {
 }
 
 const routes = new Map([
-  ["/", "page_home"],
-  ["/about", "page_about"],
-  ["/blog/first-post", "post_first"],
+  ["/", { contentId: "page_home", language: "en" }],
+  ["/about", { contentId: "page_about", language: "en" }],
+  ["/blog/first-post", { contentId: "post_first", language: "en" }],
 ]);
 
 const site = "https://example.ca";
@@ -85,13 +86,14 @@ async function receive(request: Request, trafficSource?: string) {
   return { response, points: dataset.points };
 }
 
-/** The four labels and one marker one written point holds. */
+/** The four labels after the event kind, and the arrival marker. */
 function pointOf(written: WrittenPoint | undefined) {
   if (written === undefined) return undefined;
   return {
     contentId: written.blobs[1],
     referrerKey: written.blobs[2],
     referrerValue: written.blobs[3],
+    language: written.blobs[4],
     arrival: written.doubles?.[1] === 1,
   };
 }
@@ -108,6 +110,7 @@ describe("which beacons count as a page view", () => {
       contentId: "page_about",
       referrerKey: "referrer_channel",
       referrerValue: "direct",
+      language: "en",
       arrival: true,
     });
   });
@@ -126,6 +129,7 @@ describe("which beacons count as a page view", () => {
     const { points } = await receive(beacon({ path: "/gone", referrerHost: "" }));
 
     expect(pointOf(points[0])?.contentId).toBe("");
+    expect(pointOf(points[0])?.language).toBe("");
   });
 
   it("treats a trailing slash and an encoded address as the same page", async () => {
@@ -220,6 +224,7 @@ describe("what one page view records", () => {
       contentId: "page_about",
       referrerKey: "referrer_host",
       referrerValue: "partner.example.com",
+      language: "en",
       arrival: true,
     });
   });
@@ -263,16 +268,18 @@ describe("what one page view records", () => {
       contentId: "page_about",
       referrerKey: "",
       referrerValue: "",
+      language: "en",
       arrival: false,
     });
   });
 
-  it("writes four labels and two numbers, and nothing else", () => {
+  it("writes five labels and two numbers, and nothing else", () => {
     const dataset = recordingDataset();
     const point: WebTrafficPoint = {
       contentId: "page_about",
       referrerKey: "referrer_host",
       referrerValue: "partner.example.com",
+      language: "fr",
       arrival: true,
     };
 
@@ -285,6 +292,7 @@ describe("what one page view records", () => {
           "page_about",
           "referrer_host",
           "partner.example.com",
+          "fr",
         ],
         doubles: [1, 1],
       },
@@ -313,7 +321,8 @@ describe("the privacy rules the read model enforces", () => {
     const [written] = points;
     // The same guard the projector runs before a fact reaches the store.
     assertAggregateAnalyticsPayload(written);
-    expect(written.blobs).toHaveLength(4);
+    expect(written.blobs).toHaveLength(5);
+    expect(written.indexes).toBeUndefined();
     expect(written.doubles).toEqual([1, 1]);
     for (const value of written.blobs) {
       // The checks migration 0025 states for a dimension value: no address,
@@ -324,6 +333,37 @@ describe("the privacy rules the read model enforces", () => {
       expect(value.length).toBeLessThanOrEqual(253);
     }
     const stored = JSON.stringify(written);
+    expect(stored).not.toContain("203.0.113.7");
+    expect(stored).not.toContain("Mozilla");
+    expect(stored).not.toContain("abc123");
+  });
+
+  it("takes the language from the published address, not from the beacon body (#305)", async () => {
+    const dataset = recordingDataset();
+    await receivePageViewBeacon({
+      request: beacon(
+        { path: "/fr/a-propos", referrerHost: "", language: "de" },
+        { headers: { ...personalHeaders, "accept-language": "de-DE" } },
+      ),
+      dataset,
+      routes: publishedContentRoutes(twoLanguageSite()),
+    });
+
+    expect(dataset.points).toHaveLength(1);
+    const [written] = dataset.points;
+    assertAggregateAnalyticsPayload(written);
+    expect(written.blobs).toEqual([
+      webTrafficEventKind,
+      aboutPageId,
+      "referrer_channel",
+      "direct",
+      "fr",
+    ]);
+    expect(written.doubles).toEqual([1, 1]);
+    expect(written.indexes).toBeUndefined();
+    const stored = JSON.stringify(written);
+    expect(written.blobs).not.toContain("de");
+    expect(stored).not.toContain("de-DE");
     expect(stored).not.toContain("203.0.113.7");
     expect(stored).not.toContain("Mozilla");
     expect(stored).not.toContain("abc123");
@@ -368,11 +408,22 @@ describe("the published addresses the counter knows", () => {
   it("holds one address for every page and post the site publishes", () => {
     const published = publishedContentRoutes();
 
-    expect(published.get("/")).toMatch(/^page_/u);
+    expect(published.get("/")?.contentId).toMatch(/^page_/u);
     expect([...published.keys()].every((path) => path.startsWith("/"))).toBe(
       true,
     );
-    expect([...new Set(published.values())].length).toBe(published.size);
+    const ids = [...published.values()].map((route) => route.contentId);
+    expect(new Set(ids).size).toBe(published.size);
+  });
+
+  it("gives every address of a site without language prefixes the default language (#305)", () => {
+    const published = publishedContentRoutes();
+
+    for (const route of published.values()) {
+      expect(route.language).toBe(
+        installedSiteDefinition.site.languages.default,
+      );
+    }
   });
 
   it("counts every language address of a page against its one page id on a prefixed site", () => {
@@ -380,11 +431,20 @@ describe("the published addresses the counter knows", () => {
     const homeId = site.pages[0]!.id;
     const published = publishedContentRoutes(site);
 
-    expect(published.get("/en")).toBe(homeId);
-    expect(published.get("/fr")).toBe(homeId);
-    expect(published.get("/en/about")).toBe(aboutPageId);
-    expect(published.get("/fr/a-propos")).toBe(aboutPageId);
-    expect(published.get("/en/team")).toBe(teamPageId);
+    expect(published.get("/en")).toEqual({ contentId: homeId, language: "en" });
+    expect(published.get("/fr")).toEqual({ contentId: homeId, language: "fr" });
+    expect(published.get("/en/about")).toEqual({
+      contentId: aboutPageId,
+      language: "en",
+    });
+    expect(published.get("/fr/a-propos")).toEqual({
+      contentId: aboutPageId,
+      language: "fr",
+    });
+    expect(published.get("/en/team")).toEqual({
+      contentId: teamPageId,
+      language: "en",
+    });
     expect(published.has("/fr/team")).toBe(false);
     // `/` is the language chooser, not a page, and no page has an address
     // without a language.
@@ -392,28 +452,50 @@ describe("the published addresses the counter knows", () => {
     expect(published.has("/about")).toBe(false);
     // The default-language address comes first, so the Visitors screen names
     // a page by it.
-    expect([...published].find(([, id]) => id === aboutPageId)?.[0]).toBe("/en/about");
+    expect(
+      [...published].find(([, route]) => route.contentId === aboutPageId)?.[0],
+    ).toBe("/en/about");
   });
 
   it("counts every language address of a post against its one post id on a prefixed site (#302)", () => {
     const site = siteWithBlog();
     const published = publishedContentRoutes(site);
 
-    expect(published.get("/en/blog/open-day")).toBe(translatedId);
-    expect(published.get("/fr/blogue/portes-ouvertes")).toBe(translatedId);
-    expect(published.get("/en/blog/english-only")).toBe(englishOnlyId);
+    expect(published.get("/en/blog/open-day")).toEqual({
+      contentId: translatedId,
+      language: "en",
+    });
+    expect(published.get("/fr/blogue/portes-ouvertes")).toEqual({
+      contentId: translatedId,
+      language: "fr",
+    });
+    expect(published.get("/en/blog/english-only")).toEqual({
+      contentId: englishOnlyId,
+      language: "en",
+    });
     expect(published.has("/fr/blogue/english-only")).toBe(false);
     // A prefixed site serves no `/blog/<slug>`.
     expect(published.has("/blog/open-day")).toBe(false);
-    expect([...published].find(([, id]) => id === translatedId)?.[0]).toBe("/en/blog/open-day");
+    expect(
+      [...published].find(([, route]) => route.contentId === translatedId)?.[0],
+    ).toBe("/en/blog/open-day");
   });
 
-  it("reads a beacon from a French page as a view of its page", () => {
-    const point = webTrafficPointFromBeacon({
+  it("reads a beacon from a French page as a French view of its page", () => {
+    const routes = publishedContentRoutes(twoLanguageSite());
+    const french = webTrafficPointFromBeacon({
       payload: { path: "/fr/a-propos", referrerHost: "" },
       siteHost: "example.org",
-      routes: publishedContentRoutes(twoLanguageSite()),
+      routes,
     });
-    expect(point?.contentId).toBe(aboutPageId);
+    const english = webTrafficPointFromBeacon({
+      payload: { path: "/en/about", referrerHost: "" },
+      siteHost: "example.org",
+      routes,
+    });
+    expect(french?.contentId).toBe(aboutPageId);
+    expect(french?.language).toBe("fr");
+    expect(english?.contentId).toBe(aboutPageId);
+    expect(english?.language).toBe("en");
   });
 });

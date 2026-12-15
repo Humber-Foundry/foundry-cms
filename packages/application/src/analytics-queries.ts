@@ -23,6 +23,7 @@ import {
   earliestInstant,
   presentSecondaryCell,
   readingFreshness,
+  splitIsShowable,
   subtractUtcMonths,
   summableSeries,
   unavailableValue,
@@ -516,6 +517,104 @@ function readReferrers(
     .sort((left, right) => referrerOrder(right) - referrerOrder(left));
 }
 
+/** The page views of one page in one site language. */
+export type AnalyticsLanguageRow = Readonly<{
+  /** The site language tag, such as `fr`. */
+  language: string;
+  /** Always available: a split with a small cell is not given at all. */
+  value: AnalyticsValue;
+  source: AnalyticsSource;
+  sourceName: string;
+  /** Keeps the split of two sources apart, as for the page total. */
+  comparabilitySignature: string;
+}>;
+
+/**
+ * The page views of one page split by language (ADR-0068).
+ *
+ * Only a series from Analytics Engine can have a language, because only the
+ * page-view beacon route records one. A series from another source gives no
+ * split and no flag.
+ *
+ * The cells of a series are each language, and the views with no language
+ * (the page total less the language rows). When every cell of every series
+ * is 0, or 5 and over, the split is shown: the language rows are given, and
+ * `languageNotRecorded` is true when the views with no language are more
+ * than 0. Otherwise the split is hidden: no language row is given,
+ * `languageSplitHidden` is true, and `languageNotRecorded` is not given. The
+ * page total is not changed. A flag is given only when it is true. The rows
+ * come in language tag order.
+ *
+ * The note is a flag with no number, because the difference can itself be a
+ * small count.
+ */
+function readLanguageSplit(
+  pageFacts: ReadonlyArray<StoredAnalyticsFact>,
+): Readonly<{
+  languages: ReadonlyArray<AnalyticsLanguageRow>;
+  languageSplitHidden?: true;
+  languageNotRecorded?: true;
+}> {
+  const series = new Map<
+    string,
+    { totals: StoredAnalyticsFact[]; byLanguage: Map<string, StoredAnalyticsFact[]> }
+  >();
+  for (const fact of pageFacts) {
+    if (fact.source !== "analytics_engine") continue;
+    if (fact.availability !== "available" || fact.value === null) continue;
+    if (fact.dimensionKey !== "" && fact.dimensionKey !== "language") continue;
+    const signature = comparabilitySignature(fact);
+    let entry = series.get(signature);
+    if (entry === undefined) {
+      entry = { totals: [], byLanguage: new Map() };
+      series.set(signature, entry);
+    }
+    if (fact.dimensionKey === "") {
+      entry.totals.push(fact);
+      continue;
+    }
+    const group = entry.byLanguage.get(fact.dimensionValue);
+    if (group === undefined) entry.byLanguage.set(fact.dimensionValue, [fact]);
+    else group.push(fact);
+  }
+
+  const sum = (facts: ReadonlyArray<StoredAnalyticsFact>): number =>
+    summableSeries(facts.map((fact) => ({ ...fact, value: fact.value ?? 0 }))) ??
+    0;
+  const byTag = ([left]: [string, unknown], [right]: [string, unknown]) =>
+    left < right ? -1 : left > right ? 1 : 0;
+
+  const languages: AnalyticsLanguageRow[] = [];
+  let notRecordedAnywhere = false;
+  for (const [signature, entry] of [...series].sort(byTag)) {
+    const groups = [...entry.byLanguage].sort(byTag);
+    const values = groups.map(([, facts]) => sum(facts));
+    const notRecorded = Math.max(
+      0,
+      sum(entry.totals) - values.reduce((total, value) => total + value, 0),
+    );
+    if (!splitIsShowable([...values, notRecorded])) {
+      // One hidden series hides the whole split of the page, with no note.
+      return { languages: [], languageSplitHidden: true };
+    }
+    if (notRecorded > 0) notRecordedAnywhere = true;
+    groups.forEach(([language, facts], index) => {
+      languages.push(
+        Object.freeze({
+          language,
+          value: availableValue(values[index]),
+          source: facts[0].source,
+          sourceName: facts[0].sourceName,
+          comparabilitySignature: signature,
+        }),
+      );
+    });
+  }
+  return notRecordedAnywhere
+    ? { languages, languageNotRecorded: true }
+    : { languages };
+}
+
 function referrerOrder(row: AnalyticsReferrerRow): number {
   return row.value.state === "available" ? row.value.value : -1;
 }
@@ -635,11 +734,18 @@ export function createAnalyticsQueryApplication<Actor>({
   now = () => new Date().toISOString(),
   authorize,
   cache = createAnalyticsQueryCache(),
+  siteLanguageCount = 1,
 }: {
   siteId: SiteId;
   store: AnalyticsReadStore;
   reportingTimeZone: string;
   trafficSource?: "analytics_engine" | "cloudflare_web";
+  /**
+   * How many languages the site has. A site with one language gets no split
+   * by language and no language flag (ADR-0068). When it is omitted, the
+   * site is read as having one language.
+   */
+  siteLanguageCount?: number;
   now?: () => string;
   authorize(
     actor: Actor,
@@ -1019,7 +1125,17 @@ export function createAnalyticsQueryApplication<Actor>({
                 ),
               ),
             ).map((group) => buildReading(group, scope, subjectId));
-            return { subjectId, readings, vitals };
+            const split: ReturnType<typeof readLanguageSplit> =
+              siteLanguageCount > 1
+                ? readLanguageSplit(
+                    scope.facts.filter(
+                      (fact) =>
+                        fact.metricKey === "content.page_views" &&
+                        fact.subjectId === subjectId,
+                    ),
+                  )
+                : { languages: [] };
+            return { subjectId, readings, vitals, ...split };
           })
           .sort(
             (left, right) =>

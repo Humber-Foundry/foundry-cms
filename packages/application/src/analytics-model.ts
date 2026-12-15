@@ -680,10 +680,12 @@ export const emptyDimension: AnalyticsDimension = Object.freeze({
 /**
  * V1 imports no geographic, demographic, device or campaign-tag breakdown.
  * Referrer detail is reduced to a normalized host or channel before it ever
- * reaches the read model.
+ * reaches the read model. `language` is the site language of the published
+ * address a page view used (ADR-0068). It names the page's language, not the
+ * reader's.
  */
 export const allowedAnalyticsDimensionKeys: ReadonlyArray<string> =
-  Object.freeze(["", "referrer_host", "referrer_channel"]);
+  Object.freeze(["", "referrer_host", "referrer_channel", "language"]);
 
 const referrerChannels: ReadonlySet<string> = new Set([
   "direct",
@@ -694,6 +696,13 @@ const referrerChannels: ReadonlySet<string> = new Set([
   "other",
 ]);
 
+/**
+ * The shape of a site language tag (BCP 47), such as `en`, `fr-CA` or
+ * `zh-Hant-TW`. The projector also refuses a tag the site does not list.
+ */
+const languageTagPattern = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u;
+const maximumLanguageTagLength = 35;
+
 const hostPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+$/u;
 
 export function isAllowedAnalyticsDimension(
@@ -703,6 +712,12 @@ export function isAllowedAnalyticsDimension(
   if (!allowedAnalyticsDimensionKeys.includes(dimension.key)) return false;
   if (dimension.key === "referrer_channel") {
     return referrerChannels.has(dimension.value);
+  }
+  if (dimension.key === "language") {
+    return (
+      dimension.value.length <= maximumLanguageTagLength &&
+      languageTagPattern.test(dimension.value)
+    );
   }
   return dimension.value.length <= 253 && hostPattern.test(dimension.value);
 }
@@ -763,6 +778,19 @@ export function presentSecondaryCell(value: number | null): AnalyticsValue {
     });
   }
   return availableValue(value);
+}
+
+/**
+ * True when a split of an exact total may be shown: every cell is 0, or 5
+ * and over. Pass every cell, including the part of the total that no cell
+ * names. When any cell is between 1 and 4, the whole split is hidden. Hiding
+ * one cell is not enough, because a reader could take the shown cells from
+ * the total and get it back (ADR-0068).
+ */
+export function splitIsShowable(cells: ReadonlyArray<number>): boolean {
+  return cells.every(
+    (cell) => cell === 0 || cell >= analyticsSmallCellThreshold,
+  );
 }
 
 export type AnalyticsMeasurementIdentity = Readonly<{
