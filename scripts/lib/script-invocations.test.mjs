@@ -8,13 +8,14 @@ import { scriptsThatRun } from "./script-invocations.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-// A verify script that nothing runs is run only when a person remembers it.
-// The dashboard time-zone fault (#390) got past CI for this reason (#416).
+// A verify script that no package.json script and no Product CI step starts
+// runs only when a person remembers it. The dashboard time-zone fault (#390)
+// got past CI for this reason (#416).
 //
 // A scripts/verify-*.mjs file can stay out of package.json and CI only if it
 // is on this list, with a written reason. Keep the list short.
-const verifyScriptsNotRunOnPurpose = new Map([
-  // ["scripts/verify-example.mjs", "Why no npm script or CI step runs it."],
+const verifyScriptsNotStartedOnPurpose = new Map([
+  // ["scripts/verify-example.mjs", "Why no npm script or CI step starts it."],
 ]);
 
 function readRepositoryScript(path) {
@@ -22,7 +23,7 @@ function readRepositoryScript(path) {
   return existsSync(file) ? readFileSync(file, "utf8") : undefined;
 }
 
-function repositoryScriptsThatRun() {
+function repositoryScriptsStarted() {
   const packageJson = JSON.parse(
     readFileSync(join(repositoryRoot, "package.json"), "utf8"),
   );
@@ -46,35 +47,23 @@ function repositoryVerifyScripts() {
 }
 
 describe("scripts/verify-*.mjs in this repository", () => {
-  it("are each run by package.json or Product CI, or listed with a reason", () => {
-    const run = repositoryScriptsThatRun();
-    const notRun = repositoryVerifyScripts().filter(
-      (path) => !run.has(path) && !verifyScriptsNotRunOnPurpose.has(path),
+  it("are each started by a package.json script or a Product CI step, or listed with a reason", () => {
+    const started = repositoryScriptsStarted();
+    const notStarted = repositoryVerifyScripts().filter(
+      (path) =>
+        !started.has(path) && !verifyScriptsNotStartedOnPurpose.has(path),
     );
-    expect(notRun).toEqual([]);
+    expect(notStarted).toEqual([]);
   });
 
-  it("are listed as not run only when they exist, are not run, and have a reason", () => {
-    const run = repositoryScriptsThatRun();
+  it("are listed as not started only when they exist, are not started, and have a reason", () => {
+    const started = repositoryScriptsStarted();
     const paths = repositoryVerifyScripts();
-    for (const [path, reason] of verifyScriptsNotRunOnPurpose) {
+    for (const [path, reason] of verifyScriptsNotStartedOnPurpose) {
       expect(paths, `${path} is listed but does not exist`).toContain(path);
-      expect(run.has(path), `${path} is listed but is run`).toBe(false);
+      expect(started.has(path), `${path} is listed but is started`).toBe(false);
       expect(reason.trim(), `${path} has no reason`).not.toBe("");
     }
-  });
-
-  it("counts a verify script that another run script starts", () => {
-    // verify:mcp:conformance runs scripts/run-mcp-conformance.mjs, which
-    // starts scripts/verify-mcp-conformance.mjs with a path in a string.
-    const run = scriptsThatRun({
-      packageScripts: {
-        "verify:mcp:conformance": "node scripts/run-mcp-conformance.mjs",
-      },
-      workflowTexts: [],
-      readScript: readRepositoryScript,
-    });
-    expect(run.has("scripts/verify-mcp-conformance.mjs")).toBe(true);
   });
 });
 
@@ -83,19 +72,35 @@ describe("scriptsThatRun", () => {
     "scripts/verify-a.mjs": "console.log('a');\n",
     "scripts/verify-b.mjs": "console.log('b');\n",
     "scripts/run-c.mjs": [
+      'import { spawnSync } from "node:child_process";',
       "// This comment names scripts/verify-b.mjs and does not start it.",
       '/* "scripts/verify-b.mjs" in a block comment does not start it. */',
-      'spawn(process.execPath, ["scripts/verify-a.mjs"]);',
+      'spawnSync(process.execPath, ["scripts/verify-a.mjs"]);',
+    ].join("\n"),
+    "scripts/run-d.mjs": [
+      'import { fork } from "node:child_process";',
+      'console.log("scripts/verify-a.mjs");',
+      'const path = "scripts/verify-b.mjs";',
+      'fork("scripts/verify-b.mjs");',
+    ].join("\n"),
+    "scripts/run-e.mjs": [
+      'import { spawnSync } from "node:child_process";',
+      'import { join } from "node:path";',
+      'spawnSync(process.execPath, [join(process.cwd(), "scripts/verify-a.mjs")]);',
     ].join("\n"),
   };
   const readScript = (path) => scripts[path];
 
-  function run({ packageScripts = {}, workflow = "" }) {
+  function started({ packageScripts = {}, workflow = "" }) {
     return scriptsThatRun({
       packageScripts,
       workflowTexts: [workflow],
       readScript,
     });
+  }
+
+  function startedByPackageScript(command) {
+    return started({ packageScripts: { check: command } });
   }
 
   it("does not count a script named only in a workflow comment", () => {
@@ -108,7 +113,7 @@ describe("scriptsThatRun", () => {
       "      - name: Other step  # node scripts/verify-a.mjs",
       "        run: npm test # node scripts/verify-a.mjs",
     ].join("\n");
-    expect(run({ workflow }).has("scripts/verify-a.mjs")).toBe(false);
+    expect(started({ workflow }).has("scripts/verify-a.mjs")).toBe(false);
   });
 
   it("counts a script in a one-line workflow run value", () => {
@@ -119,7 +124,7 @@ describe("scriptsThatRun", () => {
       "      - name: A",
       "        run: node scripts/verify-a.mjs /tmp/report.json",
     ].join("\n");
-    expect(run({ workflow }).has("scripts/verify-a.mjs")).toBe(true);
+    expect(started({ workflow }).has("scripts/verify-a.mjs")).toBe(true);
   });
 
   it("counts a script in a block workflow run value, but not in a shell comment", () => {
@@ -133,29 +138,113 @@ describe("scriptsThatRun", () => {
       "          node scripts/verify-a.mjs",
       "      - name: next",
     ].join("\n");
-    const result = run({ workflow });
+    const result = started({ workflow });
     expect(result.has("scripts/verify-a.mjs")).toBe(true);
     expect(result.has("scripts/verify-b.mjs")).toBe(false);
   });
 
   it("counts a script in a package.json scripts value", () => {
-    const result = run({
-      packageScripts: {
-        check: "vitest run && node ./scripts/verify-a.mjs --reuse-build",
-      },
-    });
+    const result = startedByPackageScript(
+      "vitest run && CI=1 node --no-warnings ./scripts/verify-a.mjs --reuse-build",
+    );
     expect(result.has("scripts/verify-a.mjs")).toBe(true);
     expect(result.has("scripts/verify-b.mjs")).toBe(false);
   });
 
-  it("counts a script that a run script starts, but not one it names in a comment", () => {
-    const result = run({ packageScripts: { c: "node scripts/run-c.mjs" } });
+  // Codex #416 round 1, finding 1.
+  it("does not count a script that another command only prints", () => {
+    for (const command of [
+      "echo node scripts/verify-a.mjs",
+      "printf '%s' node scripts/verify-a.mjs",
+      "npm test | grep node scripts/verify-a.mjs",
+    ]) {
+      expect(
+        startedByPackageScript(command).has("scripts/verify-a.mjs"),
+        command,
+      ).toBe(false);
+    }
+  });
+
+  // Codex #416 round 1, finding 1.
+  it("does not count a script after a chain that starts with false", () => {
+    for (const command of [
+      "false && node scripts/verify-a.mjs",
+      "false; node scripts/verify-a.mjs",
+    ]) {
+      expect(
+        startedByPackageScript(command).has("scripts/verify-a.mjs"),
+        command,
+      ).toBe(false);
+    }
+  });
+
+  // Codex #416 round 1, finding 4.
+  it("does not count a path that only starts with the script name", () => {
+    for (const command of [
+      "node scripts/verify-a.mjs.backup",
+      "node scripts/verify-a.mjsx",
+      "node scripts/verify-a.mjs-old",
+    ]) {
+      expect(
+        startedByPackageScript(command).has("scripts/verify-a.mjs"),
+        command,
+      ).toBe(false);
+    }
+  });
+
+  // Codex #416 round 1, finding 3.
+  it("does not count a script in a workflow step that never runs", () => {
+    for (const condition of ["false", "${{ false }}", "'${{ false }}'"]) {
+      const workflow = [
+        "jobs:",
+        "  check:",
+        "    steps:",
+        "      - name: Off",
+        `        if: ${condition}`,
+        "        run: node scripts/verify-a.mjs",
+        "      - name: On",
+        "        run: node scripts/verify-b.mjs",
+      ].join("\n");
+      const result = started({ workflow });
+      expect(result.has("scripts/verify-a.mjs"), condition).toBe(false);
+      expect(result.has("scripts/verify-b.mjs"), condition).toBe(true);
+    }
+  });
+
+  it("counts a script in a workflow step with any other condition", () => {
+    const workflow = [
+      "jobs:",
+      "  check:",
+      "    steps:",
+      "      - if: github.event_name == 'pull_request'",
+      "        run: node scripts/verify-a.mjs",
+    ].join("\n");
+    expect(started({ workflow }).has("scripts/verify-a.mjs")).toBe(true);
+  });
+
+  it("counts a script that a started script passes to a child process, but not one it names in a comment", () => {
+    const result = startedByPackageScript("node scripts/run-c.mjs");
     expect(result.has("scripts/run-c.mjs")).toBe(true);
     expect(result.has("scripts/verify-a.mjs")).toBe(true);
     expect(result.has("scripts/verify-b.mjs")).toBe(false);
   });
 
-  it("does not count a script that only a script nobody runs starts", () => {
-    expect(run({}).has("scripts/verify-a.mjs")).toBe(false);
+  // Codex #416 round 1, finding 2.
+  it("counts a path in a started script only when it is a child process argument", () => {
+    const result = startedByPackageScript("node scripts/run-d.mjs");
+    expect(result.has("scripts/verify-a.mjs")).toBe(false);
+    expect(result.has("scripts/verify-b.mjs")).toBe(true);
+  });
+
+  it("does not count a path built by another call inside a child process argument", () => {
+    // scripts/run-mcp-conformance.mjs passes join(root, "scripts/...") in
+    // this way. The rule stays narrow; that verify script is started by a
+    // Product CI step instead.
+    const result = startedByPackageScript("node scripts/run-e.mjs");
+    expect(result.has("scripts/verify-a.mjs")).toBe(false);
+  });
+
+  it("does not count a script that only a script nobody starts passes on", () => {
+    expect(started({}).has("scripts/verify-a.mjs")).toBe(false);
   });
 });
