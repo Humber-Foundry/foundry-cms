@@ -454,8 +454,16 @@ to one pending request. It is leased while it is being sent and gives up rather
 than risk a second message.
 
 **Consent wording** — The exact sentence a person was shown when they agreed. A
-site owner writes it on each signup block. The version recorded against a
-consent record is a fingerprint of those words, so it changes when they do.
+site owner writes it on each signup block, and can translate it into each site
+language. The version recorded against a consent record is a fingerprint of
+those words, so it changes when they do. Each translated sentence has its own
+fingerprint. A consent record keeps the sentence, its language and its
+fingerprint together.
+
+**Signup language** — The language of the page a person signed up on. The
+confirmation message and the confirmation page use it, and a confirmed signup
+gives it to the subscriber as their **preferred language**. A subscriber with no
+preferred language gets the default language.
 
 **Collection surface** — The page a person was on when they agreed. It is kept
 only when it is a page on this site.

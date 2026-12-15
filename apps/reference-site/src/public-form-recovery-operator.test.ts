@@ -25,19 +25,27 @@ import {
 import { runPublicFormRecoveryOperator } from "./public-form-recovery-operator";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
+// 0041 adds the page language. It also changes the newsletter and subscriber
+// tables, so 0002 and 0029 run first.
 const testDatabase = useMigratedTestDatabase({
   PRIMARY: [
     "0001_human_access.sql",
+    "0002_subscriber_ledger.sql",
     "0003_public_forms.sql",
     "0004_public_form_notifications.sql",
     "0006_public_form_privacy.sql",
     "0026_public_form_inbox.sql",
+    "0029_newsletter_signup.sql",
+    "0041_form_and_newsletter_languages.sql",
   ],
   RECOVERY: [
+    "0002_subscriber_ledger.sql",
     "0003_public_forms.sql",
     "0004_public_form_notifications.sql",
     "0006_public_form_privacy.sql",
     "0026_public_form_inbox.sql",
+    "0029_newsletter_signup.sql",
+    "0041_form_and_newsletter_languages.sql",
   ],
 });
 const primary = testDatabase.databaseFor("PRIMARY");
@@ -112,6 +120,7 @@ describe("public form recovery operator", () => {
       receiptId: createPublicFormReceiptId("receipt-operator-48"),
       requestHash: createPublicFormRequestHash("hash-operator-48"),
       fields: { email: "private@example.com" },
+      pageLanguage: null,
       classification: "accepted",
       deliveryStatus: "pending",
       classificationId: createPublicFormClassificationId("classification-48"),

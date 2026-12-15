@@ -35,6 +35,7 @@ const { database } = useMigratedTestDatabase([
   "0026_public_form_inbox.sql",
   "0029_newsletter_signup.sql",
   "0039_site_sender_details.sql",
+  "0041_form_and_newsletter_languages.sql",
 ]);
 
 const origin = "https://foundry.example";
@@ -210,6 +211,7 @@ describe("the public form route in the Worker", () => {
     const envelope = contactFormEnvelope({
       schemaVersion: status.schemaVersion,
       submissionId: "00000000-0000-4000-8000-000000000285",
+      language: "en",
       name: "Ada",
       email: "ada@example.com",
       message: "Please call me back about the workshop.",

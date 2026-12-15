@@ -251,6 +251,62 @@ describe("encrypted R2 form backup vault", () => {
     ).rejects.toThrow("public_form_privacy_recovery_backup_invalid");
   });
 
+  it("reads a page language in a submission row, and refuses one that is not text", async () => {
+    const { backup, recovery } = vaults(memoryBucket());
+    const createdAt = new Date().toISOString();
+    const row = {
+      site_id: siteId,
+      form_id: "contact",
+      submission_id: "submission-49",
+      schema_version: "1.0.0",
+      receipt_id: "receipt-49",
+      request_hash: "hash-49",
+      fields_json: "{}",
+      accepted_at: createdAt,
+      payload_deleted_at: null,
+    };
+    function snapshotWith(submission: Record<string, unknown>) {
+      return {
+        version: 1,
+        siteId,
+        createdAt,
+        submissions: [submission],
+        classifications: [],
+        deliveries: [],
+        outboxEvents: [],
+        notificationJobs: [],
+        acceptanceAuditFacts: [],
+        auditFacts: [],
+      } as unknown as PublicFormBackupSnapshot;
+    }
+    for (const [backupId, submission] of [
+      ["french-49", { ...row, page_language: "fr" }],
+      ["unknown-49", { ...row, page_language: null }],
+      ["number-49", { ...row, page_language: 7 }],
+      ["extra-49", { ...row, page_language: "fr", note: "x" }],
+    ] as const) {
+      await backup.saveEncrypted({
+        backupId,
+        snapshot: snapshotWith(submission),
+        createdAt,
+        retentionDays: 30,
+      });
+    }
+
+    await expect(
+      recovery.readDecrypted({ backupId: "french-49", siteId }),
+    ).resolves.toMatchObject({ submissions: [{ page_language: "fr" }] });
+    await expect(
+      recovery.readDecrypted({ backupId: "unknown-49", siteId }),
+    ).resolves.toMatchObject({ submissions: [{ page_language: null }] });
+    await expect(
+      recovery.readDecrypted({ backupId: "number-49", siteId }),
+    ).rejects.toThrow("public_form_privacy_recovery_backup_invalid");
+    await expect(
+      recovery.readDecrypted({ backupId: "extra-49", siteId }),
+    ).rejects.toThrow("public_form_privacy_recovery_backup_invalid");
+  });
+
   it("rejects ciphertext substituted under a different backup identity", async () => {
     const bucket = memoryBucket();
     const { backup, recovery } = vaults(bucket);

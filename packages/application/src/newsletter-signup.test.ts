@@ -707,3 +707,192 @@ describe("newsletter signup", () => {
     ).toBe(0);
   });
 });
+
+describe("newsletter signup in the language of its page (#303)", () => {
+  const frenchWording = "Nous vous envoyons l’infolettre et rien d’autre.";
+  const frenchDisclosure = Object.freeze({
+    wording: ` ${frenchWording} `,
+    surface: "https://example.test/fr/#section_newsletter",
+    language: "fr",
+  });
+
+  async function signUpInFrench(
+    harness: ReturnType<typeof createHarness>,
+    submissionId = firstSubmission,
+  ) {
+    await harness.application.requestSignup({
+      submissionId,
+      email: address,
+      disclosure: frenchDisclosure,
+      language: "fr",
+    });
+    await harness.application.deliverDueConfirmations({ leaseToken: `lease-${submissionId}` });
+    return harness.sent.at(-1)!;
+  }
+
+  async function consentEvents(harness: ReturnType<typeof createHarness>) {
+    const snapshot = await harness.ledgerStore.readSnapshot(siteId);
+    return snapshot.events.filter(
+      (event) => event.type === "consent_recorded" || event.type === "resubscribed",
+    );
+  }
+
+  async function suppress(
+    harness: ReturnType<typeof createHarness>,
+    type: "unsubscribed" | "hard_bounced",
+  ) {
+    const subscriber = (await harness.ledgerStore.findByIdentityKey({
+      siteId,
+      identityKey: identityKeyFor(address),
+    }))!;
+    await harness.ledgerStore.appendEvent({
+      subscriber: { ...subscriber, state: type },
+      event: {
+        id: createSubscriberEventId(`event-${type}`),
+        siteId,
+        subscriberId: subscriber.id,
+        type,
+        occurredAt: "2026-02-01T00:00:00.000Z",
+        recordedAt: "2026-02-01T00:00:00.000Z",
+        actor: { type: "provider", provider: "test", providerEventId: type },
+        evidence: null,
+      },
+    });
+  }
+
+  const preferredLanguage = async (harness: ReturnType<typeof createHarness>) =>
+    (await harness.ledgerStore.findByIdentityKey({
+      siteId,
+      identityKey: identityKeyFor(address),
+    }))!.preferredLanguage;
+
+  it("keeps the exact sentence, its language and the page language on the pending request", async () => {
+    const harness = createHarness();
+    await signUpInFrench(harness);
+    const [pending] = harness.store.listSignups();
+    expect(pending).toMatchObject({
+      disclosureWording: frenchWording,
+      disclosureLanguage: "fr",
+      signupLanguage: "fr",
+      disclosureVersion: await newsletterConsentWordingVersion(frenchWording),
+    });
+  });
+
+  it("stores the French sentence with its own fingerprint in the consent evidence", async () => {
+    const harness = createHarness();
+    const message = await signUpInFrench(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(message) });
+
+    const [event] = await consentEvents(harness);
+    expect(event!.evidence).toMatchObject({
+      disclosureWording: frenchWording,
+      disclosureLanguage: "fr",
+      disclosureVersion: await newsletterConsentWordingVersion(frenchWording),
+    });
+    expect(event!.evidence!.disclosureVersion).not.toBe(
+      await newsletterConsentWordingVersion(wording),
+    );
+    // The fingerprint belongs to the sentence stored beside it.
+    expect(
+      await newsletterConsentWordingVersion(event!.evidence!.disclosureWording!),
+    ).toBe(event!.evidence!.disclosureVersion);
+  });
+
+  it("records the language of the sentence, not of the page, when the page showed default text", async () => {
+    const harness = createHarness();
+    await harness.application.requestSignup({
+      submissionId: firstSubmission,
+      email: address,
+      disclosure: { ...disclosure, language: "en" },
+      language: "fr",
+    });
+    await harness.application.deliverDueConfirmations({ leaseToken: "lease-1" });
+    await harness.application.confirmSignup({ token: harness.tokenFor(harness.sent.at(-1)!) });
+
+    const [event] = await consentEvents(harness);
+    expect(event!.evidence).toMatchObject({ disclosureWording: wording, disclosureLanguage: "en" });
+    expect(await preferredLanguage(harness)).toBe("fr");
+  });
+
+  it("gives the confirmation message and its link the language of the signup", async () => {
+    const harness = createHarness();
+    const message = await signUpInFrench(harness);
+    expect(message.language).toBe("fr");
+  });
+
+  it("gives a new subscriber the language of the signup page", async () => {
+    const harness = createHarness();
+    const message = await signUpInFrench(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(message) });
+    expect(await preferredLanguage(harness)).toBe("fr");
+  });
+
+  it("does not change the language of a subscriber while a new signup is unconfirmed", async () => {
+    const harness = createHarness();
+    const first = await signUpAndSend(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(first) });
+    expect(await preferredLanguage(harness)).toBeUndefined();
+
+    await signUpInFrench(harness, secondSubmission);
+    expect(await preferredLanguage(harness)).toBeUndefined();
+  });
+
+  it("sets the language of an active subscriber who confirms a new signup", async () => {
+    const harness = createHarness();
+    const first = await signUpAndSend(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(first) });
+
+    const second = await signUpInFrench(harness, secondSubmission);
+    await harness.application.confirmSignup({ token: harness.tokenFor(second) });
+    expect(await preferredLanguage(harness)).toBe("fr");
+  });
+
+  for (const suppression of ["unsubscribed", "hard_bounced"] as const) {
+    it(`sets the language when a ${suppression} address confirms a new signup`, async () => {
+      const harness = createHarness();
+      const first = await signUpAndSend(harness);
+      await harness.application.confirmSignup({ token: harness.tokenFor(first) });
+      await suppress(harness, suppression);
+
+      const second = await signUpInFrench(harness, secondSubmission);
+      await harness.application.confirmSignup({ token: harness.tokenFor(second) });
+      expect(await preferredLanguage(harness)).toBe("fr");
+    });
+  }
+
+  it("keeps the language of a subscriber when a signup with no language is confirmed", async () => {
+    const harness = createHarness();
+    const first = await signUpInFrench(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(first) });
+
+    const second = await signUpAndSend(harness, secondSubmission);
+    await harness.application.confirmSignup({ token: harness.tokenFor(second) });
+    expect(await preferredLanguage(harness)).toBe("fr");
+  });
+
+  it("writes the evidence of a request with no stored sentence exactly as before", async () => {
+    const harness = createHarness();
+    const message = await signUpAndSend(harness);
+    // A request written before #303 has no sentence and no languages.
+    const [pending] = harness.store.listSignups();
+    await harness.store.replaceSignupForTest({
+      ...pending!,
+      disclosureWording: null,
+      disclosureLanguage: null,
+      signupLanguage: null,
+    });
+    await harness.application.confirmSignup({ token: harness.tokenFor(message) });
+
+    const [event] = await consentEvents(harness);
+    expect(Object.keys(event!.evidence!).sort()).toEqual([
+      "collectionSurface",
+      "disclosureVersion",
+      "evidenceReference",
+      "lawfulBasis",
+      "occurredAt",
+      "source",
+    ]);
+    expect(await preferredLanguage(harness)).toBeUndefined();
+  });
+});
+

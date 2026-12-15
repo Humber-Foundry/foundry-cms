@@ -865,3 +865,76 @@ describe("content change summary across languages (#301)", () => {
   });
 });
 
+
+/**
+ * Issue #303: a page language that shows the default-language consent
+ * sentence asks for consent in the default language. The warning says so.
+ * It is a warning only (spec #291 decision 6).
+ */
+describe("a consent sentence with no translation (#303)", () => {
+  const signupComponent = createRegisteredPageComponent({
+    type: "signupBlock",
+    label: "Signup",
+    fields: {
+      title: { control: "text", label: "Title", defaultValue: "Get the newsletter" },
+      consentNote: {
+        control: "text",
+        label: "Consent sentence",
+        defaultValue: "We send you the newsletter and nothing else.",
+        consent: true,
+      },
+    },
+  });
+  const pageComponents = createPageComponentRegistry(
+    foundationPageComponentRegistry,
+    [signupComponent],
+  );
+  const withSignup: SiteDefinition = {
+    ...twoPages,
+    site: {
+      ...twoPages.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+    pages: twoPages.pages.map((page) =>
+      page.id !== "page_about"
+        ? page
+        : { ...page, sections: [...page.sections, signupComponent.createDefault("section_signup")] },
+    ),
+  };
+  const consentPath = "page_about.section_signup.props.consentNote";
+  const about = (definition: SiteDefinition) =>
+    createContentChangeSummary({ base: definition, draft: definition, pageComponents })
+      .translationNeeds?.find(({ pageId }) => pageId === "page_about");
+
+  it("counts the consent sentence a language shows in the default language", () => {
+    const need = about(withSignup)!;
+    expect(need.consentInDefaultLanguage).toEqual({ count: 1, language: "en" });
+    expect(translationNeedLine(need)).toMatch(
+      /^About us \(French\) — \d+ texts to write\. The newsletter signup asks for consent in English\.$/u,
+    );
+  });
+
+  it("says nothing about consent once the sentence has a translation", () => {
+    const translated = setTranslation(
+      withSignup,
+      "fr",
+      consentPath,
+      "Nous vous envoyons l’infolettre et rien d’autre.",
+      pageComponents,
+    );
+    expect(about(translated)?.consentInDefaultLanguage).toBeUndefined();
+  });
+
+  it("says nothing about consent when the section is hidden in the language", () => {
+    const hidden: SiteDefinition = {
+      ...withSignup,
+      pages: withSignup.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === "section_signup" ? { ...section, hiddenIn: ["fr"] } : section,
+        ),
+      })),
+    };
+    expect(about(hidden)?.consentInDefaultLanguage).toBeUndefined();
+  });
+});

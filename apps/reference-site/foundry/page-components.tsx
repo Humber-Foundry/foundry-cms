@@ -134,6 +134,9 @@ export const newsletterSignupComponent = createRegisteredPageComponent({
     consentNote: {
       control: "text",
       label: "Consent sentence",
+      // A page language with no translation of this sentence asks for consent
+      // in the default language. The translation warning says so (#303).
+      consent: true,
       defaultValue:
         "We send you the newsletter and nothing else. Unsubscribe from any message.",
     },

@@ -22,6 +22,11 @@ const identitySecret = "test-subscriber-identity-secret-value";
 const { database } = useMigratedTestDatabase([
   "0001_human_access.sql",
   "0002_subscriber_ledger.sql",
+  "0003_public_forms.sql",
+  "0004_public_form_notifications.sql",
+  "0006_public_form_privacy.sql",
+  "0029_newsletter_signup.sql",
+  "0041_form_and_newsletter_languages.sql",
 ]);
 
 async function fixture() {
@@ -66,6 +71,110 @@ async function fixture() {
 }
 
 describe("D1 subscriber ledger store", () => {
+  it("keeps the language of a subscriber, and changes it only with a resubscribe that names one (#303)", async () => {
+    const { store, subscriber } = await fixture();
+    const read = async () =>
+      (await store.findByIdentityKey({ siteId, identityKey: subscriber.identityKey }))!;
+    expect(await read()).not.toHaveProperty("preferredLanguage");
+
+    const resubscribe = async (
+      id: string,
+      preferredLanguage: string | undefined,
+    ) =>
+      store.appendEvent({
+        subscriber: {
+          ...(await read()),
+          ...(preferredLanguage === undefined ? {} : { preferredLanguage }),
+          state: "active",
+          updatedAt: "2026-07-27T18:04:00.000Z",
+        },
+        event: {
+          id: createSubscriberEventId(id),
+          siteId,
+          subscriberId: subscriber.id,
+          type: "resubscribed",
+          occurredAt: "2026-07-27T18:04:00.000Z",
+          recordedAt: "2026-07-27T18:04:00.000Z",
+          actor: { type: "provider", provider: "foundry_newsletter_signup", providerEventId: id },
+          evidence: {
+            lawfulBasis: "express",
+            source: "public_form",
+            occurredAt: "2026-07-27T18:04:00.000Z",
+            disclosureVersion: "newsletter-v1",
+            disclosureWording: "Nous vous envoyons l’infolettre.",
+            disclosureLanguage: "fr",
+            collectionSurface: "/fr/",
+            evidenceReference: id,
+          },
+        },
+      });
+
+    await resubscribe("event-french", "fr");
+    expect((await read()).preferredLanguage).toBe("fr");
+
+    const { preferredLanguage: _kept, ...withoutLanguage } = await read();
+    await store.appendEvent({
+      subscriber: { ...withoutLanguage, state: "active", updatedAt: "2026-07-27T18:05:00.000Z" },
+      event: {
+        id: createSubscriberEventId("event-no-language"),
+        siteId,
+        subscriberId: subscriber.id,
+        type: "resubscribed",
+        occurredAt: "2026-07-27T18:05:00.000Z",
+        recordedAt: "2026-07-27T18:05:00.000Z",
+        actor: { type: "provider", provider: "foundry_newsletter_signup", providerEventId: "event-no-language" },
+        evidence: {
+          lawfulBasis: "express",
+          source: "public_form",
+          occurredAt: "2026-07-27T18:05:00.000Z",
+          disclosureVersion: "newsletter-v1",
+          collectionSurface: "/",
+          evidenceReference: "event-no-language",
+        },
+      },
+    });
+    expect((await read()).preferredLanguage).toBe("fr");
+
+    const snapshot = await store.readSnapshot(siteId);
+    expect(
+      snapshot.events.find(({ id }) => id === "event-french")!.evidence,
+    ).toMatchObject({ disclosureWording: "Nous vous envoyons l’infolettre.", disclosureLanguage: "fr" });
+  });
+
+  it("stores the language of a new subscriber (#303)", async () => {
+    const store = createD1SubscriberLedgerStore(database as unknown as D1DatabaseBinding);
+    const saved = await store.createWithEvent({
+      subscriber: {
+        id: createSubscriberId("subscriber-french"),
+        siteId,
+        identityKey: "d".repeat(64),
+        email: "lecteur@example.com",
+        state: "active",
+        preferredLanguage: "fr",
+        createdAt: now,
+        updatedAt: now,
+      },
+      event: {
+        id: createSubscriberEventId("event-french-consent"),
+        siteId,
+        subscriberId: createSubscriberId("subscriber-french"),
+        type: "consent_recorded",
+        occurredAt: now,
+        recordedAt: now,
+        actor: { type: "provider", provider: "foundry_newsletter_signup", providerEventId: "french-1" },
+        evidence: {
+          lawfulBasis: "express",
+          source: "public_form",
+          occurredAt: now,
+          disclosureVersion: "newsletter-v1",
+          collectionSurface: "/fr/",
+          evidenceReference: "french-1",
+        },
+      },
+    });
+    expect(saved.preferredLanguage).toBe("fr");
+  });
+
   it("round-trips consent evidence and provider-neutral actors", async () => {
     const { store } = await fixture();
 

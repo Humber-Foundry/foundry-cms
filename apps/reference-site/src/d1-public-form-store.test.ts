@@ -18,9 +18,15 @@ import { createSiteId } from "@humber-foundry/site-definition";
 import { createD1PublicFormAcceptanceStore } from "./d1-public-form-store";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
+// 0041 also changes the newsletter and subscriber tables, so their
+// migrations run first.
 const { database } = useMigratedTestDatabase([
+  "0002_subscriber_ledger.sql",
   "0003_public_forms.sql",
   "0004_public_form_notifications.sql",
+  "0006_public_form_privacy.sql",
+  "0029_newsletter_signup.sql",
+  "0041_form_and_newsletter_languages.sql",
 ]);
 
 const acceptance: PublicFormAcceptance = {
@@ -37,6 +43,7 @@ const acceptance: PublicFormAcceptance = {
   ),
   requestHash: createPublicFormRequestHash("payload-sha256"),
   fields: { name: "Ada", message: "Please tell me more." },
+  pageLanguage: null,
   classification: "accepted",
   deliveryStatus: "pending",
   classificationId: createPublicFormClassificationId(
@@ -55,6 +62,37 @@ const acceptance: PublicFormAcceptance = {
 };
 
 describe("D1 public form acceptance store", () => {
+  it("stores the language of the page, and NULL when the page sent none", async () => {
+    const store = createD1PublicFormAcceptanceStore(database);
+    await store.accept(acceptance);
+    await store.accept({
+      ...acceptance,
+      identity: {
+        ...acceptance.identity,
+        submissionId: createPublicFormSubmissionId(
+          "00000000-0000-4000-8000-000000000047",
+        ),
+      },
+      receiptId: createPublicFormReceiptId("receipt_french"),
+      pageLanguage: "fr",
+      classificationId: createPublicFormClassificationId("classification_french"),
+      auditEventId: createPublicFormAuditEventId("audit_french"),
+      deliveryId: createPublicFormDeliveryId("delivery_french"),
+      outboxEventId: createPublicFormOutboxEventId("outbox_french"),
+    });
+
+    const rows = await database
+      .prepare(
+        `SELECT receipt_id, page_language FROM public_form_submissions
+         ORDER BY receipt_id`,
+      )
+      .all<{ receipt_id: string; page_language: string | null }>();
+    expect(rows.results).toEqual([
+      { receipt_id: "receipt_01J00000000000000000000000", page_language: null },
+      { receipt_id: "receipt_french", page_language: "fr" },
+    ]);
+  });
+
   it("atomically persists the complete acceptance and replays without duplicates", async () => {
     const store = createD1PublicFormAcceptanceStore(database);
 

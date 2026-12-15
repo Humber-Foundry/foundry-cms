@@ -3,7 +3,11 @@ import {
   type NewsletterSignupApplication,
 } from "@humber-foundry/application";
 
-import { newsletterConsentWordings } from "../foundry/newsletter-consent-wordings";
+import {
+  findNewsletterConsentWording,
+  newsletterConsentWordings,
+} from "../foundry/newsletter-consent-wordings";
+
 import {
   newsletterSignupMaximumBodySize,
   newsletterSignupMinimumFillTimeMs,
@@ -16,6 +20,7 @@ import {
   allowNewsletterSignupAttempt,
   type NewsletterSignupRuntimeEnvironment,
 } from "./newsletter-signup-runtime";
+import { newsletterLanguage } from "./newsletter-language";
 import { readNewsletterSignupReadiness } from "./newsletter-signup-readiness";
 import { publicNewsletterSignupStatus as publicStatus } from "./newsletter-signup-public-status";
 
@@ -59,6 +64,11 @@ type SignupEnvelope = Readonly<{
   turnstileToken: string;
   honeypot: string;
   startedAt: string;
+  /**
+   * The language of the signup page. Optional, so a page built before #303
+   * still works. A missing language means the default language of the site.
+   */
+  language?: string;
 }>;
 
 const envelopeKeys = [
@@ -75,9 +85,11 @@ const envelopeKeys = [
 function isSignupEnvelope(value: unknown): value is SignupEnvelope {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
+  const hasLanguage = Object.hasOwn(record, "language");
   return (
-    Object.keys(record).length === envelopeKeys.length &&
-    envelopeKeys.every((key) => typeof record[key] === "string")
+    Object.keys(record).length === envelopeKeys.length + (hasLanguage ? 1 : 0) &&
+    envelopeKeys.every((key) => typeof record[key] === "string") &&
+    (!hasLanguage || typeof record.language === "string")
   );
 }
 
@@ -196,12 +208,22 @@ export async function newsletterSignupResponse(
     return publicJson({ error: "signup_rejected" }, 400);
   }
 
+  // A page built before #303 sends no language, and it was a page in the
+  // default language. A language this site does not have shows no sentence,
+  // so the check below refuses it.
+  const signupLanguage = value.language ?? newsletterLanguage;
+
   // The consent sentence recorded against a person must be one this site
-  // actually shows. The form sends the sentence it displayed; it is kept only
-  // when it matches a sentence in this site's own published pages, so a caller
-  // cannot write words of their own into somebody's consent record.
-  const consentWording = value.consentWording.trim();
-  if (!newsletterConsentWordings().includes(consentWording)) {
+  // actually shows, in the language of the page they were on. The form sends
+  // the sentence it displayed; it is kept only when a page in that language
+  // shows it, so a caller cannot write words of their own into somebody's
+  // consent record, or claim a sentence another language shows.
+  const consent = findNewsletterConsentWording(
+    newsletterConsentWordings(),
+    signupLanguage,
+    value.consentWording,
+  );
+  if (consent === null) {
     return publicJson({ error: "signup_rejected" }, 400);
   }
 
@@ -243,7 +265,12 @@ export async function newsletterSignupResponse(
     const result = await application.requestSignup({
       submissionId: value.submissionId,
       email: value.email,
-      disclosure: { wording: consentWording, surface: collectionSurface },
+      disclosure: {
+        wording: consent.wording,
+        surface: collectionSurface,
+        language: consent.wordingLanguage,
+      },
+      language: signupLanguage,
     });
     if (result.outcome === "not_available") {
       return publicJson({ error: "signup_not_available" }, 503);

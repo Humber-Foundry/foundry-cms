@@ -104,6 +104,7 @@ const message = Object.freeze({
   senderIdentityId: "primary",
   legalFooter: "Studio · 1 rue, Ville",
   expiresAt: "2026-03-02T10:00:00.000Z",
+  language: null,
 });
 
 function postWithToken(path: string, token: string) {
@@ -204,7 +205,7 @@ describe("each product string, rendered in fr", () => {
   });
 
   it("draws every state of the confirmation page", async () => {
-    const options = { language: "fr", loadApplication: async () => { throw new Error("not_used"); } };
+    const options = { language: "fr", languages: ["fr"], loadApplication: async () => { throw new Error("not_used"); } };
     const pages = [
       newsletterConfirmPage(
         new Request("https://example.test/newsletter/confirm"),

@@ -39,6 +39,11 @@ export type PublicFormBackupSubmissionRow = Readonly<{
   fields_json: string;
   accepted_at: string;
   payload_deleted_at: string | null;
+  /**
+   * The language of the page the message was sent from. A backup written
+   * before page languages has no such key, and its rows restore with null.
+   */
+  page_language?: string | null;
 }>;
 export const publicFormClassifications = [
   "accepted",

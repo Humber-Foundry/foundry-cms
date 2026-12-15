@@ -18,6 +18,7 @@ const message = Object.freeze({
   senderIdentityId: "primary",
   legalFooter: "Studio · 1 Street, Town · Contact: https://example.test/contact",
   expiresAt: "2026-03-02T10:00:00.000Z",
+  language: null,
 });
 
 function okResponse() {
@@ -67,6 +68,39 @@ describe("brevo newsletter confirmation sender", () => {
     };
     expect(body.to).toStrictEqual([{ email: message.address }]);
     expect(body.sender.email).toBe("news@example.test");
+  });
+
+  it("writes the message in the signup language, and in the default language when it has none (#303)", async () => {
+    const sent: Array<{ subject: string; textContent: string }> = [];
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return okResponse();
+    });
+    const sender = createBrevoNewsletterConfirmationSender({
+      apiKey: "api-key",
+      language: "en",
+      senders,
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    await sender.send({ ...message, language: "fr" });
+    await sender.send(message);
+
+    const [french, english] = sent;
+    expect(french!.subject).toBe(
+      "Veuillez confirmer votre inscription à l’infolettre",
+    );
+    expect(french!.textContent).toContain(
+      "Quelqu’un a demandé d’ajouter cette adresse à notre infolettre.",
+    );
+    expect(french!.textContent).toContain(
+      "Sinon, ignorez ce message. Rien ne se passera sans le lien.",
+    );
+    expect(french!.textContent).toContain("Le lien est valide jusqu’au 2 mars 2026");
+    expect(french!.textContent).toContain(message.legalFooter);
+    expect(english!.subject).toBe("Please confirm your newsletter signup");
+    expect(english!.textContent).toContain(
+      "Somebody asked to add this address to our newsletter.",
+    );
   });
 
   it("gives up rather than retry when the sender identity is unknown", async () => {

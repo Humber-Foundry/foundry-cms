@@ -25,6 +25,7 @@ type SubscriberRow = {
   identity_key: string;
   email: string | null;
   state: SubscriberState;
+  preferred_language: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -54,6 +55,10 @@ function toSubscriber(row: SubscriberRow): Subscriber {
     identityKey: row.identity_key,
     email: row.email,
     state: row.state,
+    // Absent, not `null`, when no confirmed signup has set it.
+    ...(row.preferred_language === null
+      ? {}
+      : { preferredLanguage: row.preferred_language }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -96,7 +101,8 @@ function toEvent(row: EventRow): SubscriberEvent {
 
 const subscriberProjection = `
   SELECT
-    id, site_id, identity_key, email, state, created_at, updated_at
+    id, site_id, identity_key, email, state, preferred_language,
+    created_at, updated_at
   FROM subscribers
 `;
 function eventStatement(
@@ -174,9 +180,10 @@ export function createD1SubscriberLedgerStore(
         database
           .prepare(
             `INSERT INTO subscribers (
-               id, site_id, identity_key, email, state, created_at, updated_at
+               id, site_id, identity_key, email, state, created_at, updated_at,
+               preferred_language
              )
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?9
              WHERE (
                ?7 IS NULL
                OR NOT EXISTS (
@@ -197,6 +204,7 @@ export function createD1SubscriberLedgerStore(
             subscriber.createdAt,
             provider,
             providerEventId,
+            subscriber.preferredLanguage ?? null,
           ),
         eventStatement(database, event),
       ]);
@@ -220,8 +228,11 @@ export function createD1SubscriberLedgerStore(
         event.type === "resubscribed"
           ? database
               .prepare(
+                // A resubscribe with no language keeps the stored one. Only
+                // a confirmed signup passes a language (#303).
                 `UPDATE subscribers
-                 SET email = ?1, state = 'active', updated_at = ?2
+                 SET email = ?1, state = 'active', updated_at = ?2,
+                     preferred_language = COALESCE(?6, preferred_language)
                  WHERE id = ?3
                    AND site_id = ?4
                    AND state <> 'erased'
@@ -238,6 +249,7 @@ export function createD1SubscriberLedgerStore(
                 subscriber.id,
                 subscriber.siteId,
                 event.id,
+                subscriber.preferredLanguage ?? null,
               )
           : event.type === "erased"
             ? database
@@ -318,7 +330,8 @@ export function createD1SubscriberLedgerStore(
         .prepare(
           `SELECT
              'subscriber' AS record_type,
-             id, site_id, identity_key, email, state, created_at, updated_at,
+             id, site_id, identity_key, email, state, preferred_language,
+             created_at, updated_at,
              NULL AS subscriber_id, NULL AS event_type,
              NULL AS occurred_at, NULL AS recorded_at, NULL AS actor_type,
              NULL AS actor_membership_id, NULL AS provider,
@@ -329,7 +342,7 @@ export function createD1SubscriberLedgerStore(
            SELECT
              'event' AS record_type,
              id, site_id, NULL AS identity_key, NULL AS email, NULL AS state,
-             NULL AS created_at, NULL AS updated_at,
+             NULL AS preferred_language, NULL AS created_at, NULL AS updated_at,
              subscriber_id, event_type, occurred_at, recorded_at, actor_type,
              actor_membership_id, provider, provider_event_id, evidence_json
            FROM subscriber_ledger_events

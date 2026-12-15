@@ -16,8 +16,14 @@ vi.mock("../../../../src/newsletter-signup-runtime", () => ({
     requestSignup: mocks.requestSignup,
   }),
 }));
-vi.mock("../../../../foundry/newsletter-consent-wordings", () => ({
-  newsletterConsentWordings: () => [consentWording],
+vi.mock("../../../../foundry/newsletter-consent-wordings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../foundry/newsletter-consent-wordings")>()),
+  newsletterConsentWordings: () => [
+    { pageLanguage: "en", wording: consentWording, wordingLanguage: "en" },
+    { pageLanguage: "fr", wording: frenchConsentWording, wordingLanguage: "fr" },
+    // A French page whose block has no French sentence shows this one.
+    { pageLanguage: "fr", wording: untranslatedWording, wordingLanguage: "en" },
+  ],
 }));
 vi.mock("../../../../src/cloudflare-turnstile", () => ({
   createCloudflareTurnstileVerifier: () => ({ verify: mocks.verifyTurnstile }),
@@ -30,6 +36,9 @@ const origin = "https://example.test";
 const address = "reader@example.test";
 const consentWording =
   "We send you the newsletter and nothing else. Unsubscribe from any message.";
+const frenchConsentWording =
+  "Nous vous envoyons l’infolettre et rien d’autre. Désabonnez-vous depuis n’importe quel message.";
+const untranslatedWording = "This block has no French sentence yet.";
 
 const connected = Object.freeze({
   FOUNDRY_CANONICAL_ORIGIN: origin,
@@ -113,8 +122,46 @@ describe("public newsletter signup route", () => {
       disclosure: {
         wording: consentWording,
         surface: `${origin}/#section_newsletter`,
+        language: "en",
       },
+      language: "en",
     });
+  });
+
+  it("accepts a French sentence on a French page, and records both languages (#303)", async () => {
+    const response = await POST(
+      request(body({ consentWording: frenchConsentWording, language: "fr" })),
+    );
+    expect(response.status).toBe(202);
+    expect(mocks.requestSignup.mock.calls[0]![0]).toMatchObject({
+      disclosure: { wording: frenchConsentWording, language: "fr" },
+      language: "fr",
+    });
+  });
+
+  it("records the default-language sentence a French page shows in its own language (#303)", async () => {
+    const response = await POST(
+      request(body({ consentWording: untranslatedWording, language: "fr" })),
+    );
+    expect(response.status).toBe(202);
+    expect(mocks.requestSignup.mock.calls[0]![0]).toMatchObject({
+      disclosure: { wording: untranslatedWording, language: "en" },
+      language: "fr",
+    });
+  });
+
+  it("refuses a sentence that the page language does not show (#303)", async () => {
+    for (const payload of [
+      body({ consentWording: frenchConsentWording, language: "en" }),
+      body({ consentWording: frenchConsentWording }),
+      body({ consentWording: consentWording, language: "fr" }),
+      body({ consentWording: consentWording, language: "de" }),
+      body({ consentWording: consentWording, language: 7 }),
+    ]) {
+      const response = await POST(request(payload));
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
   });
 
   it("never puts the address in the response", async () => {

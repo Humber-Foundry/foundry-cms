@@ -89,7 +89,11 @@ export function createBrevoNewsletterConfirmationSender({
 }: {
   apiKey: string;
   senders: Readonly<Record<string, BrevoSenderIdentity>>;
-  /** The language of the message. The caller passes the default language. */
+  /**
+   * The default language of the site. A message is written in its signup
+   * language, and in this language when it has none (a signup from before
+   * #303).
+   */
   language: string;
   fetcher?: Fetcher;
   baseUrl?: string;
@@ -105,7 +109,10 @@ export function createBrevoNewsletterConfirmationSender({
         // rather than retry for a day.
         return { outcome: "permanent_failure" };
       }
-      const { subject, text } = newsletterConfirmationEmail(message, language);
+      const { subject, text } = newsletterConfirmationEmail(
+        message,
+        message.language ?? language,
+      );
       let response: Response;
       try {
         response = await fetcher(`${endpoint}/smtp/email`, {

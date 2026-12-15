@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { languageMarkedText, type TextLanguages } from "./language-text";
+import { newsletterSignupEnvelope } from "./newsletter-signup-envelope";
 
 import {
   newsletterSignupSchemaVersion,
@@ -235,19 +236,21 @@ export function NewsletterSignupForm({
       const response = await fetch("/api/newsletter/signup", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          schemaVersion: newsletterSignupSchemaVersion,
-          submissionId: crypto.randomUUID(),
-          email,
-          // The sentence on screen is sent as it stands. The server keeps it
-          // only when it matches a sentence this site publishes, and records a
-          // fingerprint of those exact words as the consent version.
-          consentWording: consentNote,
-          collectionSurface: window.location.href,
-          turnstileToken: token.current,
-          honeypot: "",
-          startedAt: startedAt.current,
-        }),
+        body: JSON.stringify(
+          newsletterSignupEnvelope({
+            schemaVersion: newsletterSignupSchemaVersion,
+            submissionId: crypto.randomUUID(),
+            email,
+            // The sentence on screen is sent as it stands. The server keeps
+            // it only when a page in this language shows it, and records a
+            // fingerprint of those exact words as the consent version.
+            consentWording: consentNote,
+            collectionSurface: window.location.href,
+            turnstileToken: token.current,
+            startedAt: startedAt.current,
+            language,
+          }),
+        ),
       });
       if (response.status === 202) {
         setStatus({ state: "done" });

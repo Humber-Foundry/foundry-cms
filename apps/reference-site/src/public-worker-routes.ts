@@ -1,5 +1,7 @@
+import { installedSiteDefinition } from "../foundry/site-definition";
+
 import type { HumanAccessEnvironment } from "./human-access-configuration";
-import { newsletterLanguage } from "./newsletter-language";
+import { newsletterLanguage, newsletterLanguages } from "./newsletter-language";
 import {
   newsletterConfirmAction,
   newsletterConfirmPage,
@@ -92,6 +94,7 @@ function formDependencies(
       publicFormStatusFromBindings(environment, formId),
     accept: (command) =>
       acceptPublicFormSubmissionFromBindings(environment, command),
+    siteLanguages: installedSiteDefinition.site.languages.available,
   };
 }
 
@@ -112,6 +115,7 @@ function confirmDependencies(
     loadApplication: async () =>
       newsletterSignupApplicationFromBindings(environment),
     language: newsletterLanguage,
+    languages: newsletterLanguages,
   };
 }
 

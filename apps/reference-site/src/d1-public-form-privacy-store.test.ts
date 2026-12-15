@@ -26,12 +26,17 @@ import {
 } from "./test-support/migrated-test-database";
 
 const privacyMigrations = [
+  "0002_subscriber_ledger.sql",
   "0003_public_forms.sql",
   "0004_public_form_notifications.sql",
   "0006_public_form_privacy.sql",
   // Read state is not part of a backup, but its rows hang off a submission,
   // so wiping a recovery target has to take them with it.
   "0026_public_form_inbox.sql",
+  // 0041 adds the page language. It also changes the newsletter and
+  // subscriber tables, so 0002 and 0029 run first.
+  "0029_newsletter_signup.sql",
+  "0041_form_and_newsletter_languages.sql",
 ] as const;
 const testDatabase = useMigratedTestDatabase({
   FOUNDRY_DB: privacyMigrations,
@@ -52,6 +57,7 @@ const accepted: PublicFormAcceptance = {
   receiptId: createPublicFormReceiptId("receipt-48"),
   requestHash: createPublicFormRequestHash("hash-48"),
   fields: { email: "private@example.com", message: "Erase me" },
+  pageLanguage: null,
   classification: "accepted",
   deliveryStatus: "pending",
   classificationId: createPublicFormClassificationId("classification-48"),
@@ -755,6 +761,60 @@ describe("D1 public form privacy store", () => {
         .join(" + ")}) AS count`)
       .first<{ count: number }>();
     expect(recoveryRows?.count).toBe(0);
+  });
+
+  it("keeps the page language of a message through a backup and a restore", async () => {
+    await createD1PublicFormAcceptanceStore(database).accept({
+      ...accepted,
+      pageLanguage: "fr",
+    });
+    const snapshot = await createD1PublicFormPrivacyStore(
+      database as unknown as D1DatabaseBinding,
+    ).createBackupSnapshot({ siteId, now: "2026-07-27T00:00:00.000Z" });
+    expect(snapshot.submissions[0]).toMatchObject({ page_language: "fr" });
+    const recovery = testDatabase.getDatabase("RECOVERY_DB");
+    await migrate(recovery);
+
+    await createD1PublicFormPrivacyStore(
+      recovery as unknown as D1DatabaseBinding,
+    ).restoreBackupSnapshot(restoreInput(snapshot));
+
+    await expect(
+      recovery
+        .prepare("SELECT page_language FROM public_form_submissions")
+        .first<{ page_language: string | null }>(),
+    ).resolves.toEqual({ page_language: "fr" });
+  });
+
+  it("restores a backup made before page languages, with no page language and every other column unchanged", async () => {
+    await createD1PublicFormAcceptanceStore(database).accept(accepted);
+    const current = await createD1PublicFormPrivacyStore(
+      database as unknown as D1DatabaseBinding,
+    ).createBackupSnapshot({ siteId, now: "2026-07-27T00:00:00.000Z" });
+    // A backup written before 0041 has no `page_language` key at all.
+    const oldSnapshot = {
+      ...current,
+      submissions: current.submissions.map((row) => {
+        const { page_language: _absent, ...withoutLanguage } = row;
+        return withoutLanguage;
+      }),
+    };
+    expect(oldSnapshot.submissions[0]).not.toHaveProperty("page_language");
+    const recovery = testDatabase.getDatabase("RECOVERY_DB");
+    await migrate(recovery);
+
+    await expect(
+      createD1PublicFormPrivacyStore(
+        recovery as unknown as D1DatabaseBinding,
+      ).restoreBackupSnapshot(restoreInput(oldSnapshot)),
+    ).resolves.toMatchObject({ submissions: 1, auditFacts: 1 });
+
+    const restored = await recovery
+      .prepare("SELECT * FROM public_form_submissions")
+      .all<Record<string, unknown>>();
+    expect(restored.results).toEqual([
+      { ...oldSnapshot.submissions[0], page_language: null },
+    ]);
   });
 
   it("reconciles and cleans an already-promoted empty snapshot", async () => {

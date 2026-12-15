@@ -50,6 +50,7 @@ type InboxRow = {
   fields_json: string;
   payload_deleted_at: string | null;
   first_read_at: string | null;
+  page_language: string | null;
 };
 
 /**
@@ -115,6 +116,7 @@ export function createD1PublicFormNotificationStore(
       acceptedAt: row.accepted_at,
       read: row.first_read_at !== null,
       payloadDeleted: row.payload_deleted_at !== null,
+      pageLanguage: row.page_language,
       ...summarizePublicFormSubmission({
         plan: inboxPlan,
         formId,
@@ -422,6 +424,7 @@ export function createD1PublicFormNotificationStore(
                submission.accepted_at,
                submission.fields_json,
                submission.payload_deleted_at,
+               submission.page_language,
                read_state.first_read_at`,
               `AND (
                  ?2 IS NULL

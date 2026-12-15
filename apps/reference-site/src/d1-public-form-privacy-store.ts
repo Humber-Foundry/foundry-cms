@@ -281,6 +281,23 @@ function jsonChunks(rows: ReadonlyArray<unknown>) {
   return chunks;
 }
 
+/**
+ * A backup written before 0041 has no `page_language` key in its submission
+ * rows. The restored table has the column, so it reads such a row back with
+ * null as the last key. Adding that key here, in that place, lets the restored
+ * rows hash the same as the backup they came from.
+ */
+function withPageLanguage(
+  snapshot: PublicFormBackupSnapshot,
+): PublicFormBackupSnapshot {
+  return {
+    ...snapshot,
+    submissions: snapshot.submissions.map((row) =>
+      "page_language" in row ? row : { ...row, page_language: null },
+    ),
+  };
+}
+
 const snapshotTableDefinitions = [
   {
     key: "submissions",
@@ -294,6 +311,9 @@ const snapshotTableDefinitions = [
       "fields_json",
       "accepted_at",
       "payload_deleted_at",
+      // A row from a backup written before 0041 has no page language. The
+      // restore gives it null, which means "not known".
+      "page_language",
     ],
   },
   {
@@ -567,6 +587,8 @@ export function createD1PublicFormPrivacyStore(
                )`,
           )
           .bind(now, siteId, receiptId),
+        // Erasure clears what the person wrote. It keeps `page_language`,
+        // because the language of the page is not content the person wrote.
         database
           .prepare(
             `UPDATE public_form_submissions
@@ -638,6 +660,8 @@ export function createD1PublicFormPrivacyStore(
                )`,
           )
           .bind(now, siteId, spamCutoff, acceptedCutoff),
+        // The retention expiry keeps `page_language` for the same reason as
+        // erasure: it is not content the person wrote.
         database
           .prepare(
             `UPDATE public_form_submissions
@@ -828,7 +852,8 @@ export function createD1PublicFormPrivacyStore(
         throw new Error("form_backup_claim_lost");
       }
     },
-    async restoreBackupSnapshot({ snapshot, verification }) {
+    async restoreBackupSnapshot({ snapshot: backup, verification }) {
+      const snapshot = withPageLanguage(backup);
       const expectedHash = await sha256(JSON.stringify(snapshot));
       const expectedEvidence = {
         submissions: snapshot.submissions.length,

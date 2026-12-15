@@ -22,6 +22,12 @@ import {
 
 type FieldOptions = Readonly<{
   editable?: boolean;
+  /**
+   * True for a sentence a person agrees to, such as a newsletter consent
+   * sentence. A page language with no translation of it asks for consent in
+   * the default language, and the translation warning says so (#303).
+   */
+  consent?: boolean;
 }>;
 
 type TextField = FieldOptions & Readonly<{
