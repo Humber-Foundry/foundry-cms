@@ -1,12 +1,20 @@
-import type { RichTextDocument } from "@humber-foundry/site-definition";
+import {
+  blogPostPath,
+  validateRichTextDocument,
+  type BlogPost,
+  type RichTextDocument,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 
-import type {
-  CampaignAuthoringInput,
-  CampaignEmailStrings,
-  CampaignLanguages,
-  CampaignRevision,
-  CampaignTranslatableField,
-  CampaignTranslation,
+import {
+  CampaignValidationError,
+  type CampaignAuthoringInput,
+  type CampaignEmailStrings,
+  type CampaignLanguages,
+  type CampaignRevision,
+  type CampaignTranslatableField,
+  type CampaignTranslation,
+  type CampaignTranslations,
 } from "./campaign-types";
 
 /**
@@ -212,4 +220,173 @@ export function recipientCampaignLanguage(
     renderedLanguages.includes(preferredLanguage)
     ? preferredLanguage
     : defaultLanguage;
+}
+
+/**
+ * The languages a revision is written for: the published site's languages,
+ * kept to `restrictTo` when it is given. The default language is always kept.
+ */
+export function campaignLanguagesFromSite(
+  siteLanguages: Readonly<{ default: string; available: ReadonlyArray<string> }>,
+  restrictTo?: (language: string) => boolean,
+): CampaignLanguages {
+  return Object.freeze({
+    default: siteLanguages.default,
+    available: Object.freeze(
+      siteLanguages.available.filter(
+        (language) =>
+          language === siteLanguages.default ||
+          restrictTo === undefined ||
+          restrictTo(language),
+      ),
+    ),
+  });
+}
+
+/** The translations of a revision, kept to the non-default languages given. */
+export function campaignTranslationsIn(
+  translations: CampaignTranslations | undefined,
+  languages: CampaignLanguages,
+): CampaignTranslations | undefined {
+  if (translations === undefined) return undefined;
+  const kept = Object.entries(translations).filter(
+    ([language, fields]) =>
+      language !== languages.default &&
+      languages.available.includes(language) &&
+      Object.keys(fields).length > 0,
+  );
+  return kept.length === 0 ? undefined : Object.freeze(Object.fromEntries(kept));
+}
+
+function sameImageAddress(
+  left: CampaignAuthoringInput["headerImage"] | undefined,
+  right: CampaignAuthoringInput["headerImage"] | undefined,
+): boolean {
+  return (left?.url ?? null) === (right?.url ?? null);
+}
+
+function sameImage(
+  left: CampaignAuthoringInput["shareImage"] | undefined,
+  right: CampaignAuthoringInput["shareImage"] | undefined,
+): boolean {
+  return (
+    sameImageAddress(left, right) && (left?.alt ?? null) === (right?.alt ?? null)
+  );
+}
+
+/**
+ * The translations of `current` with one language's text written from an
+ * edit. `authored` is the validated edit, as that language reads it.
+ *
+ * The fields every language shares must be as the language reads them now:
+ * the header image address, the share image and the call-to-action
+ * address. A change to one of them is refused, because it would change the
+ * email of every language (`campaign_shared_field_changed`). Each written
+ * translation keeps the current default text as its `basis`.
+ */
+export function campaignTranslationsWithLanguageEdit(
+  current: CampaignRevision,
+  language: string,
+  authored: CampaignAuthoringInput,
+): CampaignTranslations {
+  const view = campaignLanguageView(current, language);
+  if (
+    !sameImageAddress(authored.headerImage, current.headerImage) ||
+    !sameImage(authored.shareImage, current.shareImage) ||
+    authored.callToAction.href !== view.callToAction.href
+  ) {
+    throw new CampaignValidationError("campaign_shared_field_changed");
+  }
+  const previous = current.translations?.[language] ?? {};
+  const written: Partial<Record<CampaignTranslatableField, CampaignTranslation>> =
+    {};
+  const write = (
+    field: CampaignTranslatableField,
+    value: string | RichTextDocument,
+  ) => {
+    written[field] = Object.freeze({
+      value,
+      basis: campaignDefaultValue(current, field),
+    });
+  };
+  write("subject", authored.subject);
+  write("previewText", authored.previewText);
+  if (current.headerImage && (authored.headerImage?.alt ?? "") !== "") {
+    write("headerImage.alt", authored.headerImage!.alt);
+  }
+  write("callToAction.label", authored.callToAction.label);
+  if (previous["callToAction.href"] !== undefined) {
+    written["callToAction.href"] = previous["callToAction.href"];
+  }
+  write("emailContent", authored.emailContent);
+  return Object.freeze({
+    ...(current.translations ?? {}),
+    [language]: Object.freeze(written),
+  });
+}
+
+/**
+ * The translations a campaign derived from `post` takes: every translation
+ * the post has, in each non-default language of `languages`. Only text the
+ * post really has in that language is copied, so a language the post does
+ * not fully translate stays incomplete and its readers get the default
+ * email. The call-to-action address of a language is the post's address in
+ * that language, from the site's own address rule (ADR-0065).
+ */
+export function derivedCampaignTranslations({
+  post,
+  site,
+  languages,
+  defaultInput,
+  readMore,
+}: {
+  post: BlogPost;
+  site: SiteDefinition;
+  languages: CampaignLanguages;
+  defaultInput: CampaignAuthoringInput;
+  readMore: (language: string) => string;
+}): CampaignTranslations | undefined {
+  const result: Record<
+    string,
+    Partial<Record<CampaignTranslatableField, CampaignTranslation>>
+  > = {};
+  for (const language of languages.available) {
+    if (language === languages.default) continue;
+    const stored = post.translations?.[language] ?? {};
+    const text = (property: string): string | undefined => {
+      const value = stored[`${post.id}.${property}`]?.value;
+      return typeof value === "string" && value.trim() !== ""
+        ? value.trim()
+        : undefined;
+    };
+    const fields: Partial<
+      Record<CampaignTranslatableField, CampaignTranslation>
+    > = {};
+    const write = (
+      field: CampaignTranslatableField,
+      value: string | RichTextDocument | undefined,
+    ) => {
+      if (value === undefined) return;
+      fields[field] = Object.freeze({
+        value,
+        basis: campaignDefaultValue(defaultInput, field),
+      });
+    };
+    write("subject", text("title"));
+    write("previewText", text("excerpt"));
+    if (defaultInput.headerImage !== null) {
+      write("headerImage.alt", text("mainImage.alt"));
+    }
+    write("callToAction.label", readMore(language));
+    write(
+      "callToAction.href",
+      blogPostPath(site, language, text("slug") ?? post.slug),
+    );
+    const body = stored[`${post.id}.body`]?.value;
+    if (body !== undefined && typeof body !== "string") {
+      write("emailContent", validateRichTextDocument(structuredClone(body)));
+    }
+    result[language] = Object.freeze(fields);
+  }
+  return campaignTranslationsIn(Object.freeze(result), languages);
 }

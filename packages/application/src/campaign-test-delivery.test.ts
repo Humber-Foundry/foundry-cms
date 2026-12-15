@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 import {
   createRichTextDocumentFromPlainText,
   createSiteId,
@@ -119,6 +120,8 @@ function createFixture(
     identifyActor: () => authorizedMembership.id,
     findPostRevision: async () => null,
     resolveAudience: async () => ({ eligibleSubscriberCount: 3 }),
+    readPublishedSite: async () => referenceSiteDefinition,
+    campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
     channelConfiguration,
     siteCanonicalOrigin: "https://example.test",
     rendererVersion: "1111111111111111111111111111111111111111",

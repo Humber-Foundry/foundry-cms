@@ -1,3 +1,5 @@
+import { blogPostPath } from "@humber-foundry/site-definition";
+
 import {
   campaignShareImageFromPost,
   renderCampaignRevision,
@@ -5,6 +7,12 @@ import {
   validateCampaignInput,
 } from "./campaign-renderer";
 import { campaignSenderDetailsNotConfiguredReason } from "./campaign-channel-state";
+import {
+  campaignLanguagesFromSite,
+  campaignTranslationsIn,
+  campaignTranslationsWithLanguageEdit,
+  derivedCampaignTranslations,
+} from "./campaign-languages";
 import { sha256CanonicalJson } from "./deterministic-hash";
 import { AccessDeniedError } from "./human-access";
 import {
@@ -29,8 +37,11 @@ import {
   type CampaignCommandReceipt,
   type CampaignCommandStoreResult,
   type CampaignEditableInput,
+  type CampaignEmailStrings,
+  type CampaignLanguages,
   type CampaignProvenance,
   type CampaignRevision,
+  type CampaignTranslations,
 } from "./campaign-types";
 
 /**
@@ -80,6 +91,8 @@ export function createCampaignApplication({
   identifyActor,
   findPostRevision,
   resolveAudience,
+  readPublishedSite,
+  campaignStrings,
   channelConfiguration,
   siteCanonicalOrigin,
   rendererVersion,
@@ -109,6 +122,36 @@ export function createCampaignApplication({
   const activeRendererCommit = rendererVersion.trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(activeRendererCommit)) {
     throw new CampaignValidationError("campaign_renderer_commit_invalid");
+  }
+
+  /**
+   * The language parts of a revision written now: the published site's
+   * languages (kept to `restrictTo` when given) and the footer words of each
+   * language. The revision holds them, so it renders the same way later.
+   */
+  function languageParts(
+    languages: CampaignLanguages,
+    translations?: CampaignTranslations,
+  ): Readonly<{
+    languages: CampaignLanguages;
+    emailStrings: Readonly<Record<string, CampaignEmailStrings>>;
+    translations?: CampaignTranslations;
+  }> {
+    const kept = campaignTranslationsIn(translations, languages);
+    return Object.freeze({
+      languages,
+      emailStrings: Object.freeze(
+        Object.fromEntries(
+          languages.available.map((language) => [
+            language,
+            Object.freeze({
+              unsubscribe: campaignStrings(language).unsubscribe,
+            }),
+          ]),
+        ),
+      ),
+      ...(kept === undefined ? {} : { translations: kept }),
+    });
   }
 
   async function requireAuthor(actor: CampaignActor) {
@@ -343,18 +386,52 @@ export function createCampaignApplication({
     command,
     input,
     provenance,
+    language,
+    derivedFrom,
   }: {
     author: CampaignAuthor;
     command: CampaignCommandKey;
     input: CampaignEditableInput;
     provenance: CampaignProvenance;
+    language?: string;
+    derivedFrom?: NonNullable<
+      Awaited<ReturnType<CampaignApplicationDependencies["findPostRevision"]>>
+    >;
   }) {
     let authored;
+    let languages;
     try {
       authored = validateCampaignInput(
         input,
         requireConfiguredChannel(),
         siteCanonicalOrigin,
+      );
+      const site = await readPublishedSite();
+      if (
+        language !== undefined &&
+        language !== site.site.languages.default
+      ) {
+        throw new CampaignValidationError("campaign_language_not_default");
+      }
+      const written = campaignLanguagesFromSite(
+        site.site.languages,
+        derivedFrom === undefined
+          ? undefined
+          : (candidate) =>
+              derivedFrom.languages === undefined ||
+              derivedFrom.languages.includes(candidate),
+      );
+      languages = languageParts(
+        written,
+        derivedFrom === undefined
+          ? undefined
+          : derivedCampaignTranslations({
+              post: derivedFrom,
+              site,
+              languages: written,
+              defaultInput: authored,
+              readMore: (candidate) => campaignStrings(candidate).readMore,
+            }),
       );
     } catch (error) {
       return rejectCommand({
@@ -374,6 +451,7 @@ export function createCampaignApplication({
       revisionNumber: 1,
       provenance,
       ...authored,
+      ...languages,
       schemaVersion,
       rendererVersion: activeRendererCommit,
       createdAt: timestamp,
@@ -655,12 +733,14 @@ export function createCampaignApplication({
         }),
       });
     },
-    async createStandalone({ actor, requestId, input }) {
+    async createStandalone({ actor, requestId, input, language }) {
       const command = await commandKey({
         actorId: identifyActor(actor),
         requestId,
         commandName: "campaign.create_standalone",
-        input,
+        // A request without a language keeps the hash it had before #304, so
+        // a stored receipt still replays.
+        input: language === undefined ? input : { input, language },
       });
       const author = await authorizeCommand(
         actor,
@@ -672,6 +752,7 @@ export function createCampaignApplication({
         author,
         command,
         input,
+        language,
         provenance: Object.freeze({ kind: "standalone" }),
       });
     },
@@ -703,9 +784,12 @@ export function createCampaignApplication({
           targetId: "campaign:new",
         });
       }
+      const site = await readPublishedSite();
+      const defaultLanguage = site.site.languages.default;
       return createFirstRevision({
         author,
         command,
+        derivedFrom: post,
         input: {
           subject: post.title,
           previewText: post.excerpt,
@@ -721,9 +805,12 @@ export function createCampaignApplication({
             post.seo.shareImage,
             siteCanonicalOrigin,
           ),
+          // The post's address in the default language, from the site's own
+          // address rule (ADR-0065). Each other language links to the post in
+          // that language through its translation.
           callToAction: {
-            label: "Read more",
-            href: `/blog/${post.slug}`,
+            label: campaignStrings(defaultLanguage).readMore,
+            href: blogPostPath(site, defaultLanguage, post.slug),
           },
           emailContent: post.body,
         },
@@ -735,12 +822,22 @@ export function createCampaignApplication({
         }),
       });
     },
-    async edit({ actor, requestId, campaignId, expectedVersion, input }) {
+    async edit({
+      actor,
+      requestId,
+      campaignId,
+      expectedVersion,
+      input,
+      language,
+    }) {
       const command = await commandKey({
         actorId: identifyActor(actor),
         requestId,
         commandName: "campaign.edit",
-        input: { campaignId, expectedVersion, input },
+        input:
+          language === undefined
+            ? { campaignId, expectedVersion, input }
+            : { campaignId, expectedVersion, input, language },
       });
       const author = await authorizeCommand(
         actor,
@@ -752,6 +849,7 @@ export function createCampaignApplication({
       let current: Campaign;
       let currentRevision: CampaignRevision;
       let authored;
+      let languageWrite;
       try {
         current = await getCampaign(campaignId);
         if (current.version !== expectedVersion) {
@@ -763,6 +861,43 @@ export function createCampaignApplication({
           requireConfiguredChannel(),
           siteCanonicalOrigin,
         );
+        const site = await readPublishedSite();
+        // A derived campaign keeps the post's languages: a language the post
+        // is not shown in has no address to link to.
+        const kept = currentRevision.languages;
+        const written = campaignLanguagesFromSite(
+          site.site.languages,
+          currentRevision.provenance.kind === "post_revision" &&
+            kept !== undefined
+            ? (candidate) => kept.available.includes(candidate)
+            : undefined,
+        );
+        if (language === undefined || language === written.default) {
+          languageWrite = languageParts(written, currentRevision.translations);
+        } else {
+          if (!written.available.includes(language)) {
+            throw new CampaignValidationError("campaign_language_unknown");
+          }
+          languageWrite = languageParts(
+            written,
+            campaignTranslationsWithLanguageEdit(
+              currentRevision,
+              language,
+              authored,
+            ),
+          );
+          // A language edit writes only that language's text. The default
+          // text stays as it is.
+          authored = Object.freeze({
+            ...authored,
+            subject: currentRevision.subject,
+            previewText: currentRevision.previewText,
+            headerImage: currentRevision.headerImage ?? null,
+            shareImage: currentRevision.shareImage ?? null,
+            callToAction: currentRevision.callToAction,
+            emailContent: currentRevision.emailContent,
+          });
+        }
       } catch (error) {
         return rejectCommand({
           command,
@@ -786,6 +921,7 @@ export function createCampaignApplication({
         revisionNumber: current.version + 1,
         provenance: currentRevision.provenance,
         ...authored,
+        ...languageWrite!,
         schemaVersion,
         rendererVersion: activeRendererCommit,
         createdAt: timestamp,

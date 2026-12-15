@@ -40,6 +40,7 @@ import {
   type SiteId,
 } from "@humber-foundry/site-definition";
 import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
+import { campaignStringsFor } from "./campaign-strings";
 
 import { readProviderOwnershipEvidence } from "./campaign-provider-ownership";
 import { createD1CampaignStore } from "./d1-campaign-store";
@@ -648,6 +649,9 @@ export async function campaignRequestContextFor(
     identifyActor: () => human.membership.id,
     findPostRevision,
     resolveAudience,
+    readPublishedSite: () =>
+      installedSite.application.queries.getPublishedSite(),
+    campaignStrings: campaignStringsFor,
     channelConfiguration,
     siteCanonicalOrigin: installedSite.definition.site.canonicalOrigin,
     rendererVersion: rendererCommit,

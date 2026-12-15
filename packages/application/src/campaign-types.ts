@@ -171,6 +171,13 @@ export type CampaignEmailStrings = Readonly<{
   unsubscribe: string;
 }>;
 
+/** The catalogue words a campaign reads when it is written. */
+export type CampaignStrings = CampaignEmailStrings &
+  Readonly<{
+    /** The call-to-action label of a campaign derived from a post. */
+    readMore: string;
+  }>;
+
 export type CampaignRevision = Readonly<
   CampaignAuthoringInput & {
     languages?: CampaignLanguages;
@@ -368,10 +375,15 @@ export interface CampaignStore {
 
 export type CampaignApplication = Readonly<{
   commands: Readonly<{
+    /**
+     * `language`, when given, must be the default language: a new campaign
+     * needs its default text first (`campaign_language_not_default`).
+     */
     createStandalone(input: {
       actor: CampaignActor;
       requestId: string;
       input: CampaignEditableInput;
+      language?: string;
     }): Promise<
       Readonly<{
         campaign: Campaign;
@@ -390,12 +402,19 @@ export type CampaignApplication = Readonly<{
         replayed: boolean;
       }>
     >;
+    /**
+     * Without `language`, or with the default language, the edit writes the
+     * default text and keeps every translation. With another language, it
+     * writes that language's text as translations; the fields every
+     * language shares must stay as they are (`campaign_shared_field_changed`).
+     */
     edit(input: {
       actor: CampaignActor;
       requestId: string;
       campaignId: CampaignId;
       expectedVersion: number;
       input: CampaignEditableInput;
+      language?: string;
     }): Promise<
       Readonly<{
         campaign: Campaign;
@@ -487,6 +506,16 @@ export type CampaignApplicationDependencies = Readonly<{
   resolveAudience(
     definition: CampaignAudienceDefinition,
   ): Promise<Readonly<{ eligibleSubscriberCount: number }>>;
+  /**
+   * The published Site Definition. Its languages decide the languages a new
+   * revision is written for, and a derived campaign reads its blog addresses.
+   */
+  readPublishedSite(): Promise<SiteDefinition>;
+  /**
+   * The fixed words of a campaign email in one language, from the product
+   * string catalogue (ADR-0060).
+   */
+  campaignStrings(language: string): CampaignStrings;
   /**
    * The sender details and compliance footer this installation has set, or the
    * typed value that says they are absent. While they are absent, creating and

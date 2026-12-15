@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
@@ -142,6 +143,8 @@ function createFixture(
         ? sourcePost
         : null,
     resolveAudience: async () => ({ eligibleSubscriberCount: 2 }),
+    readPublishedSite: async () => referenceSiteDefinition,
+    campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
     channelConfiguration: options.channel ?? channelConfiguration,
     siteCanonicalOrigin: "https://example.test",
     rendererVersion: "1111111111111111111111111111111111111111",
@@ -451,6 +454,8 @@ describe("campaign authoring and rendering", () => {
       identifyActor: () => editorMembership.id,
       findPostRevision: async () => null,
       resolveAudience: async () => ({ eligibleSubscriberCount: 0 }),
+      readPublishedSite: async () => referenceSiteDefinition,
+      campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
       channelConfiguration,
       siteCanonicalOrigin: "https://example.test",
       rendererVersion: "1111111111111111111111111111111111111111",
@@ -537,6 +542,8 @@ describe("campaign authoring and rendering", () => {
       identifyActor: () => editorMembership.id,
       findPostRevision: async () => null,
       resolveAudience: async () => ({ eligibleSubscriberCount: 2 }),
+      readPublishedSite: async () => referenceSiteDefinition,
+      campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
       channelConfiguration,
       siteCanonicalOrigin: "https://example.test",
       rendererVersion: "2222222222222222222222222222222222222222",
