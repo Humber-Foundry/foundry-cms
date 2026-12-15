@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import type { Campaign, CampaignRevision } from "@humber-foundry/application";
 import {
@@ -21,6 +21,13 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { CampaignList } from "./campaign-list";
+import type { CampaignListEntry } from "./campaign-operations";
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    serverDashboardMoment(value: string, timeZone: string): Promise<string>;
+  }
+}
 
 const richEmailContent: RichTextDocument = Object.freeze({
   version: "1.0.0",
@@ -70,6 +77,16 @@ const revision = {
   createdByActorId: "membership-owner",
 } as CampaignRevision;
 
+/**
+ * The list entry as the server sends it. The server writes when the email was
+ * last changed (17:30 UTC is 10:30 am in America/Vancouver in September).
+ */
+const listed: CampaignListEntry = {
+  campaign,
+  revision,
+  updatedAtText: "2 Sept 2026, 10:30 am",
+};
+
 describe("the campaign list, browser acceptance", () => {
   let root: ReturnType<typeof createRoot> | undefined;
 
@@ -89,9 +106,11 @@ describe("the campaign list, browser acceptance", () => {
     options: {
       senderDetailsState?: string;
       scheduleRequests?: ReadonlyArray<Record<string, unknown>>;
+      campaigns?: ReadonlyArray<Record<string, unknown>>;
     } = {},
   ) {
     const commands: Array<Record<string, unknown>> = [];
+    let listReads = 0;
     const state = {
       scheduleRequests: options.scheduleRequests ?? [],
     };
@@ -136,17 +155,18 @@ describe("the campaign list, browser acceptance", () => {
             },
           });
         }
+        listReads += 1;
         return Response.json({
-          campaigns: [{ campaign, revision }],
+          campaigns: options.campaigns ?? [listed],
           scheduleRequests: state.scheduleRequests,
         });
       },
     );
-    return { commands, state };
+    return { commands, state, listReads: () => listReads };
   }
 
   function mount(
-    campaigns: ReadonlyArray<{ campaign: Campaign; revision: CampaignRevision }>,
+    campaigns: ReadonlyArray<CampaignListEntry>,
     scheduleRequests: ReadonlyArray<{
       proposalId: string;
       campaignId: string;
@@ -204,7 +224,7 @@ describe("the campaign list, browser acceptance", () => {
 
   it("shows one row per email, with its state, its date and the way in", () => {
     fakeNewsletterServer();
-    const host = mount([{ campaign, revision }]);
+    const host = mount([listed]);
 
     const row = host.querySelector(".dash-row");
     expect(row).not.toBeNull();
@@ -228,7 +248,7 @@ describe("the campaign list, browser acceptance", () => {
       ianaTimeZone: "America/Vancouver",
     };
     const server = fakeNewsletterServer({ scheduleRequests: [request] });
-    const host = mount([{ campaign, revision }], [request]);
+    const host = mount([listed], [request]);
 
     // The owner reads who asked and when, in plain words.
     expect(host.textContent).toContain("client.example asked to send this at");
@@ -289,7 +309,7 @@ describe("the campaign list, browser acceptance", () => {
       const server = fakeNewsletterServer({
         senderDetailsState: "not_configured",
       });
-      const host = mount([{ campaign, revision }]);
+      const host = mount([listed]);
 
       await vi.waitFor(() =>
         expect(host.textContent).toContain(
@@ -323,7 +343,7 @@ describe("the campaign list, browser acceptance", () => {
 
     it("shows the setting names to whoever opens the disclosure", async () => {
       fakeNewsletterServer({ senderDetailsState: "not_configured" });
-      const host = mount([{ campaign, revision }]);
+      const host = mount([listed]);
 
       // The disclosure's button shows only "?", so it is found by its
       // accessible name rather than by its text.
@@ -341,7 +361,7 @@ describe("the campaign list, browser acceptance", () => {
 
     it("leaves everything working once the settings are set", async () => {
       fakeNewsletterServer();
-      const host = mount([{ campaign, revision }]);
+      const host = mount([listed]);
 
       await vi.waitFor(() =>
         expect(buttonNamed(host, "New email")!.disabled).toBe(false),
@@ -350,5 +370,26 @@ describe("the campaign list, browser acceptance", () => {
         "Foundry does not yet have the name and postal address",
       );
     });
+  });
+  it("shows the time the server wrote, even where this browser's zone rules differ (#390)", async () => {
+    // From late 2026, Node's time zone data (2026e) and the test browser's
+    // older data disagree about America/Vancouver by one hour. The server's
+    // answer wins, so the row must show the server's text and must not work
+    // the time out again in the browser.
+    const changed = { ...campaign, updatedAt: "2026-12-15T00:23:00.000Z" };
+    const updatedAtText = await commands.serverDashboardMoment(
+      changed.updatedAt,
+      "America/Vancouver",
+    );
+    const entry = { campaign: changed, revision, updatedAtText };
+    const server = fakeNewsletterServer({ campaigns: [entry] });
+    const host = mount([entry]);
+
+    const rowNote = () => host.querySelector(".dash-row-note")?.textContent;
+    expect(rowNote()).toContain(`last changed ${updatedAtText}`);
+    // The list reads itself again when it opens. The answer carries the
+    // server's text too, and the row keeps showing it.
+    await vi.waitFor(() => expect(server.listReads()).toBeGreaterThan(0));
+    expect(rowNote()).toContain(`last changed ${updatedAtText}`);
   });
 });

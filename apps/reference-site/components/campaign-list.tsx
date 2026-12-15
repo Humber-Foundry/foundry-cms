@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import type {
   BlogPostArtifactFingerprint,
   Campaign,
-  CampaignRevision,
 } from "@humber-foundry/application";
 import type { BlogPost } from "@humber-foundry/site-definition";
 
@@ -16,6 +15,7 @@ import {
 } from "./campaign-links";
 import {
   campaignRowSummary,
+  type CampaignListEntry,
   refusalCodeOf,
   refusalMessage,
   readCampaignList,
@@ -31,10 +31,6 @@ import { DashboardStateLabel } from "./dashboard-state-label";
 import { formatLocalScheduleTime } from "./schedule-time-format";
 import { useCampaignReadiness } from "./use-campaign-readiness";
 
-type CampaignListEntry = Readonly<{
-  campaign: Campaign;
-  revision: CampaignRevision;
-}>;
 
 /**
  * Every email this site has written, newest work first.
@@ -179,8 +175,9 @@ export function CampaignList({
           </DashboardEmptyState>
         ) : (
           <DashboardList label="Your emails">
-            {campaigns.map(({ campaign, revision }) => {
-              const summary = campaignRowSummary(campaign);
+            {campaigns.map((entry) => {
+              const { campaign, revision } = entry;
+              const summary = campaignRowSummary(entry);
               const pendingRequest =
                 scheduleRequests.find(
                   (request) => request.campaignId === campaign.id,

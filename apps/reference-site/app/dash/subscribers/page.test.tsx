@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("server-only", () => ({}));
+// The installation's site time zone, which every time on the screen is
+// written in.
+vi.mock("@/src/site-time-zone", () => ({
+  loadSiteTimeZone: async () => "America/Vancouver",
+}));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(),
 }));

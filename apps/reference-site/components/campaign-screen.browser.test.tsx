@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands as browserCommands, page, userEvent } from "vitest/browser";
 
 import type { Campaign, CampaignRevision } from "@humber-foundry/application";
 import {
@@ -18,6 +18,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { CampaignScreen } from "./campaign-screen";
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    serverDashboardMoment(value: string, timeZone: string): Promise<string>;
+  }
+}
 
 const richEmailContent: RichTextDocument = Object.freeze({
   version: "1.0.0",
@@ -115,6 +121,7 @@ describe("one campaign's screen, browser acceptance", () => {
       authorizationId: null as string | null,
       schedule: null as Record<string, unknown> | null,
       sendOperation: null as Record<string, unknown> | null,
+      sendOperationUpdatedAtText: null as string | null,
     };
 
     function report() {
@@ -189,6 +196,7 @@ describe("one campaign's screen, browser acceptance", () => {
           schedule: state.schedule,
           sendOperation: state.sendOperation,
         },
+        sendOperationUpdatedAtText: state.sendOperationUpdatedAtText,
         testRecipients: {
           ids: ["membership-owner"],
           yours: "membership-owner",
@@ -794,6 +802,37 @@ describe("one campaign's screen, browser acceptance", () => {
       campaignId: server.campaign.id,
       operationId: failed.id,
     });
+  });
+
+  it("shows when a send attempt last changed as the server wrote it (#390)", async () => {
+    // From late 2026, Node's time zone data (2026e) and the test browser's
+    // older data disagree about America/Vancouver by one hour. The server
+    // writes the time in the site's time zone and the screen shows that text.
+    const updatedAt = "2026-12-15T00:23:00.000Z";
+    const updatedAtText = await browserCommands.serverDashboardMoment(
+      updatedAt,
+      "America/Vancouver",
+    );
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000001",
+      state: "failed",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: 128,
+      detail: "provider_timeout",
+      updatedAt,
+    };
+    server.state.sendOperationUpdatedAtText = updatedAtText;
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Reason: provider_timeout"),
+    );
+    expect(host.textContent).toContain(
+      `Attempt 1, last changed ${updatedAtText}.`,
+    );
   });
 
   it("tells an Editor which steps belong to the site owner", async () => {

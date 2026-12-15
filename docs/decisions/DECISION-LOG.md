@@ -14,7 +14,7 @@
 | [ADR-0007](ADR-0007-mcp-publication-scope-derivation-boundary.md) | MCP publication scope derivation and enforcement boundary | Accepted | 2026-07-30 |
 | [ADR-0008](ADR-0008-seo-metadata-shared-field-set.md) | One SEO and sharing field set, with a derived canonical URL | Accepted | 2026-08-15 |
 | [ADR-0009](ADR-0009-design-presets-and-token-vocabulary.md) | Preset looks are derived, and the token contract owns the palette | Accepted, amended | 2026-08-15 |
-| [ADR-0010](ADR-0010-messages-inbox-and-owner-notification-demotion.md) | Messages is an inbox, and the owner notification is demoted | Accepted | 2026-08-15 |
+| [ADR-0010](ADR-0010-messages-inbox-and-owner-notification-demotion.md) | Messages is an inbox, and the owner notification is demoted | Accepted, amended 2026-12-15 | 2026-08-15 |
 | [ADR-0011](ADR-0011-media-thumbnail-variant.md) | Browser-made media thumbnail variant | Accepted | 2026-08-15 |
 | [ADR-0012](ADR-0012-page-image-field-media-reference.md) | Page-component image fields reference gallery photos | Accepted, amended 2026-12-12 | 2026-08-16 |
 | [ADR-0013](ADR-0013-blog-post-images.md) | Blog post images — main image, thumbnail and inline images | Accepted, amended 2026-12-12 | 2026-08-16 |
@@ -67,3 +67,4 @@
 | [ADR-0062](ADR-0062-language-pages-have-their-own-head-and-sitemap-entries.md) | Each language page has its own head and its own sitemap entry, and a meta tag never shows default-language text | Accepted | 2026-12-13 |
 | [ADR-0063](ADR-0063-settings-change-the-language-settings-in-the-draft.md) | Settings change the language settings in the draft, and an address mode change has no redirects | Accepted | 2026-12-14 |
 | [ADR-0064](ADR-0064-the-preview-marks-the-page-language-on-the-drawn-site.md) | The exact preview serves each language at `<lang>/<slug>`, and the page language sits on the element around the drawn site | Accepted | 2026-12-14 |
+| [ADR-0065](ADR-0065-the-server-writes-each-dashboard-time-once-in-the-site-time-zone.md) | The server writes each dashboard time once, in the site time zone, and a client component shows that text | Accepted | 2026-12-15 |

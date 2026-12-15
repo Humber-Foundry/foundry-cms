@@ -448,7 +448,7 @@ export function CampaignSendFlow({
               )}
               <p className="send-step-reason">
                 Attempt {sendOperation.attempt}, last changed{" "}
-                {sendOperation.updatedAt.replace("T", " at ").slice(0, 19)}.
+                {report.sendOperationUpdatedAtText}.
               </p>
               {stage === "failed" && isOwner ? (
                 <button

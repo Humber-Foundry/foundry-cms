@@ -28,7 +28,20 @@ import {
 
 import { senderDetailsNotSetSentence } from "./connection-status";
 import type { SendTime } from "./schedule-send-time";
-import { formatDashboardMoment } from "../src/dashboard-time";
+
+/**
+ * One row of the campaign list, as the server sends it.
+ *
+ * `updatedAtText` is when the email was last changed, written by the server
+ * in the site's time zone. The browser shows that text and does not work the
+ * time out again: the server and the browser can hold different time zone
+ * rules, and the server's answer wins (#390).
+ */
+export type CampaignListEntry = Readonly<{
+  campaign: Campaign;
+  revision: CampaignRevision;
+  updatedAtText: string;
+}>;
 
 /**
  * What one campaign row says about a campaign: the state in plain words, and
@@ -41,14 +54,14 @@ import { formatDashboardMoment } from "../src/dashboard-time";
 const campaignStateRows: Readonly<
   Record<
     CampaignLifecycleState,
-    Readonly<{ label: string; date: (campaign: Campaign) => string }>
+    Readonly<{ label: string; date: (entry: CampaignListEntry) => string }>
   >
 > = {
   // Nothing has been sent, so the date that matters is when the draft was
   // last changed.
   draft: {
     label: "Draft",
-    date: (campaign) => `last changed ${formatDashboardMoment(campaign.updatedAt)}`,
+    date: (entry) => `last changed ${entry.updatedAtText}`,
   },
 };
 
@@ -60,16 +73,16 @@ const campaignStateRows: Readonly<
  * last changed. The list must keep drawing either way.
  */
 export function campaignRowSummary(
-  campaign: Campaign,
+  entry: CampaignListEntry,
 ): Readonly<{ label: string; date: string }> {
   const row: (typeof campaignStateRows)[CampaignLifecycleState] | undefined =
-    campaignStateRows[campaign.lifecycleState];
+    campaignStateRows[entry.campaign.lifecycleState];
   return row === undefined
     ? {
         label: "",
-        date: `last changed ${formatDashboardMoment(campaign.updatedAt)}`,
+        date: `last changed ${entry.updatedAtText}`,
       }
-    : { label: row.label, date: row.date(campaign) };
+    : { label: row.label, date: row.date(entry) };
 }
 
 /** What per-campaign test readiness reports, as the server returns it. */
@@ -127,6 +140,11 @@ export type CampaignSendReport = Readonly<{
   testEvidence: CampaignTestDeliveryEvidence | null;
   testReadiness: CampaignTestReadiness;
   bulkState: CampaignBulkStateReport;
+  /**
+   * When the send attempt in `bulkState` last changed, written by the server
+   * in the site's time zone, or null when no send has been tried (#390).
+   */
+  sendOperationUpdatedAtText: string | null;
   testRecipients: Readonly<{
     ids: ReadonlyArray<string>;
     yours: string | null;
@@ -504,7 +522,7 @@ export async function readCampaignReadiness(): Promise<Readonly<{
  * the screen keeps showing the last answer it did get.
  */
 export async function readCampaignList(): Promise<Readonly<{
-  campaigns: ReadonlyArray<Readonly<{ campaign: Campaign; revision: CampaignRevision }>>;
+  campaigns: ReadonlyArray<CampaignListEntry>;
   scheduleRequests: ReadonlyArray<PendingScheduleRequest>;
 }> | null> {
   const response = await fetch("/api/foundry-cms/campaigns", {
@@ -512,9 +530,7 @@ export async function readCampaignList(): Promise<Readonly<{
   }).catch(() => null);
   if (response === null || !response.ok) return null;
   const body = (await response.json()) as {
-    campaigns: ReadonlyArray<
-      Readonly<{ campaign: Campaign; revision: CampaignRevision }>
-    >;
+    campaigns: ReadonlyArray<CampaignListEntry>;
     scheduleRequests?: ReadonlyArray<PendingScheduleRequest>;
   };
   return {

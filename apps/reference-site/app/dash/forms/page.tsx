@@ -7,6 +7,7 @@ import { MessageInbox } from "@/components/message-inbox";
 import { SiteFormsSummary } from "@/components/site-forms-summary";
 import { SpamReviewControls } from "@/components/spam-review-controls";
 import { installedPublicForms } from "@/foundry/public-forms";
+import { formatDashboardMoment } from "@/src/dashboard-time";
 import { ownerAlertSummary } from "@/src/owner-alert-status";
 import {
   loadFormMessageCounts,
@@ -18,6 +19,7 @@ import {
   requireAuthorizedDashboardAccess,
 } from "@/src/dashboard-page-context";
 import { siteFormsOverview } from "@/src/site-forms-overview";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +72,9 @@ export default async function DashboardFormsPage({
     installedPublicForms,
     await loadFormMessageCounts(access),
   );
+  // Every time on this screen is written here, once, in the site's time
+  // zone. The held list is a client component, so it gets the text (#390).
+  const timeZone = await loadSiteTimeZone();
 
   return (
     <main className="dashboard-main" id="main">
@@ -92,6 +97,7 @@ export default async function DashboardFormsPage({
         <h2 id="inbox">Inbox</h2>
         <p>{unreadLine(inbox.unreadCount)}</p>
         <MessageInbox
+          timeZone={timeZone}
           messages={inbox.messages}
           olderCursor={inbox.olderCursor}
         />
@@ -106,7 +112,13 @@ export default async function DashboardFormsPage({
         <SpamReviewControls
           canAccept={access.membership.role === "owner"}
           csrfToken={mutationToken}
-          suspectedSpam={suspectedSpam}
+          suspectedSpam={suspectedSpam.map((submission) => ({
+            ...submission,
+            acceptedAtText: formatDashboardMoment(
+              submission.acceptedAt,
+              timeZone,
+            ),
+          }))}
         />
       </section>
 

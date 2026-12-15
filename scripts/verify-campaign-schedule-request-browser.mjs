@@ -58,6 +58,56 @@ function stopServer(child) {
   }
 }
 
+/**
+ * Records every fault a person would not see but the page still had: an
+ * uncaught error, a console error (React reports a hydration mismatch there),
+ * and any answer of 500 or more, with the request that got it (#390).
+ *
+ * The browser also logs "Failed to load resource" for every 4xx answer. The
+ * decline below names a request the database does not hold, so its right
+ * answer is 404 "schedule_request_not_found", and that one line is expected.
+ * It is let through only for the decline address, and only once for each
+ * decline the step has checked. Any other such line still fails the run.
+ */
+function watchPageFaults(page, declineUrl) {
+  const faults = [];
+  const expectedRefusals = { verified: 0 };
+  page.on("pageerror", (error) => faults.push(`pageerror: ${String(error)}`));
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    const url = message.location().url;
+    if (text.startsWith("Failed to load resource") && url === declineUrl) {
+      faults.push({ refusal: `console: ${text} (${url})` });
+      return;
+    }
+    faults.push(`console: ${text}${url ? ` (${url})` : ""}`);
+  });
+  page.on("response", (response) => {
+    if (response.status() >= 500) {
+      faults.push(
+        `status ${response.status()}: ${response.request().method()} ${response.url()}`,
+      );
+    }
+  });
+  return { faults, expectedRefusals };
+}
+
+function expectNoPageFaults({ faults, expectedRefusals }, step) {
+  let allowed = expectedRefusals.verified;
+  const unexpected = faults.flatMap((fault) => {
+    if (typeof fault === "string") return [fault];
+    if (allowed > 0) {
+      allowed -= 1;
+      return [];
+    }
+    return [fault.refusal];
+  });
+  if (unexpected.length > 0) {
+    throw new Error(`page_faults:${step}\n${unexpected.join("\n")}`);
+  }
+}
+
 const scheduleRequest = {
   proposalId: "schedule_request_1",
   agentName: "client.example",
@@ -114,6 +164,10 @@ async function main() {
         viewport: { width, height: 1400 },
       });
       const page = await context.newPage();
+      const faults = watchPageFaults(
+        page,
+        `${origin}/api/foundry-cms/campaigns`,
+      );
 
       // The Newsletter list read answers with the campaign the composer saves
       // and the one request waiting for a person.
@@ -171,6 +225,10 @@ async function main() {
       await composer.locator(".rich-text-editor [contenteditable]").fill(
         "The new pontoon is finished and the winter berths are open.",
       );
+      // A fault on the way here would leave the dev indicator over the
+      // button, so it is named before the click rather than as a click that
+      // never lands.
+      expectNoPageFaults(faults, `${label}:before-save`);
       await page.getByRole("button", { name: "Save email" }).click();
 
       // The save returns to the list, and the list read above supplies the
@@ -201,10 +259,24 @@ async function main() {
       await page
         .getByRole("menuitem", { name: "Decline the app's send request" })
         .click();
-      const command = JSON.parse((await declined).postData() ?? "{}");
+      const declineRequest = await declined;
+      const command = JSON.parse(declineRequest.postData() ?? "{}");
       if (command.proposalId !== scheduleRequest.proposalId) {
         throw new Error("decline_named_the_wrong_request");
       }
+      // The request was supplied by this script, not stored, so the route
+      // must refuse it as unknown. Any other answer is a fault.
+      const declineResponse = await declineRequest.response();
+      const declineAnswer = await declineResponse?.json().catch(() => null);
+      if (
+        declineResponse?.status() !== 404 ||
+        declineAnswer?.error !== "schedule_request_not_found"
+      ) {
+        throw new Error(
+          `decline_answer_unexpected:${declineResponse?.status()}:${JSON.stringify(declineAnswer)}`,
+        );
+      }
+      faults.expectedRefusals.verified += 1;
 
       // Overview, for the "Needs attention" list this change also writes to.
       // Local development holds no request, so this shows the list as it
@@ -217,8 +289,14 @@ async function main() {
         fullPage: true,
       });
 
+      expectNoPageFaults(faults, `${label}:end`);
       await context.close();
     }
+  } catch (error) {
+    // A fault the page saw often has its cause only in the server's own log,
+    // such as the stack behind a 500.
+    console.error(`dev server log (tail):\n${logs.join("")}`);
+    throw error;
   } finally {
     if (browser !== undefined) await browser.close();
     stopServer(server);

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 import { dragByMouse } from "./apps/reference-site/src/test-support/browser-drag-command";
+import { serverDashboardMoment } from "./apps/reference-site/src/test-support/server-time-command";
 
 export default defineConfig({
   // List every package that a browser test imports, directly or through the
@@ -46,7 +47,7 @@ export default defineConfig({
       headless: true,
       provider: playwright(),
       instances: [{ browser: "chromium" }],
-      commands: { dragByMouse },
+      commands: { dragByMouse, serverDashboardMoment },
     },
   },
 });

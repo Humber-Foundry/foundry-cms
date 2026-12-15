@@ -27,9 +27,10 @@ import {
 } from "./analytics-reporting-period";
 import { sampleAnalyticsDashboard } from "./analytics-sample-data";
 import { createD1AnalyticsStore } from "./d1-analytics-store";
-import { dashboardTimeZone } from "./dashboard-time";
+import { defaultSiteTimeZone } from "./dashboard-time";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import type { HumanAccessRequestContext } from "./human-access-runtime";
+import { loadSiteTimeZone } from "./site-time-zone";
 import { publishedContentRoutes } from "./web-traffic-collector";
 import { selectedWebTrafficSource } from "./web-traffic-source";
 
@@ -39,7 +40,11 @@ import { selectedWebTrafficSource } from "./web-traffic-source";
  * queries a source API directly.
  */
 
-export const defaultReportingTimeZone = dashboardTimeZone;
+/**
+ * The zone a reading falls back to when none is given. A dashboard read uses
+ * the site's time zone (`FOUNDRY_SITE_TIME_ZONE`), which has this default.
+ */
+export const defaultReportingTimeZone = defaultSiteTimeZone;
 
 export type AnalyticsDashboardErrorCode =
   | "analytics_not_authorized"
@@ -109,6 +114,7 @@ const queryCache: AnalyticsQueryCache = createAnalyticsQueryCache();
 export async function createAnalyticsDashboardContext(
   humanContext: HumanAccessRequestContext,
   now: () => string = () => new Date().toISOString(),
+  timeZone: string = defaultReportingTimeZone,
 ) {
   if (humanContext.state !== "authorized") {
     throw new AnalyticsDashboardError("analytics_not_authorized");
@@ -126,7 +132,7 @@ export async function createAnalyticsDashboardContext(
       siteId,
       selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
     ),
-    reportingTimeZone: defaultReportingTimeZone,
+    reportingTimeZone: timeZone,
     trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
     now,
     cache: queryCache,
@@ -257,13 +263,12 @@ async function readAnalytics<Result>({
   if (humanContext.state !== "authorized") return null;
   const actor = humanContext.identity;
   const observedNow = now();
-  const range = defaultReportingRange(
-    observedNow,
-    defaultReportingTimeZone,
-    periodDays,
-  );
+  // Days are counted and figures read in the site's time zone, the same
+  // zone every other owner-facing time on the dashboard is written in.
+  const timeZone = await loadSiteTimeZone();
+  const range = defaultReportingRange(observedNow, timeZone, periodDays);
   try {
-    const application = await createContext(humanContext, now);
+    const application = await createContext(humanContext, now, timeZone);
     return await read(application, { actor, range, periodDays });
   } catch (error) {
     if (isContractFailure(error)) throw error;
@@ -272,7 +277,7 @@ async function readAnalytics<Result>({
         sampleAnalyticsDashboard({
           now: observedNow,
           periodDays,
-          timeZone: defaultReportingTimeZone,
+          timeZone,
           siteId: installedSiteDefinition.site.id,
           contentTitles: contentTitlesFor(installedSiteDefinition),
           contentPaths: contentPathsFor(installedSiteDefinition),
