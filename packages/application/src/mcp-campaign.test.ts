@@ -7,6 +7,7 @@ import {
 
 import {
   AccessDeniedError,
+  campaignBulkStateReport,
   campaignSenderDetailsNotConfiguredReason,
   CampaignConflictError,
   CampaignIdempotencyError,
@@ -27,6 +28,7 @@ import {
   McpReadError,
   type Campaign,
   type CampaignBulkResolvedTime,
+  type CampaignBulkSendOperation,
   type CampaignBulkStateReport,
   type CampaignRevision,
   type CampaignScheduleProposal,
@@ -797,6 +799,7 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
               recipientCount: 42,
               recipientCountByLanguage: { en: 30, fr: 12 },
               detail: null,
+              ownerReason: null,
               updatedAt: now,
             },
           },
@@ -825,6 +828,7 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
         attempt: 1,
         recipientCount: 42,
         recipientCountByLanguage: { en: 30, fr: 12 },
+        reason: null,
         updatedAt: now,
       },
       scheduleRequest: null,
@@ -835,6 +839,72 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
     expect(written).not.toContain("a".repeat(64));
     expect(written).not.toContain("44444444-4444-4444-8444-444444444444");
     expect(written).not.toContain("@");
+  });
+
+  function stoppedSend(detail: string): CampaignBulkStateReport {
+    return campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: {
+        id: "operation-1",
+        state: "blocked",
+        attempt: 0,
+        scheduledInstant: "2026-08-20T17:00:00.000Z",
+        audienceSnapshot: null,
+        detail,
+        updatedAt: now,
+      } as unknown as CampaignBulkSendOperation,
+    });
+  }
+
+  it("gives the Owner's words for a send the link check stopped (ADR-0071)", async () => {
+    const harness = fixture({
+      async campaignStatus() {
+        return {
+          campaign: sampleCampaign({ version: 2 }),
+          bulkState: stoppedSend("bulk_send_link_cannot_open"),
+          pendingScheduleRequest: null,
+        };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.campaignStatus(
+      principal([mcpCampaignDraftScope]),
+      { campaignId },
+      context,
+    )) as { result: { send: Record<string, unknown> } };
+
+    expect(success.result.send).toMatchObject({
+      state: "blocked",
+      reason:
+        "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.",
+    });
+    expect(JSON.stringify(success.result)).not.toContain(
+      "bulk_send_link_cannot_open",
+    );
+  });
+
+  it("gives no reason for any other stopped send", async () => {
+    const harness = fixture({
+      async campaignStatus() {
+        return {
+          campaign: sampleCampaign({ version: 2 }),
+          bulkState: stoppedSend("provider_campaign_fingerprint_mismatch"),
+          pendingScheduleRequest: null,
+        };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.campaignStatus(
+      principal([mcpCampaignDraftScope]),
+      { campaignId },
+      context,
+    )) as { result: { send: Record<string, unknown> } };
+
+    expect(success.result.send).toMatchObject({ state: "blocked", reason: null });
+    expect(JSON.stringify(success.result)).not.toContain(
+      "provider_campaign_fingerprint_mismatch",
+    );
   });
 
   it("reports a campaign with nothing set as all empty", async () => {

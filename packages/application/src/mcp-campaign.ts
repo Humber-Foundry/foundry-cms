@@ -608,6 +608,9 @@ export function createMcpCampaignApplication({
                       // Exact counts per language, for the Owner (ADR-0071).
                       recipientCountByLanguage:
                         sendOperation.recipientCountByLanguage,
+                      // The Owner's words for a send that was stopped, as
+                      // the dashboard shows them. Never a raw code.
+                      reason: sendOperation.ownerReason,
                       updatedAt: sendOperation.updatedAt,
                     },
               scheduleRequest:

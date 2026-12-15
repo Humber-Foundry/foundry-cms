@@ -585,6 +585,11 @@ export type CampaignBulkStateReport = Readonly<{
      */
     recipientCountByLanguage: Readonly<Record<string, number>> | null;
     detail: string | null;
+    /**
+     * The Owner's words for a send this module stopped, or null. Unlike
+     * `detail`, it never holds a raw code, so an agent may read it.
+     */
+    ownerReason: string | null;
     updatedAt: string;
   }> | null;
 }>;
@@ -640,12 +645,18 @@ export function campaignBulkStateReport(
             ),
             // A refusal this module records carries the Owner's words.
             detail:
-              state.operation.detail === bulkSendLinkCannotOpenReason
-                ? bulkSendLinkCannotOpenSentence
-                : state.operation.detail,
+              ownerReason(state.operation.detail) ?? state.operation.detail,
+            ownerReason: ownerReason(state.operation.detail),
             updatedAt: state.operation.updatedAt,
           }),
   });
+}
+
+/** The Owner's words for a stored send detail this module wrote, or null. */
+function ownerReason(detail: string | null): string | null {
+  return detail === bulkSendLinkCannotOpenReason
+    ? bulkSendLinkCannotOpenSentence
+    : null;
 }
 
 /**

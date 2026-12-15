@@ -498,7 +498,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "c6302e4bb591ecc151a943905c4e06f1cb313c5b4c2aa581c9b31bde1edde7ad",
     "name": "foundry.campaign.status",
-    "outputSchemaSha256": "14a53290bb389877877cd64a04328052dae34ffb96692cb740061093a8321c0c",
+    "outputSchemaSha256": "fe5502653574b188f0744f693773a8ac224f4a7365c16da4e425108817803771",
   },
   {
     "annotations": {

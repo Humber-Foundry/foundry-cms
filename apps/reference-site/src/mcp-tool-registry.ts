@@ -1742,6 +1742,9 @@ const campaignStatusResult = {
                 { type: "null" },
               ],
             },
+            reason: {
+              anyOf: [{ type: "string", minLength: 1 }, { type: "null" }],
+            },
             updatedAt: { type: "string", format: "date-time" },
           },
           required: [
@@ -1749,6 +1752,7 @@ const campaignStatusResult = {
             "attempt",
             "recipientCount",
             "recipientCountByLanguage",
+            "reason",
             "updatedAt",
           ],
         },

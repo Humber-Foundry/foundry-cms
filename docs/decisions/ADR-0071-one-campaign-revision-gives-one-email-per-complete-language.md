@@ -211,7 +211,9 @@ existing state for a send stopped before any provider request. The
 dashboard shows a `blocked` send as a failed send. It is never a silent
 skip. Its `detail` holds its own reason, `bulk_send_link_cannot_open`, and
 the send status shows this text in the dashboard and in
-`foundry.campaign.status`:
+`foundry.campaign.status` (as `send.reason`). The state report maps the code
+to the text in one place, `campaignBulkStateReport`. `send.reason` holds only
+such text, never a raw code, and is null for any other stopped send:
 
 > This campaign was not sent, because it has a link that cannot open in an
 > email. It cannot be sent again. Make a new campaign to send this text.

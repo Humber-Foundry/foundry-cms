@@ -306,6 +306,7 @@ const results: Record<string, unknown> = {
       attempt: 1,
       recipientCount: 12,
       recipientCountByLanguage: { en: 8, fr: 4 },
+      reason: null,
       updatedAt: observedAt,
     },
     scheduleRequest: null,
