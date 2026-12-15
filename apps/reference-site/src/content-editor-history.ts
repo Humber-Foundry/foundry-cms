@@ -494,44 +494,62 @@ function rebaseStep(
     : mergeExternalRevision(stepState, incoming, sent);
 }
 
-/** Each section's hidden languages by section id, on every page. */
-function sectionLanguagesById(
+/**
+ * For each page id, the sections that are hidden in some language, as one
+ * text: a sorted list of (section id, hidden languages) entries. A section
+ * whose list is missing or empty is left out. Entries with the same section
+ * id are all kept, because a section id can repeat on a page and across
+ * pages. The entries are sorted by section id and then by the stored list,
+ * so the order of the sections does not count as a change.
+ */
+function hiddenSectionsByPage(
   definition: SiteDefinition,
 ): ReadonlyMap<string, string> {
+  const entriesByPage = new Map<string, string[]>();
+  for (const page of definition.pages) {
+    const entries = entriesByPage.get(page.id) ?? [];
+    for (const section of page.sections) {
+      if (section.hiddenIn !== undefined && section.hiddenIn.length > 0) {
+        entries.push(JSON.stringify([section.id, section.hiddenIn]));
+      }
+    }
+    entriesByPage.set(page.id, entries);
+  }
   return new Map(
-    definition.pages.flatMap((page) =>
-      page.sections.map(
-        (section) => [section.id, JSON.stringify(section.hiddenIn ?? [])] as const,
-      ),
-    ),
+    [...entriesByPage].map(([pageId, entries]) => [
+      pageId,
+      JSON.stringify([...entries].sort()),
+    ]),
   );
 }
 
 /**
  * Whether a revision saved elsewhere changed the languages any section is
- * hidden in (#339, Codex round 2). A section is found by its id on any
- * page. A section a draft does not hold reads as an empty list. The
- * incoming list counts as changed when it differs from the confirmed draft
- * and from the draft a running save was sent from, so this tab's own save
- * coming back is not a change made elsewhere. The lists are compared as
- * stored, before languages removed from the site are taken out.
+ * hidden in (#339, Codex rounds 2 and 3). The hidden sections are compared
+ * page by page. A page a draft does not hold reads as no hidden sections.
+ * The incoming list counts as changed when it differs from the confirmed
+ * draft and from the draft a running save was sent from, so this tab's own
+ * save coming back is not a change made elsewhere. The lists are compared as
+ * stored, before languages removed from the site are taken out. A change
+ * this rule cannot place clears more history than it must; that is
+ * accepted, because it never keeps a step that would undo the change.
  */
 function sectionLanguagesChangedElsewhere(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent: SiteDefinition | undefined,
 ): boolean {
-  const persisted = sectionLanguagesById(state.persistedDefinition);
-  const sentLists = sent === undefined ? persisted : sectionLanguagesById(sent);
-  const incomingLists = sectionLanguagesById(incoming);
+  const persisted = hiddenSectionsByPage(state.persistedDefinition);
+  const sentLists = sent === undefined ? persisted : hiddenSectionsByPage(sent);
+  const incomingLists = hiddenSectionsByPage(incoming);
   const none = JSON.stringify([]);
   return [
     ...new Set([...persisted.keys(), ...sentLists.keys(), ...incomingLists.keys()]),
-  ].some((sectionId) => {
-    const list = incomingLists.get(sectionId) ?? none;
+  ].some((pageId) => {
+    const list = incomingLists.get(pageId) ?? none;
     return (
-      list !== (persisted.get(sectionId) ?? none) &&
-      list !== (sentLists.get(sectionId) ?? none)
+      list !== (persisted.get(pageId) ?? none) &&
+      list !== (sentLists.get(pageId) ?? none)
     );
   });
 }

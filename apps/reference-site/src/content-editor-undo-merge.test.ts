@@ -851,4 +851,42 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(merged.historyNotice).toBeUndefined();
     expect(hiddenIn(merged.workingDefinition, "section_proof")).toEqual(["es"]);
   });
+
+  it("clears the history when a section id repeats across pages and the other tab hides one of them in Spanish", () => {
+    // Codex finding on 4c94e1ec: the home page and the second page both
+    // hold "section_hero". This tab saved "Hide in French" on the home
+    // page's copy; the second page's copy is shown in every language.
+    const hero = homePage(twoPages).sections.find(({ id }) => id === "section_hero")!;
+    const second = findPageById(twoPages, secondPageId)!;
+    const repeated = replacePage(twoPages, {
+      ...second,
+      sections: [...second.sections, hero],
+    });
+    const hiddenFrench = hide(repeated, "section_hero", "fr");
+    const start = createContentEditorState({ definition: repeated, revision: 1 });
+    const saved = autosave(
+      contentEditorReducer(start, { type: "compose", definition: hiddenFrench }),
+      2,
+    );
+
+    const merged = contentEditorReducer(saved, {
+      type: "externalRevision",
+      definition: hide(hiddenFrench, "section_hero", "es"),
+      revision: 3,
+    });
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(languagesUndoNotice);
+
+    const { undone, redone } = undoThenRedo(merged);
+    for (const draft of [undone.workingDefinition, redone.workingDefinition]) {
+      expect(
+        homePage(draft).sections.find(({ id }) => id === "section_hero")?.hiddenIn,
+      ).toEqual(["fr", "es"]);
+      expect(
+        findPageById(draft, secondPageId)!.sections.find(({ id }) => id === "section_hero")
+          ?.hiddenIn ?? [],
+      ).toEqual([]);
+    }
+  });
+
 });
