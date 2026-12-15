@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addPageToDefinition,
   applyPageComposition,
   createDefaultPageSection,
+  findPageById,
+  mintedPageId,
   homePage,
   pageCompositionContract,
   referenceSiteDefinition,
@@ -818,5 +821,87 @@ describe("page component composition", () => {
         [path]: expect.any(String),
       }),
     });
+  });
+});
+
+describe("a section id another page already holds (#434)", () => {
+  const otherPageId = mintedPageId("a".repeat(20));
+  const withOtherPage = addPageToDefinition(referenceSiteDefinition, {
+    pageId: otherPageId,
+    title: "About us",
+    slug: "about-us",
+    startingLayout: "introduction",
+  });
+  const otherHero = findPageById(withOtherPage, otherPageId)!.sections[0]!;
+
+  it("is refused at the save of a different page, and the error names the id", () => {
+    const home = homePage(withOtherPage);
+    const reused = createDefaultPageSection("hero", otherHero.id, {
+      definition: withOtherPage,
+      page: home,
+    });
+
+    expect(
+      applyPageComposition(withOtherPage, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, reused],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`${otherHero.id}.id`]:
+          `Section id ${otherHero.id} is on the home page and page "About us" (/about-us). Remove one of these sections, then save again.`,
+      },
+    });
+  });
+
+  it("is refused when the page itself gives one section id twice, and names the id and the page", () => {
+    const home = homePage(withOtherPage);
+    const [first] = home.sections;
+
+    expect(
+      applyPageComposition(withOtherPage, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, structuredClone(first!)],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`${first!.id}.id`]:
+          `Section id ${first!.id} is on the home page twice. Remove one of these sections, then save again.`,
+      },
+    });
+  });
+
+  it("counts every submitted copy when the page gives twice an id another page holds", () => {
+    const home = homePage(withOtherPage);
+    const reused = createDefaultPageSection("hero", otherHero.id, {
+      definition: withOtherPage,
+      page: home,
+    });
+
+    expect(
+      applyPageComposition(withOtherPage, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, reused, structuredClone(reused)],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: {
+        [`${otherHero.id}.id`]:
+          `Section id ${otherHero.id} is on the home page twice and page "About us" (/about-us). Remove all but one of these sections, then save again.`,
+      },
+    });
+  });
+
+  it("still lets the page that holds the id save it again", () => {
+    const other = findPageById(withOtherPage, otherPageId)!;
+
+    expect(
+      applyPageComposition(withOtherPage, other, {
+        slotId: `slot_${otherPageId}_sections`,
+        components: other.sections,
+      }),
+    ).toEqual(expect.objectContaining({ ok: true }));
   });
 });

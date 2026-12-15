@@ -108,6 +108,32 @@ function withLegacyHomeShape(definition: SiteDefinition): any {
   return { ...rest, home };
 }
 
+
+/**
+ * The reference site with a second page whose one section has the id of the
+ * home page's hero. A draft written by hand, or an installation written under
+ * ADR-0017, can hold this. ADR-0072 refuses it.
+ */
+function siteRepeatingASectionId(): typeof referenceSiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  return {
+    ...referenceSiteDefinition,
+    pages: [
+      home,
+      {
+        id: "page_about",
+        slug: "about",
+        title: "About",
+        seo: structuredClone(home.seo),
+        sections: [structuredClone(home.sections[0]!)],
+      },
+    ],
+  } as typeof referenceSiteDefinition;
+}
+
+const repeatedSectionIdText =
+  'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
+
 describe("content publication application", () => {
   let revisionApplication: Awaited<ReturnType<typeof revisionFixture>>;
   let publisher: ContentPublisher;
@@ -190,9 +216,32 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
   });
 
-  it("refuses to approve a revision that gives one field path twice, and names the path", async () => {
-    // No language view of such a revision can be made, so it is never
-    // published (ADR-0056 section 9).
+  it("refuses to approve a revision that repeats a section id across pages, and names the id and the pages (#434)", async () => {
+    const error = await createContentApprovalFingerprint(
+      {
+        ...revisionApplication.saved,
+        definition: siteRepeatingASectionId(),
+      },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
+      "site_section_id_repeated",
+    );
+    expect((error as ContentPublicationValidationError).path).toBe(
+      "section_hero",
+    );
+    expect((error as ContentPublicationValidationError).sentence).toBe(
+      repeatedSectionIdText,
+    );
+  });
+
+  it("refuses to approve a revision that holds one section id twice on one page, and names the id and the page (#434)", async () => {
+    // One section id twice on one page gives one field path twice, so no
+    // language view of it can be made (ADR-0056 section 9). The repeated
+    // section id is refused first, so the Owner reads which id to fix
+    // (ADR-0072).
     const home = homePage(revisionApplication.saved.definition);
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
@@ -211,10 +260,52 @@ describe("content publication application", () => {
 
     expect(error).toBeInstanceOf(ContentPublicationValidationError);
     expect((error as ContentPublicationValidationError).code).toBe(
+      "site_section_id_repeated",
+    );
+    expect((error as ContentPublicationValidationError).path).toBe(
+      callToAction.id,
+    );
+    expect((error as ContentPublicationValidationError).sentence).toBe(
+      `Section id ${callToAction.id} is on the home page twice. Remove one of these sections, then save again.`,
+    );
+  });
+
+  it("refuses to approve a revision that gives one field path twice through two list items with one id, and names the path", async () => {
+    // Two service rows with one item id give one field path twice, with no
+    // repeated section id. No language view of such a revision can be made,
+    // so it is never published (ADR-0056 section 9).
+    const home = homePage(revisionApplication.saved.definition);
+    const services = home.sections.find(({ type }) => type === "services")!;
+    if (services.type !== "services") throw new Error("services_missing");
+    const [first, second] = services.items;
+    const repeatedRow = {
+      ...services,
+      items: [first!, { ...second!, id: first!.id }, ...services.items.slice(2)],
+    };
+    const definition = {
+      ...revisionApplication.saved.definition,
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.id === services.id ? repeatedRow : section,
+          ),
+        },
+      ],
+    };
+
+    const error = await createContentApprovalFingerprint(
+      { ...revisionApplication.saved, definition },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
       "site_field_path_duplicate",
     );
+    // A list item's fields are named after its item id.
     expect((error as ContentPublicationValidationError).path).toMatch(
-      new RegExp(`^${callToAction.id}\\.`, "u"),
+      new RegExp(`^${first!.id}\\.`, "u"),
     );
   });
 

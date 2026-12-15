@@ -277,10 +277,11 @@ function sectionIdWord(componentKey: string): string {
 /**
  * A section id for one page, built from that page's own id.
  *
- * Every section id starts with the page id, so no two pages ever hold a
- * section with the same id, and therefore no two pages ever hold a field with
- * the same path. `taken` collects the ids already given out, so two sections of
- * the same kind on one page get `..._hero` and `..._hero_2`.
+ * Every section id starts with the page id. `taken` holds every section id
+ * already on the site (`siteSectionIds`) and every id given out so far, so two
+ * sections of the same kind get `..._hero` and `..._hero_2`, and no id is the
+ * same as a section id on another page. A section id is unique across the
+ * whole site (ADR-0072).
  */
 export function freshSectionId(
   pageId: string,
@@ -299,6 +300,73 @@ export function freshSectionId(
 }
 
 /**
+ * The stored id of a section the visual editor made: "Add section", a Puck
+ * duplicate, or a section dragged in from the Puck drawer.
+ *
+ * `candidate` is the id the editor sent. An id that is already a well-formed
+ * section id is kept as it is. Any other id, such as Puck's own
+ * `hero-<uuid>`, becomes the page id, the section kind and the candidate's
+ * letters and digits. The result depends only on its inputs: Puck keeps its
+ * own id until the page reloads and sends it again on every change, so a rule
+ * that counted the ids already taken would give a new id on every save and cut
+ * the section off from its field paths and translations (ADR-0072).
+ *
+ * Returns `null` when the candidate has no letter or digit to keep.
+ */
+export function editorSectionId(
+  pageId: string,
+  componentKey: string,
+  candidate: unknown,
+): string | null {
+  if (typeof candidate === "string" && sectionIdPattern.test(candidate)) {
+    return candidate;
+  }
+  const suffix =
+    typeof candidate === "string"
+      ? candidate
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/gu, "_")
+          .replace(/^_+|_+$/gu, "")
+      : "";
+  return suffix === ""
+    ? null
+    : `${pageId}_${sectionIdWord(componentKey)}_${suffix}`;
+}
+
+// The same pattern as `$defs.id` in the Site Definition schema (index.ts) and
+// the id check of `applyPageComposition`. Change one and change the others.
+const sectionIdPattern = /^[a-z][a-z0-9_]*$/u;
+
+/**
+ * The id "Add section" in the visual editor gives a new section: the page id,
+ * the section kind and a random part. The random part keeps it free without
+ * the browser reading every other page, and the page id in front keeps it
+ * apart from every other page's ids (ADR-0072).
+ */
+export function newEditorSectionId(
+  pageId: string,
+  componentKey: string,
+): string {
+  return `${pageId}_${sectionIdWord(componentKey)}_${crypto
+    .randomUUID()
+    .replaceAll("-", "")}`;
+}
+
+/**
+ * Every section id the site already holds, on every page.
+ *
+ * A page operation seeds `freshSectionId` with this set, so an id it makes is
+ * free across the whole site and not only on its own page (ADR-0072). The page
+ * prefix alone does not ensure that: a hand-written section id on another page
+ * can be the same text.
+ */
+function siteSectionIds(definition: SiteDefinition): Set<string> {
+  return new Set(
+    definition.pages.flatMap(({ sections }) => sections.map(({ id }) => id)),
+  );
+}
+
+/**
  * The page a `create` builds, before it is added to the definition.
  *
  * The sections are scaffolded one at a time against the page as it stands so
@@ -311,7 +379,7 @@ function buildStartingSections(
   layout: PageStartingLayout,
   registry: PageComponentRegistry,
 ): ReadonlyArray<PageSection> {
-  const taken = new Set<string>();
+  const taken = siteSectionIds(definition);
   let built: SitePage = page;
   for (const componentKey of layout.components) {
     if (!Object.hasOwn(registry.components, componentKey)) {
@@ -583,7 +651,7 @@ export function duplicatePageInDefinition(
   if (slugRefusal !== null) {
     throw new PageLifecycleError("page_slug_refused", { slug: slugRefusal });
   }
-  const taken = new Set<string>();
+  const taken = siteSectionIds(definition);
   const sectionIdsBySource = new Map(
     source.sections.map((section) => [
       section.id,
@@ -838,7 +906,8 @@ export function planPageSectionRestructure(
   operations: ReadonlyArray<PageSectionOperation>,
   registry: PageComponentRegistry = foundationPageComponentRegistry,
 ): PageRestructurePlan {
-  const taken = new Set(page.sections.map(({ id }) => id));
+  const taken = siteSectionIds(definition);
+  for (const { id } of page.sections) taken.add(id);
   const sections: PageSection[] = [...page.sections];
   const indexOf = (sectionId: string): number => {
     const index = sections.findIndex(({ id }) => id === sectionId);

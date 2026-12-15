@@ -16,6 +16,7 @@ import {
   type Translations,
 } from "./index";
 import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
+import { requireUniqueSectionIds } from "./section-ids";
 import {
   designContract,
   designTokenFieldPath,
@@ -1703,7 +1704,8 @@ export function listTranslatableSiteFields(
 }
 
 /**
- * Throws `DuplicateEditableSiteFieldPathError`, which names the path, when
+ * Throws `RepeatedSectionIdError` when a section id is used more than once,
+ * and `DuplicateEditableSiteFieldPathError`, which names the path, when
  * two parts of the site give one field path. No language view of such a
  * site can be made, and the validator refuses it (ADR-0056 section 9). The
  * validator only answers yes or no, so a save, a page operation and a
@@ -1715,6 +1717,10 @@ export function requireUniqueSiteFieldPaths(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): void {
+  // A repeated section id is the usual cause of a repeated field path. It is
+  // refused first, so the Owner reads which id and which pages to fix
+  // (ADR-0072).
+  requireUniqueSectionIds(definition);
   try {
     editableFieldBindings(definition, pageComponents);
   } catch (error) {
@@ -1924,6 +1930,10 @@ export function applySiteDefinitionEdits(
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): SiteDefinitionEditResult {
+  // A repeated section id is refused first, with a sentence that names the id
+  // and its pages (ADR-0072). An edit cannot change a section id, so the
+  // definition the edits start from is the one to check.
+  requireUniqueSectionIds(definition);
   const bindings = new Map(
     editableFieldBindings(definition, pageComponents).map((binding) => [
       binding.field.path,
