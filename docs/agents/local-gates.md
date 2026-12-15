@@ -41,10 +41,11 @@ Rules for the browser checks:
 - Do not run `npm run build` and a dev-server browser check at the same time in
   one worktree. They share the `.next` folder.
 - On a shared machine, run only one browser suite at a time.
-- Each browser script that starts `next dev` sets
-  `FOUNDRY_BROWSER_TEST_DEV_CACHE=off` in the server's environment. This turns
-  off the Turbopack dev cache, so every server starts with no saved cache
-  (#404). Plain `npm run dev` does not set it and keeps the cache.
+- The browser scripts start `next dev` only through
+  `startBrowserTestDevServer` in `scripts/lib/browser-test-dev-server.mjs`. It
+  sets `FOUNDRY_BROWSER_TEST_DEV_CACHE=off`, which turns off the Turbopack dev
+  cache, so every server starts with no saved cache (#404). Plain
+  `npm run dev` does not set it and keeps the cache.
 
 ## Heavy-run queue on a shared machine
 

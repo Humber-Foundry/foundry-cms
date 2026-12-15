@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
 
 import { chromium } from "playwright";
 
-const repositoryRoot = resolve(import.meta.dirname, "..");
+import { startBrowserTestDevServer } from "./lib/browser-test-dev-server.mjs";
+
 
 /** The minimum plain reading the owner's acceptance criteria set for #173:
  * no text closer than 8px to a border it sits inside, or to a sibling
@@ -620,31 +619,9 @@ async function main() {
   if (port === 3000) throw new Error("dashboard_spacing_origin_not_distinct");
   const origin = `http://127.0.0.1:${port}`;
   const logs = [];
-  const server = spawn(
-    "npm",
-    [
-      "run",
-      "dev",
-      "--workspace",
-      "@humber-foundry/reference-site",
-      "--",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(port),
-    ],
-    {
-      cwd: repositoryRoot,
-      detached: true,
-      env: {
-        ...process.env,
-        // Start with no saved Turbopack dev cache (#404).
-        FOUNDRY_BROWSER_TEST_DEV_CACHE: "off",
-        FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin,
-        NEXT_TELEMETRY_DISABLED: "1",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
+  const server = startBrowserTestDevServer(
+    ["--hostname", "127.0.0.1", "--port", String(port)],
+    { FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1" },
   );
   const capture = (chunk) => {
     logs.push(String(chunk));
