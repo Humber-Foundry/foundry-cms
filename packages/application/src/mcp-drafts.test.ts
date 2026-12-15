@@ -15,6 +15,7 @@ import {
   listTranslatableSiteFields,
   mintedPageId,
   referenceSiteDefinition,
+  setTranslationEntry,
   translationWork,
   type PageComponentRegistry,
   type PageSection,
@@ -3677,6 +3678,29 @@ describe("MCP writes in one language", () => {
       ),
     );
   }
+
+  it("reads a translation with no basis as out of date, with no basis (#391)", async () => {
+    // A translation whose basis the field refused was stored with none. It
+    // was not checked against any English, so it is listed to check.
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: setTranslationEntry(twoLanguages, "fr", "section_hero.title", {
+        value: "Une bonne idée.",
+      }),
+    });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-language-no-basis-0001" },
+        context,
+      ),
+    );
+
+    const item = (await listed(fixtureValue, opened.workspaceId)).items.find(
+      ({ path }) => path === "section_hero.title",
+    );
+    expect(item).toMatchObject({ status: "outOfDate", value: "Une bonne idée." });
+    expect(item).not.toHaveProperty("basis");
+  });
 
   it("lists the missing French texts, writes them, and the list becomes empty", async () => {
     const { fixtureValue, workspaceId, principalValue } = await openedDraft(
