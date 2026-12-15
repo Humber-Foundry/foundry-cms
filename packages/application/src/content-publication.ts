@@ -30,6 +30,7 @@ import {
 import { canonicalJson, sha256Text } from "./deterministic-hash";
 import { AccessDeniedError, type HumanMembershipId } from "./human-access";
 import type { McpLinkedPublicationAudit } from "./mcp-read";
+import { brandErrorClass } from "./error-brand";
 
 /** The schema version every current draft and approval is bound to. */
 const currentSchemaVersion: SiteDefinitionSchemaVersion =
@@ -504,6 +505,12 @@ export class ContentPublicationIdempotencyError extends Error {
     this.name = "ContentPublicationIdempotencyError";
   }
 }
+
+/** True for a ContentPublicationIdempotencyError from any module copy (ADR-0066). */
+export const isContentPublicationIdempotencyError = brandErrorClass(
+  ContentPublicationIdempotencyError,
+  "ContentPublicationIdempotencyError",
+);
 
 /**
  * The check that the approved production base is live failed before the

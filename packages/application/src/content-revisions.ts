@@ -57,6 +57,7 @@ import {
   createBlogPostArtifactFingerprints,
   type BlogPostArtifactFingerprint,
 } from "./blog-artifacts";
+import { brandErrorClass } from "./error-brand";
 
 export type ContentRevisionInputs = Readonly<{
   contentHash: string;
@@ -566,12 +567,24 @@ export class ContentRevisionConflictError extends Error {
   }
 }
 
+/** True for a ContentRevisionConflictError from any module copy (ADR-0066). */
+export const isContentRevisionConflictError = brandErrorClass(
+  ContentRevisionConflictError,
+  "ContentRevisionConflictError",
+);
+
 export class ContentRevisionIdempotencyError extends Error {
   constructor() {
     super("content_revision_idempotency_key_conflict");
     this.name = "ContentRevisionIdempotencyError";
   }
 }
+
+/** True for a ContentRevisionIdempotencyError from any module copy (ADR-0066). */
+export const isContentRevisionIdempotencyError = brandErrorClass(
+  ContentRevisionIdempotencyError,
+  "ContentRevisionIdempotencyError",
+);
 
 export class ContentRevisionValidationError extends Error {
   readonly fields: Readonly<Record<string, string>>;
@@ -582,6 +595,12 @@ export class ContentRevisionValidationError extends Error {
     this.fields = fields;
   }
 }
+
+/** True for a ContentRevisionValidationError from any module copy (ADR-0066). */
+export const isContentRevisionValidationError = brandErrorClass(
+  ContentRevisionValidationError,
+  "ContentRevisionValidationError",
+);
 
 /**
  * A draft that gives one field path twice has no language view, so it is
@@ -649,6 +668,12 @@ export class ContentWorkspaceAccessError extends Error {
     this.name = "ContentWorkspaceAccessError";
   }
 }
+
+/** True for a ContentWorkspaceAccessError from any module copy (ADR-0066). */
+export const isContentWorkspaceAccessError = brandErrorClass(
+  ContentWorkspaceAccessError,
+  "ContentWorkspaceAccessError",
+);
 
 export class ContentRevisionStaleError extends Error {
   readonly acknowledgedRevision: number | undefined;
@@ -1236,7 +1261,7 @@ export function createContentRevisionApplication({
           postId,
           commandType,
           reasonCode:
-            error instanceof ContentRevisionValidationError &&
+            isContentRevisionValidationError(error) &&
             typeof error.fields.blog === "string"
               ? error.fields.blog
               : error instanceof Error && /^[a-z0-9_]+$/u.test(error.message)

@@ -5,6 +5,7 @@ import type {
 import { campaignSenderDetailsNotConfiguredReason } from "./campaign-channel-state";
 import {
   CampaignScheduleProposalError,
+  isCampaignScheduleProposalError,
   mcpCampaignOperationScopes,
   resolveCampaignScheduleTime,
   type CampaignScheduleProposal,
@@ -13,9 +14,9 @@ import {
 } from "./campaign-schedule-proposals";
 import {
   CampaignConflictError,
-  CampaignIdempotencyError,
+  isCampaignIdempotencyError,
   CampaignNotFoundError,
-  CampaignValidationError,
+  isCampaignValidationError,
   type Campaign,
   type CampaignCallToAction,
   type CampaignEditableInput,
@@ -173,7 +174,7 @@ function campaignError(
     | typeof mcpPublicationScheduleScope,
 ): McpReadError {
   if (error instanceof McpReadError) return error;
-  if (error instanceof CampaignScheduleProposalError) {
+  if (isCampaignScheduleProposalError(error)) {
     return campaignScheduleRequestError(error, requiredScope);
   }
   // The MCP campaign runtime refuses to build at all while the sender
@@ -203,7 +204,7 @@ function campaignError(
       "The requested campaign was not found.",
     );
   }
-  if (error instanceof CampaignIdempotencyError) {
+  if (isCampaignIdempotencyError(error)) {
     return error.code === "campaign_idempotency_key_reused"
       ? new McpReadError(
           "IDEMPOTENCY_KEY_REUSED",
@@ -214,7 +215,7 @@ function campaignError(
           "The campaign command arguments are invalid.",
         );
   }
-  if (error instanceof CampaignValidationError) {
+  if (isCampaignValidationError(error)) {
     return new McpReadError(
       "VALIDATION_FAILED",
       "The campaign command is not valid in the current state.",

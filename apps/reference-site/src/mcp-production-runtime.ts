@@ -15,9 +15,9 @@ import {
   McpMediaValidationError,
   McpReadError,
   MediaMutationInProgressError,
-  MediaOccurrenceConflictError,
-  MediaSiteAccessError,
-  MediaValidationError,
+  isMediaOccurrenceConflictError,
+  isMediaSiteAccessError,
+  isMediaValidationError,
   type McpConnectionPrincipal,
   type McpMediaAsset,
   type MediaAsset,
@@ -324,13 +324,13 @@ function mediaLibraryRefusal(
   busyMessage: string,
 ) {
   if (error instanceof McpMediaValidationError) return error;
-  if (error instanceof MediaValidationError) {
+  if (isMediaValidationError(error)) {
     return new McpMediaValidationError(
       fallbackReason,
       "The media library refused that photo.",
     );
   }
-  if (error instanceof MediaOccurrenceConflictError) {
+  if (isMediaOccurrenceConflictError(error)) {
     return new McpMediaValidationError(
       mcpMediaRefusalReasons.placeConflict,
       "Another change moved that photo slot. Read the draft again and retry.",
@@ -338,7 +338,7 @@ function mediaLibraryRefusal(
   }
   if (
     error instanceof MediaMutationInProgressError ||
-    error instanceof MediaSiteAccessError
+    isMediaSiteAccessError(error)
   ) {
     // The media library raises the first when another change holds its short
     // mutation lease, and the second both for a photo of another site and for

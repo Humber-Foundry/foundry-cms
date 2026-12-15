@@ -11,6 +11,7 @@ import {
   normalizeEmailAddress,
 } from "./email-address";
 import type { CampaignAudienceDefinition } from "./campaign";
+import { brandErrorClass } from "./error-brand";
 
 declare const subscriberIdBrand: unique symbol;
 declare const subscriberEventIdBrand: unique symbol;
@@ -280,12 +281,24 @@ export class SubscriberAlreadyExistsError extends Error {
   }
 }
 
+/** True for a SubscriberAlreadyExistsError from any module copy (ADR-0066). */
+export const isSubscriberAlreadyExistsError = brandErrorClass(
+  SubscriberAlreadyExistsError,
+  "SubscriberAlreadyExistsError",
+);
+
 export class ErasedSubscriberError extends Error {
   constructor() {
     super("erased_subscriber_cannot_be_reactivated");
     this.name = "ErasedSubscriberError";
   }
 }
+
+/** True for a ErasedSubscriberError from any module copy (ADR-0066). */
+export const isErasedSubscriberError = brandErrorClass(
+  ErasedSubscriberError,
+  "ErasedSubscriberError",
+);
 
 export function normalizeSubscriberEmail(value: unknown) {
   try {

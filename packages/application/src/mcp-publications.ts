@@ -5,13 +5,13 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
-  BlogPostOperationError,
+  isBlogPostOperationError,
   createBlogPostOperationsApplication,
   resolvePostPublicationInstant,
 } from "./blog-post-operations";
 import {
   ContentApprovalInvalidError,
-  ContentPublicationIdempotencyError,
+  isContentPublicationIdempotencyError,
   ContentPublicationValidationError,
   createContentApprovalId,
   createContentPublicationApplication,
@@ -207,7 +207,7 @@ function publicationError(
         : "The human approval is no longer current.",
     );
   }
-  if (error instanceof ContentPublicationIdempotencyError) {
+  if (isContentPublicationIdempotencyError(error)) {
     return new McpReadError(
       "IDEMPOTENCY_KEY_REUSED",
       "The idempotency key was already used for different input.",
@@ -228,7 +228,7 @@ function publicationError(
       "The publication command is not valid in the current state.",
     );
   }
-  if (error instanceof BlogPostOperationError) {
+  if (isBlogPostOperationError(error)) {
     if (
       error.code === "approval_stale" ||
       error.code === "approval_required"

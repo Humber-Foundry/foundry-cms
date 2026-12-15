@@ -5,6 +5,7 @@ import {
   ContentApprovalInvalidError,
   ContentLanguageSettingsAuthorityError,
 } from "@humber-foundry/application";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
@@ -529,6 +530,25 @@ describe("content publication endpoint", () => {
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
       error: "workspace_access_denied",
+    });
+  });
+
+  it("answers 403 when another module copy refuses the workspace", async () => {
+    // A development store can throw another module copy's error class (#409).
+    const otherCopy = await loadSecondApplicationCopy();
+    mocks.requireExistingAccess.mockRejectedValue(
+      new otherCopy.ContentWorkspaceAccessError(),
+    );
+    const response = await GET(
+      new Request(
+        "https://foundry.example/api/foundry-cms/publications" +
+          "?workspaceId=workspace_publish",
+      ),
+    );
+
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 403,
+      body: { error: "workspace_access_denied" },
     });
   });
 

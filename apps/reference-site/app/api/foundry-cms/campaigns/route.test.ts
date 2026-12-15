@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AccessDeniedError,
   CampaignBulkDeliveryError,
+  CampaignScheduleProposalError,
   CampaignValidationError,
 } from "@humber-foundry/application";
+import { loadSecondApplicationCopy } from "../../../../src/test-support/second-application-copy";
 
 vi.mock("server-only", () => ({}));
 
@@ -1275,6 +1277,121 @@ describe("campaign delivery readiness", () => {
       expect(mocks.sendBulkNow).not.toHaveBeenCalled();
       expect(mocks.executeBulk).not.toHaveBeenCalled();
       expect(mocks.authorizeBulk).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("an error thrown by another module copy of the application package", () => {
+  // In development, the stores on `globalThis` throw the error classes of the
+  // module copy that made them, which is often the page's copy and not the
+  // route's copy (#409). The route still answers with the error's 4xx.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.loadContext.mockResolvedValue({
+      identity,
+      membershipId: "membership-owner",
+      application,
+      testDelivery,
+      bulkDelivery,
+      scheduleProposals,
+      delivery: connectedDelivery,
+      senderDetails: connectedSenderDetails,
+      readDeliveryHealth: mocks.readDeliveryHealth,
+      listTestRecipients: mocks.listTestRecipients,
+      readSenderIdentity: mocks.readSenderIdentity,
+    });
+  });
+
+  function post(action: Record<string, unknown>, key: string) {
+    return POST(
+      new Request("https://foundry.example/api/foundry-cms/campaigns", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": key,
+        },
+        body: JSON.stringify(action),
+      }),
+    );
+  }
+
+  it("answers 404 when a person declines an unknown send-time request", async () => {
+    const otherCopy = await loadSecondApplicationCopy();
+    expect(otherCopy.CampaignScheduleProposalError).not.toBe(
+      CampaignScheduleProposalError,
+    );
+    mocks.declineScheduleRequest.mockRejectedValue(
+      new otherCopy.CampaignScheduleProposalError("schedule_request_not_found"),
+    );
+    const response = await post(
+      {
+        action: "decline_schedule_request",
+        proposalId: "schedule_request_unknown",
+      },
+      "campaign-decline-other-copy-1",
+    );
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 404,
+      body: { error: "schedule_request_not_found" },
+    });
+  });
+
+  it("answers 429 when another copy's validation error limits test sends", async () => {
+    const otherCopy = await loadSecondApplicationCopy();
+    mocks.requestTest.mockRejectedValue(
+      new otherCopy.CampaignValidationError("test_delivery_rate_limited"),
+    );
+    const response = await post(
+      {
+        action: "request_test",
+        campaignId: "20000000-0000-4000-8000-000000000001",
+        testRecipientIds: ["owner-primary"],
+      },
+      "campaign-test-other-copy-1",
+    );
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 429,
+      body: { error: "test_delivery_rate_limited" },
+    });
+  });
+
+  it("answers 409 with the reused-key reason the other copy's error carries", async () => {
+    // The route reads `code` from the error to choose 400 or 409, so the
+    // guard must give the route the same fields `instanceof` gave it.
+    const otherCopy = await loadSecondApplicationCopy();
+    mocks.requestTest.mockRejectedValue(
+      new otherCopy.CampaignIdempotencyError("campaign_idempotency_key_reused"),
+    );
+    const response = await post(
+      {
+        action: "request_test",
+        campaignId: "20000000-0000-4000-8000-000000000001",
+        testRecipientIds: ["owner-primary"],
+      },
+      "campaign-test-other-copy-2",
+    );
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 409,
+      body: { error: "campaign_idempotency_key_reused" },
+    });
+  });
+
+  it("answers 409 when the bulk state store of another copy refuses a stale authorization", async () => {
+    const otherCopy = await loadSecondApplicationCopy();
+    mocks.authorizeBulk.mockRejectedValue(
+      new otherCopy.CampaignBulkDeliveryError("bulk_authorization_stale"),
+    );
+    const response = await post(
+      {
+        action: "authorize_bulk",
+        campaignId: "20000000-0000-4000-8000-000000000001",
+        testExecutionId: "40000000-0000-4000-8000-000000000001",
+      },
+      "campaign-bulk-other-copy-1",
+    );
+    expect({ status: response.status, body: await response.json() }).toEqual({
+      status: 409,
+      body: { error: "bulk_authorization_stale" },
     });
   });
 });

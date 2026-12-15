@@ -10,7 +10,7 @@ import {
   type ContentRevision,
   type ContentWorkspaceId,
   ContentRevisionConfigurationError,
-  ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   createContentActorId,
   createContentWorkspaceId,
 } from "@humber-foundry/application";
@@ -99,7 +99,7 @@ export const loadEditedOrPublishedDefinition = cache(
       // what visitors see, so a read-only screen shows that rather than
       // failing.
       if (
-        error instanceof ContentWorkspaceAccessError ||
+        isContentWorkspaceAccessError(error) ||
         error instanceof ContentRevisionConfigurationError
       ) {
         return loadPublishedDefinition();
@@ -158,7 +158,7 @@ async function resolveDashboardWorkspaceId(
       await requireExistingContentWorkspaceAccess(requested, actorId);
       return requested;
     } catch (error) {
-      if (!(error instanceof ContentWorkspaceAccessError)) {
+      if (!isContentWorkspaceAccessError(error)) {
         throw error;
       }
     }
@@ -279,7 +279,7 @@ export async function loadDashboardWorkspace(
     // Either error here is an installation fault, not a person without a
     // draft: every path above either opens a workspace or creates one.
     if (
-      error instanceof ContentWorkspaceAccessError ||
+      isContentWorkspaceAccessError(error) ||
       error instanceof ContentRevisionConfigurationError
     ) {
       notFound();
@@ -343,7 +343,7 @@ export async function readWorkspaceSearchParams(
       staleRecovery: { id: requested.recovery, sourceWorkspaceId },
     };
   } catch (error) {
-    if (error instanceof ContentWorkspaceAccessError) {
+    if (isContentWorkspaceAccessError(error)) {
       return { workspace };
     }
     if (error instanceof ContentRevisionConfigurationError) {

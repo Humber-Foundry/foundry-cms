@@ -1,16 +1,16 @@
 import {
   AccessDeniedError,
-  ContentRevisionConflictError,
-  ContentRevisionIdempotencyError,
+  isContentRevisionConflictError,
+  isContentRevisionIdempotencyError,
   ContentPageOperationError,
   ContentLanguageSettingsError,
-  ContentRevisionValidationError,
+  isContentRevisionValidationError,
   ContentRevisionConfigurationError,
   ContentRevisionStaleError,
-  ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   type ContentRevision,
-  MediaSiteAccessError,
-  MediaValidationError,
+  isMediaSiteAccessError,
+  isMediaValidationError,
   createContentActorId,
   createContentWorkspaceId,
   createMediaAssetId,
@@ -645,7 +645,7 @@ export async function GET(request: Request) {
     if (
       error instanceof AccessIdentityError ||
       error instanceof AccessDeniedError ||
-      error instanceof ContentWorkspaceAccessError ||
+      isContentWorkspaceAccessError(error) ||
       error instanceof HumanRequestIntegrityError
     ) {
       return Response.json({ error: "request_check_failed" }, { status: 403 });
@@ -908,7 +908,7 @@ export async function POST(request: Request) {
           } catch (workspaceError) {
             if (
               !(workspaceError instanceof TypeError) &&
-              !(workspaceError instanceof ContentWorkspaceAccessError)
+              !isContentWorkspaceAccessError(workspaceError)
             ) {
               throw workspaceError;
             }
@@ -1205,13 +1205,13 @@ export async function POST(request: Request) {
         { status: 422 },
       );
     }
-    if (error instanceof ContentRevisionValidationError) {
+    if (isContentRevisionValidationError(error)) {
       return Response.json(
         { error: "validation_failed", fields: error.fields },
         { status: 422 },
       );
     }
-    if (error instanceof ContentRevisionConflictError) {
+    if (isContentRevisionConflictError(error)) {
       return Response.json(
         {
           error: "revision_conflict",
@@ -1220,13 +1220,13 @@ export async function POST(request: Request) {
         { status: 409 },
       );
     }
-    if (error instanceof ContentRevisionIdempotencyError) {
+    if (isContentRevisionIdempotencyError(error)) {
       return Response.json(
         { error: "idempotency_key_conflict" },
         { status: 409 },
       );
     }
-    if (error instanceof MediaValidationError) {
+    if (isMediaValidationError(error)) {
       return Response.json(
         { error: "idempotency_key_conflict" },
         { status: 409 },
@@ -1244,8 +1244,8 @@ export async function POST(request: Request) {
       );
     }
     if (
-      error instanceof ContentWorkspaceAccessError ||
-      error instanceof MediaSiteAccessError
+      isContentWorkspaceAccessError(error) ||
+      isMediaSiteAccessError(error)
     ) {
       return Response.json({ error: "workspace_access_denied" }, { status: 403 });
     }

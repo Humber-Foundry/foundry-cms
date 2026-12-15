@@ -3,6 +3,7 @@ import "server-only";
 import {
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
+  isContentWorkspaceAccessError,
   type ContentActorId,
   type ContentRevision,
   createContentRevisionApplication,
@@ -148,7 +149,7 @@ export async function latestContentWorkspaceIdForActor(
           };
         }
       } catch (error) {
-        if (!(error instanceof ContentWorkspaceAccessError)) {
+        if (!isContentWorkspaceAccessError(error)) {
           throw error;
         }
       }
