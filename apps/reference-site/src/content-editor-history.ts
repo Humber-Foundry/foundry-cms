@@ -438,6 +438,205 @@ function withLocalSectionLanguages(
   return result;
 }
 
+/**
+ * The conflicts between a draft and a revision saved elsewhere: page
+ * structure first; text and translations only when the structure agrees.
+ */
+function concurrentConflicts(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+  sent?: SiteDefinition,
+) {
+  const compositionConflicts = concurrentCompositionConflicts(
+    state,
+    incoming,
+    sent,
+  );
+  if (compositionConflicts.length > 0) {
+    return {
+      compositionConflicts,
+      fieldConflicts: [],
+      translationConflicts: [],
+      hasConflict: true,
+    };
+  }
+  const fieldConflicts = concurrentFieldConflicts(state, incoming, sent);
+  const translationConflicts = concurrentTranslationConflicts(
+    state,
+    incoming,
+    sent,
+  );
+  return {
+    compositionConflicts,
+    fieldConflicts,
+    translationConflicts,
+    hasConflict: fieldConflicts.length > 0 || translationConflicts.length > 0,
+  };
+}
+
+/**
+ * One undo or redo step merged onto a revision saved elsewhere, by the same
+ * rule as the working draft: what the step differs by from the confirmed
+ * draft is kept, and the rest comes from the revision. `null` when the step
+ * conflicts with the revision, because going back to it would write over
+ * the change saved elsewhere.
+ */
+function rebaseStep(
+  state: ContentEditorState,
+  step: SiteDefinition,
+  incoming: SiteDefinition,
+  sent?: SiteDefinition,
+): SiteDefinition | null {
+  // The step is merged as if it were the working draft.
+  const stepState = { ...state, workingDefinition: step };
+  return concurrentConflicts(stepState, incoming, sent).hasConflict
+    ? null
+    : mergeExternalRevision(stepState, incoming, sent);
+}
+
+/**
+ * For each page id, the sections that are hidden in some language, as one
+ * text: a sorted list of (section id, hidden languages) entries. A section
+ * whose list is missing or empty is left out. Entries with the same section
+ * id are all kept, because a section id can repeat on a page and across
+ * pages. The entries are sorted by section id and then by the stored list,
+ * so the order of the sections does not count as a change.
+ */
+function hiddenSectionsByPage(
+  definition: SiteDefinition,
+): ReadonlyMap<string, string> {
+  const entriesByPage = new Map<string, string[]>();
+  for (const page of definition.pages) {
+    const entries = entriesByPage.get(page.id) ?? [];
+    for (const section of page.sections) {
+      if (section.hiddenIn !== undefined && section.hiddenIn.length > 0) {
+        entries.push(JSON.stringify([section.id, section.hiddenIn]));
+      }
+    }
+    entriesByPage.set(page.id, entries);
+  }
+  return new Map(
+    [...entriesByPage].map(([pageId, entries]) => [
+      pageId,
+      JSON.stringify([...entries].sort()),
+    ]),
+  );
+}
+
+/**
+ * Whether a revision saved elsewhere changed the languages any section is
+ * hidden in (#339, Codex rounds 2 and 3). The hidden sections are compared
+ * page by page. A page a draft does not hold reads as no hidden sections.
+ * The incoming list counts as changed when it differs from the confirmed
+ * draft and from the draft a running save was sent from, so this tab's own
+ * save coming back is not a change made elsewhere. The lists are compared as
+ * stored, before languages removed from the site are taken out. A change
+ * this rule cannot place clears more history than it must; that is
+ * accepted, because it never keeps a step that would undo the change.
+ *
+ * Exported for tests only: a draft with a repeated section id on one page
+ * cannot reach this rule through the reducer, because the field-path check
+ * refuses it first, so its tests call this function directly.
+ */
+export function sectionLanguagesChangedElsewhere(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+  sent: SiteDefinition | undefined,
+): boolean {
+  const persisted = hiddenSectionsByPage(state.persistedDefinition);
+  const sentLists = sent === undefined ? persisted : hiddenSectionsByPage(sent);
+  const incomingLists = hiddenSectionsByPage(incoming);
+  const none = JSON.stringify([]);
+  return [
+    ...new Set([...persisted.keys(), ...sentLists.keys(), ...incomingLists.keys()]),
+  ].some((pageId) => {
+    const list = incomingLists.get(pageId) ?? none;
+    return (
+      list !== (persisted.get(pageId) ?? none) &&
+      list !== (sentLists.get(pageId) ?? none)
+    );
+  });
+}
+
+/**
+ * The steps, nearest first, merged onto a revision saved elsewhere. Undo
+ * reaches a step only through every nearer one. So the first step that
+ * cannot be merged ends the list, and every step past it is dropped too.
+ *
+ * A merged step that is the same as the nearer one is left out: the other
+ * tab saved that change too, so going back to it would change nothing.
+ * `nearest` is the merged working draft.
+ */
+function rebaseSteps(
+  steps: ReadonlyArray<SiteDefinition>,
+  rebase: (step: SiteDefinition) => SiteDefinition | null,
+  nearest: SiteDefinition,
+): Readonly<{ kept: SiteDefinition[]; dropped: boolean }> {
+  const kept: SiteDefinition[] = [];
+  let previous = nearest;
+  for (const step of steps) {
+    const rebased = rebase(step);
+    if (rebased === null) return { kept, dropped: true };
+    if (definitionsAreEqual(rebased, previous)) continue;
+    kept.push(rebased);
+    previous = rebased;
+  }
+  return { kept, dropped: false };
+}
+
+/** The undo and redo history merged onto a revision saved elsewhere (#339). */
+function rebaseHistory(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+  sent: SiteDefinition | undefined,
+  mergedWorking: SiteDefinition,
+) {
+  const rebase = (step: SiteDefinition) =>
+    rebaseStep(state, step, incoming, sent);
+  // `past` ends with the nearest step; `future` starts with it.
+  const past = rebaseSteps([...state.past].reverse(), rebase, mergedWorking);
+  const future = rebaseSteps(state.future, rebase, mergedWorking);
+  return {
+    past: past.kept.reverse(),
+    future: future.kept,
+    notice:
+      past.dropped || future.dropped
+        ? historyNotice({ undo: past.dropped, redo: future.dropped })
+        : undefined,
+  };
+}
+
+/**
+ * What the owner is told when a merge dropped undo or redo steps (#339).
+ * Redo goes forward, so it is named on its own. A merge can keep the
+ * nearer redo steps and drop only the farther ones, so the redo text says
+ * "some changes".
+ */
+function historyNotice(
+  dropped: Readonly<{ undo: boolean; redo: boolean }>,
+): string {
+  const opening = "Another tab saved changes to your draft.";
+  if (dropped.undo && dropped.redo) {
+    return `${opening} Undo cannot go back past them, and some changes you undid cannot be redone, because the other tab changed the same part of the page.`;
+  }
+  return dropped.redo
+    ? `${opening} Some changes you undid cannot be redone, because the other tab changed the same part of the page.`
+    : `${opening} Undo cannot go back past them, because an earlier change of yours changed the same part of the page.`;
+}
+
+/**
+ * What the owner is told when a change to section languages saved in
+ * another tab cleared the history (#339). That change may be to a section
+ * this tab never touched, so the text names only the languages change.
+ */
+function languagesClearedNotice(
+  cleared: Readonly<{ undo: boolean; redo: boolean }>,
+): string {
+  const which =
+    cleared.undo && cleared.redo ? "Undo and Redo" : cleared.redo ? "Redo" : "Undo";
+  return `Another tab changed which languages some sections show in. Your ${which} history was cleared so that change is kept.`;
+}
+
 function mergeExternalRevision(
   state: ContentEditorState,
   incoming: SiteDefinition,
@@ -603,6 +802,13 @@ export type ContentEditorState = Readonly<{
   projectionVersion: number;
   status: "saved" | "dirty" | "saving" | "conflict" | "stale";
   errors: Readonly<Record<string, string>>;
+  /**
+   * Set when a revision saved in another tab merged without a conflict, but
+   * some undo or redo steps could not be kept (#339). It says so to the
+   * owner. It ends at the owner's next edit, Undo or Redo, and the next
+   * revision from another tab replaces it.
+   */
+  historyNotice?: string;
 }>;
 
 /**
@@ -681,6 +887,28 @@ export type ContentEditorAction =
       acknowledgedRevision?: number;
     }>;
 
+/**
+ * The most steps Undo, and Redo, each keep (#339). Each save from another
+ * tab merges every step again, so the history has a limit.
+ */
+const HISTORY_STEP_LIMIT = 100;
+
+/** `past` with one more step. Past the limit, the oldest step is dropped. */
+function withUndoStep(
+  past: ReadonlyArray<SiteDefinition>,
+  step: SiteDefinition,
+): ReadonlyArray<SiteDefinition> {
+  return [...past, step].slice(-HISTORY_STEP_LIMIT);
+}
+
+/** `future` with one more step. Past the limit, the last step is dropped. */
+function withRedoStep(
+  future: ReadonlyArray<SiteDefinition>,
+  step: SiteDefinition,
+): ReadonlyArray<SiteDefinition> {
+  return [step, ...future].slice(0, HISTORY_STEP_LIMIT);
+}
+
 export function createContentEditorState({
   definition,
   revision,
@@ -737,8 +965,9 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(state, "dirty"),
         errors: { ...state.errors, [action.path]: "" },
@@ -764,8 +993,9 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -785,8 +1015,9 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition: action.definition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future: [],
+        historyNotice: undefined,
         projectionVersion:
           state.projectionVersion +
           (action.refreshProjection ? 1 : 0),
@@ -807,7 +1038,8 @@ export function contentEditorReducer(
         ...state,
         workingDefinition,
         past: state.past.slice(0, -1),
-        future: [state.workingDefinition, ...state.future],
+        future: withRedoStep(state.future, state.workingDefinition),
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -826,8 +1058,9 @@ export function contentEditorReducer(
       return {
         ...state,
         workingDefinition,
-        past: [...state.past, state.workingDefinition],
+        past: withUndoStep(state.past, state.workingDefinition),
         future,
+        historyNotice: undefined,
         projectionVersion: state.projectionVersion + 1,
         status: statusAfterChange(
           state,
@@ -877,24 +1110,44 @@ export function contentEditorReducer(
         errors: {},
       };
     case "externalRevision":
-      const compositionConflicts = concurrentCompositionConflicts(
+      const {
+        compositionConflicts,
+        fieldConflicts,
+        translationConflicts,
+        hasConflict,
+      } = concurrentConflicts(state, action.definition, action.sent);
+      const status = hasConflict ? "conflict" : state.status;
+      // A conflict stops the editor until "Reload latest", so its history is
+      // cleared, as before. A merge without a conflict keeps every step it
+      // can (#339).
+      const workingDefinition = mergeExternalRevision(
         state,
         action.definition,
         action.sent,
       );
-      const fieldConflicts =
-        compositionConflicts.length > 0
-          ? []
-          : concurrentFieldConflicts(state, action.definition, action.sent);
-      const translationConflicts =
-        compositionConflicts.length > 0
-          ? []
-          : concurrentTranslationConflicts(state, action.definition, action.sent);
-      const hasConflict =
-        compositionConflicts.length > 0 ||
-        fieldConflicts.length > 0 ||
-        translationConflicts.length > 0;
-      const status = hasConflict ? "conflict" : state.status;
+      // A step holds a whole draft, and the merge puts a step's list of
+      // hidden languages back whole. So a change to any section's languages
+      // saved elsewhere clears the history; the owner is told which steps
+      // were cleared, if there were any (#339, Codex round 2).
+      const clearedUndo = state.past.length > 0;
+      const clearedRedo = state.future.length > 0;
+      const history = hasConflict
+        ? { past: [], future: [], notice: undefined }
+        : sectionLanguagesChangedElsewhere(state, action.definition, action.sent)
+          ? {
+              past: [],
+              future: [],
+              notice:
+                clearedUndo || clearedRedo
+                  ? languagesClearedNotice({ undo: clearedUndo, redo: clearedRedo })
+                  : undefined,
+            }
+          : rebaseHistory(
+              state,
+              action.definition,
+              action.sent,
+              workingDefinition,
+            );
       return {
         ...state,
         persistedDefinition: action.definition,
@@ -904,13 +1157,10 @@ export function contentEditorReducer(
           status === "conflict"
             ? (state.conflictBaseDefinition ?? state.persistedDefinition)
             : undefined,
-        workingDefinition: mergeExternalRevision(
-          state,
-          action.definition,
-          action.sent,
-        ),
-        past: [],
-        future: [],
+        workingDefinition,
+        past: history.past,
+        future: history.future,
+        historyNotice: history.notice,
         status,
         errors: {
           // Keyed by the slot of the page that actually changed, so the
