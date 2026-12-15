@@ -45,8 +45,16 @@ export function PreviewProvenance({
   revision,
   heading = "Exact saved preview",
   showMcpReview = true,
+  lang,
 }: {
   revision: PreviewProvenanceRevision;
+  /**
+   * The language of this panel's text, when the page around it is in
+   * another language. A preview of a site with language addresses gives the
+   * dashboard language, because its `<html lang>` is the site's default
+   * language (ADR-0064). Absent elsewhere, so other previews do not change.
+   */
+  lang?: string;
   heading?: string;
   /**
    * Whether to show the MCP review summary when the revision came from an
@@ -57,7 +65,11 @@ export function PreviewProvenance({
   showMcpReview?: boolean;
 }) {
   return (
-    <aside className="preview-provenance" aria-label="Preview provenance">
+    <aside
+      className="preview-provenance"
+      aria-label="Preview provenance"
+      lang={lang}
+    >
       <div>
         <strong>
           {heading} · revision {revision.revision}

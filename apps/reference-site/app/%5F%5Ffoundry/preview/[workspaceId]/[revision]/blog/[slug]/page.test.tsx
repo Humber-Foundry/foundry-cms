@@ -194,6 +194,32 @@ describe("blog post revision preview route", () => {
 });
 
 describe("blog post preview on a site with language addresses (#301)", () => {
+  it("leaves out a navigation item to a page not shown in the default language", async () => {
+    const revision = previewRevision();
+    mocks.loadRevisionPreview.mockResolvedValue({
+      ...revision,
+      definition: {
+        ...revision.definition,
+        site: {
+          ...revision.definition.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+        },
+        // The about page is shown in French only.
+        pages: revision.definition.pages.map((page) =>
+          page.id === "page_about" ? { ...page, languages: ["fr"] } : page,
+        ),
+      },
+    });
+
+    const markup = renderToStaticMarkup(
+      await BlogPostPreviewPage(propsFor("preview-post")),
+    );
+
+    expect(markup).not.toContain("/en/about");
+    expect(markup).not.toMatch(/<a [^>]*>About<\/a>/u);
+    expect(markup).toContain("Preview post body.");
+  });
+
   it("sends a page link to the default-language page of the preview", async () => {
     const revision = previewRevision();
     mocks.loadRevisionPreview.mockResolvedValue({

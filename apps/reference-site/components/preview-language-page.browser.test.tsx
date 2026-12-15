@@ -69,15 +69,16 @@ function frenchPage(slug: string) {
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(() => {
+  document.documentElement.lang = "en";
   if (root !== undefined) flushSync(() => root!.unmount());
   root = undefined;
   document.body.replaceChildren();
 });
 
-function render(element: ReactElement) {
+function render(element: ReactElement, documentLanguage = "en") {
   // The preview's root layout gives every preview `<html lang>` in the
   // default language of the published site (ADR-0064).
-  document.documentElement.lang = "en";
+  document.documentElement.lang = documentLanguage;
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -114,6 +115,20 @@ describe("a French page in the exact preview (#301)", () => {
     expect(panel.matches(":lang(en)")).toBe(true);
     expect(panel.matches(":lang(fr)")).toBe(false);
     expect(panel.closest("[lang='fr']")).toBeNull();
+  });
+
+  it("keeps the preview panel in the dashboard language on a French-default site", () => {
+    // The published site's default language is French, so the preview's
+    // `<html lang>` is `fr`. The panel is dashboard text, in English.
+    const host = render(
+      createElement(PreviewLanguagePage, { revision, found: frenchPage("") }),
+      "fr",
+    );
+
+    const panel = host.querySelector(".preview-provenance")!;
+    expect(panel.matches(":lang(en)")).toBe(true);
+    expect(panel.matches(":lang(fr)")).toBe(false);
+    expect(host.querySelector("#section_hero_title")!.matches(":lang(fr)")).toBe(true);
   });
 
   it("draws the page with the same boxes as without the language element", async () => {

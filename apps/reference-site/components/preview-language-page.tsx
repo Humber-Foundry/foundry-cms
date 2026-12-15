@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { SiteDefinition, SitePage } from "@humber-foundry/site-definition";
 
 import { SiteRenderer } from "@/components/site-renderer";
+import { dashboardLanguage } from "@/src/dashboard-language";
 import type { PublicLanguageContext } from "@/src/public-language";
 
 import {
@@ -22,8 +23,9 @@ import "./preview-language.css";
  * page keeps its layout. A default-language text inside it keeps its own
  * `lang` mark.
  *
- * It wraps the drawn site only. The preview's own panel stays outside it, in
- * the dashboard language.
+ * It wraps the drawn site only. The preview's own panel stays outside it and
+ * carries the dashboard language itself, because `<html lang>` can be
+ * another language.
  */
 export function PreviewLanguage({
   language,
@@ -64,7 +66,7 @@ export function PreviewLanguagePage({
 }>) {
   return (
     <>
-      <PreviewProvenance revision={revision} />
+      <PreviewProvenance revision={revision} lang={dashboardLanguage} />
       <PreviewLanguage language={found.language}>
         <SiteRenderer
           definition={found.definition}

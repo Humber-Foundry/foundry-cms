@@ -13,6 +13,7 @@ import {
   loadRevisionPreview,
   type RevisionPreviewPageProps,
 } from "@/src/revision-preview-page";
+import { dashboardLanguage } from "@/src/dashboard-language";
 import { siteLanguages } from "@/src/site-languages";
 
 import "../../../../public.css";
@@ -47,7 +48,7 @@ export default async function RevisionPreviewPage(
   if (languages.addressMode === "prefixed") {
     return (
       <>
-        <PreviewProvenance revision={revision} />
+        <PreviewProvenance revision={revision} lang={dashboardLanguage} />
         <PreviewLanguage language={languages.default}>
           <LanguageChooser
             definition={revision.definition}

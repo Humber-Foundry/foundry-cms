@@ -72,8 +72,9 @@ open the same revision's preview, with the same query:
 The blog has no language addresses yet. The Blog link opens the list on the
 default-language home page of the preview, and a post card opens the post
 preview at `<previewPath>/blog/<slug>`. A post is in the default language,
-so on a `prefixed` revision the post preview's page links go to the
-default-language pages of the preview. Issue #302, or a later ticket, adds
+so on a `prefixed` revision the post preview is drawn on the default-language
+view. A navigation item to a page not shown in that language is left out,
+and every page link goes to the default-language page of the preview. Issue #302, or a later ticket, adds
 the language blog routes. It then adds the post preview per language, with
 `<previewPath>/<lang>/<blog word>/<slug>`, through the same
 `LanguageAddresses.post`.
@@ -90,8 +91,16 @@ element has `display: contents`, so it adds no box and the page keeps its
 layout. A screen reader reads the page in its language. A default-language
 text inside it keeps its own `lang` mark (ADR-0061 section 4).
 
-The preview's own panel (`PreviewProvenance`) stays outside the element. It
-keeps the dashboard language.
+The preview's own panel (`PreviewProvenance`) stays outside the element.
+On a `prefixed` revision it carries `lang="<dashboard language>"` itself
+(`dashboardLanguage` in `src/dashboard-language.ts`, which the dashboard
+layout also uses). Without it, a site whose default language is French would
+give the English panel `<html lang="fr">`. A `single` revision's panel does
+not change.
+
+The Draft review screen and the page editor's Publish panel need no mark.
+They are inside the dashboard, whose `<html lang>` is the dashboard language
+on every site (ADR-0053).
 
 **Known difference.** In the preview, the page language is on the element
 around the drawn site. In the public file it is on `<html>`. The text and
@@ -123,7 +132,8 @@ the marks inside the drawn site are the same.
 - `<html lang>` of a French preview page is the default language. Tools that
   read only `<html lang>` see the default language there. A test checks that
   the text of a French preview page matches `:lang(fr)` in a browser, and that
-  the panel does not.
+  the panel matches the dashboard language and not `:lang(fr)`, also when the
+  default language is French.
 - `display: contents` takes the element out of the box tree. A rule in
   `public.css` that matches a direct child of `body` would no longer match
   the drawn site in the preview. No such rule exists. A browser test checks

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { languageView } from "@humber-foundry/site-definition";
 
 import { BlogPostRenderer } from "@/components/blog-post-renderer";
+import { installedPageComponentRegistry } from "@/foundry/page-components";
 import { PreviewProvenance } from "@/components/preview-provenance";
 import {
   blogPostMetadata,
@@ -60,14 +62,24 @@ export default async function BlogPostPreviewPage(
 ) {
   const { revision, post } = await loadPostPreview(props);
   // The blog has no language addresses yet (#302), so a post is in the
-  // default language. On a revision with language addresses, its page links
-  // go to the default-language pages of this preview (ADR-0064).
+  // default language. On a revision with language addresses, the post is
+  // drawn on the default-language view, so a navigation item to a page not
+  // shown in that language is left out, and every page link goes to the
+  // default-language page of this preview (ADR-0064).
   const languages = siteLanguages(revision.definition);
+  const prefixed = languages.addressMode === "prefixed";
   const links = buildRevisionPreviewLinks(
     revision,
     await props.searchParams,
-    languages.addressMode === "prefixed" ? languages.default : undefined,
+    prefixed ? languages.default : undefined,
   );
+  const definition = prefixed
+    ? languageView(
+        revision.definition,
+        languages.default,
+        installedPageComponentRegistry,
+      ).definition
+    : revision.definition;
   return (
     <>
       <PreviewProvenance
@@ -76,7 +88,7 @@ export default async function BlogPostPreviewPage(
         showMcpReview={false}
       />
       <BlogPostRenderer
-        definition={revision.definition}
+        definition={definition}
         post={post}
         preview
         homeHref={links.homeHref}
