@@ -77,6 +77,32 @@ describe("normalizeLanguageTag: the one input step before the check (#424)", () 
     }
   });
 
+  it("returns every tag of the stored form unchanged, for every language part", () => {
+    // Every two- and three-letter language, alone and with a script and a
+    // region of each kind. Each one is in the stored form.
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const languages: string[] = [];
+    for (const first of letters) {
+      for (const second of letters) {
+        languages.push(first + second);
+        for (const third of letters) languages.push(first + second + third);
+      }
+    }
+    const suffixes = ["", "-Latn", "-CA", "-419", "-Hant-TW", "-Cyrl-001"];
+    let checked = 0;
+    for (const language of languages) {
+      for (const suffix of suffixes) {
+        const tag = language + suffix;
+        expect(isLanguageTag(tag)).toBe(true);
+        if (normalizeLanguageTag(tag) !== tag) {
+          expect.fail(`normalizeLanguageTag changed ${tag}`);
+        }
+        checked += 1;
+      }
+    }
+    expect(checked).toBe((26 * 26 + 26 * 26 * 26) * suffixes.length);
+  });
+
   it("gives the same result when it runs twice", () => {
     for (const value of [...storedForm, ...notStoredForm]) {
       const once = normalizeLanguageTag(value);

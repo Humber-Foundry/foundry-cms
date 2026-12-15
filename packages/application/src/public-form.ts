@@ -1,8 +1,6 @@
-import {
-  isLanguageTag,
-  normalizeLanguageTag,
-  type SiteId,
-} from "@humber-foundry/site-definition";
+import type { SiteId } from "@humber-foundry/site-definition";
+
+import { readInputLanguageTag } from "./input-language";
 
 declare const publicFormIdBrand: unique symbol;
 
@@ -364,12 +362,11 @@ export function createPublicFormApplication({
         const definition = definitions.find(
           (candidate) => candidate.id === command.formId,
         );
-        // The page language is input: it is put in its stored case, then
-        // checked against the stored form (#424). It is kept as normalized.
+        // The page language is input. It is kept in its stored case (#424).
         const pageLanguage =
-          typeof command.pageLanguage === "string"
-            ? normalizeLanguageTag(command.pageLanguage)
-            : command.pageLanguage;
+          command.pageLanguage === undefined
+            ? undefined
+            : readInputLanguageTag(command.pageLanguage);
         if (
           definition === undefined ||
           command.schemaVersion !== definition.schemaVersion ||
@@ -387,7 +384,7 @@ export function createPublicFormApplication({
           typeof command.turnstileToken !== "string" ||
           command.turnstileToken.length < 1 ||
           command.turnstileToken.length > 2_048 ||
-          (pageLanguage !== undefined && !isLanguageTag(pageLanguage))
+          pageLanguage === null
         ) {
           reject();
         }

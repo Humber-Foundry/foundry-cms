@@ -6,7 +6,10 @@
   (`site.languages` may hold `blogWords`, added in place at 1.8.0); and
   2026-12-15 by
   [ADR-0069](ADR-0069-a-translation-basis-the-field-refuses-is-taken-out.md)
-  (a translation's `basis` is optional, in place at 1.8.0)
+  (a translation's `basis` is optional, in place at 1.8.0); and 2026-12-15 by
+  [ADR-0070](ADR-0070-one-language-tag-check-and-input-is-normalized-first.md)
+  (one check of the tag form in section 4, and public input is normalized
+  before it)
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)

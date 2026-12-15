@@ -1,10 +1,7 @@
-import {
-  isLanguageTag,
-  normalizeLanguageTag,
-  type SiteId,
-} from "@humber-foundry/site-definition";
+import type { SiteId } from "@humber-foundry/site-definition";
 
 import { sha256Text } from "./deterministic-hash";
+import { readInputLanguageTag } from "./input-language";
 
 import {
   InvalidSubscriberEmailError,
@@ -317,14 +314,13 @@ function validateDisclosure(disclosure: NewsletterSignupDisclosure) {
 }
 
 /**
- * An optional language from the form: absent, or a tag that is in the stored
- * form once it is normalized (#424). It gives the normalized tag, so a stored
- * row holds the stored form. The route checks the site languages.
+ * An optional language from the form: absent, or a language tag (#424). It
+ * gives the tag in its stored case. The route checks the site languages.
  */
 function readOptionalLanguage(value: unknown): string | undefined {
   if (value === undefined) return undefined;
-  const tag = typeof value === "string" ? normalizeLanguageTag(value) : value;
-  if (!isLanguageTag(tag)) {
+  const tag = readInputLanguageTag(value);
+  if (tag === null) {
     throw new NewsletterSignupRejectedError("invalid_request");
   }
   return tag;

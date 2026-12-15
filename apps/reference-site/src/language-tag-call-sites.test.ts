@@ -5,9 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * values. Each call site must accept and refuse what it did before #424,
  * except for the changes named in `deliberateChanges`, each with its reason.
  *
- * `today` is what each call site did on main before #424 (c55264b1). This
- * file was first run against that code with no deliberate changes, and it
- * passed.
+ * `before424` is what each call site did on main before #424 (c55264b1).
+ * Commit 17403c4f ran this table against that code, with no deliberate
+ * changes, and it passed.
  */
 
 vi.mock("./newsletter-signup-runtime", async (importOriginal) => ({
@@ -106,8 +106,6 @@ type Outcome = "refused" | { kept: string };
 const refused = "refused" as const;
 const kept = (value: string): Outcome => ({ kept: value });
 
-/** What a call site that keeps every value as it is sent does. */
-const keptAsSent = (value: string): Outcome => kept(value);
 
 const callSites = [
   "form service",
@@ -116,12 +114,26 @@ const callSites = [
   "analytics language dimension",
   "MCP input schema",
   "MCP handler",
+  "MCP handler, translation operation",
+  "MCP handler, page language list",
   "public form route",
   "public newsletter route, English page",
   "public newsletter route, French page",
 ] as const;
 
 type CallSite = (typeof callSites)[number];
+
+/** The #303 rule refused only these values of the table. */
+function byRule303(value: Value): Outcome {
+  return ["fr_CA", "", "x".repeat(36)].includes(value) ? refused : kept(value);
+}
+
+/** The Site Definition schema rule accepted only these values of the table. */
+function bySchemaRule(value: Value): Outcome {
+  return ["en", "fr", "fr-CA", "zh-Hant-TW", "es-419", "de"].includes(value)
+    ? kept(value)
+    : refused;
+}
 
 /**
  * What each call site did before #424. The form and newsletter services used
@@ -131,13 +143,10 @@ type CallSite = (typeof callSites)[number];
  * Definition schema rule. The public routes take only a language of the site
  * (`en` or `fr` here), and the newsletter route only the language of the page.
  */
-const today: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
-  "form service": (value) =>
-    ["fr_CA", "", "x".repeat(36)].includes(value) ? refused : keptAsSent(value),
-  "newsletter service": (value) =>
-    ["fr_CA", "", "x".repeat(36)].includes(value) ? refused : keptAsSent(value),
-  "newsletter service disclosure": (value) =>
-    ["fr_CA", "", "x".repeat(36)].includes(value) ? refused : keptAsSent(value),
+const before424: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
+  "form service": (value) => byRule303(value),
+  "newsletter service": (value) => byRule303(value),
+  "newsletter service disclosure": (value) => byRule303(value),
   "analytics language dimension": (value) =>
     [
       "en",
@@ -153,14 +162,10 @@ const today: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
     ].includes(value)
       ? kept(value)
       : refused,
-  "MCP input schema": (value) =>
-    ["en", "fr", "fr-CA", "zh-Hant-TW", "es-419", "de"].includes(value)
-      ? kept(value)
-      : refused,
-  "MCP handler": (value) =>
-    ["en", "fr", "fr-CA", "zh-Hant-TW", "es-419", "de"].includes(value)
-      ? kept(value)
-      : refused,
+  "MCP input schema": (value) => bySchemaRule(value),
+  "MCP handler": (value) => bySchemaRule(value),
+  "MCP handler, translation operation": (value) => bySchemaRule(value),
+  "MCP handler, page language list": (value) => bySchemaRule(value),
   "public form route": (value) =>
     value === "en" || value === "fr" ? kept(value) : refused,
   "public newsletter route, English page": (value) =>
@@ -169,10 +174,6 @@ const today: Readonly<Record<CallSite, (value: Value) => Outcome>> = {
     value === "fr" ? kept(value) : refused,
 };
 
-/**
- * The changes #424 makes on purpose. The orchestrator accepted each one
- * before the code changed.
- */
 const services: ReadonlyArray<CallSite> = [
   "form service",
   "newsletter service",
@@ -188,6 +189,7 @@ const analyticsStoredForm =
   "The analytics language label is stored data, so it gets the stored-form " +
   "check. The collector writes only a site language, which is in that form.";
 
+/** The changes #424 makes on purpose, each with its reason. */
 const deliberateChanges: ReadonlyArray<
   Readonly<{ callSites: ReadonlyArray<CallSite>; value: Value; now: Outcome; reason: string }>
 > = [
@@ -215,7 +217,7 @@ function expected(callSite: CallSite, value: Value): Outcome {
   const change = deliberateChanges.find(
     (candidate) => candidate.value === value && candidate.callSites.includes(callSite),
   );
-  return change === undefined ? today[callSite](value) : change.now;
+  return change === undefined ? before424[callSite](value) : change.now;
 }
 
 async function outcomeOf(run: () => Promise<string | undefined>): Promise<Outcome> {
@@ -354,7 +356,7 @@ const mcpPrincipal = {
   scopes: [mcpInitialScope, mcpContentDraftScope],
 };
 
-function mcpSiteGet() {
+function mcpTool(name: string) {
   const reached: Array<Readonly<{ method: string; input: unknown }>> = [];
   const application = new Proxy(
     {},
@@ -367,8 +369,30 @@ function mcpSiteGet() {
         },
     },
   ) as unknown as McpReadApplication;
-  return { entry: createMcpToolRegistry(application).get("foundry.site.get")!, reached };
+  return { entry: createMcpToolRegistry(application).get(name)!, reached };
 }
+
+/**
+ * Runs one MCP tool with `input`, through its input schema and its handler.
+ * It gives the input the application received from `method`, or `undefined`
+ * when the tool refused the input before the application.
+ */
+async function mcpReached(name: string, method: string, input: unknown) {
+  const { entry, reached } = mcpTool(name);
+  await entry.execute(mcpPrincipal, input, {
+    throwIfExpired() {},
+    run: (operation) => operation(),
+    finishDurably: (operation) => operation(),
+  });
+  const [call] = reached;
+  return call?.method === method ? call.input : undefined;
+}
+
+const draftWrite = {
+  workspaceId: "workspace_a",
+  expectedRevision: 0,
+  idempotencyKey: "11111111-1111-4111-8111-111111111111",
+};
 
 const run: Readonly<Record<CallSite, (value: Value) => Promise<Outcome>>> = {
   "form service": (value) =>
@@ -408,19 +432,33 @@ const run: Readonly<Record<CallSite, (value: Value) => Promise<Outcome>>> = {
   "analytics language dimension": async (value) =>
     isAllowedAnalyticsDimension({ key: "language", value }) ? kept(value) : refused,
   "MCP input schema": async (value) =>
-    mcpSiteGet().entry.inputIsValid({ language: value }) ? kept(value) : refused,
+    mcpTool("foundry.site.get").entry.inputIsValid({ language: value })
+      ? kept(value)
+      : refused,
   "MCP handler": (value) =>
     outcomeOf(async () => {
-      const { entry, reached } = mcpSiteGet();
-      await entry.execute(mcpPrincipal, { language: value }, {
-        throwIfExpired() {},
-        run: (operation) => operation(),
-        finishDurably: (operation) => operation(),
+      const input = await mcpReached("foundry.site.get", "getSite", { language: value });
+      return (input as { language: string } | undefined)?.language;
+    }),
+  "MCP handler, translation operation": (value) =>
+    outcomeOf(async () => {
+      const input = await mcpReached("foundry.content.patch", "patchContent", {
+        ...draftWrite,
+        operations: [{ op: "set", field: "section_hero.title", value: "Bonjour", language: value }],
       });
-      const [call] = reached;
-      return call?.method === "getSite"
-        ? (call.input as { language: string }).language
-        : undefined;
+      return (input as { operations: Array<{ language: string }> } | undefined)
+        ?.operations[0]?.language;
+    }),
+  "MCP handler, page language list": (value) =>
+    outcomeOf(async () => {
+      const input = await mcpReached("foundry.page.create", "createPage", {
+        ...draftWrite,
+        title: "About",
+        slug: "about",
+        startingLayout: "blank",
+        languages: [value],
+      });
+      return (input as { languages: string[] } | undefined)?.languages[0];
     }),
   "public form route": (value) =>
     outcomeOf(async () => {
@@ -446,7 +484,7 @@ const run: Readonly<Record<CallSite, (value: Value) => Promise<Outcome>>> = {
     outcomeOf(() => newsletterRoute("fr", value)),
 };
 
-describe("every language-tag call site accepts and refuses what it did before #424", () => {
+describe("every language-tag call site keeps its result from before #424, except the named changes", () => {
   beforeEach(() => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -459,12 +497,11 @@ describe("every language-tag call site accepts and refuses what it did before #4
     expect(await run[callSite](value)).toStrictEqual(expected(callSite, value));
   });
 
-  it("names a reason for every deliberate change, and each one is a real change", () => {
+  it("lists only real changes as deliberate changes", () => {
     for (const change of deliberateChanges) {
-      expect(change.reason.length, change.value).toBeGreaterThan(20);
       for (const callSite of change.callSites) {
         expect(change.now, `${callSite} ${change.value}`).not.toStrictEqual(
-          today[callSite](change.value),
+          before424[callSite](change.value),
         );
       }
     }

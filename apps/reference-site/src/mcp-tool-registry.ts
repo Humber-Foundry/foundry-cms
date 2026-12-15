@@ -459,7 +459,9 @@ const pageMutationResult = {
 /**
  * A site language as a BCP 47 tag, in the Site Definition's own shape. Which
  * languages this site has is the application's answer, refused with a named
- * reason (issue #298).
+ * reason (issue #298). The handlers check it with `isLanguageTag`, the one
+ * check of that shape. MCP input is not normalized, so `FR` is refused, as the
+ * schema says (#424).
  */
 const languageTagSchema = siteDefinitionSchema.$defs.languageTag;
 
