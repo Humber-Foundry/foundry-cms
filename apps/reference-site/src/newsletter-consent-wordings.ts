@@ -9,6 +9,7 @@ import {
 
 import { newsletterSignupComponent } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { publicPageAddress, type SiteLanguages } from "./site-languages";
 
 /**
  * The consent sentence that one newsletter signup block shows on one page in
@@ -16,8 +17,9 @@ import { installedSiteDefinition } from "../foundry/site-definition";
  *
  * - `pageId` and `block` name the page and the block (its section id).
  * - `pageLanguage` is the language of the page.
- * - `addresses` are the paths that draw this page in `pageLanguage`, with no
- *   trailing slash, except the root `/`.
+ * - `slug` is the page's web address in `pageLanguage` (empty for the home
+ *   page). Which full address serves it depends on the site's address mode;
+ *   `publicPageAddress` decides, as it does for the public routes.
  * - `wording` is the sentence, trimmed, exactly as the block shows it.
  * - `wordingLanguage` is the language the sentence is written in. It is the
  *   page language when this block has a translation of its sentence. Else the
@@ -29,7 +31,7 @@ export type NewsletterConsentBlock = Readonly<{
   pageId: string;
   block: string;
   pageLanguage: string;
-  addresses: ReadonlyArray<string>;
+  slug: string;
   wording: string;
   wordingLanguage: string;
 }>;
@@ -62,44 +64,37 @@ export type NewsletterConsentMatch =
     }>
   | Readonly<{ outcome: "refused"; reason: NewsletterConsentRefusal }>;
 
-/** A path with no trailing slash, except the root. */
-function addressKey(path: string): string {
-  let decoded = path;
+/**
+ * The path segments of a reported page address: `/` has none, and one
+ * trailing slash is ignored. `null` for a path with an empty segment, or one
+ * that cannot be decoded, which no page route serves.
+ */
+function pathSegments(path: string): ReadonlyArray<string> | null {
+  if (path === "/" || path === "") return [];
+  const trimmed = path.endsWith("/") ? path.slice(0, -1) : path;
+  const segments = trimmed.split("/").slice(1);
   try {
-    decoded = decodeURIComponent(path);
+    const decoded = segments.map((segment) => decodeURIComponent(segment));
+    return decoded.some((segment) => segment === "") ? null : decoded;
   } catch {
-    // A badly encoded path matches no page.
+    return null;
   }
-  return decoded.length > 1 && decoded.endsWith("/")
-    ? decoded.slice(0, -1)
-    : decoded;
 }
 
 /**
- * The paths that draw `page` in `language`. They follow the public routes
- * (ADR-0053): `/` and `/<slug>` in the default language; `/<lang>/` and
- * `/<lang>/<slug>` on a `prefixed` site, with the page's slug in that
- * language.
+ * The page's web address in `language`: its translated slug, else its
+ * stored slug, as `languageView` gives it. The home page has no slug.
  */
-function pageAddresses(
+function slugInLanguage(
   definition: SiteDefinition,
   page: SitePage,
   language: string,
-): ReadonlyArray<string> {
-  const { default: defaultLanguage, addressMode } = definition.site.languages;
-  const translatedSlug =
-    language === defaultLanguage || page.slug === homePageSlug
-      ? undefined
-      : page.translations?.[language]?.[pageFieldPath(page, "slug")]?.value;
-  const slug = typeof translatedSlug === "string" ? translatedSlug : page.slug;
-  const addresses: string[] = [];
-  if (language === defaultLanguage) {
-    addresses.push(slug === homePageSlug ? "/" : `/${slug}`);
+): string {
+  if (language === definition.site.languages.default || page.slug === homePageSlug) {
+    return page.slug;
   }
-  if (addressMode === "prefixed") {
-    addresses.push(slug === homePageSlug ? `/${language}` : `/${language}/${slug}`);
-  }
-  return addresses;
+  const translated = page.translations?.[language]?.[pageFieldPath(page, "slug")]?.value;
+  return typeof translated === "string" ? translated : page.slug;
 }
 
 /**
@@ -130,7 +125,7 @@ export function newsletterConsentBlocksOf(
       if (!isShownInLanguage(page, pageLanguage)) continue;
       const translations =
         pageLanguage === defaultLanguage ? undefined : page.translations?.[pageLanguage];
-      let addresses: ReadonlyArray<string> | undefined;
+      let slug: string | undefined;
       for (const section of page.sections) {
         if (
           section.type !== "registered" ||
@@ -146,12 +141,12 @@ export function newsletterConsentBlocksOf(
             ? (section.props as { consentNote?: unknown }).consentNote
             : translation.value;
         if (typeof note !== "string" || note.trim() === "") continue;
-        addresses ??= pageAddresses(definition, page, pageLanguage);
+        slug ??= slugInLanguage(definition, page, pageLanguage);
         blocks.push({
           pageId: page.id,
           block: section.id,
           pageLanguage,
-          addresses,
+          slug,
           wording: note.trim(),
           wordingLanguage: translation === undefined ? defaultLanguage : pageLanguage,
         });
@@ -173,11 +168,19 @@ export function newsletterConsentBlocks(): ReadonlyArray<NewsletterConsentBlock>
   return installedBlocks;
 }
 
+/** The languages and address mode of the installed site. */
+export function newsletterConsentLanguages(): SiteLanguages {
+  return installedSiteDefinition.site.languages;
+}
+
 /**
  * The sentence a person saw, checked against the page the form reports.
  *
- * - `path` is the path of the reported page. It decides the page and its
- *   language.
+ * - `path` is the path of the reported page. `publicPageAddress` reads it
+ *   the way the public routes do, so it decides the page and its language
+ *   exactly as a visitor's request would. An address that no page route
+ *   serves, such as `/` on a `prefixed` site (the language chooser), shows no
+ *   sentence.
  * - `language`, when the form sends it, must be that page language.
  * - `block`, when the form sends it, must be a newsletter block on that page
  *   that shows the sentence.
@@ -187,6 +190,7 @@ export function newsletterConsentBlocks(): ReadonlyArray<NewsletterConsentBlock>
  */
 export function matchNewsletterConsent(
   blocks: ReadonlyArray<NewsletterConsentBlock>,
+  languages: SiteLanguages,
   reported: Readonly<{
     path: string;
     language?: string;
@@ -194,8 +198,15 @@ export function matchNewsletterConsent(
     wording: string;
   }>,
 ): NewsletterConsentMatch {
-  const path = addressKey(reported.path);
-  const onPage = blocks.filter((candidate) => candidate.addresses.includes(path));
+  const segments = pathSegments(reported.path);
+  const address = segments === null ? null : publicPageAddress(languages, segments);
+  const onPage =
+    address === null || address.kind !== "page"
+      ? []
+      : blocks.filter(
+          (candidate) =>
+            candidate.pageLanguage === address.language && candidate.slug === address.slug,
+        );
   const first = onPage[0];
   if (first === undefined) {
     return { outcome: "refused", reason: "page_has_no_signup" };

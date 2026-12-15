@@ -9,7 +9,7 @@ import { PhotoFallback } from "@/components/photo-fallback";
 import { installedSite } from "@/foundry/site-definition.server";
 import { languageChooserMetadata } from "@/src/public-language";
 import { pageRouteMetadata } from "@/src/public-page";
-import { siteLanguages } from "@/src/site-languages";
+import { publicPageAddress, siteLanguages } from "@/src/site-languages";
 
 import "../public.css";
 
@@ -21,7 +21,7 @@ import "../public.css";
 export async function generateMetadata(): Promise<Metadata> {
   const definition =
     await installedSite.application.queries.getPublishedSite();
-  if (siteLanguages(definition).addressMode === "prefixed") {
+  if (publicPageAddress(siteLanguages(definition), [])?.kind === "chooser") {
     // The chooser shows the site in every language. Its head uses the
     // default-language name and description, and lists the home page of
     // each language (ADR-0062).
@@ -34,7 +34,7 @@ export default async function PublicHomePage() {
   const definition =
     await installedSite.application.queries.getPublishedSite();
 
-  if (siteLanguages(definition).addressMode === "prefixed") {
+  if (publicPageAddress(siteLanguages(definition), [])?.kind === "chooser") {
     // The chooser is not a page, so it sends no page view (ADR-0061).
     return <LanguageChooser definition={definition} />;
   }

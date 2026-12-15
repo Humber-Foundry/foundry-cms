@@ -6,6 +6,7 @@ import {
 import {
   matchNewsletterConsent,
   newsletterConsentBlocks,
+  newsletterConsentLanguages,
 } from "./newsletter-consent-wordings";
 
 import {
@@ -221,12 +222,16 @@ export async function newsletterSignupResponse(
   // and, since #303, its language and its block. So a caller cannot write
   // words of their own into somebody's consent record, or claim a sentence
   // that another page, another block or another language showed.
-  const consent = matchNewsletterConsent(newsletterConsentBlocks(), {
-    path: new URL(collectionSurface).pathname,
-    wording: value.consentWording,
-    ...(value.language === undefined ? {} : { language: value.language }),
-    ...(value.block === undefined ? {} : { block: value.block }),
-  });
+  const consent = matchNewsletterConsent(
+    newsletterConsentBlocks(),
+    newsletterConsentLanguages(),
+    {
+      path: new URL(collectionSurface).pathname,
+      wording: value.consentWording,
+      ...(value.language === undefined ? {} : { language: value.language }),
+      ...(value.block === undefined ? {} : { block: value.block }),
+    },
+  );
   if (consent.outcome === "refused") {
     if (consent.reason === "sentence_language_ambiguous") {
       // A fixed code only: no sentence, no address (#387). It lets the owner

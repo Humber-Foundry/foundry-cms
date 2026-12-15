@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  homePage,
   languageView,
   pageFieldPath,
   setTranslation,
@@ -10,8 +11,9 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { untranslatedTwoLanguageSite } from "./test-support/two-language-site";
-import { publicLanguagePage } from "./public-language";
+import { publicLanguageRoutePage } from "./public-language";
 import { findPublicPage } from "./public-page";
+import { publicPageAddress, siteLanguages } from "./site-languages";
 
 import {
   matchNewsletterConsent,
@@ -92,31 +94,67 @@ function siteWithSignups(): SiteDefinition {
   return setTranslation(withHome, "fr", "page_about.slug", "a-propos");
 }
 
-const about = { en: ["/about", "/en/about"], fr: ["/fr/a-propos"] };
+/** The same site with one language and addresses with no language in them. */
+function oneLanguageSite(): SiteDefinition {
+  const base = siteWithSignups();
+  return {
+    ...base,
+    site: {
+      ...base.site,
+      languages: { default: "en", available: ["en"], addressMode: "single" as const },
+      translations: undefined,
+    },
+    pages: base.pages.map(({ translations: _t, ...page }) => page),
+  } as SiteDefinition;
+}
+
+/** The languages of the two-language fixture: a `prefixed` site. */
+const prefixed = siteWithSignups().site.languages;
+const singleLanguages = oneLanguageSite().site.languages;
+
+/**
+ * The page a visitor's request for `path` draws, found the way the public
+ * routes find it: `publicPageAddress` reads the address, then `app/(home)`
+ * takes the home page, `app/[slug]` takes a page by its slug, and
+ * `app/[slug]` and `app/[slug]/[page]` take a language page through
+ * `publicLanguageRoutePage`.
+ */
+function routePageAt(definition: SiteDefinition, path: string): SitePage | null {
+  const segments = path === "/" ? [] : path.replace(/\/$/u, "").split("/").slice(1);
+  const address = publicPageAddress(siteLanguages(definition), segments);
+  if (address === null || address.kind !== "page") return null;
+  if (address.prefixed) {
+    return (
+      publicLanguageRoutePage(definition, address.language, address.slug, installedPageComponentRegistry)
+        ?.page ?? null
+    );
+  }
+  return address.slug === "" ? homePage(definition) : findPublicPage(definition, address.slug);
+}
 
 describe("newsletterConsentBlocksOf", () => {
-  it("lists each block once per language that shows it, with its addresses and the language of its sentence", () => {
+  it("lists each block once per language that shows it, with its slug and the language of its sentence", () => {
     const blocks = newsletterConsentBlocksOf(siteWithSignups());
     const entry = (
       pageId: string,
       block: string,
       pageLanguage: string,
-      addresses: string[],
+      slug: string,
       wording: string,
       wordingLanguage: string,
-    ) => ({ pageId, block, pageLanguage, addresses, wording, wordingLanguage });
+    ) => ({ pageId, block, pageLanguage, slug, wording, wordingLanguage });
     const homeId = siteWithSignups().pages.find(({ slug }) => slug === "")!.id;
     expect(blocks).toEqual(
       expect.arrayContaining([
-        entry(homeId, "section_home", "en", ["/", "/en"], englishSentence, "en"),
-        entry(homeId, "section_home", "fr", ["/fr"], homeSentence, "fr"),
-        entry("page_about", "section_translated", "en", about.en, englishSentence, "en"),
-        entry("page_about", "section_untranslated", "en", about.en, untranslatedSentence, "en"),
-        entry("page_about", "section_hidden", "en", about.en, hiddenInFrenchSentence, "en"),
-        entry("page_team", "section_team", "en", ["/team", "/en/team"], englishOnlyPageSentence, "en"),
-        entry("page_about", "section_translated", "fr", about.fr, frenchSentence, "fr"),
+        entry(homeId, "section_home", "en", "", englishSentence, "en"),
+        entry(homeId, "section_home", "fr", "", homeSentence, "fr"),
+        entry("page_about", "section_translated", "en", "about", englishSentence, "en"),
+        entry("page_about", "section_untranslated", "en", "about", untranslatedSentence, "en"),
+        entry("page_about", "section_hidden", "en", "about", hiddenInFrenchSentence, "en"),
+        entry("page_team", "section_team", "en", "team", englishOnlyPageSentence, "en"),
+        entry("page_about", "section_translated", "fr", "a-propos", frenchSentence, "fr"),
         // A French page with no French sentence shows the English one.
-        entry("page_about", "section_untranslated", "fr", about.fr, untranslatedSentence, "en"),
+        entry("page_about", "section_untranslated", "fr", "a-propos", untranslatedSentence, "en"),
       ]),
     );
     expect(blocks).toHaveLength(8);
@@ -138,37 +176,40 @@ describe("newsletterConsentBlocksOf", () => {
     expect(new Set(listed)).toEqual(new Set(drawn));
   });
 
-  it("gives only addresses at which the public site draws that page in that language", () => {
-    const definition = siteWithSignups();
-    for (const { pageId, pageLanguage, addresses } of newsletterConsentBlocksOf(definition)) {
-      for (const address of addresses) {
-        const [first = "", rest = ""] = address.slice(1).split(/\/(.*)/u);
-        const drawn =
-          first === pageLanguage
-            ? publicLanguagePage(definition, pageLanguage, rest, installedPageComponentRegistry)?.page
-            : address === "/"
-              ? definition.pages.find(({ slug }) => slug === "")
-              : findPublicPage(definition, first) ?? undefined;
-        expect({ address, pageId: drawn?.id }).toEqual({ address, pageId });
+  it("accepts each block at the address where a visitor's request draws its page, in each address mode", () => {
+    for (const definition of [siteWithSignups(), oneLanguageSite()]) {
+      const languages = siteLanguages(definition);
+      const blocks = newsletterConsentBlocksOf(definition);
+      for (const { pageId, block, pageLanguage, slug, wording } of blocks) {
+        const path = languages.addressMode === "prefixed" ? `/${pageLanguage}/${slug}` : `/${slug}`;
+        expect({ path, page: routePageAt(definition, path)?.id }).toEqual({ path, page: pageId });
+        expect(matchNewsletterConsent(blocks, languages, { path, block, wording })).toMatchObject({
+          outcome: "shown",
+          pageLanguage,
+        });
       }
     }
   });
 
-  it("lists only the default language, at addresses with no language, on a one-language site", () => {
-    const base = siteWithSignups();
-    const single = {
-      ...base,
-      site: {
-        ...base.site,
-        languages: { default: "en", available: ["en"], addressMode: "single" as const },
-        translations: undefined,
-      },
-      pages: base.pages.map(({ translations: _t, ...page }) => page),
-    } as SiteDefinition;
+  it("refuses every address where no public route draws a page (#303)", () => {
+    const definition = siteWithSignups();
+    const blocks = newsletterConsentBlocksOf(definition);
+    for (const path of ["/", "/about", "/team", "/en/en/about", "/fr/about"]) {
+      expect({ path, page: routePageAt(definition, path) }).toEqual({ path, page: null });
+      for (const { block, wording } of blocks) {
+        expect(matchNewsletterConsent(blocks, prefixed, { path, block, wording })).toMatchObject({
+          outcome: "refused",
+        });
+      }
+    }
+  });
+
+  it("lists only the default language on a one-language site", () => {
+    const single = oneLanguageSite();
     const blocks = newsletterConsentBlocksOf(single);
     expect(blocks.every(({ pageLanguage }) => pageLanguage === "en")).toBe(true);
-    expect(blocks.find(({ block }) => block === "section_untranslated")!.addresses).toEqual(["/about"]);
-    expect(blocks.find(({ block }) => block === "section_home")!.addresses).toEqual(["/"]);
+    expect(blocks.find(({ block }) => block === "section_untranslated")!.slug).toBe("about");
+    expect(blocks.find(({ block }) => block === "section_home")!.slug).toBe("");
     expect(blocks).toHaveLength(5);
   });
 });
@@ -208,7 +249,7 @@ describe("the same words as default text in one block and as French text in anot
   it("records English for a signup through block A, and French through block B", () => {
     const blocks = newsletterConsentBlocksOf(siteWithTwinSentence());
     const through = (block: string) =>
-      matchNewsletterConsent(blocks, {
+      matchNewsletterConsent(blocks, prefixed, {
         path: "/fr/a-propos",
         language: "fr",
         block,
@@ -220,7 +261,7 @@ describe("the same words as default text in one block and as French text in anot
 
   it("refuses a form that names no block, because the language the person saw is not known", () => {
     expect(
-      matchNewsletterConsent(newsletterConsentBlocksOf(siteWithTwinSentence()), {
+      matchNewsletterConsent(newsletterConsentBlocksOf(siteWithTwinSentence()), prefixed, {
         path: "/fr/a-propos",
         language: "fr",
         wording: untranslatedSentence,
@@ -232,9 +273,35 @@ describe("the same words as default text in one block and as French text in anot
 describe("matchNewsletterConsent", () => {
   const blocks = () => newsletterConsentBlocksOf(siteWithSignups());
 
+  it("on a prefixed site, refuses / and /about and accepts /en/ and /en/about (#303)", () => {
+    const at = (path: string, block: string) =>
+      matchNewsletterConsent(blocks(), prefixed, { path, block, wording: englishSentence });
+    // `/` is the language chooser and `/about` is not found on a prefixed
+    // site, so neither page showed the sentence.
+    expect(at("/", "section_home")).toEqual({ outcome: "refused", reason: "page_has_no_signup" });
+    expect(at("/about", "section_translated")).toEqual({
+      outcome: "refused",
+      reason: "page_has_no_signup",
+    });
+    expect(at("/en/", "section_home")).toMatchObject({ outcome: "shown", pageLanguage: "en" });
+    expect(at("/en/about", "section_translated")).toMatchObject({ outcome: "shown", pageLanguage: "en" });
+  });
+
+  it("on a one-language site, accepts / and /about (#303)", () => {
+    const single = newsletterConsentBlocksOf(oneLanguageSite());
+    const at = (path: string, block: string) =>
+      matchNewsletterConsent(single, singleLanguages, { path, block, wording: englishSentence });
+    expect(at("/", "section_home")).toMatchObject({ outcome: "shown", pageLanguage: "en" });
+    expect(at("/about", "section_translated")).toMatchObject({ outcome: "shown", pageLanguage: "en" });
+    expect(at("/en/about", "section_translated")).toEqual({
+      outcome: "refused",
+      reason: "page_has_no_signup",
+    });
+  });
+
   it("accepts a French sentence that a block on the French page shows", () => {
     expect(
-      matchNewsletterConsent(blocks(), {
+      matchNewsletterConsent(blocks(), prefixed, {
         path: "/fr/a-propos/",
         language: "fr",
         block: "section_translated",
@@ -245,32 +312,32 @@ describe("matchNewsletterConsent", () => {
 
   it("takes the page language from the address when the form sends none", () => {
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/a-propos", wording: frenchSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/a-propos", wording: frenchSentence }),
     ).toMatchObject({ outcome: "shown", pageLanguage: "fr" });
     expect(
-      matchNewsletterConsent(blocks(), { path: "/about", wording: englishSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/en/about", wording: englishSentence }),
     ).toMatchObject({ outcome: "shown", pageLanguage: "en" });
   });
 
   it("accepts the English sentence a French page shows when its block has no French text", () => {
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/a-propos", language: "fr", wording: untranslatedSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/a-propos", language: "fr", wording: untranslatedSentence }),
     ).toEqual({ outcome: "shown", pageLanguage: "fr", wording: untranslatedSentence, wordingLanguage: "en" });
   });
 
   it("checks the sentence against the reported page, not the whole site", () => {
     // The French home page shows `homeSentence`. The French about page does not.
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/a-propos", language: "fr", wording: homeSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/a-propos", language: "fr", wording: homeSentence }),
     ).toEqual({ outcome: "refused", reason: "sentence_not_shown" });
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/", language: "fr", wording: homeSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/", language: "fr", wording: homeSentence }),
     ).toMatchObject({ outcome: "shown", wordingLanguage: "fr" });
   });
 
   it("refuses a block that is not on the page, or that does not show the sentence", () => {
     expect(
-      matchNewsletterConsent(blocks(), {
+      matchNewsletterConsent(blocks(), prefixed, {
         path: "/fr/a-propos",
         language: "fr",
         block: "section_home",
@@ -278,7 +345,7 @@ describe("matchNewsletterConsent", () => {
       }),
     ).toEqual({ outcome: "refused", reason: "sentence_not_shown" });
     expect(
-      matchNewsletterConsent(blocks(), {
+      matchNewsletterConsent(blocks(), prefixed, {
         path: "/fr/a-propos",
         language: "fr",
         block: "section_untranslated",
@@ -289,21 +356,21 @@ describe("matchNewsletterConsent", () => {
 
   it("refuses a page with no newsletter block, and a language that is not the page language", () => {
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/team", language: "fr", wording: englishOnlyPageSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/team", language: "fr", wording: englishOnlyPageSentence }),
     ).toEqual({ outcome: "refused", reason: "page_has_no_signup" });
     expect(
-      matchNewsletterConsent(blocks(), { path: "/fr/a-propos", language: "en", wording: frenchSentence }),
+      matchNewsletterConsent(blocks(), prefixed, { path: "/fr/a-propos", language: "en", wording: frenchSentence }),
     ).toEqual({ outcome: "refused", reason: "language_not_page_language" });
   });
 
   it("refuses a sentence that the page does not show in its language", () => {
     for (const [path, wording] of [
-      ["/about", frenchSentence],
+      ["/en/about", frenchSentence],
       ["/fr/a-propos", englishSentence],
       ["/fr/a-propos", hiddenInFrenchSentence],
-      ["/about", "We will sell your address."],
+      ["/en/about", "We will sell your address."],
     ] as const) {
-      expect(matchNewsletterConsent(blocks(), { path, wording })).toEqual({
+      expect(matchNewsletterConsent(blocks(), prefixed, { path, wording })).toEqual({
         outcome: "refused",
         reason: "sentence_not_shown",
       });

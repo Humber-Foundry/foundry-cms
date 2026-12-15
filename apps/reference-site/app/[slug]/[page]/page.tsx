@@ -20,6 +20,7 @@ import {
 import {
   addressLanguage,
   languageHomeSegments,
+  publicPageAddress,
   siteLanguages,
 } from "@/src/site-languages";
 
@@ -49,11 +50,12 @@ type LanguagePageRouteProps = {
 
 async function loadLanguageRoute(props: LanguagePageRouteProps) {
   const stored = await installedSite.application.queries.getPublishedSite();
-  const { slug: segment, page: slug } = await props.params;
-  const language = addressLanguage(siteLanguages(stored), segment);
-  if (language === null || slug === homePageSlug) {
+  const { slug: segment, page } = await props.params;
+  const address = publicPageAddress(siteLanguages(stored), [segment, page]);
+  if (address === null || address.kind !== "page" || !address.prefixed) {
     notFound();
   }
+  const { language, slug } = address;
   if (slug === blogWord(stored, language)) {
     const blog = publicLanguageBlogIndex(stored, language);
     if (blog === null) {

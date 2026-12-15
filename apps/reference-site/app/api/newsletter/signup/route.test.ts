@@ -18,20 +18,27 @@ vi.mock("../../../../src/newsletter-signup-runtime", () => ({
 }));
 vi.mock("../../../../src/newsletter-consent-wordings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../src/newsletter-consent-wordings")>()),
+  // A prefixed site: `/` is the language chooser, and every page has its
+  // language in its address.
+  newsletterConsentLanguages: () => ({
+    default: "en",
+    available: ["en", "fr"],
+    addressMode: "prefixed",
+  }),
   newsletterConsentBlocks: () => [
-    block("page_home", "section_newsletter", "en", ["/", "/en"], consentWording, "en"),
-    block("page_home", "section_newsletter", "fr", ["/fr"], frenchConsentWording, "fr"),
+    block("page_home", "section_newsletter", "en", "", consentWording, "en"),
+    block("page_home", "section_newsletter", "fr", "", frenchConsentWording, "fr"),
     // A French page whose block has no French sentence shows this one.
-    block("page_about", "section_untranslated", "fr", ["/fr/a-propos"], untranslatedWording, "en"),
+    block("page_about", "section_untranslated", "fr", "a-propos", untranslatedWording, "en"),
     // Another French page, with a sentence of its own.
-    block("page_news", "section_news", "fr", ["/fr/nouvelles"], newsWording, "fr"),
+    block("page_news", "section_news", "fr", "nouvelles", newsWording, "fr"),
     // One page with the same words in two blocks: block A shows its English
     // default text, block B has the same words typed in as its French text.
-    block("page_twins", "section_a", "fr", ["/fr/jumeaux"], untranslatedWording, "en"),
-    block("page_twins", "section_b", "fr", ["/fr/jumeaux"], untranslatedWording, "fr"),
+    block("page_twins", "section_a", "fr", "jumeaux", untranslatedWording, "en"),
+    block("page_twins", "section_b", "fr", "jumeaux", untranslatedWording, "fr"),
     // One page with the same French words in two blocks.
-    block("page_same", "section_c", "fr", ["/fr/pareil"], frenchConsentWording, "fr"),
-    block("page_same", "section_d", "fr", ["/fr/pareil"], frenchConsentWording, "fr"),
+    block("page_same", "section_c", "fr", "pareil", frenchConsentWording, "fr"),
+    block("page_same", "section_d", "fr", "pareil", frenchConsentWording, "fr"),
   ],
 }));
 vi.mock("../../../../src/cloudflare-turnstile", () => ({
@@ -44,11 +51,11 @@ function block(
   pageId: string,
   blockId: string,
   pageLanguage: string,
-  addresses: string[],
+  slug: string,
   wording: string,
   wordingLanguage: string,
 ) {
-  return { pageId, block: blockId, pageLanguage, addresses, wording, wordingLanguage };
+  return { pageId, block: blockId, pageLanguage, slug, wording, wordingLanguage };
 }
 
 const secret = "a-secret-value-long-enough-for-this-check";
@@ -85,7 +92,7 @@ function body(overrides: Record<string, unknown> = {}) {
     submissionId: "3f6c2b3a-6f0f-4a19-9d2b-2f52f4a2a111",
     email: address,
     consentWording,
-    collectionSurface: `${origin}/#section_newsletter`,
+    collectionSurface: `${origin}/en/#section_newsletter`,
     turnstileToken: "turnstile-token",
     honeypot: "",
     startedAt: new Date(Date.now() - 10_000).toISOString(),
@@ -144,7 +151,7 @@ describe("public newsletter signup route", () => {
       email: address,
       disclosure: {
         wording: consentWording,
-        surface: `${origin}/#section_newsletter`,
+        surface: `${origin}/en/#section_newsletter`,
         language: "en",
       },
       language: "en",
@@ -157,7 +164,7 @@ describe("public newsletter signup route", () => {
     const call = mocks.requestSignup.mock.calls[0]![0];
     expect(call.disclosure).toEqual({
       wording: consentWording,
-      surface: `${origin}/#section_newsletter`,
+      surface: `${origin}/en/#section_newsletter`,
       language: "en",
     });
     expect(call).not.toHaveProperty("language");
@@ -242,6 +249,16 @@ describe("public newsletter signup route", () => {
       wording: newsWording,
       surface: `${origin}/fr/nouvelles`,
     });
+  });
+
+  it("refuses the language chooser and an address with no language on a prefixed site (#303)", async () => {
+    for (const collectionSurface of [`${origin}/`, `${origin}/a-propos`, `${origin}/en/en/`]) {
+      const response = await POST(
+        request(body({ collectionSurface, language: "en", block: "section_newsletter" })),
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.requestSignup).not.toHaveBeenCalled();
   });
 
   it("refuses a page with no newsletter block (#303)", async () => {

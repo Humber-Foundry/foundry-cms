@@ -12,8 +12,8 @@ import {
   publicLanguageRoutePage,
 } from "@/src/public-language";
 import {
-  addressLanguage,
   languageHomeSegments,
+  publicPageAddress,
   siteLanguages,
 } from "@/src/site-languages";
 
@@ -33,27 +33,26 @@ type SitePageRouteProps = {
 async function loadSitePage(props: SitePageRouteProps) {
   const stored = await installedSite.application.queries.getPublishedSite();
   const { slug } = await props.params;
-  const languages = siteLanguages(stored);
-  const language = addressLanguage(languages, slug);
-  if (language !== null) {
+  const address = publicPageAddress(siteLanguages(stored), [slug]);
+  if (address === null || address.kind !== "page") notFound();
+  if (address.prefixed) {
     const found = publicLanguageRoutePage(
       stored,
-      language,
-      homePageSlug,
+      address.language,
+      address.slug,
       installedSite.pageComponents,
     );
     if (found === null) notFound();
     return found;
   }
-  const page =
-    languages.addressMode === "single" ? findPublicPage(stored, slug) : null;
+  const page = findPublicPage(stored, address.slug);
   if (page === null) {
     notFound();
   }
   return {
     definition: stored,
     page,
-    language: languages.default,
+    language: address.language,
     publicLanguage: undefined,
   };
 }
