@@ -1087,6 +1087,10 @@ describe("site-scoped MCP read application", () => {
       }),
     ).rejects.toMatchObject({
       code: "STALE_REVISION",
+      // The draft started from an older published site (#382).
+      reason: "draft_base_outdated",
+      message:
+        "The site changed since this draft started. Open a new draft with foundry.workspace.open and make the change there.",
       latestRevision: 4,
       replayed: false,
       auditRecorded: true,
@@ -1097,6 +1101,7 @@ describe("site-scoped MCP read application", () => {
       }),
       expect.objectContaining({
         code: "STALE_REVISION",
+        reason: "draft_base_outdated",
         latestRevision: 4,
       }),
     );

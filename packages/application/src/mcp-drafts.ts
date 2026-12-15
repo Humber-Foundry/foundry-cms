@@ -30,6 +30,7 @@ import {
   type SiteDefinition,
   type SiteDefinitionEdit,
   type SiteId,
+  siteDefinitionSchema,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -52,6 +53,8 @@ import { canonicalJson, sha256CanonicalJson } from "./deterministic-hash";
 import {
   McpReadError,
   mcpContentDraftScope,
+  mcpDraftBaseOutdatedMessage,
+  mcpDraftBaseOutdatedReason,
   mcpDesignDraftScope,
   type McpConnectionPrincipal,
   type McpCursorBinding,
@@ -428,7 +431,11 @@ type DraftRecordMutation<Input extends McpPageMutationInput> = Readonly<{
   context: McpExecutionContext;
   requiredScopes?: ReadonlyArray<string>;
   refusalReason?: string;
-  namedRefusal?: (error: ContentRevisionValidationError) => McpReadError | null;
+  /** `definition` is the draft the write was refused against. */
+  namedRefusal?: (
+    error: ContentRevisionValidationError,
+    definition: SiteDefinition,
+  ) => McpReadError | null;
 }>;
 
 /**
@@ -448,6 +455,29 @@ function blogRefusal(error: ContentRevisionValidationError) {
     blogRefusalSentences[code as BlogPostSchemaError["code"]],
     { reason: code },
   );
+}
+
+/**
+ * A blog write refused in the blog's own words, except one case (#382): a
+ * post whose `languages` list names a language the published site does not
+ * have. The blog reports that as `schema_invalid`; the reason stays, and the
+ * sentence names the language and says who can turn it on.
+ */
+function blogRefusalFor(languages: ReadonlyArray<string> | undefined) {
+  return (
+    error: ContentRevisionValidationError,
+    definition: SiteDefinition,
+  ): McpReadError | null => {
+    const { available } = definition.site.languages;
+    const missing = languages?.find(
+      (language) => !available.includes(language),
+    );
+    return error.fields.blog === "schema_invalid" && missing !== undefined
+      ? new McpReadError("VALIDATION_FAILED", languageNotOnSentence(missing), {
+          reason: "schema_invalid",
+        })
+      : blogRefusal(error);
+  };
 }
 
 /**
@@ -566,17 +596,92 @@ const designFieldNotContentReason = "design_field_not_content";
 const contentFieldNotTranslatableReason = "content_field_not_translatable";
 const translationLanguageInvalidReason = "translation_language_invalid";
 
+const languageTagShape = new RegExp(
+  siteDefinitionSchema.$defs.languageTag.pattern,
+  "u",
+);
+
+/**
+ * The English name of a language tag, such as "French" for `fr`, or `null`.
+ *
+ * The name comes from the runtime's own language data, never from the
+ * request: a tag that does not have the site's tag shape, or that the data
+ * does not know, has no name. The MCP server runs in the Worker too, so a
+ * runtime without `Intl.DisplayNames`, or one that throws, gives `null`.
+ */
+function knownLanguageName(tag: string): string | null {
+  if (!languageTagShape.test(tag)) return null;
+  try {
+    const name = new Intl.DisplayNames(["en"], {
+      type: "language",
+      fallback: "none",
+    }).of(tag);
+    return typeof name === "string" && name !== "" && name !== tag
+      ? name
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What an agent reads when it writes in a language the published site does
+ * not have (#382). An MCP draft starts from the published site, so only the
+ * owner can turn a language on, and then publish it. A tag the runtime cannot
+ * name is not repeated.
+ */
+function languageNotOnSentence(tag: string): string {
+  const name = knownLanguageName(tag) ?? "That language";
+  return `${name} is not on in the published site yet. Ask the owner to publish the language change.`;
+}
+
+/**
+ * Refuse a language the site cannot hold a translation in. `use` says whether
+ * a write or a read asked. Only a write that names a language that is not on
+ * gets the plain-words sentence (#382); a read, and a write in the default
+ * language, keep the sentence they had before.
+ */
 function requireTranslationLanguage(
   definition: SiteDefinition,
   language: string,
+  use: "write" | "read",
 ): void {
-  if (!isTranslationLanguage(definition.site.languages, language)) {
-    throw new McpReadError(
-      "VALIDATION_FAILED",
-      `This site holds no translations in ${language}. Read foundry://site for its languages; the default language is written without "language".`,
-      { reason: translationLanguageInvalidReason },
+  if (isTranslationLanguage(definition.site.languages, language)) return;
+  throw new McpReadError(
+    "VALIDATION_FAILED",
+    use === "write" && language !== definition.site.languages.default
+      ? languageNotOnSentence(language)
+      : `This site holds no translations in ${language}. Read foundry://site for its languages; the default language is written without "language".`,
+    { reason: translationLanguageInvalidReason },
+  );
+}
+
+/**
+ * A page write refused because it names a language the published site does
+ * not have: a page's `languages` list (`page_language_unknown`), or a section
+ * shown or hidden in one language (`page_section_language_unknown`). It keeps
+ * the page's own reason. Any other refusal under that reason, such as a list
+ * that is empty or names a language twice, keeps the page's own sentence.
+ */
+function pageLanguageNotOnRefusal(
+  reason: "page_language_unknown" | "page_section_language_unknown",
+  languages: ReadonlyArray<string> | undefined,
+) {
+  return (
+    error: ContentRevisionValidationError,
+    definition: SiteDefinition,
+  ): McpReadError | null => {
+    if (!("code" in error) || error.code !== reason) return null;
+    const { available } = definition.site.languages;
+    const missing = languages?.find(
+      (language) => !available.includes(language),
     );
-  }
+    return missing === undefined
+      ? null
+      : new McpReadError("VALIDATION_FAILED", languageNotOnSentence(missing), {
+          reason,
+        });
+  };
 }
 
 /**
@@ -900,7 +1005,7 @@ function postTranslationChanges(
   language: string,
   pageComponents: PageComponentRegistry,
 ) {
-  requireTranslationLanguage(definition, language);
+  requireTranslationLanguage(definition, language, "write");
   const view = editorLanguageView(definition, language, pageComponents).definition;
   const shown = view.blog.posts.find(({ id }) => id === postId);
   if (shown === undefined) return { edits: [], cleared: [] };
@@ -1019,17 +1124,27 @@ function pageRefusal(
   );
 }
 
+/**
+ * A refused draft write whose revision is not current. `baseOutdated` is true
+ * when the draft started from an older published site, and false for an
+ * ordinary revision conflict inside the draft (see
+ * `mcpDraftBaseOutdatedReason`).
+ */
 function staleRevision(
   workspaceId: ContentWorkspaceId,
   latestRevision: number,
+  baseOutdated = false,
 ) {
   return new McpReadError(
     "STALE_REVISION",
-    "The workspace revision changed.",
+    baseOutdated
+      ? mcpDraftBaseOutdatedMessage
+      : "The workspace revision changed.",
     {
       latestRevision,
       conflictResource:
         `foundry://workspaces/${workspaceId}/revisions/${latestRevision}`,
+      ...(baseOutdated ? { reason: mcpDraftBaseOutdatedReason } : {}),
     },
   );
 }
@@ -1089,7 +1204,7 @@ function contentPatch(
   };
   for (const operation of operations) {
     if (operation.op === "clear_translation") {
-      requireTranslationLanguage(working, operation.language);
+      requireTranslationLanguage(working, operation.language, "write");
       translatablePath(operation.field);
       working = clearTranslation(working, operation.language, operation.field);
       continue;
@@ -1104,7 +1219,7 @@ function contentPatch(
         updateEditableSiteField(working, edit!, pageComponents) ?? working;
       continue;
     }
-    requireTranslationLanguage(working, operation.language);
+    requireTranslationLanguage(working, operation.language, "write");
     translatablePath(operation.field);
     // A `set` writes `basis` again from the English at this point of the
     // patch, so the same text confirms a translation that was out of date
@@ -1426,7 +1541,10 @@ export function createMcpDraftApplication({
           );
         } catch (error) {
           if (isContentRevisionValidationError(error)) {
-            throw namedRefusal(error) ?? pageRefusal(error, refusalReason);
+            throw (
+              namedRefusal(error, current.definition) ??
+              pageRefusal(error, refusalReason)
+            );
           }
           if (
             isContentRevisionConflictError(error) ||
@@ -1440,7 +1558,11 @@ export function createMcpDraftApplication({
                       application.queries.getCurrent()
                     )
                   ).revision;
-            throw staleRevision(input.workspaceId, latest);
+            throw staleRevision(
+              input.workspaceId,
+              latest,
+              !isContentRevisionConflictError(error),
+            );
           }
           throw error;
         }
@@ -1642,7 +1764,7 @@ export function createMcpDraftApplication({
           );
           assertSite(current, principal.siteId);
           const { definition } = current;
-          requireTranslationLanguage(definition, input.language);
+          requireTranslationLanguage(definition, input.language, "read");
           const labels = new Map(
             listEditableSiteFields(definition, pageComponents).map(
               ({ path, label }) => [path, label],
@@ -1810,7 +1932,11 @@ export function createMcpDraftApplication({
                         application.queries.getCurrent()
                       )
                     ).revision;
-              throw staleRevision(input.workspaceId, latest);
+              throw staleRevision(
+                input.workspaceId,
+                latest,
+                !isContentRevisionConflictError(error),
+              );
             }
             throw error;
           }
@@ -1917,7 +2043,11 @@ export function createMcpDraftApplication({
                         application.queries.getCurrent()
                       )
                     ).revision;
-              throw staleRevision(input.workspaceId, latest);
+              throw staleRevision(
+                input.workspaceId,
+                latest,
+                !isContentRevisionConflictError(error),
+              );
             }
             throw error;
           }
@@ -1942,6 +2072,10 @@ export function createMcpDraftApplication({
         operation: "foundry.page.create",
         input,
         context,
+        namedRefusal: pageLanguageNotOnRefusal(
+          "page_language_unknown",
+          input.languages,
+        ),
         run: (application, command) =>
           application.commands.createPage({
             ...command,
@@ -1986,6 +2120,10 @@ export function createMcpDraftApplication({
         operation: "foundry.page.duplicate",
         input,
         context,
+        namedRefusal: pageLanguageNotOnRefusal(
+          "page_language_unknown",
+          input.languages,
+        ),
         run: (application, command) =>
           application.commands.duplicatePage({
             ...command,
@@ -2028,6 +2166,14 @@ export function createMcpDraftApplication({
         operation: "foundry.page.restructure",
         input,
         context,
+        namedRefusal: pageLanguageNotOnRefusal(
+          "page_section_language_unknown",
+          input.operations.flatMap((operation) =>
+            operation.op === "show_in" || operation.op === "hide_in"
+              ? [operation.language]
+              : [],
+          ),
+        ),
         requiredScopes: mcpRestructureScopes(input.operations),
         refusalReason: pageSectionsRefusedReason,
         run: (application, command) =>
@@ -2060,7 +2206,7 @@ export function createMcpDraftApplication({
         notice: (definition) =>
           startedInLanguageNotice(definition, input.language),
         refusalReason: blogPostRefusedReason,
-        namedRefusal: blogRefusal,
+        namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {
           await requireOwnMediaReferences(input.post, (assetId) =>
             runtime.mediaLibraryHoldsAsset({ principal, assetId }),
@@ -2077,7 +2223,7 @@ export function createMcpDraftApplication({
           };
           const { definition } = await application.queries.getCurrent();
           const written = namesOtherLanguage(definition, input.language)
-            ? (requireTranslationLanguage(definition, input.language),
+            ? (requireTranslationLanguage(definition, input.language, "write"),
               postStartedInLanguage(
                 definition,
                 post,
@@ -2127,7 +2273,7 @@ export function createMcpDraftApplication({
         context,
         recordKey: "postId",
         refusalReason: blogPostRefusedReason,
-        namedRefusal: blogRefusal,
+        namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {
           await requireOwnMediaReferences(input.post, (assetId) =>
             runtime.mediaLibraryHoldsAsset({ principal, assetId }),
