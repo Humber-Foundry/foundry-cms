@@ -582,6 +582,7 @@ const installedRegistrations = Object.freeze([
           actionLabel={props.actionLabel}
           consentNote={props.consentNote}
           titleId={`${section.id}_title`}
+          block={section.id}
           previewOnly={editingSurface === true}
           {...clientLanguageProp(language)}
           {...formTextLanguages(context, newsletterSignupTexts)}

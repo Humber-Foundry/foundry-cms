@@ -472,6 +472,23 @@ export function createNewsletterSignupApplication({
     return Object.freeze({ outcome: "check_your_inbox" as const });
   }
 
+  /**
+   * The language of one confirmation message and its link. A request from a
+   * form that sent no language has no signup language. Its message then uses
+   * the language the person already has on the list, if any. `null` means the
+   * site's default language.
+   */
+  async function confirmationLanguage(
+    job: NewsletterConfirmationJob,
+  ): Promise<string | null> {
+    if (job.language !== null) return job.language;
+    const subscriber = await ledgerStore.findByIdentityKey({
+      siteId: job.siteId,
+      identityKey: job.identityKey,
+    });
+    return subscriber?.preferredLanguage ?? null;
+  }
+
   async function confirmSignup(input: {
     token: string;
   }): Promise<Readonly<{ outcome: "confirmed" }>> {
@@ -618,11 +635,12 @@ export function createNewsletterSignupApplication({
     for (const job of jobs) {
       let outcome: NewsletterConfirmationOutcome;
       try {
+        const language = await confirmationLanguage(job);
         const confirmationUrl = await confirmationLinks.createConfirmationUrl({
           requestId: job.requestId,
           identityKey: job.identityKey,
           expiresAt: job.expiresAt,
-          language: job.language,
+          language,
         });
         outcome = (
           await sender.send({
@@ -632,7 +650,7 @@ export function createNewsletterSignupApplication({
             senderIdentityId: delivery.senderIdentityId,
             legalFooter: delivery.legalFooter,
             expiresAt: job.expiresAt,
-            language: job.language,
+            language,
           })
         ).outcome;
       } catch {

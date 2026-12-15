@@ -42,10 +42,20 @@
 > **Amended 2026-12-14 by issue #303.** A signup has a language (spec #291
 > section 5.7). The rules in this record do not change.
 >
-> - The signup form sends the language of its page. The route takes the
->   consent sentence only when a page in that language shows it
->   (`src/newsletter-consent-wordings.ts`). A body with no language is a
->   page from before #303 and counts as the default language.
+> - The signup form sends the language of its page and its block (the
+>   section id). The route finds the page and its language from the page
+>   address the form reports. It takes the consent sentence only when a
+>   newsletter block on that page shows it in that language, and, when the
+>   form names its block, only when that block shows it
+>   (`src/newsletter-consent-wordings.ts`). The sentence language is that
+>   block's own: another block with the same words never changes it.
+> - A form from before #303 sends no language and no block. Its signup
+>   language is not known (null): a confirmation keeps the person's
+>   preferred language, and the confirmation message uses it, else the
+>   default language. If two blocks on its page show its sentence in
+>   different languages, the route cannot tell which one the person saw. It
+>   refuses the signup with `signup_rejected` and logs the fixed code
+>   `sentence_language_ambiguous`, with no sentence and no address in it.
 > - The fingerprint rule does not change: it is a fingerprint of the trimmed
 >   sentence alone. So every fingerprint stored before #303 stays the same, and
 >   a translated sentence has its own fingerprint because its words differ.
@@ -59,13 +69,18 @@
 >   before.
 > - A confirmed signup sets the subscriber's preferred language to the signup
 >   language: for a new subscriber, and for an active, unsubscribed or bounced
->   one who confirms again. An unconfirmed request changes nothing.
+>   one who confirms again. An unconfirmed request changes nothing, and so
+>   does a confirmed signup with no signup language.
 > - The confirmation message and the confirmation page use the signup
 >   language. The link carries it as `lang`, outside the signed token. It
 >   chooses only the words of the page, never the result, and a language the
 >   site does not have falls back to the default language.
 > - Migration `0041_form_and_newsletter_languages.sql` adds nullable columns
 >   only. No existing row changes.
+> - A form backup leaves out the page language of a message when it is not
+>   known. A backup in which no page language is known has the old shape, so
+>   the release before #303 can still restore it. A backup with a page
+>   language needs a release with 0041.
 > - A page language with no translation of a consent sentence asks for
 >   consent in the default language. The translation warning on the Publish
 >   panel and the review screen says so. It never stops a publish.

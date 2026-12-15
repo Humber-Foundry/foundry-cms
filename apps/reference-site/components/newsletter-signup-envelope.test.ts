@@ -27,4 +27,12 @@ describe("newsletterSignupEnvelope", () => {
       language: "fr",
     });
   });
+
+  it("sends the block the form is in, when it has one (#303)", () => {
+    expect(newsletterSignupEnvelope({ ...input, block: "section_newsletter" })).toMatchObject({
+      language: "fr",
+      block: "section_newsletter",
+    });
+    expect(newsletterSignupEnvelope(input)).not.toHaveProperty("block");
+  });
 });

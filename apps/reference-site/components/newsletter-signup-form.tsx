@@ -87,6 +87,11 @@ export type NewsletterSignupFormProps = Readonly<{
   actionLabel: string;
   /** The id the section's `aria-labelledby` points at. */
   titleId?: string;
+  /**
+   * The newsletter block this form is in: its section id. The signup route
+   * checks the sentence against this block (#303).
+   */
+  block?: string;
   /** True inside the dashboard editor, where the form must not send anything. */
   previewOnly?: boolean;
   /** The language of the page, for the form's fixed text. Defaults to `en`. */
@@ -113,6 +118,7 @@ export function NewsletterSignupForm({
   consentNote,
   actionLabel,
   titleId,
+  block,
   previewOnly = false,
   language = fallbackProductLanguage,
   textLanguages,
@@ -242,13 +248,15 @@ export function NewsletterSignupForm({
             submissionId: crypto.randomUUID(),
             email,
             // The sentence on screen is sent as it stands. The server keeps
-            // it only when a page in this language shows it, and records a
-            // fingerprint of those exact words as the consent version.
+            // it only when this block on this page shows it in this
+            // language, and records a fingerprint of those exact words as
+            // the consent version.
             consentWording: consentNote,
             collectionSurface: window.location.href,
             turnstileToken: token.current,
             startedAt: startedAt.current,
             language,
+            ...(block === undefined ? {} : { block }),
           }),
         ),
       });

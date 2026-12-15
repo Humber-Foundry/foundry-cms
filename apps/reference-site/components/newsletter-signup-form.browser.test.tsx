@@ -437,6 +437,38 @@ describe("the public newsletter signup form", () => {
     expect(document.activeElement).toBe(note);
   });
 
+  it("sends its page language and its block with the sentence on screen (#303)", async () => {
+    const sent: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input as RequestInfo, init);
+      if (request.method === "GET") {
+        return new Response(
+          JSON.stringify({ available: true, turnstileSiteKey: "0xSITEKEY" }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      sent.push(await request.json());
+      return new Response(JSON.stringify({ status: "check_your_inbox" }), { status: 202 });
+    });
+    window.turnstile = {
+      render: (_element, options) => {
+        (options.callback as (token: string) => void)("browser-token");
+        return "widget-1";
+      },
+      reset: vi.fn(),
+    };
+    render({ language: "fr", block: "section_newsletter" });
+    await readyForm();
+    typeAddress("ada@example.com");
+    document.querySelector("form")!.requestSubmit();
+    const body = await waitFor(() => sent[0]);
+    expect(body).toMatchObject({
+      consentWording: props.consentNote,
+      language: "fr",
+      block: "section_newsletter",
+    });
+  });
+
   it("leaves focus where the visitor moved it while the send was on its way", async () => {
     let answerSend: (response: Response) => void = () => {};
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

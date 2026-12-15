@@ -1,10 +1,11 @@
 /**
  * The body the newsletter signup block sends to `/api/newsletter/signup`.
  *
- * `language` is the language of the page. The route keeps the consent
- * sentence only when a page in that language shows it, and gives the signup
- * that language (#303). The route also takes a body with no language, from a
- * page built before #303.
+ * `language` is the language of the page, and `block` is the newsletter
+ * block the form is in. The route keeps the consent sentence only when that
+ * block on the reported page shows it in that language, and gives the signup
+ * that language (#303). The route also takes a body with neither, from a page
+ * built before #303.
  */
 export type NewsletterSignupEnvelopeInput = Readonly<{
   schemaVersion: string;
@@ -18,6 +19,8 @@ export type NewsletterSignupEnvelopeInput = Readonly<{
   /** When the visitor first saw the form, as an ISO-8601 instant. */
   startedAt: string;
   language: string;
+  /** The newsletter block the form is in: its section id. */
+  block?: string;
 }>;
 
 export function newsletterSignupEnvelope(input: NewsletterSignupEnvelopeInput) {
@@ -31,5 +34,6 @@ export function newsletterSignupEnvelope(input: NewsletterSignupEnvelopeInput) {
     honeypot: "",
     startedAt: input.startedAt,
     language: input.language,
+    ...(input.block === undefined ? {} : { block: input.block }),
   };
 }

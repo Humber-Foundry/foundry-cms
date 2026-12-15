@@ -847,6 +847,39 @@ describe("newsletter signup in the language of its page (#303)", () => {
     expect(await preferredLanguage(harness)).toBe("fr");
   });
 
+  it("keeps a French subscriber French when they confirm from a form that sent no language", async () => {
+    const harness = createHarness();
+    const first = await signUpInFrench(harness);
+    await harness.application.confirmSignup({ token: harness.tokenFor(first) });
+    expect(await preferredLanguage(harness)).toBe("fr");
+
+    // An old cached form sends no language, so the signup language is not known.
+    await harness.application.requestSignup({
+      submissionId: secondSubmission,
+      email: address,
+      disclosure: frenchDisclosure,
+    });
+    await harness.application.deliverDueConfirmations({ leaseToken: "lease-old-form" });
+    const second = harness.sent.at(-1)!;
+    expect(harness.store.listSignups().at(-1)).toMatchObject({ signupLanguage: null });
+    // The message and its link use the language the person already has.
+    expect(second.language).toBe("fr");
+
+    await harness.application.confirmSignup({ token: harness.tokenFor(second) });
+    expect(await preferredLanguage(harness)).toBe("fr");
+  });
+
+  it("sends the default language to a person with no language who signs up from a form that sent none", async () => {
+    const harness = createHarness();
+    await harness.application.requestSignup({
+      submissionId: firstSubmission,
+      email: address,
+      disclosure,
+    });
+    await harness.application.deliverDueConfirmations({ leaseToken: "lease-none" });
+    expect(harness.sent.at(-1)!.language).toBeNull();
+  });
+
   for (const suppression of ["unsubscribed", "hard_bounced"] as const) {
     it(`sets the language when a ${suppression} address confirms a new signup`, async () => {
       const harness = createHarness();

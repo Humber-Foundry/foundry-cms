@@ -458,12 +458,16 @@ site owner writes it on each signup block, and can translate it into each site
 language. The version recorded against a consent record is a fingerprint of
 those words, so it changes when they do. Each translated sentence has its own
 fingerprint. A consent record keeps the sentence, its language and its
-fingerprint together.
+fingerprint together. The language is that of the block the person used:
+its page language when the block has a translation, else the default
+language.
 
 **Signup language** — The language of the page a person signed up on. The
 confirmation message and the confirmation page use it, and a confirmed signup
-gives it to the subscriber as their **preferred language**. A subscriber with no
-preferred language gets the default language.
+gives it to the subscriber as their **preferred language**. A form built before
+#303 sends no language, so its signup language is not known: a confirmation
+then keeps the preferred language, and the message uses it. A subscriber with
+no preferred language gets the default language.
 
 **Collection surface** — The page a person was on when they agreed. It is kept
 only when it is a page on this site.

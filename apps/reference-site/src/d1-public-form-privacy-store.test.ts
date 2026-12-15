@@ -817,6 +817,77 @@ describe("D1 public form privacy store", () => {
     ]);
   });
 
+  it("writes a backup with no known page language in the shape the release before #303 can restore", async () => {
+    // A copy of the submission row check in the base release (origin/main
+    // 2d915b63, src/encrypted-r2-form-backup-vault.ts). It wants exactly
+    // these keys, no more.
+    const baseReleaseSubmissionShape = {
+      site_id: "string",
+      form_id: "string",
+      submission_id: "string",
+      schema_version: "string",
+      receipt_id: "string",
+      request_hash: "string",
+      fields_json: "string",
+      accepted_at: "string",
+      payload_deleted_at: "nullable-string",
+    } as const;
+    const passesBaseReleaseCheck = (row: unknown) => {
+      if (typeof row !== "object" || row === null || Array.isArray(row)) {
+        return false;
+      }
+      const record = row as Record<string, unknown>;
+      return (
+        Object.keys(record).length ===
+          Object.keys(baseReleaseSubmissionShape).length &&
+        Object.entries(baseReleaseSubmissionShape).every(([key, kind]) => {
+          const candidate = record[key];
+          return kind === "nullable-string"
+            ? candidate === null || typeof candidate === "string"
+            : typeof candidate === kind;
+        })
+      );
+    };
+    await createD1PublicFormAcceptanceStore(database).accept(accepted);
+    const privacy = createD1PublicFormPrivacyStore(
+      database as unknown as D1DatabaseBinding,
+    );
+    const unknownLanguage = await privacy.createBackupSnapshot({
+      siteId,
+      now: "2026-07-27T00:00:00.000Z",
+    });
+
+    expect(unknownLanguage.submissions[0]).not.toHaveProperty("page_language");
+    expect(unknownLanguage.submissions.every(passesBaseReleaseCheck)).toBe(true);
+
+    // A message with a known page language needs the release with 0041.
+    await createD1PublicFormAcceptanceStore(database).accept({
+      ...accepted,
+      identity: {
+        ...accepted.identity,
+        submissionId: createPublicFormSubmissionId(
+          "00000000-0000-4000-8000-000000000049",
+        ),
+      },
+      receiptId: createPublicFormReceiptId("receipt-49"),
+      requestHash: createPublicFormRequestHash("hash-49"),
+      classificationId: createPublicFormClassificationId("classification-49"),
+      auditEventId: createPublicFormAuditEventId("audit-49"),
+      deliveryId: createPublicFormDeliveryId("delivery-49"),
+      outboxEventId: createPublicFormOutboxEventId("outbox-49"),
+      pageLanguage: "fr",
+    });
+    const withLanguage = await privacy.createBackupSnapshot({
+      siteId,
+      now: "2026-07-27T00:00:00.000Z",
+    });
+    const french = withLanguage.submissions.find(
+      (row) => row.page_language === "fr",
+    );
+    expect(french).toBeDefined();
+    expect(passesBaseReleaseCheck(french)).toBe(false);
+  });
+
   it("reconciles and cleans an already-promoted empty snapshot", async () => {
     const source = createD1PublicFormPrivacyStore(
       database as unknown as D1DatabaseBinding,

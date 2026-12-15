@@ -4,8 +4,8 @@ import {
 } from "@humber-foundry/application";
 
 import {
-  findNewsletterConsentWording,
-  newsletterConsentWordings,
+  matchNewsletterConsent,
+  newsletterConsentBlocks,
 } from "./newsletter-consent-wordings";
 
 import {
@@ -20,7 +20,6 @@ import {
   allowNewsletterSignupAttempt,
   type NewsletterSignupRuntimeEnvironment,
 } from "./newsletter-signup-runtime";
-import { newsletterLanguage } from "./newsletter-language";
 import { readNewsletterSignupReadiness } from "./newsletter-signup-readiness";
 import { publicNewsletterSignupStatus as publicStatus } from "./newsletter-signup-public-status";
 
@@ -66,9 +65,14 @@ type SignupEnvelope = Readonly<{
   startedAt: string;
   /**
    * The language of the signup page. Optional, so a page built before #303
-   * still works. A missing language means the default language of the site.
+   * still works. A missing language means the signup language is not known.
    */
   language?: string;
+  /**
+   * The newsletter block the form is in: its section id. Optional, so a page
+   * built before #303 still works.
+   */
+  block?: string;
 }>;
 
 const envelopeKeys = [
@@ -82,14 +86,17 @@ const envelopeKeys = [
   "startedAt",
 ] as const;
 
+/** Keys a page built before #303 does not send. */
+const optionalEnvelopeKeys = ["language", "block"] as const;
+
 function isSignupEnvelope(value: unknown): value is SignupEnvelope {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
-  const hasLanguage = Object.hasOwn(record, "language");
+  const optional = optionalEnvelopeKeys.filter((key) => Object.hasOwn(record, key));
   return (
-    Object.keys(record).length === envelopeKeys.length + (hasLanguage ? 1 : 0) &&
+    Object.keys(record).length === envelopeKeys.length + optional.length &&
     envelopeKeys.every((key) => typeof record[key] === "string") &&
-    (!hasLanguage || typeof record.language === "string")
+    optional.every((key) => typeof record[key] === "string")
   );
 }
 
@@ -208,22 +215,27 @@ export async function newsletterSignupResponse(
     return publicJson({ error: "signup_rejected" }, 400);
   }
 
-  // A page built before #303 sends no language, and it was a page in the
-  // default language. A language this site does not have shows no sentence,
-  // so the check below refuses it.
-  const signupLanguage = value.language ?? newsletterLanguage;
-
-  // The consent sentence recorded against a person must be one this site
-  // actually shows, in the language of the page they were on. The form sends
-  // the sentence it displayed; it is kept only when a page in that language
-  // shows it, so a caller cannot write words of their own into somebody's
-  // consent record, or claim a sentence another language shows.
-  const consent = findNewsletterConsentWording(
-    newsletterConsentWordings(),
-    signupLanguage,
-    value.consentWording,
-  );
-  if (consent === null) {
+  // The consent sentence recorded against a person must be one that a
+  // newsletter block on the page they were on really shows, in the language
+  // of that page. The form sends the page address, the sentence it displayed
+  // and, since #303, its language and its block. So a caller cannot write
+  // words of their own into somebody's consent record, or claim a sentence
+  // that another page, another block or another language showed.
+  const consent = matchNewsletterConsent(newsletterConsentBlocks(), {
+    path: new URL(collectionSurface).pathname,
+    wording: value.consentWording,
+    ...(value.language === undefined ? {} : { language: value.language }),
+    ...(value.block === undefined ? {} : { block: value.block }),
+  });
+  if (consent.outcome === "refused") {
+    if (consent.reason === "sentence_language_ambiguous") {
+      // A fixed code only: no sentence, no address (#387). It lets the owner
+      // tell this refusal apart from other rejected signups.
+      console.warn(
+        "newsletter_signup_refused",
+        JSON.stringify({ reason: consent.reason }),
+      );
+    }
     return publicJson({ error: "signup_rejected" }, 400);
   }
 
@@ -270,7 +282,9 @@ export async function newsletterSignupResponse(
         surface: collectionSurface,
         language: consent.wordingLanguage,
       },
-      language: signupLanguage,
+      // A form built before #303 sends no language. The signup language is
+      // then not known, and a confirmation keeps the person's language.
+      ...(value.language === undefined ? {} : { language: value.language }),
     });
     if (result.outcome === "not_available") {
       return publicJson({ error: "signup_not_available" }, 503);
