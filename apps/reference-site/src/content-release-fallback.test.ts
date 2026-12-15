@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportPKCS8, generateKeyPair } from "jose";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ContentRevisionConfigurationError,
@@ -6,8 +7,6 @@ import {
   createContentActorId,
   createContentWorkspaceId,
   createHumanMembershipId,
-  type ContentPublishedRevisionReader,
-  type ContentPublisher,
 } from "@humber-foundry/application";
 import {
   createBlogPostId,
@@ -19,51 +18,123 @@ import { restoreArchivedBlogPostAsDraft } from "./blog-post-operations-runtime";
 import { createContentPublicationApplicationForEnvironment } from "./content-publication-environment-runtime";
 import { createContentRevisionApplicationForEnvironment } from "./content-revision-environment-runtime";
 import { createD1BlogPostOperationsStore } from "./d1-blog-post-operations-store";
+import { ReleaseMarkerUnavailableError } from "./github-content-publisher";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
 vi.mock("server-only", () => ({}));
 
 // The production base the installation gives when the build has no release
-// marker. The test publisher reports it as the production head.
+// marker. The test provider reports it as the production head.
 const productionBase = "a".repeat(40);
+const publicOrigin = "https://site.example";
 
-const publisher = {
-  async getChannelConfigurationHash() {
-    return "channel-a";
-  },
-  async getProductionHead() {
-    return productionBase;
-  },
-  async isReleaseLive() {
-    return true;
-  },
-  async createCommit({ assertLease }) {
-    return (await assertLease())
-      ? { state: "committed" as const, commitSha: "c".repeat(40) }
-      : { state: "blocked" as const, detail: "publication_lease_lost" };
-  },
-  async reconcileCommit() {
-    return { state: "not-found" as const };
-  },
-  async retryReference() {
-    return { state: "failed" as const, detail: "unused" };
-  },
-  async getDeploymentStatus() {
-    return "unknown" as const;
-  },
-  async retryDeployment() {
-    return { state: "failed" as const };
-  },
-  // No earlier published files: every page is new.
-  async readPublishedArtifact() {
-    return null;
-  },
-} satisfies ContentPublisher & ContentPublishedRevisionReader;
+let githubPrivateKey: string;
 
-vi.mock("./github-content-publisher", () => ({
-  createGitHubContentPublisher: () => publisher,
-  readGitHubContentPublisherConfiguration: () => ({}),
-}));
+beforeAll(async () => {
+  const pair = await generateKeyPair("RS256", { extractable: true });
+  githubPrivateKey = await exportPKCS8(pair.privateKey);
+});
+
+/** The publisher settings. The real publisher reads them. */
+function publisherSettings() {
+  return {
+    FOUNDRY_GITHUB_APP_ID: "123",
+    FOUNDRY_GITHUB_INSTALLATION_ID: "456",
+    FOUNDRY_GITHUB_PRIVATE_KEY: githubPrivateKey,
+    FOUNDRY_GITHUB_OWNER: "example-owner",
+    FOUNDRY_GITHUB_REPOSITORY: "example-site",
+    FOUNDRY_PRODUCTION_BRANCH: "main",
+    FOUNDRY_PUBLIC_ORIGIN: publicOrigin,
+    FOUNDRY_DEPLOYMENT_CHECK_NAME: "Cloudflare Workers",
+    FOUNDRY_CLOUDFLARE_ACCOUNT_ID: "account-123",
+    FOUNDRY_CLOUDFLARE_SCRIPT_TAG: "script-789",
+    FOUNDRY_CLOUDFLARE_SCRIPT_NAME: "foundry-reference-site",
+    FOUNDRY_CLOUDFLARE_BUILD_TRIGGER_ID: "trigger-456",
+    FOUNDRY_CLOUDFLARE_API_TOKEN: "cloudflare-api-token",
+    FOUNDRY_PUBLICATION_SIGNING_SECRET: "publication-signing-secret-32-bytes",
+  };
+}
+
+/**
+ * GitHub, Cloudflare and the live site, as the real publisher sees them on a
+ * site whose build has no release marker. The live site answers 503 for its
+ * release marker, as `/.well-known/foundry-release.json` does on such a
+ * build. Any other request is refused and recorded, so a test can show that
+ * nothing was written.
+ */
+function providerFetch() {
+  const requests: string[] = [];
+  const refused: string[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    requests.push(`${method} ${url.origin}${url.pathname}`);
+    if (url.origin === publicOrigin) {
+      return url.pathname === "/.well-known/foundry-release.json"
+        ? Response.json({ error: "release_marker_unavailable" }, { status: 503 })
+        : Response.json({ error: "not_found" }, { status: 404 });
+    }
+    if (url.origin === "https://api.cloudflare.com") {
+      if (url.pathname.endsWith("/environment_variables")) {
+        return Response.json({
+          success: true,
+          result: {},
+          result_info: { page: 1, total_pages: 1 },
+        });
+      }
+      if (url.pathname.endsWith("/script-789/triggers")) {
+        return Response.json({
+          success: true,
+          result: [
+            {
+              trigger_uuid: "trigger-456",
+              external_script_id: "script-789",
+              build_command: "npm run build",
+              deploy_command: "npm run deploy",
+              root_directory: "/",
+              branch_includes: ["main"],
+              branch_excludes: [],
+              path_includes: ["*"],
+              path_excludes: [],
+              build_caching_enabled: true,
+              repo_connection: {
+                repo_connection_uuid: "connection-1",
+                provider_type: "github",
+                provider_account_id: "account-owner",
+                provider_account_name: "example-owner",
+                repo_id: "repository-1",
+                repo_name: "example-site",
+              },
+            },
+          ],
+        });
+      }
+    }
+    if (url.origin === "https://api.github.com") {
+      if (
+        method === "POST" &&
+        url.pathname === "/app/installations/456/access_tokens"
+      ) {
+        return Response.json({
+          token: "installation-token",
+          expires_at: new Date(Date.now() + 60 * 60 * 1_000).toISOString(),
+        });
+      }
+      const repository = "/repos/example-owner/example-site";
+      if (method === "GET" && url.pathname === `${repository}/git/ref/heads/main`) {
+        return Response.json({ object: { sha: productionBase } });
+      }
+      // No earlier published files: every page is new.
+      if (method === "GET" && url.pathname.startsWith(`${repository}/contents/`)) {
+        return Response.json({ message: "Not Found" }, { status: 404 });
+      }
+    }
+    refused.push(`${method} ${url.origin}${url.pathname}`);
+    return Response.json({ message: "refused by the test" }, { status: 500 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { requests, refused };
+}
 
 /**
  * A build with no release marker embeds `FOUNDRY_RELEASE_COMMIT_SHA` as `""`
@@ -103,10 +174,14 @@ describe("the release commit when the build has no release marker (#386)", () =>
   );
 
   const withFallback = () => ({
+    ...publisherSettings(),
     FOUNDRY_DB: database,
     FOUNDRY_PRODUCTION_BASE: productionBase,
   });
-  const withoutFallback = () => ({ FOUNDRY_DB: database });
+  const withoutFallback = () => ({
+    ...publisherSettings(),
+    FOUNDRY_DB: database,
+  });
 
   beforeEach(async () => {
     vi.stubEnv("FOUNDRY_RELEASE_COMMIT_SHA", "");
@@ -142,6 +217,7 @@ describe("the release commit when the build has no release marker (#386)", () =>
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   // A refusal test makes its post on a build with a release marker, so that
@@ -238,7 +314,12 @@ describe("the release commit when the build has no release marker (#386)", () =>
 
   // Each of these two tests runs every step with the empty marker: it makes
   // the draft, approves it, and then publishes or restores.
-  it("publishes with FOUNDRY_PRODUCTION_BASE as the release commit", async () => {
+  it("gets past the configuration step, then refuses to publish because the site has no release marker", async () => {
+    // A build with no release marker answers 503 for its marker, so it is
+    // never reported live, and a publish from it is refused before any
+    // commit (decision on #386, docs/architecture/exact-revision-publication.md).
+    // FOUNDRY_PRODUCTION_BASE lets the owner edit and approve before that.
+    const provider = providerFetch();
     const environment = withFallback();
     const { approval, current } = await approvedWorkspace();
     expect(current.inputs.productionBase).toMatch(
@@ -251,17 +332,34 @@ describe("the release commit when the build has no release marker (#386)", () =>
         workspaceId,
         actorId,
       );
-    const publication = await publications.commands.publish({
+    const refused = publications.commands.publish({
       workspaceId,
       approvalId: approval.id,
       requestedBy: membershipId,
       idempotencyKey: "publish-release-fallback",
     });
 
-    expect(publication).toMatchObject({
-      status: "committed",
-      commitSha: "c".repeat(40),
-    });
+    await expect(refused).rejects.toBeInstanceOf(
+      ReleaseMarkerUnavailableError,
+    );
+    await expect(refused).rejects.toThrow("release_marker_unavailable");
+    expect(provider.requests).toContain(
+      `GET ${publicOrigin}/.well-known/foundry-release.json`,
+    );
+    // Nothing was written: no GitHub write, and no publication record.
+    expect(provider.refused).toEqual([]);
+    expect(
+      provider.requests.filter(
+        (request) =>
+          !request.startsWith("GET ") &&
+          !request.endsWith("/access_tokens"),
+      ),
+    ).toEqual([]);
+    await expect(
+      database
+        .prepare("SELECT COUNT(*) AS count FROM content_publications")
+        .first(),
+    ).resolves.toEqual({ count: 0 });
   });
 
   it("restores an archived blog post with FOUNDRY_PRODUCTION_BASE as the release commit", async () => {

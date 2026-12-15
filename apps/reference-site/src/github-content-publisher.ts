@@ -44,6 +44,19 @@ export class GitHubContentPublisherConfigurationError extends Error {
   }
 }
 
+/**
+ * The live site did not report a release marker, so it cannot be verified as
+ * live. A build with no release marker answers 503 at
+ * `/.well-known/foundry-release.json`, so a publish from it is refused
+ * before any commit (#386). The message stays `release_marker_unavailable`.
+ */
+export class ReleaseMarkerUnavailableError extends Error {
+  constructor() {
+    super("release_marker_unavailable");
+    this.name = "ReleaseMarkerUnavailableError";
+  }
+}
+
 export type GitHubContentPublisherEnvironment = Readonly<{
   FOUNDRY_GITHUB_APP_ID?: string;
   FOUNDRY_GITHUB_INSTALLATION_ID?: string;
@@ -937,7 +950,7 @@ export function createGitHubContentPublisher({
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
-      throw new Error("release_marker_unavailable");
+      throw new ReleaseMarkerUnavailableError();
     }
     const marker: unknown = await response.json();
     return (
