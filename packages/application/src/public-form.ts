@@ -243,7 +243,6 @@ export type AcceptPublicFormCommand = Readonly<{
   pageLanguage?: string;
 }>;
 
-
 export type PublicFormApplication = Readonly<{
   commands: Readonly<{
     accept(
