@@ -287,6 +287,92 @@ describe("the post composer save (#398)", () => {
     });
   });
 
+  describe("a create's translations (#398 review)", () => {
+    const newId = createBlogPostId("00000000-0000-4000-8000-000000000401");
+    const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _target, ...fields } =
+      post(newId, "harbour-walk", "Harbour walk");
+
+    async function create(
+      translations: Parameters<ReturnType<typeof createContentRevisionApplication>["commands"]["createBlogPost"]>[0]["translations"],
+      key: string,
+    ) {
+      const { revisions, saved } = await savedSite();
+      const result = await revisions.commands
+        .createBlogPost({
+          actorId: editorId,
+          workspaceId,
+          siteId: saved.definition.site.id,
+          schemaVersion: saved.definition.schemaVersion,
+          baseRevision: saved.revision,
+          post: { id: newId, ...fields },
+          ...(translations === undefined ? {} : { translations }),
+          idempotencyKey: key,
+        })
+        .catch((caught: unknown) => caught);
+      const current = await revisions.queries.getCurrent();
+      return { result, current, saved };
+    }
+
+    it("refuses a clear of another post's main image description, and writes nothing", async () => {
+      const { result, current, saved } = await create(
+        { edits: [], cleared: [{ language: "fr", path: `${firstId}.mainImage.alt` }] },
+        "post-composer-create-other-clear",
+      );
+      expect(result).toBeInstanceOf(Error);
+      expect(current.revision).toBe(saved.revision);
+      expect(current.definition).toEqual(saved.definition);
+    });
+
+    it("refuses an edit of another post's text, and writes nothing", async () => {
+      const { result, current, saved } = await create(
+        {
+          edits: [{ path: `${firstId}.title`, format: "plainText", value: "Autre", language: "fr" }],
+          cleared: [],
+        },
+        "post-composer-create-other-edit",
+      );
+      expect(result).toBeInstanceOf(Error);
+      expect(current.definition).toEqual(saved.definition);
+    });
+
+    it("refuses a default-language edit, and writes nothing", async () => {
+      const { result, current, saved } = await create(
+        {
+          edits: [{ path: `${newId}.title`, format: "plainText", value: "Another title" }],
+          cleared: [],
+        },
+        "post-composer-create-default-edit",
+      );
+      expect(result).toBeInstanceOf(Error);
+      expect(current.definition).toEqual(saved.definition);
+    });
+
+    it("refuses an edit in a language the site does not have, and writes nothing", async () => {
+      const { result, current, saved } = await create(
+        {
+          edits: [{ path: `${newId}.title`, format: "plainText", value: "Hafenweg", language: "de" }],
+          cleared: [],
+        },
+        "post-composer-create-unknown-language",
+      );
+      expect(result).toBeInstanceOf(Error);
+      expect(current.definition).toEqual(saved.definition);
+    });
+
+    it("writes the new post's French title", async () => {
+      const { result } = await create(
+        {
+          edits: [{ path: `${newId}.title`, format: "plainText", value: "Promenade au port", language: "fr" }],
+          cleared: [],
+        },
+        "post-composer-create-own-french",
+      );
+      expect(result).not.toBeInstanceOf(Error);
+      const stored = postIn((result as { definition: SiteDefinition }).definition, newId);
+      expect(stored.translations?.fr?.[`${newId}.title`]?.value).toBe("Promenade au port");
+    });
+  });
+
   describe("This post in", () => {
     async function savedLanguages(
       languages: ReadonlyArray<string> | undefined,
@@ -319,6 +405,11 @@ describe("the post composer save (#398)", () => {
 
     it("stores a list that names every site language as no list", async () => {
       const saved = await savedLanguages(["en", "fr"]);
+      expect("languages" in saved).toBe(false);
+    });
+
+    it("stores no list when English is turned on for a French-only post (#398 review)", async () => {
+      const saved = await savedLanguages(["en", "fr"], ["fr"]);
       expect("languages" in saved).toBe(false);
     });
 

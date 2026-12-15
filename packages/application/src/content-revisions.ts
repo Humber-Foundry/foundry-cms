@@ -1396,8 +1396,9 @@ export function createContentRevisionApplication({
 
   /**
    * Refuse a translation write of a post that touches anything but that
-   * post's translations: a default-language edit, or a text of another post,
-   * a page or the site. So a save of one post never changes another one, for
+   * post's translations: a default-language edit, a language that is not one
+   * of the site's other languages, or a text of another post, a page or the
+   * site. The edit and the create of a post both run it. So a save of one post never changes another one, for
    * example by clearing its main image description (#398).
    *
    * A clear names a translation of the stored draft (`stored`). A write
@@ -1418,19 +1419,19 @@ export function createContentRevisionApplication({
       );
     const storedPaths = ofPost(stored);
     const writtenPaths = ofPost(written);
-    const { default: defaultLanguage } = stored.site.languages;
+    const { languages } = stored.site;
     const errors: Record<string, string> = {};
     for (const edit of translations.edits) {
       if (
         !writtenPaths.has(edit.path) ||
         edit.language === undefined ||
-        edit.language === defaultLanguage
+        !isTranslationLanguage(languages, edit.language)
       ) {
         errors[edit.path] = "This save can only write translations of this post.";
       }
     }
-    for (const { path } of translations.cleared) {
-      if (!storedPaths.has(path)) {
+    for (const { language, path } of translations.cleared) {
+      if (!storedPaths.has(path) || !isTranslationLanguage(languages, language)) {
         errors[path] = "This save can only clear translations of this post.";
       }
     }
@@ -1994,13 +1995,21 @@ export function createContentRevisionApplication({
                   command.post,
                   isDefinition,
                 );
-                return command.translations === undefined
-                  ? created
-                  : startedBlogPostDefinition(
-                      created,
-                      command.post.id,
-                      command.translations,
-                    );
+                if (command.translations === undefined) return created;
+                // The same check as an edit, for the new post (#398). The
+                // new post has no stored translations, so a create clears
+                // nothing.
+                requirePostTranslations(
+                  definition,
+                  created,
+                  command.post.id,
+                  command.translations,
+                );
+                return startedBlogPostDefinition(
+                  created,
+                  command.post.id,
+                  command.translations,
+                );
               },
               blogTransitions: [
                 {
