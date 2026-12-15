@@ -3162,9 +3162,9 @@ describe("production MCP HTTP runtime", () => {
   });
 
   it("hands an in-flight audit to deferred Worker work before timing out", async () => {
-    // The test controls the deadline with fake timers. The deadline fires
-    // only after the audit has started, so machine load cannot change which
-    // step the deadline interrupts.
+    // The test controls every request deadline with fake timers. The
+    // deadline fires only after the audit has started, so machine load
+    // cannot change which step the deadline interrupts.
     const requestTimeoutMs = 10;
     let auditStarted: (() => void) | undefined;
     const auditHasStarted = new Promise<void>((resolve) => {
@@ -3181,11 +3181,13 @@ describe("production MCP HTTP runtime", () => {
         await stalledAudit;
       },
     });
-    const { accessToken } = await authorizeAndExchange(state.runtime);
-    await initializeMcpSession(state.runtime, accessToken);
-
+    // Fake timers start before session setup, so no request deadline can
+    // fire until the test moves the clock.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
+      const { accessToken } = await authorizeAndExchange(state.runtime);
+      await initializeMcpSession(state.runtime, accessToken);
+
       let responseSettled = false;
       const pendingResponse = state.runtime
         .fetch(
@@ -3257,11 +3259,13 @@ describe("production MCP HTTP runtime", () => {
         auditsStarted += 1;
       },
     });
-    const { accessToken } = await authorizeAndExchange(state.runtime);
-    await initializeMcpSession(state.runtime, accessToken);
-
+    // Fake timers start before session setup, so no request deadline can
+    // fire until the test moves the clock.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
+      const { accessToken } = await authorizeAndExchange(state.runtime);
+      await initializeMcpSession(state.runtime, accessToken);
+
       const pendingResponse = state.runtime.fetch(
         rpcRequest(accessToken, {
           jsonrpc: "2.0",
