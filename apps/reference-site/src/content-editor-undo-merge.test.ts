@@ -79,8 +79,8 @@ function autosave(state: ContentEditorState, revision: number): ContentEditorSta
   });
 }
 
-// The three notices the foreman chose for #339.
-const notice =
+// The three notices for #339.
+const undoNotice =
   "Another tab saved changes to your draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.";
 const redoNotice =
   "Another tab saved changes to your draft. Redo is not available, because a change you undid changed the same part of the page.";
@@ -165,7 +165,7 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(merged.status).toBe("saved");
     expect(text(merged.workingDefinition, title)).toBe("a2");
     expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(notice);
+    expect(merged.historyNotice).toBe(undoNotice);
   });
 
   it("keeps a nearer undo step when an older one is dropped", () => {
@@ -186,7 +186,7 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     });
     expect(merged.status).toBe("dirty");
     expect(merged.past).toHaveLength(1);
-    expect(merged.historyNotice).toBe(notice);
+    expect(merged.historyNotice).toBe(undoNotice);
 
     const undone = contentEditorReducer(merged, { type: "undo" });
     expect(text(undone.workingDefinition, title)).toBe("a2");
@@ -275,7 +275,7 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(merged.status).toBe("saved");
     expect(french(merged.workingDefinition, title)).toBe("Titre 2");
     expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(notice);
+    expect(merged.historyNotice).toBe(undoNotice);
   });
 
   it("still clears the history when the merge itself conflicts", () => {
@@ -365,7 +365,7 @@ describe("how long the notice about dropped steps stays (#339)", () => {
       definition: savedElsewhere(saved.persistedDefinition, { path: title, value: "a2" }),
       revision: 3,
     });
-    expect(merged.historyNotice).toBe(notice);
+    expect(merged.historyNotice).toBe(undoNotice);
     return merged;
   }
 
@@ -393,7 +393,7 @@ describe("how long the notice about dropped steps stays (#339)", () => {
       definition: savedElsewhere(saved.persistedDefinition, { path: title, value: "a2" }),
       revision: 3,
     });
-    expect(merged.historyNotice).toBe(notice);
+    expect(merged.historyNotice).toBe(undoNotice);
     expect(merged.future).toHaveLength(1);
 
     const redone = contentEditorReducer(merged, { type: "redo" });
@@ -442,6 +442,6 @@ describe("how long the notice about dropped steps stays (#339)", () => {
     });
     expect(text(second.workingDefinition, quote)).toBe("q2");
     expect(second.past).toEqual([]);
-    expect(second.historyNotice).toBe(notice);
+    expect(second.historyNotice).toBe(undoNotice);
   });
 });

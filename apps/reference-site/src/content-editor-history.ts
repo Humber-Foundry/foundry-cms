@@ -468,10 +468,9 @@ function rebaseStep(
 }
 
 /**
- * The steps, nearest first, merged onto a revision saved elsewhere. The
- * steps are a chain: Undo reaches a step only through every nearer one. So
- * the first step that cannot be merged ends the list, and every step past
- * it is dropped too.
+ * The steps, nearest first, merged onto a revision saved elsewhere. Undo
+ * reaches a step only through every nearer one. So the first step that
+ * cannot be merged ends the list, and every step past it is dropped too.
  *
  * A merged step that is the same as the nearer one is left out: the other
  * tab saved that change too, so going back to it would change nothing.

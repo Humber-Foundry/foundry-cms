@@ -2338,8 +2338,9 @@ export function ContentEditor({
     </>
   );
 
-  // Undo or Redo steps a save from another tab took away (#339). Both the
-  // screen with the canvas and the screen without it show it.
+  // The notice that some Undo or Redo steps were dropped when another tab's
+  // save merged (#339). The screen with the canvas and the screen without
+  // it both show it.
   const historyNoticeNode =
     state.historyNotice === undefined ? null : (
       <p role="status" aria-live="polite" className="editor-message">
