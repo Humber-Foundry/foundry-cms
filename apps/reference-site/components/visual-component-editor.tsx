@@ -1192,6 +1192,51 @@ function LanguageSync({
 }
 
 /**
+ * Draws another tab's merged text on the canvas in place (#427). The editor
+ * counts each merge that changed the draft; at a new count the canvas takes
+ * the page again through the same path as a language switch. The sections
+ * keep their ids, so nothing is rebuilt: the selection stays, and a text
+ * with the caret keeps its words and its caret (`InlineText` does not
+ * rewrite a text that has focus).
+ *
+ * A field in the side panel with the caret is a controlled input, and a new
+ * value would move its caret. Those fields send each keystroke at once, so
+ * the redraw waits until the field loses focus, and nothing is lost.
+ */
+function MergeSync({
+  mergeVersion,
+  getPage,
+  panelRef,
+}: {
+  mergeVersion: number;
+  getPage(): SitePage;
+  panelRef: { current: HTMLElement | null };
+}) {
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const drawn = useRef(mergeVersion);
+  useEffect(() => {
+    if (drawn.current === mergeVersion) return;
+    const redraw = () => {
+      drawn.current = mergeVersion;
+      dispatch({
+        type: "setData",
+        data: definitionToPuckData(getPage(), installedPageComponentRegistry) as Data,
+      });
+    };
+    const active = panelRef.current?.ownerDocument.activeElement;
+    if (
+      (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+      panelRef.current?.contains(active) === true
+    ) {
+      active.addEventListener("blur", redraw, { once: true });
+      return () => active.removeEventListener("blur", redraw);
+    }
+    redraw();
+  }, [dispatch, getPage, mergeVersion, panelRef]);
+  return null;
+}
+
+/**
  * Notes the owner's place on the canvas before a language switch changes the
  * page, and puts it back after.
  *
@@ -1540,6 +1585,7 @@ export function VisualComponentEditor({
   onSectionAdded = ignoreSectionAdded,
   onTextFocus = ignoreTextFocus,
   missingTextHighlight,
+  mergeVersion = 0,
 }: {
   definition: SiteDefinition;
   /**
@@ -1606,6 +1652,11 @@ export function VisualComponentEditor({
   onTextFocus?(fieldPath: string): void;
   /** Brings one text in front of the owner ("Next missing text"). */
   missingTextHighlight?: MissingTextHighlightControl;
+  /**
+   * Goes up by one when another tab's save merged and changed the draft
+   * (#427). The canvas then draws the merged text in place.
+   */
+  mergeVersion?: number;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -1771,6 +1822,11 @@ export function VisualComponentEditor({
               language={language}
               getPage={getPage}
               canvasLanguage={canvasLanguage}
+            />
+            <MergeSync
+              mergeVersion={mergeVersion}
+              getPage={getPage}
+              panelRef={panelRef}
             />
             <MissingTextSelection />
             <EndHighlightOnAction doc={document} />

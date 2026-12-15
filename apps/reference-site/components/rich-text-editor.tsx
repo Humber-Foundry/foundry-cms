@@ -19,6 +19,10 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { MediaPicker } from "./media-picker";
+import {
+  changedElsewhereMessage,
+  useOtherTabTextLabel,
+} from "../src/changed-elsewhere-message";
 import type { EditorMediaContext } from "./change-photo-field";
 import {
   serializeSupportedTipTapDocument,
@@ -66,6 +70,8 @@ export function RichTextEditor({
 } & RichTextEditorAccessibleName) {
   const [validationMessage, setValidationMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  // True while another tab's text waits behind the caret (#427).
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   const validationMessageId = `${id}-validation`;
   const editorDescribedBy =
     validationMessage === ""
@@ -174,19 +180,60 @@ export function RichTextEditor({
     validationMessage,
   ]);
 
+  /** Shows the value from outside in the editor. */
+  function showValue() {
+    if (editor === null) {
+      return;
+    }
+    setChangedElsewhere(false);
+    const current = serializeSupportedTipTapDocument(editor.getJSON());
+    if (current !== null && current === latestValue.current) {
+      return;
+    }
+    editor.commands.setContent(
+      toTipTapDocument(parseSerializedRichTextDocument(latestValue.current)),
+      { emitUpdate: false },
+    );
+    setValidationMessage("");
+    reportLocalValidation(false);
+  }
+
+  // A value from outside (undo, a recovered save, another tab's save) is
+  // drawn at once, except while the owner has the caret in the text: the
+  // text under the caret is not rewritten. A message then says another tab
+  // changed it, with a button that loads it, and the text is loaded when
+  // the owner leaves it (#427). Every keystroke is sent at once, so the
+  // owner has nothing unsent here.
   useLayoutEffect(() => {
     if (editor === null) {
       return;
     }
     const current = serializeSupportedTipTapDocument(editor.getJSON());
-    if (current === null || current !== value) {
-      editor.commands.setContent(toTipTapDocument(document), {
-        emitUpdate: false,
-      });
-      setValidationMessage("");
-      reportLocalValidation(false);
+    if (current !== null && current === value) {
+      setChangedElsewhere(false);
+      return;
     }
+    if (editor.isFocused && current !== null) {
+      setChangedElsewhere(true);
+      return;
+    }
+    showValue();
+    // showValue reads the latest value through a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [document, editor, value]);
+
+  useEffect(() => {
+    if (editor === null || !changedElsewhere) {
+      return;
+    }
+    const onBlur = () => showValue();
+    editor.on("blur", onBlur);
+    return () => {
+      editor.off("blur", onBlur);
+    };
+    // showValue reads the latest value through a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changedElsewhere, editor]);
 
   function setLink() {
     if (editor === null) {
@@ -304,6 +351,19 @@ export function RichTextEditor({
         )}
       </div>
       <EditorContent editor={editor} />
+      {changedElsewhere ? (
+        <p className="rich-text-changed-elsewhere" data-changed-elsewhere="" role="status">
+          {changedElsewhereMessage}{" "}
+          <button
+            type="button"
+            // The caret stays in the text until the owner chooses.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={showValue}
+          >
+            {useOtherTabTextLabel}
+          </button>
+        </p>
+      ) : null}
       {validationMessage === "" ? null : (
         <small id={validationMessageId} role="alert">{validationMessage}</small>
       )}

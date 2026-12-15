@@ -1,7 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
+
+import {
+  changedElsewhereMessage,
+  useOtherTabTextLabel,
+} from "@/src/changed-elsewhere-message";
 
 /**
  * The text to write into an editable text so that it shows `value` (#357).
@@ -30,6 +35,13 @@ function valueFromText(text: string): string {
  * element is uncontrolled: React sets the text once and never reconciles it,
  * because re-rendering a contentEditable's children throws the caret away.
  * The value commits on blur, or on Enter for single-line fields.
+ *
+ * Another tab's save can change the value while the text has the caret
+ * (#427). The text under the caret is then not rewritten. A message on the
+ * text says another tab changed it, with a button that loads the other
+ * tab's text. When the owner leaves the text with nothing typed, it shows
+ * the other tab's text. When the owner typed, the typed text is saved as
+ * one normal edit, so Undo brings the other tab's text back.
  *
  * One click is enough: the text is editable before its section is selected, so
  * the click that lands here places the caret, and taking focus selects the
@@ -80,7 +92,15 @@ export function InlineText({
   onSelectSection?(): void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const messageRef = useRef<HTMLSpanElement>(null);
+  // The value the text showed or sent last. A visit that ends with this
+  // text still in place sends nothing.
   const lastCommitted = useRef(value);
+  // The latest value from the editor, for the handlers.
+  const latestValue = useRef(value);
+  latestValue.current = value;
+  // True while another tab's text for this field waits behind the caret.
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   // Set by the input event, which the browser sends for every change the
   // owner makes: typing, deleting, pasting, undo, and IME input. A visit
   // with no input commits nothing, whatever the read gives (#357).
@@ -96,20 +116,53 @@ export function InlineText({
     return registerOverlayPortal(ref.current, { disableDrag: true });
   }, []);
 
+  // The message holds a button, so the canvas must let it take a click.
+  useEffect(() => {
+    if (!changedElsewhere || messageRef.current === null) return;
+    return registerOverlayPortal(messageRef.current, { disableDrag: true });
+  }, [changedElsewhere]);
+
   // The DOM owns the text while it has focus; outside of that, external
-  // changes to the value (undo, a recovered save) are written through so the
-  // page never shows stale words.
+  // changes to the value (undo, a recovered save, another tab's save) are
+  // written through so the page never shows stale words.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (
-      element !== null &&
-      element.ownerDocument.activeElement !== element &&
-      element.textContent !== textForValue(value)
-    ) {
-      element.textContent = textForValue(value);
+    if (element === null) return;
+    if (element.ownerDocument.activeElement !== element) {
+      if (element.textContent !== textForValue(value)) {
+        element.textContent = textForValue(value);
+      }
       lastCommitted.current = value;
+      setChangedElsewhere(false);
+      return;
     }
+    // The text has the caret. A new value that the text already shows, or
+    // that it started from, is no change made elsewhere.
+    if (value === lastCommitted.current) {
+      setChangedElsewhere(false);
+      return;
+    }
+    if (readValue() === value) {
+      lastCommitted.current = value;
+      setChangedElsewhere(false);
+      return;
+    }
+    setChangedElsewhere(true);
+    // readValue reads the element only, so it is left out of the dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
+
+  /** Shows the editor's value in the text and takes it as the start. */
+  const showLatest = () => {
+    const element = ref.current;
+    const latest = latestValue.current;
+    if (element !== null && element.textContent !== textForValue(latest)) {
+      element.textContent = textForValue(latest);
+    }
+    lastCommitted.current = latest;
+    changed.current = false;
+    setChangedElsewhere(false);
+  };
 
   // plaintext-only keeps pasted markup out. Assigning it throws where it is
   // unsupported (older Firefox); plain contentEditable is the fallback, and
@@ -163,20 +216,23 @@ export function InlineText({
   };
 
   const commit = () => {
-    if (!changed.current) return;
-    changed.current = false;
-    const next = readValue();
-    // An edit the owner then removed leaves the stored value as it was.
-    if (next === lastCommitted.current) return;
-    if (onCommit(next)) {
-      lastCommitted.current = next;
-      return;
+    if (changed.current) {
+      const next = readValue();
+      // An edit the owner then removed leaves the stored value as it was. A
+      // text that already says what the editor holds sends nothing.
+      if (next !== lastCommitted.current && next !== latestValue.current) {
+        changed.current = false;
+        if (onCommit(next)) {
+          lastCommitted.current = next;
+          setChangedElsewhere(false);
+          return;
+        }
+      }
     }
-    // The schema refused the value (for example, emptied text); the page
-    // keeps showing what it will actually publish.
-    if (ref.current !== null) {
-      ref.current.textContent = textForValue(lastCommitted.current);
-    }
+    // Nothing to send, or the schema refused the value (for example,
+    // emptied text): the page keeps showing what it will actually publish,
+    // which can be another tab's text.
+    showLatest();
   };
 
   const text = (
@@ -239,18 +295,44 @@ export function InlineText({
           event.currentTarget.blur();
         }
         if (event.key === "Escape") {
-          if (ref.current !== null) {
-            ref.current.textContent = textForValue(lastCommitted.current);
-          }
+          showLatest();
           event.currentTarget.blur();
         }
       }}
     />
   );
-  if (needsTranslation === undefined && outOfDateMark === undefined) return text;
+  const message = changedElsewhere ? (
+    <span
+      ref={messageRef}
+      className="inline-text-changed-elsewhere"
+      data-changed-elsewhere=""
+      role="status"
+    >
+      {changedElsewhereMessage}{" "}
+      <button
+        type="button"
+        // The caret stays in the text: a press here must not end the visit,
+        // or the owner's typing would be sent first.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          // Some of this text lives inside real links; the press must not
+          // follow the link.
+          event.preventDefault();
+          event.stopPropagation();
+          showLatest();
+        }}
+      >
+        {useOtherTabTextLabel}
+      </button>
+    </span>
+  ) : null;
+  if (needsTranslation === undefined && outOfDateMark === undefined && message === null) {
+    return text;
+  }
   return (
     <>
       {text}
+      {message}
       {/* The mark is outside the editable text, so typing never touches it.
         * The text's own name already says it, so screen readers skip this. */}
       {needsTranslation === undefined ? null : (
