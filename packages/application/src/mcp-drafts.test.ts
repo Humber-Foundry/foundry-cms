@@ -4717,13 +4717,19 @@ describe("MCP refusals in plain words", () => {
         language: "fr",
       }),
     ).rejects.toMatchObject(refusal);
+    // A read is out of scope: the translation list keeps its own words.
     await expect(
       fixtureValue.application.listTranslations(
         fixtureValue.activePrincipal,
         { workspaceId, language: "fr" },
         context,
       ),
-    ).rejects.toMatchObject(refusal);
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "translation_language_invalid",
+      message:
+        'This site holds no translations in fr. Read foundry://site for its languages; the default language is written without "language".',
+    });
     await expect(
       fixtureValue.application.createBlogPost(
         fixtureValue.activePrincipal,

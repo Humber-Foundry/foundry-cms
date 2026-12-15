@@ -123,7 +123,8 @@ runtime's language data, never from the request; a tag it cannot name is
 written as "That language". The refusal keeps its own `reason`:
 `translation_language_invalid`, `page_language_unknown`,
 `page_section_language_unknown`, or the blog's `schema_invalid` for a post's
-`languages`.
+`languages`. A read keeps its own words: `foundry.translation.list` and the
+site and content reads say the site holds no such language.
 
 Stable error codes:
 

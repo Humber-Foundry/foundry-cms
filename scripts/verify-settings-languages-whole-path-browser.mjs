@@ -21,10 +21,12 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  * 5. The public home page still shows English, because the draft is not
  *    published.
  * 6. An MCP client opens a new draft workspace. That draft starts from the
- *    published site, which has English only, so `foundry.translation.list`
- *    refuses French. The refusal names French in plain words and says the
- *    owner must publish the language change (#382). The name comes from
- *    `Intl.DisplayNames`, so this step proves that lookup in workerd.
+ *    published site, which has English only, so a French
+ *    `foundry.content.patch` is refused. The refusal names French in plain
+ *    words and says the owner must publish the language change (#382). The
+ *    name comes from `Intl.DisplayNames`, so this step proves that lookup in
+ *    workerd. The draft revision does not change. `foundry.translation.list`
+ *    is a read, so it keeps its own refusal words.
  *
  * `verify-mcp-tool-call-whole-path.mjs` checks the other MCP draft writes
  * on the built Worker. The browser test
@@ -253,8 +255,10 @@ try {
         }
 
         // 6. An MCP draft starts from the published site, so French is not
-        // on for it yet. The Worker names the language in plain words
-        // (#382). This proves the language name lookup in workerd.
+        // on for it yet. A French write is refused, and the Worker names the
+        // language in plain words (#382). This proves the language name
+        // lookup in workerd. The refused write changes nothing, and the
+        // translation list, a read, keeps its own words.
         const send = await connectMcp(harness, visitor.context().request, {
           scope: "site.read content.draft",
         });
@@ -263,22 +267,69 @@ try {
           arguments: { expectedRevision: 0, idempotencyKey: randomUUID() },
         });
         const workspaceId = opened?.result?.structuredContent?.result?.workspaceId;
-        if (opened?.result?.isError !== false || typeof workspaceId !== "string") {
+        const openedRevision =
+          opened?.result?.structuredContent?.result?.revision;
+        if (
+          opened?.result?.isError !== false ||
+          typeof workspaceId !== "string" ||
+          typeof openedRevision !== "number"
+        ) {
           throw new Error(`mcp_workspace_open_failed:${JSON.stringify(opened)}`);
         }
-        const listed = await send(3, "tools/call", {
+        const patched = await send(3, "tools/call", {
+          name: "foundry.content.patch",
+          arguments: {
+            workspaceId,
+            expectedRevision: openedRevision,
+            idempotencyKey: randomUUID(),
+            operations: [
+              {
+                op: "set",
+                field: "section_hero.title",
+                value: "Un titre en français",
+                language: "fr",
+              },
+            ],
+          },
+        });
+        const patchError = patched?.result?.structuredContent?.error;
+        if (
+          patched?.result?.isError !== true ||
+          patchError?.code !== "VALIDATION_FAILED" ||
+          patchError?.reason !== "translation_language_invalid" ||
+          patchError?.message !==
+            "French is not on in the published site yet. Ask the owner to publish the language change."
+        ) {
+          throw new Error(
+            `mcp_language_not_on_refusal_changed:${JSON.stringify(patched)}`,
+          );
+        }
+        const workspace = await send(4, "tools/call", {
+          name: "foundry.workspace.get",
+          arguments: { workspaceId },
+        });
+        const state = workspace?.result?.structuredContent?.result?.state;
+        if (
+          workspace?.result?.isError !== false ||
+          state?.currentRevision !== openedRevision
+        ) {
+          throw new Error(
+            `mcp_refused_language_write_changed_the_draft:${JSON.stringify(workspace)}`,
+          );
+        }
+        const listed = await send(5, "tools/call", {
           name: "foundry.translation.list",
           arguments: { workspaceId, language: "fr" },
         });
-        const mcpDraftNamesTheLanguageThatIsNotOn =
-          listed?.result?.isError === true &&
-          listed.result.structuredContent?.error?.reason ===
-            "translation_language_invalid" &&
-          listed.result.structuredContent?.error?.message ===
-            "French is not on in the published site yet. Ask the owner to publish the language change.";
-        if (!mcpDraftNamesTheLanguageThatIsNotOn) {
+        const listError = listed?.result?.structuredContent?.error;
+        if (
+          listed?.result?.isError !== true ||
+          listError?.reason !== "translation_language_invalid" ||
+          listError?.message !==
+            'This site holds no translations in fr. Read foundry://site for its languages; the default language is written without "language".'
+        ) {
           throw new Error(
-            `mcp_language_not_on_refusal_changed:${JSON.stringify(listed)}`,
+            `mcp_translation_list_refusal_changed:${JSON.stringify(listed)}`,
           );
         }
 

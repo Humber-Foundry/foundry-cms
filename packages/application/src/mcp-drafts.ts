@@ -635,18 +635,23 @@ function languageNotOnSentence(tag: string): string {
   return `${name} is not on in the published site yet. Ask the owner to publish the language change.`;
 }
 
+/**
+ * Refuse a language the site cannot hold a translation in. `use` says whether
+ * a write or a read asked. Only a write that names a language that is not on
+ * gets the plain-words sentence (#382); a read, and a write in the default
+ * language, keep the sentence they had before.
+ */
 function requireTranslationLanguage(
   definition: SiteDefinition,
   language: string,
+  use: "write" | "read",
 ): void {
   if (isTranslationLanguage(definition.site.languages, language)) return;
-  // The default language is on; it is written without "language". The tag
-  // is the site's own default here, not something only the request named.
   throw new McpReadError(
     "VALIDATION_FAILED",
-    language === definition.site.languages.default
-      ? `This site holds no translations in ${language}. Read foundry://site for its languages; the default language is written without "language".`
-      : languageNotOnSentence(language),
+    use === "write" && language !== definition.site.languages.default
+      ? languageNotOnSentence(language)
+      : `This site holds no translations in ${language}. Read foundry://site for its languages; the default language is written without "language".`,
     { reason: translationLanguageInvalidReason },
   );
 }
@@ -1000,7 +1005,7 @@ function postTranslationChanges(
   language: string,
   pageComponents: PageComponentRegistry,
 ) {
-  requireTranslationLanguage(definition, language);
+  requireTranslationLanguage(definition, language, "write");
   const view = editorLanguageView(definition, language, pageComponents).definition;
   const shown = view.blog.posts.find(({ id }) => id === postId);
   if (shown === undefined) return { edits: [], cleared: [] };
@@ -1199,7 +1204,7 @@ function contentPatch(
   };
   for (const operation of operations) {
     if (operation.op === "clear_translation") {
-      requireTranslationLanguage(working, operation.language);
+      requireTranslationLanguage(working, operation.language, "write");
       translatablePath(operation.field);
       working = clearTranslation(working, operation.language, operation.field);
       continue;
@@ -1214,7 +1219,7 @@ function contentPatch(
         updateEditableSiteField(working, edit!, pageComponents) ?? working;
       continue;
     }
-    requireTranslationLanguage(working, operation.language);
+    requireTranslationLanguage(working, operation.language, "write");
     translatablePath(operation.field);
     // A `set` writes `basis` again from the English at this point of the
     // patch, so the same text confirms a translation that was out of date
@@ -1759,7 +1764,7 @@ export function createMcpDraftApplication({
           );
           assertSite(current, principal.siteId);
           const { definition } = current;
-          requireTranslationLanguage(definition, input.language);
+          requireTranslationLanguage(definition, input.language, "read");
           const labels = new Map(
             listEditableSiteFields(definition, pageComponents).map(
               ({ path, label }) => [path, label],
@@ -2218,7 +2223,7 @@ export function createMcpDraftApplication({
           };
           const { definition } = await application.queries.getCurrent();
           const written = namesOtherLanguage(definition, input.language)
-            ? (requireTranslationLanguage(definition, input.language),
+            ? (requireTranslationLanguage(definition, input.language, "write"),
               postStartedInLanguage(
                 definition,
                 post,
