@@ -87,9 +87,9 @@ function autosave(state: ContentEditorState, revision: number): ContentEditorSta
 const undoNotice =
   "Another tab saved changes to your draft. Undo cannot go back past them, because an earlier change of yours changed the same part of the page.";
 const redoNotice =
-  "Another tab saved changes to your draft. Redo is not available, because a change you undid changed the same part of the page.";
+  "Another tab saved changes to your draft. Some changes you undid cannot be redone, because the other tab changed the same part of the page.";
 const bothNotice =
-  "Another tab saved changes to your draft. Undo cannot go back past them, and Redo is not available, because you and the other tab changed the same part of the page.";
+  "Another tab saved changes to your draft. Undo cannot go back past them, and some changes you undid cannot be redone, because the other tab changed the same part of the page.";
 
 describe("undo after another tab's save merges without a conflict (#339)", () => {
   it("keeps the default-language undo step, and undo and redo work on the merged draft", () => {
@@ -202,7 +202,7 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(contentEditorReducer(undone, { type: "undo" })).toBe(undone);
   });
 
-  it("drops a redo step that would write over the other tab's change, and says Redo is not available", () => {
+  it("drops a redo step that would write over the other tab's change, and says some changes cannot be redone", () => {
     const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
     // The redo step holds "a1"; the working draft is back at the confirmed
     // title.
@@ -226,6 +226,33 @@ describe("undo after another tab's save merges without a conflict (#339)", () =>
     expect(text(merged.workingDefinition, title)).toBe("a2");
     expect(merged.future).toEqual([]);
     expect(merged.historyNotice).toBe(redoNotice);
+  });
+
+  it("keeps a nearer redo step when a farther one is dropped, and says so", () => {
+    // Two edits, both undone. The nearer redo step brings back the title;
+    // the farther one also brings back the quote, which the other tab
+    // then changes.
+    const start = createContentEditorState({ definition: referenceSiteDefinition, revision: 1 });
+    let state = edit(start, { path: title, value: "Local headline" });
+    state = edit(state, { path: quote, value: "Local quote" });
+    state = contentEditorReducer(state, { type: "undo" });
+    state = contentEditorReducer(state, { type: "undo" });
+    expect(state.future).toHaveLength(2);
+
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: savedElsewhere(referenceSiteDefinition, {
+        path: quote,
+        value: "Quote from another tab",
+      }),
+      revision: 2,
+    });
+    expect(merged.future).toHaveLength(1);
+    expect(merged.historyNotice).toBe(redoNotice);
+
+    const redone = contentEditorReducer(merged, { type: "redo" });
+    expect(text(redone.workingDefinition, title)).toBe("Local headline");
+    expect(text(redone.workingDefinition, quote)).toBe("Quote from another tab");
   });
 
   it("keeps a French undo step when another tab changes English text", () => {

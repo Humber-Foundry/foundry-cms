@@ -572,17 +572,19 @@ function rebaseHistory(
 
 /**
  * What the owner is told when a merge dropped undo or redo steps (#339).
- * Redo goes forward, so it is named on its own.
+ * Redo goes forward, so it is named on its own. A merge can keep the
+ * nearer redo steps and drop only the farther ones, so the redo text says
+ * "some changes".
  */
 function historyNotice(
   dropped: Readonly<{ undo: boolean; redo: boolean }>,
 ): string {
   const opening = "Another tab saved changes to your draft.";
   if (dropped.undo && dropped.redo) {
-    return `${opening} Undo cannot go back past them, and Redo is not available, because you and the other tab changed the same part of the page.`;
+    return `${opening} Undo cannot go back past them, and some changes you undid cannot be redone, because the other tab changed the same part of the page.`;
   }
   return dropped.redo
-    ? `${opening} Redo is not available, because a change you undid changed the same part of the page.`
+    ? `${opening} Some changes you undid cannot be redone, because the other tab changed the same part of the page.`
     : `${opening} Undo cannot go back past them, because an earlier change of yours changed the same part of the page.`;
 }
 
