@@ -117,8 +117,10 @@ The check reads the one file and changes nothing. It prints
 `No section id is used more than once.` and exits 0, or it names each repeated
 id and every page that holds it, with the page id, and exits 1. Remove all but
 one of each repeated section in the file, then check again. It exits 2 when
-the file is not JSON, or has no list of pages with sections. It checks only
-the section ids, not the rest of the site definition. A stored draft is not changed by a sync
+the file cannot be loaded the way the site loads it: for example, it is not
+JSON, has an unsupported version, has a page at a reserved web address, or has
+no list of pages with sections. Exit 0 means only that no section id is used
+more than once. It does not check the rest of the site definition. A stored draft is not changed by a sync
 and needs no migration. On a draft that already repeats a section id, every content revision write is refused, and nothing is written to the draft. Photo replacement, crop and MCP photo placement (the media store), and publication through an older approval format, are not checked yet; #445 covers them. No installation is known to hold such a draft.
 
 Then run the sync:
