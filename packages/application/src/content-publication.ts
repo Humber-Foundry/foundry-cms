@@ -5,11 +5,13 @@ import {
   isShownInLanguage,
   isSiteDefinition,
   requireUniqueSiteFieldPaths,
+  sameLanguageSettings,
   serializeSiteDefinitionRichTextForPublication,
   serializeTranslatedRichTextForPublication,
   siteDefinitionSchema,
   type PageComponentRegistry,
   type SiteDefinition,
+  type SiteLanguages,
   type SitePage,
   type SiteDefinitionSchemaVersion,
   type StoredSiteDefinitionSchemaVersion,
@@ -26,7 +28,7 @@ import {
   type BlogPostArtifactFingerprint,
 } from "./blog-artifacts";
 import { canonicalJson, sha256Text } from "./deterministic-hash";
-import type { HumanMembershipId } from "./human-access";
+import { AccessDeniedError, type HumanMembershipId } from "./human-access";
 import type { McpLinkedPublicationAudit } from "./mcp-read";
 
 /** The schema version every current draft and approval is bound to. */
@@ -500,6 +502,23 @@ export class ContentPublicationIdempotencyError extends Error {
   constructor() {
     super("content_publication_idempotency_key_conflict");
     this.name = "ContentPublicationIdempotencyError";
+  }
+}
+
+/**
+ * A restore or a publish would change the site languages, the default
+ * language or the address mode, and the person is not the Owner (#376).
+ */
+export class ContentLanguageSettingsAuthorityError extends Error {
+  readonly code = "language_settings_owner_only";
+
+  constructor(action: "publish" | "restore") {
+    super(
+      action === "publish"
+        ? "Only the Owner can publish a change to the site languages."
+        : "Only the Owner can restore a version with different site languages.",
+    );
+    this.name = "ContentLanguageSettingsAuthorityError";
   }
 }
 
@@ -1233,6 +1252,8 @@ export function createContentPublicationApplication({
   isDefinition = isSiteDefinition,
   pageComponents = foundationPageComponentRegistry,
   now = () => new Date().toISOString(),
+  publishedSiteLanguages,
+  authorizeLanguageSettings,
 }: {
   store: ContentPublicationStore;
   revisions: ContentPublicationRevisionRepository;
@@ -1253,7 +1274,49 @@ export function createContentPublicationApplication({
    */
   pageComponents?: PageComponentRegistry;
   now?: () => string;
+  /**
+   * The language settings of the live site. An approval or a restore that
+   * would change them needs `authorizeLanguageSettings`. Required, so no
+   * caller can turn the check off by leaving it out (#376).
+   */
+  publishedSiteLanguages: SiteLanguages;
+  /**
+   * Checks that the person may change the site languages: the Owner only
+   * (`site.languages.manage`, #376). Without it, a change to the language
+   * settings is refused.
+   */
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
+  /**
+   * Refuse a definition whose language settings differ from the live site's,
+   * unless the person is the Owner. Approval is the step every publish goes
+   * through, so checking it there and at restore covers each path.
+   */
+  async function requireLanguageSettingsAuthority(
+    definition: SiteDefinition,
+    action: "publish" | "restore",
+  ): Promise<void> {
+    // Without the live settings no change can be ruled out, so the Owner
+    // check is needed (fail closed).
+    if (
+      publishedSiteLanguages !== undefined &&
+      sameLanguageSettings(definition.site.languages, publishedSiteLanguages)
+    ) {
+      return;
+    }
+    if (authorizeLanguageSettings === undefined) {
+      throw new ContentLanguageSettingsAuthorityError(action);
+    }
+    try {
+      await authorizeLanguageSettings();
+    } catch (error) {
+      if (error instanceof AccessDeniedError) {
+        throw new ContentLanguageSettingsAuthorityError(action);
+      }
+      throw error;
+    }
+  }
+
   async function artifactsForRevision(
     revision: ContentRevision,
     version: ContentSerializationVersion,
@@ -2012,6 +2075,7 @@ export function createContentPublicationApplication({
           input.workspaceId,
           input.revision,
         );
+        await requireLanguageSettingsAuthority(revision.definition, "publish");
         const approvedAt = now();
         return store.saveApproval({
           id: createContentApprovalId(
@@ -3080,6 +3144,7 @@ export function createContentPublicationApplication({
             "restore_artifact_mismatch",
           );
         }
+        await requireLanguageSettingsAuthority(definition, "restore");
         return draftRestorer.restore({
           ...input,
           definition,

@@ -226,6 +226,7 @@ function applicationFor({
   productionBaseCommit,
   initialDefinition,
   initialCreatedBy,
+  authorizeLanguageSettings,
 }: {
   workspaceId: ContentWorkspaceId;
   actorId: ContentActorId;
@@ -234,9 +235,11 @@ function applicationFor({
   productionBaseCommit: string;
   initialDefinition?: SiteDefinition;
   initialCreatedBy?: ContentActorId;
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
   return createContentRevisionApplication({
     siteDefinition: installedSiteDefinition,
+    authorizeLanguageSettings,
     pageComponents: installedPageComponentRegistry,
     isDefinition: isInstalledSiteDefinition,
     initialDefinition,
@@ -271,10 +274,19 @@ function cropsMatch(
   );
 }
 
+/**
+ * The content revision application for one workspace and actor. Give
+ * `authorizeLanguageSettings` only where a person signed in, so the command
+ * that changes the site languages can check that this person is the Owner.
+ * Without it, that command refuses every caller.
+ */
 export async function loadContentRevisionApplication(
   workspaceId: ContentWorkspaceId,
   actorId: ContentActorId,
   environmentOverride?: HumanAccessEnvironment,
+  { authorizeLanguageSettings }: {
+    authorizeLanguageSettings?: () => Promise<unknown>;
+  } = {},
 ) {
   if (
     process.env.NODE_ENV === "development" &&
@@ -319,6 +331,7 @@ export async function loadContentRevisionApplication(
       rendererVersion: localRuntime.__foundryLocalRendererVersion!,
       productionBaseCommit:
         `local-source:${localRuntime.__foundryLocalRendererVersion}`,
+      authorizeLanguageSettings,
     });
   }
 
@@ -344,6 +357,7 @@ export async function loadContentRevisionApplication(
     rendererVersion,
     productionBaseCommit,
     initialDefinition,
+    authorizeLanguageSettings,
   });
 }
 

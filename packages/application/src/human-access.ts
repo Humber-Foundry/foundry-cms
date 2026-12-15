@@ -72,7 +72,9 @@ export type HumanCapability =
   | "forms.data.manage"
   | "campaign.test.confirm"
   | "campaign.bulk.authorize"
-  | "analytics.read";
+  | "analytics.read"
+  /** Change the site languages and the address mode (#376). Owner only. */
+  | "site.languages.manage";
 
 export type ExternalIdentityBinding = Readonly<{
   issuer: string;
@@ -348,6 +350,7 @@ const roleCapabilities: Readonly<
     "campaign.test.confirm",
     "campaign.bulk.authorize",
     "analytics.read",
+    "site.languages.manage",
   ]),
   editor: new Set([
     "dashboard.view",

@@ -12,11 +12,11 @@ import {
 
 import type { ContentRevision } from "@humber-foundry/application";
 import {
-  languageName,
   applyLanguageViewChange,
   editorLanguageView,
   findPageById,
   isPageCompositionSlotId,
+  languageName,
   listEditableSiteFields,
   listTranslatableSiteFields,
   setSectionHiddenIn,
@@ -44,6 +44,7 @@ import {
   contentPublicationHistoryRefreshKey,
   contentPublicationPollDelay,
   loadContentPublication,
+  ownerOnlyRefusal,
   refreshContentPublication,
   sendContentPublicationAttempt,
 } from "../src/content-publication-client";
@@ -1702,6 +1703,13 @@ export function ContentEditor({
         mutationToken,
       });
       setMutationToken(result.mutationToken);
+      const refusal = ownerOnlyRefusal(result.body);
+      if (refusal !== null) {
+        // Only the Owner may publish a change to the site languages (#376).
+        pendingApprovalAttempt.current = null;
+        setMessage(refusal);
+        return null;
+      }
       if (
         !result.response.ok ||
         typeof result.body !== "object" ||

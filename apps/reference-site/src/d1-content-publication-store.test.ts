@@ -585,6 +585,7 @@ describe("D1 content publication store", () => {
 
     const createCommit = vi.fn();
     const application = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: {
         getRevision: (_workspaceId, revision) =>
@@ -800,6 +801,7 @@ describe("D1 content publication store", () => {
         ),
     );
     const publicationApplication = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store,
       revisions: {
         getRevision: (_workspaceId, revision) =>

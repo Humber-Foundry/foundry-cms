@@ -1,6 +1,7 @@
 import {
   AccessDeniedError,
   ContentApprovalInvalidError,
+  ContentLanguageSettingsAuthorityError,
   ContentPublicationValidationError,
   ContentRevisionConfigurationError,
   ContentWorkspaceAccessError,
@@ -133,6 +134,12 @@ function readCommand(
 }
 
 function domainErrorResponse(error: unknown): Response | null {
+  if (error instanceof ContentLanguageSettingsAuthorityError) {
+    return Response.json(
+      { error: error.code, message: error.message },
+      { status: 403 },
+    );
+  }
   if (error instanceof ContentApprovalInvalidError) {
     return Response.json(
       { error: error.code },
@@ -281,10 +288,19 @@ export async function POST(request: Request) {
             );
           }
           const actorId = createContentActorId(access.membership.id);
+          // A restore or an approval that changes the site languages needs
+          // the Owner (#376). The application asks for it only then.
+          const { application: humanAccess, identity: actor } = access;
+          const authorizeLanguageSettings = () =>
+            humanAccess.queries.requireCapability({
+              actor,
+              capability: "site.languages.manage",
+            });
           if (command.operation === "restore") {
             application = await loadContentPublicationRestoreApplication(
               createContentPublicationId(command.sourcePublicationId),
               actorId,
+              { authorizeLanguageSettings },
             );
           } else {
             await requireExistingContentWorkspaceAccess(
@@ -294,6 +310,9 @@ export async function POST(request: Request) {
             application = await loadContentPublicationApplication(
               workspaceId!,
               actorId,
+              undefined,
+              undefined,
+              { authorizeLanguageSettings },
             );
           }
         } catch (error) {

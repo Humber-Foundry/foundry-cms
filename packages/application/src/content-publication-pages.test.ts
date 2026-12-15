@@ -301,6 +301,7 @@ describe("publication over every page", () => {
     extra: Partial<Parameters<typeof createContentPublicationApplication>[0]> = {},
   ) {
     return createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
       store: createInMemoryContentPublicationStore(),
       revisions: repository,
       publisher,

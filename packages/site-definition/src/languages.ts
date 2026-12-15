@@ -881,16 +881,6 @@ export function setSectionHiddenIn(
   };
 }
 
-const englishLanguageNames = new Intl.DisplayNames(["en"], { type: "language" });
-
-/**
- * The English name of a language, such as "French" for `fr`. The dashboard
- * is English only in v1 (decision 10), so the name is always in English.
- */
-export function languageName(tag: string): string {
-  return englishLanguageNames.of(tag) ?? tag;
-}
-
 /** What the editor draws for one language. */
 export type EditorLanguageView = Readonly<{
   /**

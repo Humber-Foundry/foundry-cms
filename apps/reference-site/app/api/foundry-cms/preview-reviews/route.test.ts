@@ -134,6 +134,22 @@ describe("preview review endpoint", () => {
     });
   });
 
+  it("gives the approval the Owner check for the site languages (#376)", async () => {
+    await POST(
+      request({ operation: "approve", previewId, previewConfirmed: true }),
+    );
+    mocks.requireCapability.mockClear();
+
+    const { authorizeLanguageSettings } = mocks.loadApplication.mock
+      .calls[0]![4] as { authorizeLanguageSettings: () => Promise<unknown> };
+    await authorizeLanguageSettings();
+
+    expect(mocks.requireCapability).toHaveBeenCalledWith({
+      actor: identityContext.identity,
+      capability: "site.languages.manage",
+    });
+  });
+
   it("never approves from a GET", async () => {
     const response = await GET();
 

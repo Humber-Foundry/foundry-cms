@@ -532,6 +532,19 @@ describe("human access application", () => {
         capability: "campaign.bulk.authorize",
       }),
     ).resolves.toMatchObject({ role: "owner", status: "active" });
+    // Only an Owner changes the site languages (#376).
+    await expect(
+      application.queries.requireCapability({
+        actor: editorIdentity,
+        capability: "site.languages.manage",
+      }),
+    ).rejects.toEqual(new AccessDeniedError("capability_not_authorized"));
+    await expect(
+      application.queries.requireCapability({
+        actor: ownerIdentity,
+        capability: "site.languages.manage",
+      }),
+    ).resolves.toMatchObject({ role: "owner", status: "active" });
     await expect(
       application.queries.listActiveOwnerIdsForTestDelivery({
         actor: editorIdentity,

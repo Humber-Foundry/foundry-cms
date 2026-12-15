@@ -38,6 +38,9 @@ export default defineConfig({
   },
   test: {
     include: ["**/*.browser.test.tsx"],
+    // Each browser test starts and ends with empty IndexedDB and local
+    // storage (#266).
+    setupFiles: ["./apps/reference-site/src/test-support/browser-test-setup.ts"],
     browser: {
       enabled: true,
       headless: true,

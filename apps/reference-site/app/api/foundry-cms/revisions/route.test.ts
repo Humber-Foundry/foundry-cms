@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AccessDeniedError,
   ContentRevisionConflictError,
   ContentRevisionIdempotencyError,
   ContentRevisionStaleError,
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   republishBlogPost: vi.fn(),
   recordRejectedBlogPostCommand: vi.fn(),
   loadApplication: vi.fn(),
+  requiredCapabilities: [] as string[],
   requireExistingAccess: vi.fn(),
   createMutationToken: vi.fn(),
   createMediaAccessToken: vi.fn(),
@@ -37,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   isRevisionCurrent: vi.fn(),
   verifyMutation: vi.fn(),
   openDefaultWorkspace: vi.fn(),
+  changeLanguageSettings: vi.fn(),
 }));
 vi.mock("../../../../src/human-access-runtime", () => ({
   authorizeAuthenticatedHumanIdentity: mocks.authorize,
@@ -108,6 +111,7 @@ describe("content revision endpoint", () => {
         republishBlogPost: mocks.republishBlogPost,
         recordRejectedBlogPostCommand:
           mocks.recordRejectedBlogPostCommand,
+        changeLanguageSettings: mocks.changeLanguageSettings,
       },
       queries: {
         getRevisionWithBookmark: mocks.getRevisionWithBookmark,
@@ -1250,5 +1254,148 @@ describe("content revision endpoint", () => {
     expect(Object.keys(body.fields)).toEqual(["__proto__"]);
     expect(body.fields["__proto__"]).toBe("Enter a text value.");
     expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  describe("language settings (#376)", () => {
+    // The real command runs the Owner check it is given before it saves.
+    // That is tested at the command; here the application does the same.
+    beforeEach(() => {
+      mocks.requiredCapabilities.length = 0;
+      mocks.loadApplication.mockImplementation(
+        async (
+          _workspaceId: unknown,
+          _actorId: unknown,
+          _environment: unknown,
+          options?: { authorizeLanguageSettings?: () => Promise<unknown> },
+        ) => ({
+          commands: {
+            changeLanguageSettings: async (command: unknown) => {
+              if (options?.authorizeLanguageSettings === undefined) {
+                throw new AccessDeniedError("capability_not_authorized");
+              }
+              await options.authorizeLanguageSettings();
+              return mocks.changeLanguageSettings(command);
+            },
+          },
+        }),
+      );
+    });
+    function signedIn(role: "owner" | "editor") {
+      mocks.authorize.mockResolvedValue({
+        state: "authorized",
+        identity: {
+          binding: { issuer: "issuer", subject: "subject" },
+          email: `${role}@example.com`,
+        },
+        membership: { id: `membership-${role}`, role },
+        application: {
+          queries: {
+            requireCapability: async ({ capability }: { capability: string }) => {
+              mocks.requiredCapabilities.push(capability);
+              if (role !== "owner") {
+                throw new AccessDeniedError("capability_not_authorized");
+              }
+              return { id: `membership-${role}`, role };
+            },
+          },
+        },
+      });
+    }
+    const asOwner = () => signedIn("owner");
+    const body = (change: unknown) => ({
+      operation: "change_language_settings",
+      workspaceId: "workspace_home",
+      schemaVersion: referenceSiteDefinition.schemaVersion,
+      baseRevision: 4,
+      change,
+    });
+
+    it("saves an owner's language change as a draft revision", async () => {
+      asOwner();
+      mocks.changeLanguageSettings.mockResolvedValue({
+        revision: {
+          workspaceId: "workspace_home",
+          revision: 5,
+          definition: referenceSiteDefinition,
+        },
+        replayed: false,
+      });
+
+      const response = await POST(
+        request(body({ kind: "add_language", language: "fr" }), "add-french-route-0001"),
+      );
+
+      expect(response.status).toBe(201);
+      expect(mocks.changeLanguageSettings).toHaveBeenCalledWith({
+        actorId: "membership-owner",
+        workspaceId: "workspace_home",
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 4,
+        idempotencyKey: "add-french-route-0001",
+        change: { kind: "add_language", language: "fr" },
+      });
+      await expect(response.json()).resolves.toMatchObject({
+        workspaceId: "workspace_home",
+        revision: 5,
+      });
+    });
+
+    it("passes the address mode and the default language through", async () => {
+      asOwner();
+      mocks.changeLanguageSettings.mockResolvedValue({
+        revision: { workspaceId: "workspace_home", revision: 5 },
+        replayed: false,
+      });
+
+      await POST(request(body({ kind: "set_address_mode", addressMode: "prefixed" })));
+      await POST(request(body({ kind: "set_default_language", language: "fr" })));
+
+      expect(mocks.changeLanguageSettings.mock.calls.map(([command]) => command.change)).toEqual([
+        { kind: "set_address_mode", addressMode: "prefixed" },
+        { kind: "set_default_language", language: "fr" },
+      ]);
+    });
+
+    it("refuses an Editor, because Settings is Owner-only", async () => {
+      signedIn("editor");
+
+      const response = await POST(
+        request(body({ kind: "add_language", language: "fr" })),
+      );
+
+      expect(response.status).toBe(403);
+      expect(mocks.requiredCapabilities).toEqual(["site.languages.manage"]);
+      expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
+    });
+
+    it("offers only the languages the product ships strings for", async () => {
+      asOwner();
+
+      const response = await POST(
+        request(body({ kind: "add_language", language: "de" })),
+      );
+
+      expect(response.status).toBe(400);
+      expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
+      const asDefault = await POST(
+        request(body({ kind: "set_default_language", language: "de" })),
+      );
+      expect(asDefault.status).toBe(400);
+      expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
+    });
+
+    it("refuses a malformed change", async () => {
+      asOwner();
+
+      for (const change of [
+        { kind: "rename_language", language: "fr" },
+        { kind: "set_address_mode", addressMode: "default-unprefixed" },
+        { kind: "remove_language" },
+      ]) {
+        const response = await POST(request(body(change)));
+        expect(response.status).toBe(400);
+      }
+      expect(mocks.changeLanguageSettings).not.toHaveBeenCalled();
+    });
   });
 });

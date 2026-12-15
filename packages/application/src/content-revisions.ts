@@ -12,6 +12,10 @@ import {
   setPageLanguages,
   SiteMediaOccurrencePageError,
   PageLifecycleError,
+  changeSiteLanguages,
+  LanguageSettingsError,
+  type LanguageSettingsChange,
+  type LanguageSettingsErrorCode,
   type PageLifecycleErrorCode,
   type PageLinkReference,
   createBlogPostDefinition,
@@ -46,6 +50,7 @@ import {
   type StoredSiteDefinitionSchemaVersion,
   type SiteMediaOccurrence,
 } from "@humber-foundry/site-definition";
+import { AccessDeniedError } from "./human-access";
 import { sha256CanonicalJson } from "./deterministic-hash";
 import {
   createBlogPostArtifactFingerprint,
@@ -317,6 +322,19 @@ export type PageMutationCommand = Readonly<{
   baseRevision: number;
   idempotencyKey: string;
   joinedAudit?: JoinedMcpMutationAudit;
+}>;
+
+/**
+ * One change to the language settings of the draft: add or remove a site
+ * language, choose the default language, or choose the address mode (#376).
+ * It takes the same five things every page operation takes.
+ */
+export type ChangeLanguageSettingsCommand = PageMutationCommand &
+  Readonly<{ change: LanguageSettingsChange }>;
+
+export type LanguageSettingsResult = Readonly<{
+  revision: SavedContentRevision;
+  replayed: boolean;
 }>;
 
 export type CreatePageCommand = PageMutationCommand &
@@ -598,6 +616,23 @@ export class ContentPageOperationError extends ContentRevisionValidationError {
     this.name = "ContentPageOperationError";
     this.code = error.code;
     this.references = error.references;
+  }
+}
+
+/**
+ * A language settings change the draft refused (#376).
+ *
+ * It is a validation failure on the `languages` field, so a caller that
+ * handles `ContentRevisionValidationError` answers it with the same 422. It
+ * carries `code`, the stable word a program reads.
+ */
+export class ContentLanguageSettingsError extends ContentRevisionValidationError {
+  readonly code: LanguageSettingsErrorCode;
+
+  constructor(error: LanguageSettingsError) {
+    super({ languages: error.message });
+    this.name = "ContentLanguageSettingsError";
+    this.code = error.code;
   }
 }
 
@@ -887,6 +922,7 @@ export function createContentRevisionApplication({
   isDefinition = (value): value is SiteDefinition =>
     isSiteDefinitionWithPageComponents(value, pageComponents),
   now = () => new Date().toISOString(),
+  authorizeLanguageSettings,
 }: {
   siteDefinition: SiteDefinition;
   initialDefinition?: SiteDefinition;
@@ -899,6 +935,14 @@ export function createContentRevisionApplication({
   pageComponents?: PageComponentRegistry;
   isDefinition?: (value: unknown) => value is SiteDefinition;
   now?: () => string;
+  /**
+   * The Owner check for a language settings change (#376). The workspace
+   * store admits any owner or collaborator of the draft, and an Editor can be
+   * one, so the command asks the site's own check. It resolves for an Owner
+   * and throws `AccessDeniedError` for anyone else. Without it, every change
+   * is refused.
+   */
+  authorizeLanguageSettings?: () => Promise<unknown>;
 }) {
   let initialization: Promise<boolean> | undefined;
   let productionBaseResolution: Promise<string> | undefined;
@@ -1717,6 +1761,47 @@ export function createContentRevisionApplication({
               pageComponents,
             ),
         );
+      },
+      /**
+       * Change the language settings of the draft (#376). The change is a
+       * new draft revision, so it reaches the live site only when the owner
+       * approves and publishes the draft (ADR-0004).
+       */
+      async changeLanguageSettings(
+        command: ChangeLanguageSettingsCommand,
+      ): Promise<LanguageSettingsResult> {
+        await store.requireAccess(actorId);
+        assertMutationCommand(command);
+        if (authorizeLanguageSettings === undefined) {
+          throw new AccessDeniedError("capability_not_authorized");
+        }
+        await authorizeLanguageSettings();
+        const persisted = await persistDefinitionMutationWithReplay({
+          command,
+          requestIdentity: {
+            ...pageRequestIdentity("change_language_settings", command),
+            change: command.change,
+          },
+          mutate(base) {
+            try {
+              return changeSiteLanguages(
+                base,
+                command.change,
+                isDefinition,
+                pageComponents,
+              );
+            } catch (error) {
+              if (error instanceof LanguageSettingsError) {
+                throw new ContentLanguageSettingsError(error);
+              }
+              throw error;
+            }
+          },
+        });
+        return Object.freeze({
+          revision: persisted.revision,
+          replayed: persisted.replayed,
+        });
       },
       async deletePage(command: DeletePageCommand): Promise<PageMutationResult> {
         await store.requireAccess(actorId);

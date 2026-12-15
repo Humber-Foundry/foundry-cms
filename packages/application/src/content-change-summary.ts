@@ -59,6 +59,40 @@ const blogTitle = "Blog";
 
 const reviewDisclaimer = "This review does not approve or publish anything.";
 
+/**
+ * The language settings lines under "Site settings" (#376): each added or
+ * removed site language, a new default language and a new address mode.
+ */
+function languageSettingsChanges(
+  base: SiteDefinition,
+  draft: SiteDefinition,
+): string[] {
+  const before = base.site.languages;
+  const after = draft.site.languages;
+  const lines: string[] = [];
+  for (const language of after.available) {
+    if (!before.available.includes(language)) {
+      lines.push(`${languageName(language)} added`);
+    }
+  }
+  for (const language of before.available) {
+    if (!after.available.includes(language)) {
+      lines.push(`${languageName(language)} removed`);
+    }
+  }
+  if (before.default !== after.default) {
+    lines.push(`Default language: ${languageName(after.default)}`);
+  }
+  if (before.addressMode !== after.addressMode) {
+    lines.push(
+      after.addressMode === "prefixed"
+        ? "Language addresses turned on"
+        : "Language addresses turned off",
+    );
+  }
+  return lines;
+}
+
 /** One place to collect what changed under one heading. */
 type ChangeBucket = { content: string[]; design: string[] };
 
@@ -273,6 +307,10 @@ export function createContentChangeSummary(input: {
   if (basePageOrder.join(",") !== draftPageOrder.join(",")) {
     bucket(buckets, siteSettingsTitle).content.push("Page order");
   }
+  const languageLines = languageSettingsChanges(input.base, input.draft);
+  if (languageLines.length > 0) {
+    bucket(buckets, siteSettingsTitle).content.push(...languageLines);
+  }
 
   for (const field of baseFields) {
     if (draftPaths.has(field.path)) continue;
@@ -387,6 +425,16 @@ export function createContentChangeSummary(input: {
   }
   if (buckets.has(blogTitle)) {
     effects.push("The blog changes.");
+  }
+  // A new address mode moves every page. Redirects are out of scope for v1
+  // (spec #291 section 8), so the old addresses stop working.
+  const addressMode = input.draft.site.languages.addressMode;
+  if (input.base.site.languages.addressMode !== addressMode) {
+    effects.push(
+      addressMode === "prefixed"
+        ? `Every page moves to an address that starts with its language, such as /${input.draft.site.languages.default}/. The old page addresses stop working. Blog addresses do not change.`
+        : "Pages go back to addresses without a language. Every address that starts with a language stops working. Blog addresses do not change.",
+    );
   }
   if (buckets.has(siteSettingsTitle)) {
     effects.push("Settings that every page shares change.");
