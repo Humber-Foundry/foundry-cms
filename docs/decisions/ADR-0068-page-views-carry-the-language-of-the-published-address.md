@@ -89,23 +89,34 @@ view gives no language rows for that page, and `languageSplitHidden` is
 true. No language cell is ever labelled "fewer than 5". The rows come in
 language tag order.
 
+A page with views that all have no language follows the same rule. With 1
+to 4 such views, the split is hidden.
+
 ### 5. Views with no language
 
-When the page total is more than the sum of the language rows, the query
-sets `languageNotRecorded`. This is also true when a page has no language
-rows at all, for example in a range that holds only points written before
-this change. The screen then says "Language not recorded for some views."
-The note has no number, because the difference can itself be a small count.
+The "not recorded" note is part of the split. It appears only when the
+split is shown and the page total is more than the sum of the language rows.
+The query then gives `languageNotRecorded` as true, and the screen says
+"Language not recorded for some views." The note has no number, because the
+difference can itself be a small count. When the split is hidden, the query
+gives no `languageNotRecorded` field, and the page shows only "Too few views
+to split by language."
 
 Only a series from the Analytics Engine source gets a split or a note,
 because the Cloudflare Web Analytics source never records a language.
 
-### 6. The screen
+### 6. The screen and the MCP view
 
-The top pages list keeps one row per page and per measurement series. Under
-the page name it lists each language by its English name, the default
-language first, with its value. The split and the notes show only on a site
-with more than one language.
+Both runtimes pass the number of site languages from the installed Site
+Definition to `createAnalyticsQueryApplication`. When the site has one
+language, the content query gives no language rows and no flag, so neither
+the Visitors screen nor the MCP view shows a split or a note. The query gives
+a flag only when it is true, and the screen shows the flags as the query
+gives them.
+
+On a site with more than one language, the top pages list keeps one row per
+page and per measurement series. Under the page name it lists each language
+by its English name, the default language first, with its value.
 
 ## Consequences
 

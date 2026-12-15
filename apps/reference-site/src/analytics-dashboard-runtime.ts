@@ -137,6 +137,7 @@ export async function createAnalyticsDashboardContext(
     trafficSource: selectedWebTrafficSource(environment.FOUNDRY_WEB_TRAFFIC_SOURCE),
     now,
     cache: queryCache,
+    siteLanguageCount: installedSiteDefinition.site.languages.available.length,
     authorize: (actor, capability) =>
       humanContext.application.queries.requireCapability({
         actor,

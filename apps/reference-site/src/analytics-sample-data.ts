@@ -228,8 +228,6 @@ export function sampleAnalyticsDashboard({
     ],
     vitals: [],
     languages: [],
-    languageSplitHidden: false,
-    languageNotRecorded: false,
   }));
 
   return {

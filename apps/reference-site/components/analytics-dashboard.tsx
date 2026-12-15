@@ -501,8 +501,9 @@ export function AnalyticsDashboard({
 
   // The same rule for a page: one row per series, ordered by what it counted.
   // Each row carries the page's split by language for that same series
-  // (ADR-0068). The split shows only on a site with more than one language.
-  // A split with a small cell is not given at all, and the row says so.
+  // (ADR-0068). The query gives the split and its flags only on a site with
+  // more than one language, and gives no rows for a split with a small cell.
+  // The screen shows what the query gives.
   const languageOrder = (language: string) => {
     const index = siteLanguages.indexOf(language);
     return index === -1 ? siteLanguages.length : index;
@@ -512,24 +513,17 @@ export function AnalyticsDashboard({
       item.readings.map((reading) => ({
         subjectId: item.subjectId,
         reading,
-        languages:
-          siteLanguages.length > 1
-            ? [...item.languages]
-                .filter(
-                  (row) =>
-                    row.comparabilitySignature ===
-                    reading.comparabilitySignature,
-                )
-                .sort(
-                  (left, right) =>
-                    languageOrder(left.language) -
-                    languageOrder(right.language),
-                )
-            : [],
-        languageSplitHidden:
-          siteLanguages.length > 1 && item.languageSplitHidden,
-        languageNotRecorded:
-          siteLanguages.length > 1 && item.languageNotRecorded,
+        languages: item.languages
+          .filter(
+            (row) =>
+              row.comparabilitySignature === reading.comparabilitySignature,
+          )
+          .sort(
+            (left, right) =>
+              languageOrder(left.language) - languageOrder(right.language),
+          ),
+        languageSplitHidden: item.languageSplitHidden === true,
+        languageNotRecorded: item.languageNotRecorded === true,
       })),
     )
     .sort(

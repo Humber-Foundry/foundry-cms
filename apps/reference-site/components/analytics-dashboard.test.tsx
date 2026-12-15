@@ -276,6 +276,7 @@ describe("the Visitors screen", () => {
                   }),
                 ],
                 vitals: [],
+                languages: [],
               },
             ],
           },
@@ -320,8 +321,9 @@ describe("the Visitors screen", () => {
             sourceName: "cloudflare",
             comparabilitySignature: signature,
           })),
-          languageNotRecorded,
-          languageSplitHidden,
+          // The query gives a flag only when it is true.
+          ...(languageNotRecorded ? { languageNotRecorded } : {}),
+          ...(languageSplitHidden ? { languageSplitHidden } : {}),
         },
       ],
     };
@@ -379,13 +381,13 @@ describe("the Visitors screen", () => {
     expect(markup).toContain(">50<");
   });
 
-  it("shows no language split on a site with one language (#305)", () => {
+  it("shows no language split and no note on a site with one language (#305)", () => {
+    // On a site with one language the query gives no rows and no flags, even
+    // when some views have no language.
     const markup = renderToStaticMarkup(
       <AnalyticsDashboard
         analytics={dashboard({
-          content: aboutPage([
-            { language: "en", value: { state: "available", value: 50 } },
-          ]),
+          content: aboutPage([]),
           contentTitles: { page_about: "About" },
           siteLanguages: ["en"],
         })}
@@ -393,6 +395,22 @@ describe("the Visitors screen", () => {
     );
 
     expect(markup).not.toContain("analytics-rank-languages");
+    expect(markup).not.toContain("analytics-rank-language-note");
+  });
+
+  it("shows the hidden-split line alone, with no other language note (#305)", () => {
+    const markup = renderToStaticMarkup(
+      <AnalyticsDashboard
+        analytics={dashboard({
+          content: aboutPage([], false, true),
+          contentTitles: { page_about: "About" },
+          siteLanguages: ["en", "fr"],
+        })}
+      />,
+    );
+
+    expect(markup.match(/class="analytics-rank-language-note"/gu)).toHaveLength(1);
+    expect(markup).not.toContain("Language not recorded");
   });
 
   it("says, with no number, that some views have no language (#305)", () => {

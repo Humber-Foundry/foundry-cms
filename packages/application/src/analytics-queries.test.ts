@@ -91,12 +91,14 @@ const store: AnalyticsReadStore = {
 function application(
   now = "2026-07-03T00:00:00.000Z",
   trafficSource?: "analytics_engine" | "cloudflare_web",
+  siteLanguageCount?: number,
 ) {
   return createAnalyticsQueryApplication({
     siteId,
     store,
     reportingTimeZone: timeZone,
     trafficSource,
+    siteLanguageCount,
     now: () => now,
     authorize: async (_actor, capability) => {
       authorized.push(capability);
@@ -890,10 +892,12 @@ describe("content", () => {
   async function languagesOf(
     subjectId: string,
     trafficSource: "analytics_engine" | "cloudflare_web" = "analytics_engine",
+    siteLanguageCount = 2,
   ) {
     const content = await application(
       undefined,
       trafficSource,
+      siteLanguageCount,
     ).queries.content({ actor, range: july, limit: 10 });
     const item = content.items.find((entry) => entry.subjectId === subjectId);
     return {
@@ -902,8 +906,13 @@ describe("content", () => {
         language: row.language,
         value: row.value,
       })),
-      languageSplitHidden: item?.languageSplitHidden,
-      languageNotRecorded: item?.languageNotRecorded,
+      // A flag is given only when it is true. A missing flag stays missing.
+      ...(item !== undefined && "languageSplitHidden" in item
+        ? { languageSplitHidden: item.languageSplitHidden }
+        : {}),
+      ...(item !== undefined && "languageNotRecorded" in item
+        ? { languageNotRecorded: item.languageNotRecorded }
+        : {}),
     };
   }
 
@@ -923,14 +932,12 @@ describe("content", () => {
   it("counts every language of a page under its one page id, with the split by language (#305)", async () => {
     facts = page(50, { en: 30, fr: 20 });
 
-    expect(await languagesOf("content_about")).toEqual({
+    expect(await languagesOf("content_about")).toStrictEqual({
       readings: [{ state: "available", value: 50 }],
       languages: [
         { language: "en", value: { state: "available", value: 30 } },
         { language: "fr", value: { state: "available", value: 20 } },
       ],
-      languageSplitHidden: false,
-      languageNotRecorded: false,
     });
   });
 
@@ -945,10 +952,11 @@ describe("content", () => {
       facts = pageFacts;
       const total = pageFacts[0].value;
 
-      const split = await languagesOf("content_about");
-      expect(split.readings).toEqual([{ state: "available", value: total }]);
-      expect(split.languages).toEqual([]);
-      expect(split.languageSplitHidden).toBe(true);
+      expect(await languagesOf("content_about")).toStrictEqual({
+        readings: [{ state: "available", value: total }],
+        languages: [],
+        languageSplitHidden: true,
+      });
     },
   );
 
@@ -961,7 +969,8 @@ describe("content", () => {
       facts = pageFacts;
 
       const split = await languagesOf("content_about");
-      expect(split.languageSplitHidden).toBe(false);
+      expect("languageSplitHidden" in split).toBe(false);
+      expect("languageNotRecorded" in split).toBe(false);
       expect(split.languages).toEqual(
         pageFacts.slice(1).map((entry) => ({
           language: entry.dimensionValue,
@@ -977,42 +986,86 @@ describe("content", () => {
 
     const split = await languagesOf("content_about");
     expect(split.languageNotRecorded).toBe(true);
-    expect(split.languageSplitHidden).toBe(false);
+    expect("languageSplitHidden" in split).toBe(false);
     expect(split.languages).toEqual([
       { language: "en", value: { state: "available", value: 30 } },
       { language: "fr", value: { state: "available", value: 20 } },
     ]);
   });
 
-  it("gives a page with only views that have no language no split, and says so (#305)", async () => {
-    // A range that holds only points written before #305.
-    facts = page(60, {});
+  it("hides the split of a page with 1 view and no language, with no note (#305)", async () => {
+    facts = page(1, {});
 
-    expect(await languagesOf("content_about")).toEqual({
-      readings: [{ state: "available", value: 60 }],
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 1 }],
       languages: [],
-      languageSplitHidden: false,
+      languageSplitHidden: true,
+    });
+  });
+
+  it("hides the split of a page with 4 views and no language (#305)", async () => {
+    facts = page(4, {});
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 4 }],
+      languages: [],
+      languageSplitHidden: true,
+    });
+  });
+
+  it("shows the split of en 30, fr 20 and 5 views with no language, with the note (#305)", async () => {
+    facts = page(55, { en: 30, fr: 20 });
+
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 55 }],
+      languages: [
+        { language: "en", value: { state: "available", value: 30 } },
+        { language: "fr", value: { state: "available", value: 20 } },
+      ],
       languageNotRecorded: true,
     });
+  });
+
+  it("gives no split and no flag on a site with one language (#305)", async () => {
+    facts = page(60, { en: 40 });
+
+    expect(
+      await languagesOf("content_about", "analytics_engine", 1),
+    ).toStrictEqual({
+      readings: [{ state: "available", value: 60 }],
+      languages: [],
+    });
+  });
+
+  it("gives no split and no flag when the site languages are not given (#305)", async () => {
+    facts = page(60, { en: 40 });
+
+    const content = await application(
+      undefined,
+      "analytics_engine",
+    ).queries.content({ actor, range: july, limit: 10 });
+    const item = content.items[0];
+    expect(item?.languages).toEqual([]);
+    expect("languageSplitHidden" in (item ?? {})).toBe(false);
+    expect("languageNotRecorded" in (item ?? {})).toBe(false);
   });
 
   it("does not say views have no language when the page has no views (#305)", async () => {
     facts = page(0, {});
 
-    expect((await languagesOf("content_about")).languageNotRecorded).toBe(
-      false,
-    );
+    expect(await languagesOf("content_about")).toStrictEqual({
+      readings: [{ state: "available", value: 0 }],
+      languages: [],
+    });
   });
 
   it("gives a page counted by Cloudflare Web Analytics no split and no note (#305)", async () => {
     // That source never records a language.
     facts = [pageViews("content_about", 60, "", "cloudflare_web")];
 
-    expect(await languagesOf("content_about", "cloudflare_web")).toEqual({
+    expect(await languagesOf("content_about", "cloudflare_web")).toStrictEqual({
       readings: [{ state: "available", value: 60 }],
       languages: [],
-      languageSplitHidden: false,
-      languageNotRecorded: false,
     });
   });
 

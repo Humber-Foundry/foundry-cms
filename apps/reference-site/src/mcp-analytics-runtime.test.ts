@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+const environment = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock("./human-access-environment", () => ({
+  loadHumanAccessEnvironment: async () => environment.value,
+}));
+
 import {
   createAnalyticsProjection,
   createAnalyticsQueryCache,
@@ -10,6 +15,7 @@ import {
 
 import { installedSiteDefinition } from "../foundry/site-definition";
 
+import { createAnalyticsDashboardContext } from "./analytics-dashboard-runtime";
 import { createD1AnalyticsStore } from "./d1-analytics-store";
 import type { D1DatabaseBinding } from "./d1-human-access-store";
 import { createMcpAnalyticsRuntime } from "./mcp-analytics-runtime";
@@ -85,7 +91,15 @@ async function projectPage(
   });
 }
 
-async function readContent() {
+type ContentItem = {
+  subjectId: string;
+  readings: ReadonlyArray<{ value: unknown }>;
+  languages: ReadonlyArray<{ language: string; value: unknown }>;
+  languageSplitHidden?: boolean;
+  languageNotRecorded?: boolean;
+};
+
+async function readContent(siteLanguageCount?: number) {
   const day = closedDay();
   const runtime = createMcpAnalyticsRuntime({
     environment: {
@@ -96,6 +110,7 @@ async function readContent() {
     >[0]["environment"],
     reportingTimeZone: "UTC",
     cache: createAnalyticsQueryCache(),
+    ...(siteLanguageCount === undefined ? {} : { siteLanguageCount }),
   });
   return (await runtime.read({
     principal: {
@@ -108,22 +123,37 @@ async function readContent() {
     view: "content",
     range: { fromLocalDate: day.localDate, toLocalDate: day.localDate },
     limit: 10,
-  })) as {
-    items: ReadonlyArray<{
-      subjectId: string;
-      readings: ReadonlyArray<{ value: unknown }>;
-      languages: ReadonlyArray<{ language: string; value: unknown }>;
-      languageSplitHidden: boolean;
-      languageNotRecorded: boolean;
-    }>;
+  })) as { items: ReadonlyArray<ContentItem> };
+}
+
+/** The content view as the Visitors screen reads it, for the installed site. */
+async function readDashboardContent() {
+  const day = closedDay();
+  environment.value = {
+    FOUNDRY_DB: database,
+    FOUNDRY_WEB_TRAFFIC_SOURCE: "analytics_engine",
   };
+  const application = await createAnalyticsDashboardContext(
+    {
+      state: "authorized",
+      identity: { email: "owner@example.com" },
+      application: { queries: { requireCapability: async () => undefined } },
+    } as unknown as Parameters<typeof createAnalyticsDashboardContext>[0],
+    () => new Date().toISOString(),
+    "UTC",
+  );
+  return (await application.queries.content({
+    actor: { email: "owner@example.com" } as never,
+    range: { fromLocalDate: day.localDate, toLocalDate: day.localDate },
+    limit: 10,
+  })) as unknown as { items: ReadonlyArray<ContentItem> };
 }
 
 describe("the MCP analytics content view (#305)", () => {
   it("gives the split by language of a page when every cell is 0 or 5 and over", async () => {
     await projectPage("page_about", 15, { en: 10, fr: 5 });
 
-    const item = (await readContent()).items.find(
+    const item = (await readContent(2)).items.find(
       (entry) => entry.subjectId === "page_about",
     );
     expect(item?.readings.map((reading) => reading.value)).toEqual([
@@ -133,13 +163,13 @@ describe("the MCP analytics content view (#305)", () => {
       { language: "en", value: { state: "available", value: 10 } },
       { language: "fr", value: { state: "available", value: 5 } },
     ]);
-    expect(item?.languageSplitHidden).toBe(false);
+    expect(item !== undefined && "languageSplitHidden" in item).toBe(false);
   });
 
   it("gives no language rows, and says the split is hidden, for a page with a small cell", async () => {
     await projectPage("page_about", 14, { en: 5, es: 5, fr: 4 });
 
-    const item = (await readContent()).items.find(
+    const item = (await readContent(2)).items.find(
       (entry) => entry.subjectId === "page_about",
     );
     expect(item?.readings.map((reading) => reading.value)).toEqual([
@@ -148,5 +178,23 @@ describe("the MCP analytics content view (#305)", () => {
     expect(item?.languages).toEqual([]);
     expect(item?.languageSplitHidden).toBe(true);
     expect(JSON.stringify(item)).not.toContain('"es"');
+  });
+
+  it("gives no split and no note on a site with one language, the same as the Visitors screen", async () => {
+    expect(installedSiteDefinition.site.languages.available).toHaveLength(1);
+    // Views with no language, written before #305.
+    await projectPage("page_about", 60, {});
+
+    const mcpItem = (await readContent()).items.find(
+      (entry) => entry.subjectId === "page_about",
+    );
+    const dashboardItem = (await readDashboardContent()).items.find(
+      (entry) => entry.subjectId === "page_about",
+    );
+
+    expect(mcpItem?.languages).toEqual([]);
+    expect(mcpItem !== undefined && "languageNotRecorded" in mcpItem).toBe(false);
+    expect(mcpItem !== undefined && "languageSplitHidden" in mcpItem).toBe(false);
+    expect(dashboardItem).toEqual(mcpItem);
   });
 });
