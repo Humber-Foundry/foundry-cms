@@ -19,6 +19,8 @@ import {
   loadCampaignRequestContext,
   readCampaignDeliveryReadiness,
 } from "../../../../src/campaign-runtime";
+import { campaignListEntries } from "../../../../src/campaign-list-entries";
+import { formatDashboardMoment } from "../../../../src/dashboard-time";
 import { loadPendingCampaignScheduleRequests } from "../../../../src/campaign-schedule-request-runtime";
 import {
   AccessIdentityError,
@@ -27,6 +29,7 @@ import {
 import { HumanAccessConfigurationError } from "../../../../src/human-access-configuration";
 import { verifyHumanMutation } from "../../../../src/human-mutation-runtime";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
+import { loadSiteTimeZone } from "../../../../src/site-time-zone";
 
 /**
  * The answer when the person cannot be loaded or the request check fails.
@@ -514,7 +517,9 @@ export async function GET(request: Request) {
       });
       return Response.json(
         {
-          campaigns,
+          // Each row carries when it was last changed as server-made text, so
+          // the browser never works that time out again (#390).
+          campaigns: campaignListEntries(campaigns, await loadSiteTimeZone()),
           scheduleRequests: await loadPendingCampaignScheduleRequests({
             requests: context.scheduleProposals,
           }),
@@ -573,6 +578,16 @@ export async function GET(request: Request) {
         testEvidence,
         testReadiness,
         bulkState,
+        // When the send attempt last changed, written here in the site's time
+        // zone. The screen shows this text and does not work it out again
+        // (#390).
+        sendOperationUpdatedAtText:
+          bulkState.sendOperation === null
+            ? null
+            : formatDashboardMoment(
+                bulkState.sendOperation.updatedAt,
+                await loadSiteTimeZone(),
+              ),
         testRecipients,
         scheduleRequest,
         // What the owner must read before a send: how many people it goes to,

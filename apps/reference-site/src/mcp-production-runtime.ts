@@ -74,6 +74,7 @@ import {
   createSignedMcpCursorCodec,
 } from "./mcp-http-runtime";
 import { mcpResourcePath } from "./mcp-resource-path";
+import { siteTimeZoneFrom } from "./site-time-zone-setting";
 import {
   createHumanCsrfToken,
   verifyHumanCsrfToken,
@@ -434,7 +435,7 @@ export function createProductionMcpRuntime(
     siteMetadata: {
       canonicalUrl: canonicalOrigin,
       locale: environment.FOUNDRY_SITE_LOCALE ?? "en-CA",
-      timeZone: environment.FOUNDRY_SITE_TIME_ZONE ?? "America/Vancouver",
+      timeZone: siteTimeZoneFrom(environment),
       getLiveRelease: () =>
         store.findLiveRelease(installedSiteDefinition.site.id),
     },
@@ -663,8 +664,7 @@ export function createProductionMcpRuntime(
     base: readApplication,
     runtime: createMcpAnalyticsRuntime({
       environment,
-      reportingTimeZone:
-        environment.FOUNDRY_SITE_TIME_ZONE ?? "America/Vancouver",
+      reportingTimeZone: siteTimeZoneFrom(environment),
     }),
   });
   return createMcpHttpRuntime({

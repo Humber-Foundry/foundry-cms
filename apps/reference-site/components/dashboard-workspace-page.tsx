@@ -18,6 +18,7 @@ import {
   resolveEditorPage,
 } from "@/src/editor-page-selection";
 import { listPageActions } from "@/src/page-lifecycle-view";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import { siteStaticImageTiles } from "@/src/site-used-photos";
 
 const workspaceDestinations = {
@@ -111,7 +112,10 @@ export async function DashboardWorkspacePage({
           schemaVersion={contentRevision.definition.schemaVersion}
           baseRevision={contentRevision.revision}
           csrfToken={mutationToken}
-          lastSaved={formatDashboardMoment(contentRevision.createdAt)}
+          lastSaved={formatDashboardMoment(
+            contentRevision.createdAt,
+            await loadSiteTimeZone(),
+          )}
           askedForMissingPage={selection.wasNotFound}
         />
       ) : (

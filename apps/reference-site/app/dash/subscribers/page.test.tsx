@@ -10,6 +10,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("server-only", () => ({}));
+// The installation's site time zone, which every time on the screen is
+// written in. It is not the default zone, so the consent dates prove that
+// the page writes them in the site time zone (#390).
+vi.mock("@/src/site-time-zone", () => ({
+  loadSiteTimeZone: async () => "Asia/Tokyo",
+}));
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(),
 }));
@@ -108,6 +114,10 @@ describe("the Subscribers dashboard screen", () => {
     expect(markup).toContain("Suppressed");
     expect(markup).toContain("Waiting to confirm");
     expect(markup).toContain("Download as CSV");
+    // 2026-01-01T00:00Z is 9:00 am on 1 January in Tokyo, the site time
+    // zone. In America/Vancouver it is still 31 December 2025.
+    expect(markup).toContain("1 Jan 2026, 9:00 am");
+    expect(markup).not.toContain("31 Dec 2025");
     // A record with no consent event shows a dash, never the word null.
     expect(markup).toContain("—");
     expect(markup).not.toContain(">null<");

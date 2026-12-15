@@ -98,10 +98,31 @@ function isPublicationStatus(
   );
 }
 
+/**
+ * One publication attempt as the history read sends it. Next to each stored
+ * time, the server writes that time as text in the site's time zone. The
+ * history view shows the text and does not work the time out again (#390).
+ */
+export type PublicationHistoryRow = Omit<
+  ContentPublicationHistoryEntry,
+  "events"
+> &
+  Readonly<{
+    requestedAtText: string;
+    events: ReadonlyArray<
+      ContentPublicationHistoryEntry["events"][number] &
+        Readonly<{ occurredAtText: string }>
+    >;
+  }>;
+
 function isPublicationHistoryEntry(
   value: unknown,
-): value is ContentPublicationHistoryEntry {
-  if (!isRecord(value) || !isRecord(value.publication)) {
+): value is PublicationHistoryRow {
+  if (
+    !isRecord(value) ||
+    !isRecord(value.publication) ||
+    typeof value.requestedAtText !== "string"
+  ) {
     return false;
   }
   const publication = value.publication;
@@ -174,7 +195,11 @@ function isPublicationHistoryEntry(
       isStringOrNull(event.detail) &&
       isStringOrNull(event.commitSha) &&
       isStringOrNull(event.deploymentId) &&
-      hasStringFields(event, ["approvalFingerprint", "occurredAt"]),
+      hasStringFields(event, [
+        "approvalFingerprint",
+        "occurredAt",
+        "occurredAtText",
+      ]),
   );
 }
 
@@ -297,7 +322,7 @@ export async function loadContentPublicationHistory({
   return {
     history: result.history,
   } satisfies {
-    history: ReadonlyArray<ContentPublicationHistoryEntry>;
+    history: ReadonlyArray<PublicationHistoryRow>;
   };
 }
 

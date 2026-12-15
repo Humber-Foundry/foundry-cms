@@ -4,6 +4,7 @@ import { HelpTip } from "@/components/help-tip";
 import { SubscriberTable } from "@/components/subscriber-table";
 import { requireAuthorizedDashboardAccess } from "@/src/dashboard-page-context";
 import { loadPendingSignupCount } from "@/src/newsletter-signup-runtime";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import {
   countSubscribersByDisplayState,
   toSubscriberDisplayRow,
@@ -113,7 +114,11 @@ export default async function DashboardSubscribersPage() {
               Download as CSV
             </a>
           </div>
-          <SubscriberTable rows={rows} labelledBy="subscriber-list" />
+          <SubscriberTable
+            rows={rows}
+            labelledBy="subscriber-list"
+            timeZone={await loadSiteTimeZone()}
+          />
         </section>
       ) : (
         <p className="dashboard-note">

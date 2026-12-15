@@ -4,8 +4,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
-import type { McpConnectionSummary } from "@humber-foundry/application";
 import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+
+import type { McpConnectionRow } from "@/src/mcp-connection-display";
 
 // The dashboard's own stylesheet, so the layout assertion below exercises the
 // real grid rules instead of the browser's unstyled default layout.
@@ -18,8 +19,8 @@ vi.mock("next/navigation", () => ({
 import { McpConnectionControls } from "./mcp-connection-controls";
 
 function connection(
-  overrides: Partial<McpConnectionSummary> = {},
-): McpConnectionSummary {
+  overrides: Partial<McpConnectionRow> = {},
+): McpConnectionRow {
   return {
     connectionId: "11111111-1111-4111-8111-111111111111",
     actorId: "22222222-2222-4222-8222-222222222222",
@@ -30,6 +31,8 @@ function connection(
     createdAt: "2026-07-29T18:00:00.000Z",
     revokedAt: null,
     lastUsedAt: null,
+    createdAtText: "3 days ago",
+    lastUsedAtText: null,
     ...overrides,
   };
 }
@@ -55,7 +58,7 @@ describe("Owner MCP connection controls, revoke dialog", () => {
   });
 
   function renderControls(
-    connections: ReadonlyArray<McpConnectionSummary>,
+    connections: ReadonlyArray<McpConnectionRow>,
     handleRequest: (init: RequestInit) => Promise<Response> | Response,
   ) {
     vi.stubGlobal(

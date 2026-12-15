@@ -7,11 +7,13 @@ import { SenderDetailsForm } from "@/components/sender-details-form";
 import { SettingsTabs, settingsTab } from "@/components/settings-tabs";
 import { readCampaignDeliveryReadiness } from "@/src/campaign-runtime";
 import { loadDashboardCampaignRequestContext } from "@/src/dashboard-request-contexts";
+import { formatDashboardMoment } from "@/src/dashboard-time";
 import { ownerAlertSenderState } from "@/src/owner-alert-status";
 import { loadOwnerNotificationStatus } from "@/src/public-form-messages-runtime";
 import { loadSenderDetailsForEditing } from "@/src/sender-details-runtime";
 import { requireAuthorizedSettingsAccess } from "@/src/settings-page-context";
 import { senderDetailsStateSentence } from "@/src/site-sender-details";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import { loadMutationToken } from "@/src/dashboard-page-context";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +35,7 @@ export default async function DashboardSettingsEmailPage() {
   const emailDelivery = await readCampaignDeliveryReadiness(campaignContext);
   const senderDetails = await loadSenderDetailsForEditing();
   const tab = settingsTab.email;
+  const timeZone = await loadSiteTimeZone();
   const health = ownerNotifications.health;
   // What the send itself answers. It covers the two settings the Owner does
   // not edit here, so the state line below never says the details are set
@@ -116,7 +119,14 @@ export default async function DashboardSettingsEmailPage() {
         </dl>
         <OwnerNotificationControls
           csrfToken={mutationToken}
-          failedDeliveries={ownerNotifications.failedDeliveries}
+          // Written here, once, in the site's time zone. The table is a client
+          // component, so it gets the text and does not format again (#390).
+          failedDeliveries={ownerNotifications.failedDeliveries.map(
+            (delivery) => ({
+              ...delivery,
+              updatedAtText: formatDashboardMoment(delivery.updatedAt, timeZone),
+            }),
+          )}
         />
       </section>
     </main>

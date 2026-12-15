@@ -3,13 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import type { McpConnectionSummary } from "@humber-foundry/application";
-
 import { mcpConnectionStatusDisplayLabel } from "./access-display";
 import {
   mcpConnectionDisplayName,
-  mcpRelativeTime,
   mcpScopeDisplay,
+  type McpConnectionRow,
 } from "../src/mcp-connection-display";
 
 export function McpConnectionTable({
@@ -17,9 +15,9 @@ export function McpConnectionTable({
   pendingId,
   onRevoke,
 }: {
-  connections: ReadonlyArray<McpConnectionSummary>;
+  connections: ReadonlyArray<McpConnectionRow>;
   pendingId: string | null;
-  onRevoke(connection: McpConnectionSummary): void;
+  onRevoke(connection: McpConnectionRow): void;
 }) {
   if (connections.length === 0) {
     return (
@@ -53,7 +51,7 @@ export function McpConnectionTable({
               <small>
                 Created{" "}
                 <time dateTime={connection.createdAt}>
-                  {mcpRelativeTime(connection.createdAt)}
+                  {connection.createdAtText}
                 </time>
               </small>
             </strong>
@@ -79,13 +77,13 @@ export function McpConnectionTable({
             <span role="cell" className="state-label">
               {mcpConnectionStatusDisplayLabel[connection.status]}
               <small>
-                {connection.lastUsedAt === null ? (
+                {connection.lastUsedAtText === null ? (
                   "Never used"
                 ) : (
                   <>
                     Last used{" "}
-                    <time dateTime={connection.lastUsedAt}>
-                      {mcpRelativeTime(connection.lastUsedAt)}
+                    <time dateTime={connection.lastUsedAt ?? undefined}>
+                      {connection.lastUsedAtText}
                     </time>
                   </>
                 )}
@@ -124,7 +122,7 @@ function RevokeConfirmDialog({
   onConfirm,
   onCancel,
 }: {
-  connection: McpConnectionSummary | null;
+  connection: McpConnectionRow | null;
   onConfirm(): void;
   onCancel(): void;
 }) {
@@ -170,17 +168,17 @@ export function McpConnectionControls({
   connections,
   csrfToken,
 }: {
-  connections: ReadonlyArray<McpConnectionSummary>;
+  connections: ReadonlyArray<McpConnectionRow>;
   csrfToken: string;
 }) {
   const router = useRouter();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [confirming, setConfirming] = useState<McpConnectionSummary | null>(
+  const [confirming, setConfirming] = useState<McpConnectionRow | null>(
     null,
   );
 
-  async function revoke(connection: McpConnectionSummary) {
+  async function revoke(connection: McpConnectionRow) {
     setConfirming(null);
     setPendingId(connection.connectionId);
     setMessage("");

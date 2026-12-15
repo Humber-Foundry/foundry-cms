@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { createBlogPostArtifactFingerprints } from "@humber-foundry/application";
 
 import { CampaignList } from "@/components/campaign-list";
+import { campaignListEntries } from "@/src/campaign-list-entries";
 import { loadDashboardCampaignRequestContext } from "@/src/dashboard-request-contexts";
 import { loadPendingCampaignScheduleRequests } from "@/src/campaign-schedule-request-runtime";
 import {
@@ -12,6 +13,7 @@ import {
   readWorkspaceSearchParams,
   requireAuthorizedDashboardAccess,
 } from "@/src/dashboard-page-context";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +62,10 @@ export default async function DashboardCampaignsPage({
       <CampaignList
         csrfToken={mutationToken}
         workspace={dashboardWorkspace.workspaceId}
-        initialCampaigns={campaigns}
+        initialCampaigns={campaignListEntries(
+          campaigns,
+          await loadSiteTimeZone(),
+        )}
         initialScheduleRequests={scheduleRequests}
         postSources={postArtifacts.flatMap((artifact) => {
           const post = definition.blog.posts.find(
