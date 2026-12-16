@@ -74,3 +74,4 @@
 | [ADR-0069](ADR-0069-a-translation-basis-the-field-refuses-is-taken-out.md) | A stored translation basis the field refuses is taken out on load, upgrade, restore and recovery, and `basis` is optional in place at 1.8.0 | Accepted | 2026-12-15 |
 | [ADR-0070](ADR-0070-one-language-tag-check-and-input-is-normalized-first.md) | One check of the stored form of a language tag, and public input is normalized before it | Accepted | 2026-12-15 |
 | [ADR-0072](ADR-0072-a-section-id-is-unique-across-the-whole-site.md) | A section id is unique across the whole site | Accepted | 2026-12-15 |
+| [ADR-0073](ADR-0073-an-older-format-approval-is-refused-as-stale.md) | An older-format (canonical-json.v1) approval is refused as stale, and the Owner approves again | Accepted | 2026-12-15 |
