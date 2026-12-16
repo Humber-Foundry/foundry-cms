@@ -2327,6 +2327,7 @@ describe("content publication application", () => {
     rendererCanRender?: boolean;
   }) {
     const store = createInMemoryContentPublicationStore();
+    const claimPublication = vi.spyOn(store, "claimPublication");
     let changed = false;
     const definition =
       input.definition ?? revisionApplication.saved.definition;
@@ -2369,7 +2370,7 @@ describe("content publication application", () => {
     getRevision.mockClear();
     if (input.format === "current") {
       if (input.schemaVersion === undefined) {
-        return { app, approval, getRevision };
+        return { app, approval, getRevision, store, claimPublication };
       }
       const olderSchema = {
         ...approval,
@@ -2381,7 +2382,13 @@ describe("content publication application", () => {
         },
       } as typeof approval;
       await store.saveApproval(olderSchema);
-      return { app, approval: olderSchema, getRevision };
+      return {
+        app,
+        approval: olderSchema,
+        getRevision,
+        store,
+        claimPublication,
+      };
     }
     const bytes = serializePublishedSiteDefinition(definition);
     const olderFormat = {
@@ -2397,7 +2404,13 @@ describe("content publication application", () => {
       },
     } as typeof approval;
     await store.saveApproval(olderFormat);
-    return { app, approval: olderFormat, getRevision };
+    return {
+      app,
+      approval: olderFormat,
+      getRevision,
+      store,
+      claimPublication,
+    };
   }
 
   function publishApproval(
@@ -2410,6 +2423,26 @@ describe("content publication application", () => {
       requestedBy: membershipId,
       idempotencyKey: "publish-changed-revision",
     });
+  }
+
+  /**
+   * The refusal came before the claim: no publication was claimed, and no
+   * publication row, whole or partial, holds a lease for the attempt.
+   */
+  async function expectNoPublicationClaimed(
+    attempt: Awaited<ReturnType<typeof approvalOfChangedRevision>>,
+  ) {
+    expect(attempt.claimPublication).not.toHaveBeenCalled();
+    await expect(
+      attempt.store.findPublicationByIdempotency({
+        workspaceId,
+        idempotencyKey: "publish-changed-revision",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      attempt.store.findLatestPublication(workspaceId),
+    ).resolves.toBeNull();
+    await expect(attempt.store.findActivePublication()).resolves.toBeNull();
   }
 
   function duplicateFieldPathDefinition() {
@@ -2492,6 +2525,7 @@ describe("content publication application", () => {
         publishApproval(older.app, older.approval),
       ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
       expect(createCommit).not.toHaveBeenCalled();
+      await expectNoPublicationClaimed(older);
     },
   );
 
@@ -2502,6 +2536,7 @@ describe("content publication application", () => {
       publishApproval(older.app, older.approval),
     ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
     expect(createCommit).not.toHaveBeenCalled();
+    await expectNoPublicationClaimed(older);
   });
 
   it("refuses an older-format approval made before a schema upgrade before it reads the draft (#447)", async () => {
@@ -2518,6 +2553,7 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
     expect(older.getRevision).not.toHaveBeenCalled();
     expect(createCommit).not.toHaveBeenCalled();
+    await expectNoPublicationClaimed(older);
   });
 
   it("revalidates and retries a retained v2 approval with its original path after v3 rollout", async () => {

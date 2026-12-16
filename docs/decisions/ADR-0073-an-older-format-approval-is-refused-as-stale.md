@@ -68,9 +68,11 @@ before it reads the draft. The Owner previews and approves again.**
 ## Consequences
 
 - There are no releases yet, so no installation is known to hold a v1
-  approval. Every v1 approval names schema 1.1.0 or older, so the schema
-  refusal alone already refused it. This decision makes the refusal
-  explicit and removes the second rule.
+  approval.
+- Before this decision, the older-schema refusal of ADR-0056 section 7 did
+  not apply to v1 approvals. Every v1 approval names schema 1.1.0 or older,
+  so an old-schema v1 approval could still publish. That is the fault this
+  decision removes. Now one rule refuses it, before the draft is read.
 - The GitHub publisher still computes a v1 channel configuration hash and
   v1 commit artifacts. Reconciliation and restore still use the v1 artifact
   path. The approval check no longer asks for the v1 channel hash.
