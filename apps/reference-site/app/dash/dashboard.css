@@ -2658,6 +2658,55 @@ button.check-translation-mark[aria-expanded="true"] {
   outline: 1px solid currentColor;
 }
 
+/* "Another tab changed this text." on a text that has the caret (#427).
+ * It uses --dash-warn-tint and --dash-warn-ink, as "check this" does: the
+ * text on screen is not the text the draft holds now. It sits on its own
+ * line under the text, in the dashboard's small type, also when the text is
+ * a large heading. The canvas frame has no dashboard tokens, so each var()
+ * has a fallback value. */
+.changed-elsewhere-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dash-space-2, 0.5rem);
+  margin-block: var(--dash-space-1, 0.25rem);
+  padding: var(--dash-space-1, 0.25rem) var(--dash-space-2, 0.5rem);
+  border-radius: 0.5rem;
+  background: var(--dash-warn-tint, #fbe4e1);
+  color: var(--dash-warn-ink, #8a352f);
+  font-family: var(--dash-font, system-ui, sans-serif);
+  font-size: var(--dash-text-small, 0.875rem);
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.5;
+  text-transform: none;
+  text-align: start;
+}
+
+/* The status region that reads the message to a screen reader. The message
+ * on screen is the notice above, so this one is hidden on screen. */
+.changed-elsewhere-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.changed-elsewhere-notice button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* The old and the new default-language text side by side (decision 14).
  * Two equal columns, each a short measure, so the eye can compare line by
  * line. On a narrow panel they stack, old above new. */

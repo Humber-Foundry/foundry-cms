@@ -2974,6 +2974,9 @@ export function ContentEditor({
             }}
             onTextFocus={setFocusedText}
             missingTextHighlight={highlightControl}
+            // Another tab's merged text is drawn in place, not by a rebuild,
+            // so the owner keeps the caret and the selection (#427).
+            mergeVersion={state.mergeVersion}
             disabled={editorLocked}
             media={{
               csrfToken: mutationToken,

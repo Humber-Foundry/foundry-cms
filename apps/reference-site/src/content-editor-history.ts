@@ -800,6 +800,12 @@ export type ContentEditorState = Readonly<{
   past: ReadonlyArray<SiteDefinition>;
   future: ReadonlyArray<SiteDefinition>;
   projectionVersion: number;
+  /**
+   * Goes up by one each time another tab's save merges and changes the
+   * working draft (#427). The canvas then takes the merged text in place,
+   * without a rebuild, so the owner keeps the caret and the selection.
+   */
+  mergeVersion: number;
   status: "saved" | "dirty" | "saving" | "conflict" | "stale";
   errors: Readonly<Record<string, string>>;
   /**
@@ -925,6 +931,7 @@ export function createContentEditorState({
     past: [],
     future: [],
     projectionVersion: 0,
+    mergeVersion: 0,
     status: stale ? "stale" : "saved",
     errors: {},
   };
@@ -1158,6 +1165,9 @@ export function contentEditorReducer(
             ? (state.conflictBaseDefinition ?? state.persistedDefinition)
             : undefined,
         workingDefinition,
+        mergeVersion: definitionsAreEqual(workingDefinition, state.workingDefinition)
+          ? state.mergeVersion
+          : state.mergeVersion + 1,
         past: history.past,
         future: history.future,
         historyNotice: history.notice,

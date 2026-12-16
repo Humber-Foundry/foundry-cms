@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,6 +18,7 @@ import {
   registerOverlayPortal,
   type Config,
   type Data,
+  type PuckAction,
 } from "@puckeditor/core";
 
 import {
@@ -42,6 +44,11 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  focusStaysIn,
+} from "./changed-elsewhere-notice";
 import { InlineText, MissingTranslationText, OutOfDateMark } from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
@@ -209,18 +216,128 @@ function useSelectedSectionFieldPath(name: string): string | undefined {
   return inlineFieldPath(page, section, name.replace(/\[(\d+)\]/gu, ".$1"));
 }
 
-/** A plain text field of the selected section, in the side panel. */
+/**
+ * A plain text field of the selected section, in the side panel. Puck gives
+ * a text field its value and `onChange`; the rich-text body handles another
+ * tab's change itself, so it gives neither.
+ */
 function PanelTextField({
   name,
+  value,
+  onChange,
   children,
 }: {
   name: string;
+  value?: unknown;
+  onChange?(value: unknown): void;
   children: ReactNode;
 }) {
   return (
     <TranslatableTextHolder fieldPath={useSelectedSectionFieldPath(name)}>
-      {children}
+      {onChange === undefined ? (
+        children
+      ) : (
+        <PanelChangedElsewhere
+          value={typeof value === "string" ? value : ""}
+          onChange={onChange}
+        >
+          {children}
+        </PanelChangedElsewhere>
+      )}
     </TranslatableTextHolder>
+  );
+}
+
+/**
+ * How many frames the side-panel button waits for Puck to show the other
+ * tab's text in the field before it puts the caret back. Puck shows it one
+ * or two renders after the field loses the caret. After this many frames,
+ * the caret goes back anyway.
+ */
+const framesToWaitForPuck = 10;
+
+/**
+ * Another tab's change to a side-panel text field that has the caret
+ * (#427). Puck does not write a new value into a field that has the caret,
+ * so the owner's typing stays. A message then says another tab changed the
+ * text, with a button that loads it. The owner's next keystroke sends the
+ * owner's text, as one undo step. The message stays until the owner leaves
+ * the field and its button.
+ */
+function PanelChangedElsewhere({
+  value,
+  onChange,
+  children,
+}: {
+  value: string;
+  onChange(value: unknown): void;
+  children: ReactNode;
+}) {
+  const fieldHolder = useRef<HTMLDivElement>(null);
+  const otherTabValue = useRef(value);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const panelInput = () =>
+    fieldHolder.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      "input, textarea",
+    ) ?? null;
+
+  useLayoutEffect(() => {
+    const element = fieldHolder.current;
+    const input = panelInput();
+    if (element === null || input === null) return;
+    if (!element.contains(element.ownerDocument.activeElement)) {
+      setChangedElsewhere(false);
+    } else if (input.value !== value) {
+      otherTabValue.current = value;
+      setChangedElsewhere(true);
+    }
+  }, [value]);
+
+  /**
+   * Puck loads the page's value into a field only while the field does not
+   * have the caret. So the button leaves the field, sends the other tab's
+   * text again if the owner typed after it came (one new undo step), and
+   * puts the caret back at the end when the field shows the text.
+   */
+  const loadOtherTabText = () => {
+    const input = panelInput();
+    if (input === null) return;
+    const text = otherTabValue.current;
+    setChangedElsewhere(false);
+    (input.ownerDocument.activeElement as HTMLElement | null)?.blur();
+    if (value !== text) onChange(text);
+    let frames = 0;
+    const putCaretBack = () => {
+      if (input.value !== text && frames++ < framesToWaitForPuck) {
+        requestAnimationFrame(putCaretBack);
+        return;
+      }
+      input.focus();
+      input.setSelectionRange(text.length, text.length);
+    };
+    requestAnimationFrame(putCaretBack);
+  };
+
+  return (
+    <div
+      ref={fieldHolder}
+      style={{ display: "contents" }}
+      onBlur={(event) => {
+        if (focusStaysIn(event.relatedTarget, fieldHolder.current)) {
+          // Between the field and its button, the owner is still in the
+          // field: Puck must not load the page's value into it yet.
+          event.stopPropagation();
+          return;
+        }
+        setChangedElsewhere(false);
+      }}
+    >
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
+      {children}
+      {changedElsewhere ? (
+        <ChangedElsewhereNotice onUseOtherTabText={loadOtherTabText} />
+      ) : null}
+    </div>
   );
 }
 
@@ -1185,10 +1302,7 @@ function LanguageSync({
       : (content[selected.index]?.props as { id?: unknown } | undefined)?.id;
   const redraw = useCallback(() => {
     canvasLanguage.current = language;
-    dispatch({
-      type: "setData",
-      data: definitionToPuckData(getPage(), installedPageComponentRegistry) as Data,
-    });
+    drawPage(dispatch, getPage());
   }, [canvasLanguage, dispatch, getPage, language]);
   return (
     <PlaceKeeper
@@ -1197,6 +1311,47 @@ function LanguageSync({
       onLanguageChange={redraw}
     />
   );
+}
+
+/**
+ * Gives the canvas the page again, in place. The sections keep their ids,
+ * so nothing is rebuilt and the selection stays. A language switch and
+ * another tab's save both draw the page this way.
+ */
+function drawPage(dispatch: (action: PuckAction) => void, page: SitePage) {
+  dispatch({
+    type: "setData",
+    data: definitionToPuckData(page, installedPageComponentRegistry) as Data,
+  });
+}
+
+/**
+ * Draws another tab's merged text on the canvas in place (#427). The editor
+ * counts each merge that changed the draft. At a new count the canvas takes
+ * the page again at once. A text with the caret keeps its words and its
+ * caret: `InlineText` and the rich-text editor do not rewrite a text that
+ * has focus, and the side panel's text fields keep their own text while
+ * they have focus.
+ *
+ * The canvas redraws at once, also while a field has the caret. Each change
+ * on the canvas or in the side panel is read from the canvas's whole page,
+ * so a page that is not yet redrawn would write the old text over the merge.
+ */
+function MergeSync({
+  mergeVersion,
+  getPage,
+}: {
+  mergeVersion: number;
+  getPage(): SitePage;
+}) {
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const drawnMergeVersion = useRef(mergeVersion);
+  useEffect(() => {
+    if (drawnMergeVersion.current === mergeVersion) return;
+    drawnMergeVersion.current = mergeVersion;
+    drawPage(dispatch, getPage());
+  }, [dispatch, getPage, mergeVersion]);
+  return null;
 }
 
 /**
@@ -1548,6 +1703,7 @@ export function VisualComponentEditor({
   onSectionAdded = ignoreSectionAdded,
   onTextFocus = ignoreTextFocus,
   missingTextHighlight,
+  mergeVersion = 0,
 }: {
   definition: SiteDefinition;
   /**
@@ -1614,6 +1770,11 @@ export function VisualComponentEditor({
   onTextFocus?(fieldPath: string): void;
   /** Brings one text in front of the owner ("Next missing text"). */
   missingTextHighlight?: MissingTextHighlightControl;
+  /**
+   * Goes up by one when another tab's save merged and changed the draft
+   * (#427). The canvas then draws the merged text in place.
+   */
+  mergeVersion?: number;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -1780,6 +1941,7 @@ export function VisualComponentEditor({
               getPage={getPage}
               canvasLanguage={canvasLanguage}
             />
+            <MergeSync mergeVersion={mergeVersion} getPage={getPage} />
             <MissingTextSelection />
             <EndHighlightOnAction doc={document} />
             {/* The page is the editing surface: the live preview dominates,
