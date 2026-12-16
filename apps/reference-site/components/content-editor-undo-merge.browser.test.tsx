@@ -292,8 +292,9 @@ describe("undo after another tab's save (#339)", () => {
     editor.receive(elsewhere, route.revision() + 1);
 
     // Before Undo, the page fields beside the canvas show the merged draft.
-    // The canvas is checked only after Undo: it does not redraw a merge
-    // from another tab until it is rebuilt (#427).
+    // The canvas draws the page sections only, not the footer; that it
+    // draws a merge in place is tested in canvas-merge.browser.test.tsx
+    // (#427).
     await waitFor(
       () => panelValue(editor.host, footer) === "Footer from another tab",
       "the other tab's footer in the page fields",

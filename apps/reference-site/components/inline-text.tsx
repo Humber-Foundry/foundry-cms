@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
+
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  focusStaysIn,
+} from "./changed-elsewhere-notice";
 
 /**
  * The text to write into an editable text so that it shows `value` (#357).
@@ -30,6 +36,13 @@ function valueFromText(text: string): string {
  * element is uncontrolled: React sets the text once and never reconciles it,
  * because re-rendering a contentEditable's children throws the caret away.
  * The value commits on blur, or on Enter for single-line fields.
+ *
+ * Another tab's save can change the value while the text has the caret
+ * (#427). The text under the caret is then not rewritten. A message on the
+ * text says another tab changed it, with a button that loads the other
+ * tab's text. When the owner leaves the text with nothing typed, it shows
+ * the other tab's text. When the owner typed, the typed text is saved as
+ * one normal edit, so Undo brings the other tab's text back.
  *
  * One click is enough: the text is editable before its section is selected, so
  * the click that lands here places the caret, and taking focus selects the
@@ -80,11 +93,33 @@ export function InlineText({
   onSelectSection?(): void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const messageRef = useRef<HTMLSpanElement>(null);
+  // The value the text showed or sent last. A visit that ends with this
+  // text still in place sends nothing.
   const lastCommitted = useRef(value);
+  // The latest value from the editor, for the handlers.
+  const latestValue = useRef(value);
+  latestValue.current = value;
+  // True while the editor holds another tab's text for this field, and the
+  // text does not show it because it has the caret.
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   // Set by the input event, which the browser sends for every change the
   // owner makes: typing, deleting, pasting, undo, and IME input. A visit
   // with no input commits nothing, whatever the read gives (#357).
   const changed = useRef(false);
+  // True when the owner typed after the message on screen now showed. From
+  // that keystroke the owner's text wins, also when it is the text from
+  // before the other tab's change. Only setMessage clears it.
+  const typedAfterMessage = useRef(false);
+
+  /**
+   * Shows or clears the message. A keystroke counts only for the message
+   * on screen now, so each new message and each clear starts again.
+   */
+  const setMessage = (shown: boolean) => {
+    typedAfterMessage.current = false;
+    setChangedElsewhere(shown);
+  };
 
   // Puck treats a press on the canvas as the start of a section drag; the
   // portal makes this element interactive instead, exactly like the rich-text
@@ -96,20 +131,98 @@ export function InlineText({
     return registerOverlayPortal(ref.current, { disableDrag: true });
   }, []);
 
+  // The message holds a button, so the canvas must let it take a click.
+  useEffect(() => {
+    if (!changedElsewhere || messageRef.current === null) return;
+    return registerOverlayPortal(messageRef.current, { disableDrag: true });
+  }, [changedElsewhere]);
+
+  /**
+   * Whether the owner is still in this text: the caret is in it, or an
+   * owner who uses the keyboard moved the focus to the message's button. In both cases
+   * the owner's typing is not sent yet.
+   */
+  const ownerIsHere = (): boolean => {
+    const element = ref.current;
+    if (element === null) return false;
+    return focusStaysIn(
+      element.ownerDocument.activeElement,
+      element,
+      messageRef.current,
+    );
+  };
+
   // The DOM owns the text while it has focus; outside of that, external
-  // changes to the value (undo, a recovered save) are written through so the
-  // page never shows stale words.
+  // changes to the value (undo, a recovered save, another tab's save) are
+  // written through so the page never shows stale words.
   useLayoutEffect(() => {
     const element = ref.current;
-    if (
-      element !== null &&
-      element.ownerDocument.activeElement !== element &&
-      element.textContent !== textForValue(value)
-    ) {
-      element.textContent = textForValue(value);
+    if (element === null) return;
+    if (!ownerIsHere()) {
+      if (element.textContent !== textForValue(value)) {
+        element.textContent = textForValue(value);
+      }
       lastCommitted.current = value;
+      setMessage(false);
+      return;
     }
+    // The text has the caret. A new value that the text already shows, or
+    // that it started from, is no change made elsewhere.
+    if (value === lastCommitted.current) {
+      setMessage(false);
+      return;
+    }
+    if (readValue() === value) {
+      lastCommitted.current = value;
+      setMessage(false);
+      return;
+    }
+    setMessage(true);
+    // readValue and ownerIsHere read the elements only, so they are left out
+    // of the dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
+
+  /**
+   * Shows the editor's value in the text and sets it as the last committed
+   * value, so a visit that ends now sends nothing.
+   */
+  const showLatest = () => {
+    const element = ref.current;
+    const latest = latestValue.current;
+    if (element !== null && element.textContent !== textForValue(latest)) {
+      element.textContent = textForValue(latest);
+    }
+    lastCommitted.current = latest;
+    changed.current = false;
+    setMessage(false);
+  };
+
+  /**
+   * The message's button: loads the draft's text for this field, which is
+   * the other tab's text, and puts the caret back in the text. It drops this
+   * text's unsent typing with no undo step, because that typing never
+   * reached the draft (the orchestrator's ruling, #427).
+   */
+  const loadOtherTabText = () => {
+    const element = ref.current;
+    if (element === null) return;
+    showLatest();
+    element.focus();
+    const selection = element.ownerDocument.getSelection();
+    selection?.selectAllChildren(element);
+    selection?.collapseToEnd();
+  };
+
+  /**
+   * The focus left the text or its button. It stays "in the text" when it
+   * moves between the two, so an owner who uses the keyboard can reach the
+   * button without sending their typing. Anywhere else, the visit ends.
+   */
+  const leave = (next: EventTarget | null) => {
+    if (focusStaysIn(next, ref.current, messageRef.current)) return;
+    commit();
+  };
 
   // plaintext-only keeps pasted markup out. Assigning it throws where it is
   // unsupported (older Firefox); plain contentEditable is the fallback, and
@@ -163,20 +276,27 @@ export function InlineText({
   };
 
   const commit = () => {
-    if (!changed.current) return;
-    changed.current = false;
-    const next = readValue();
-    // An edit the owner then removed leaves the stored value as it was.
-    if (next === lastCommitted.current) return;
-    if (onCommit(next)) {
-      lastCommitted.current = next;
-      return;
+    if (changed.current) {
+      const next = readValue();
+      // An edit the owner then removed leaves the stored value as it was,
+      // unless the owner typed after the message: then the owner's text wins
+      // over the other tab's. A text that already says what the editor holds
+      // sends nothing.
+      const ownerTextWins =
+        next !== lastCommitted.current || typedAfterMessage.current;
+      if (ownerTextWins && next !== latestValue.current) {
+        changed.current = false;
+        if (onCommit(next)) {
+          lastCommitted.current = next;
+          setMessage(false);
+          return;
+        }
+      }
     }
-    // The schema refused the value (for example, emptied text); the page
-    // keeps showing what it will actually publish.
-    if (ref.current !== null) {
-      ref.current.textContent = textForValue(lastCommitted.current);
-    }
+    // Nothing to send, or the schema refused the value (for example,
+    // emptied text): the page keeps showing what it will actually publish,
+    // which can be another tab's text.
+    showLatest();
   };
 
   const text = (
@@ -213,14 +333,19 @@ export function InlineText({
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
-      onFocus={() => {
+      onFocus={(event) => {
+        // Back from the message's button, the visit goes on: the owner's
+        // typing is still in the text and is not sent yet.
+        if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
         onSelectSection?.();
       }}
       onInput={() => {
         changed.current = true;
+        // The message element is there only while the message shows.
+        if (messageRef.current !== null) typedAfterMessage.current = true;
       }}
-      onBlur={commit}
+      onBlur={(event) => leave(event.relatedTarget)}
       onClick={(event) => {
         // Some of this text lives inside real links and buttons; a click here
         // places the caret and must never follow the link.
@@ -239,17 +364,22 @@ export function InlineText({
           event.currentTarget.blur();
         }
         if (event.key === "Escape") {
-          if (ref.current !== null) {
-            ref.current.textContent = textForValue(lastCommitted.current);
-          }
+          showLatest();
           event.currentTarget.blur();
         }
       }}
     />
   );
-  if (needsTranslation === undefined && outOfDateMark === undefined) return text;
+  const message = changedElsewhere ? (
+    <ChangedElsewhereNotice
+      ref={messageRef}
+      onUseOtherTabText={loadOtherTabText}
+      onButtonBlur={(event) => leave(event.relatedTarget)}
+    />
+  ) : null;
   return (
     <>
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
       {text}
       {/* The mark is outside the editable text, so typing never touches it.
         * The text's own name already says it, so screen readers skip this. */}
@@ -261,6 +391,8 @@ export function InlineText({
       {outOfDateMark === undefined ? null : (
         <OutOfDateMark label={outOfDateMark} labelledElsewhere />
       )}
+      {/* After the marks, so each mark stays next to its text. */}
+      {message}
     </>
   );
 }
