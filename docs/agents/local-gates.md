@@ -41,6 +41,24 @@ Rules for the browser checks:
 - Do not run `npm run build` and a dev-server browser check at the same time in
   one worktree. They share the `.next` folder.
 - On a shared machine, run only one browser suite at a time.
+- The browser scripts start `next dev` only through
+  `startBrowserTestDevServer` in `scripts/lib/browser-test-dev-server.mjs`. It
+  sets `FOUNDRY_BROWSER_TEST_DEV_CACHE=off`, which turns off the Turbopack dev
+  cache, so every server starts with no saved cache (#404). Plain
+  `npm run dev` does not set it and keeps the cache.
+
+## Heavy-run queue on a shared machine
+
+Run only one heavy run on the machine at a time, across all worktrees and
+agents.
+
+- Heavy: `npm test`, the MCP evidence gate, any build, release checks,
+  `npm ci`, browser runs, and counts of repeated runs.
+- Free: `npm run typecheck` and a single Node unit test file.
+
+Before a heavy run, ask the coordinating agent for the heavy turn and wait
+until it is granted. Do the free work while you wait. When the heavy run ends,
+release the turn and report the results.
 
 If a generated-file check fails (`verify:site-validator` or
 `verify:mcp-validators`), run its generator (`npm run generate:validator

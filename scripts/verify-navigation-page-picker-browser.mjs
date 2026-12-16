@@ -8,12 +8,13 @@
  * picker at 1440px and 390px so the owner's design rules can be checked by
  * eye, not only by markup.
  */
-import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { chromium } from "playwright";
+
+import { startBrowserTestDevServer } from "./lib/browser-test-dev-server.mjs";
 
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const screenshotDir = resolve(repositoryRoot, ".shots/verify-navigation-page-picker");
@@ -80,29 +81,9 @@ async function main() {
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
   const logs = [];
-  const server = spawn(
-    "npm",
-    [
-      "run",
-      "dev",
-      "--workspace",
-      "@humber-foundry/reference-site",
-      "--",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(port),
-    ],
-    {
-      cwd: repositoryRoot,
-      detached: true,
-      env: {
-        ...process.env,
-        FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin,
-        NEXT_TELEMETRY_DISABLED: "1",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
+  const server = startBrowserTestDevServer(
+    ["--hostname", "127.0.0.1", "--port", String(port)],
+    { FOUNDRY_PRIVATE_PREVIEW_ORIGIN: origin, NEXT_TELEMETRY_DISABLED: "1" },
   );
   const capture = (chunk) => {
     logs.push(String(chunk));

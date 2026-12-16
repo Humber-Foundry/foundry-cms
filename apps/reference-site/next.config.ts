@@ -20,6 +20,13 @@ const nextConfig: NextConfig = {
   // for an unmatched address comes from `app/global-not-found.tsx`.
   experimental: {
     globalNotFound: true,
+    // A dev server that starts on a saved Turbopack dev cache can hang at
+    // "Compiling /" (#404). The browser test scripts set
+    // FOUNDRY_BROWSER_TEST_DEV_CACHE=off, so each of their dev servers starts
+    // with no saved cache. Without the variable, `next dev` keeps the Next
+    // default and uses the cache. `next build` does not read this setting.
+    turbopackFileSystemCacheForDev:
+      process.env.FOUNDRY_BROWSER_TEST_DEV_CACHE !== "off",
   },
   transpilePackages: [
     "@humber-foundry/application",
