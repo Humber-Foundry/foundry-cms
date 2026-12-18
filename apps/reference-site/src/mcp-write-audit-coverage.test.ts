@@ -32,11 +32,12 @@ import {
 //
 // Known limits. The scan guards against honest mistakes, not against code
 // written to get past it. It does not see a call made in these ways:
-// - through a variable or property that holds the function, for example
+// - through a variable that holds the function, for example
 //   `const write = base.executeScoped; write({...})`;
-// - with options built somewhere else and passed in, for example from a
-//   helper function that returns the options object;
+// - by a bracket name, for example `base["executeScoped"]({...})`;
 // - through Reflect.apply, Function.prototype.call or apply, or bind.
+// It does see a call whose options are built somewhere else, such as
+// `base.executeScoped(buildOptions())`, and it refuses that call.
 // The control is the runtime rule in execute(), which the interruption tests
 // prove. This scan only stops a new write tool from forgetting the flag.
 
