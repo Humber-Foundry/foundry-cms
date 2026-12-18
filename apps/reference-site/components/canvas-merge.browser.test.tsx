@@ -1620,7 +1620,8 @@ describe.each([
       // The owner types a new headline and leaves the text. The save is
       // stored, but its answer is late.
       route.holdAnswers();
-      typeWithoutLeaving(editor.host, title, "Owner's headline", 0).blur();
+      const ownersHeadline = "Owner's headline";
+      typeWithoutLeaving(editor.host, title, ownersHeadline, 0).blur();
       await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
       const earlier = visibleLines(editor.host);
 
@@ -1653,7 +1654,9 @@ describe.each([
       await settleSaves();
       const after = observe("canvas, after the late answer", editor.host, canvasText(editor.host, title));
       expect(after.status).toBe("conflict");
-      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, title, before.text);
+      // The record holds the Owner's headline from before the conflict. The
+      // keystroke made during the conflict was never taken into the draft.
+      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, title, ownersHeadline);
 
       // One keystroke in the headline, if the owner can type in it, then
       // the owner leaves it.
