@@ -4,6 +4,7 @@ import {
   mcpAnalyticsReadScope,
   type McpConnectionPrincipal,
   type McpExecutionContext,
+  type McpInvocationAuditChoice,
   type McpReadAuditEvent,
 } from "./mcp-read";
 
@@ -50,7 +51,7 @@ type McpAnalyticsApplicationBase = Readonly<{
       context: McpExecutionContext,
       audit: McpReadAuditEvent,
     ): Promise<Result>;
-  }): Promise<unknown>;
+  } & McpInvocationAuditChoice): Promise<unknown>;
 }>;
 
 function analyticsError(error: unknown): McpReadError {
@@ -93,6 +94,7 @@ export function createMcpAnalyticsApplication({
         auditInput: input,
         requiredScopes: [mcpAnalyticsReadScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           try {
             const view = await execution.run(() =>

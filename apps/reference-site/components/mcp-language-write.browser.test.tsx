@@ -73,6 +73,7 @@ const principal: McpConnectionPrincipal = {
 
 const uninterrupted: McpExecutionContext = {
   throwIfExpired() {},
+  interruption: () => null,
   run: (operation) => operation(),
   finishDurably: (operation) => operation(),
 };

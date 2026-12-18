@@ -1652,6 +1652,7 @@ describe("content publication application", () => {
     });
     const context = {
       throwIfExpired() {},
+      interruption: () => null,
       run: <Result>(operation: () => Promise<Result>) => operation(),
       finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
     };
@@ -1764,6 +1765,7 @@ describe("content publication application", () => {
     });
     const context = {
       throwIfExpired() {},
+      interruption: () => null,
       run: <Result>(operation: () => Promise<Result>) => operation(),
       finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
     };

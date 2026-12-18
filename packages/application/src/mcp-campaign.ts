@@ -32,6 +32,7 @@ import {
   mcpPublicationScheduleScope,
   type McpConnectionPrincipal,
   type McpExecutionContext,
+  type McpInvocationAuditChoice,
   type McpReadAuditEvent,
 } from "./mcp-read";
 
@@ -147,7 +148,7 @@ type McpCampaignApplicationBase = Readonly<{
       context: McpExecutionContext,
       audit: McpReadAuditEvent,
     ): Promise<Result>;
-  }): Promise<unknown>;
+  } & McpInvocationAuditChoice): Promise<unknown>;
 }>;
 
 /**
@@ -365,6 +366,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignDraftScope],
         context,
+        changesStoredData: true,
         async run(execution) {
           try {
             const outcome = await execution.run(() =>
@@ -409,6 +411,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignDraftScope],
         context,
+        changesStoredData: true,
         async run(execution) {
           try {
             const outcome = await execution.run(() =>
@@ -445,6 +448,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignDraftScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           try {
             const { campaign, revision } = await execution.run(() =>
@@ -468,6 +472,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignDraftScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           try {
             const campaigns = await execution.run(() =>
@@ -507,6 +512,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignDraftScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           try {
             const status = await execution.run(() =>
@@ -585,6 +591,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes,
         context,
+        changesStoredData: true,
         async run(execution) {
           try {
             const proposal = await execution.run(() =>
@@ -623,6 +630,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignTestScope],
         context,
+        changesStoredData: true,
         async run(execution) {
           try {
             const { operation, replayed } = await execution.run(() =>
@@ -654,6 +662,7 @@ export function createMcpCampaignApplication({
         auditInput: input,
         requiredScopes: [mcpCampaignTestScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           try {
             const readiness = await execution.run(() =>
