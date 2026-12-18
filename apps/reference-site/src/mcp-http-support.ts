@@ -1,4 +1,9 @@
-import type { McpCursorBinding, McpCursorCodec } from "@humber-foundry/application";
+import type {
+  McpCursorBinding,
+  McpCursorCodec,
+  McpFinishDurablyOptions,
+  McpRequestInterruption,
+} from "@humber-foundry/application";
 import type { SiteId } from "@humber-foundry/site-definition";
 
 const cursorLifetimeSeconds = 15 * 60;
@@ -75,11 +80,11 @@ export type RequestExecutionContext = Readonly<{
   signal: AbortSignal;
   cancel(): void;
   throwIfExpired(): void;
-  interruption(): "deadline" | "cancelled" | null;
+  interruption(): McpRequestInterruption | null;
   run<Result>(operation: () => Promise<Result>): Promise<Result>;
   finishDurably<Result>(
     operation: () => Promise<Result>,
-    options?: Readonly<{ startAfterInterruption?: boolean }>,
+    options?: McpFinishDurablyOptions,
   ): Promise<Result>;
 }>;
 
@@ -89,10 +94,24 @@ export function createRequestExecutionContext(
 ) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("deadline"), milliseconds);
+  const interruption = (): McpRequestInterruption | null => {
+    if (!controller.signal.aborted) return null;
+    return controller.signal.reason === "cancelled" ? "cancelled" : "deadline";
+  };
   const interrupted = () =>
-    controller.signal.reason === "cancelled"
+    interruption() === "cancelled"
       ? new RequestCancelledError()
       : new RequestDeadlineExceededError();
+  // The Worker keeps running deferred work after the response. A failure
+  // there has no caller to report to, so it is dropped.
+  const deferToWorker = (started: Promise<unknown>) => {
+    defer(
+      started.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+  };
   const throwIfExpired = () => {
     if (controller.signal.aborted) {
       throw interrupted();
@@ -131,30 +150,21 @@ export function createRequestExecutionContext(
       controller.abort("cancelled");
     },
     throwIfExpired,
-    interruption() {
-      if (!controller.signal.aborted) return null;
-      return controller.signal.reason === "cancelled" ? "cancelled" : "deadline";
-    },
+    interruption,
     run<Result>(operation: () => Promise<Result>) {
       throwIfExpired();
       return waitForStarted(operation());
     },
     async finishDurably<Result>(
       operation: () => Promise<Result>,
-      options?: Readonly<{ startAfterInterruption?: boolean }>,
+      options?: McpFinishDurablyOptions,
     ) {
       // With startAfterInterruption, the operation starts even when the
       // request has already stopped. It then goes to deferred Worker work,
       // and the caller gets the interruption error. Without the option, no
       // work starts after the request stops.
       if (options?.startAfterInterruption === true && controller.signal.aborted) {
-        const started = operation();
-        defer(
-          started.then(
-            () => undefined,
-            () => undefined,
-          ),
-        );
+        deferToWorker(operation());
         throw interrupted();
       }
       throwIfExpired();
@@ -166,12 +176,7 @@ export function createRequestExecutionContext(
           error instanceof RequestDeadlineExceededError ||
           error instanceof RequestCancelledError
         ) {
-          defer(
-            started.then(
-              () => undefined,
-              () => undefined,
-            ),
-          );
+          deferToWorker(started);
         }
         throw error;
       }

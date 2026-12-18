@@ -206,7 +206,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.workspace.open",
         auditInput: { idempotencyKey: "open-1" },
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw serverOnlyFailure;
         },
@@ -258,7 +258,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.content.patch",
         auditInput: {},
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw new Error("private_draft_title");
         },
@@ -318,7 +318,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.media.upload",
         auditInput: {},
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw thrown;
         },
@@ -347,7 +347,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.content.patch",
         auditInput: { value: requestText },
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw Object.assign(new Error("store_write_failed"), {
             input: { value: requestText },
@@ -451,7 +451,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.content.patch",
         auditInput: {},
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw new McpReadError("STALE_REVISION", "The workspace revision changed.");
         },
@@ -474,7 +474,7 @@ describe("the report of an unexpected MCP failure (#387)", () => {
         operation: "foundry.workspace.open",
         auditInput: {},
         context: uninterrupted,
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw new Error("store_unavailable");
         },
@@ -952,7 +952,7 @@ describe("site-scoped MCP read application", () => {
           run: (operation) => operation(),
           finishDurably: (operation) => operation(),
         },
-        changesStoredData: false,
+        changesStoredData: true,
         async run() {
           throw new McpReadError(
             "INSUFFICIENT_SCOPE",

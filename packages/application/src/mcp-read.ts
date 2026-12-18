@@ -167,10 +167,17 @@ export type McpInvocationAuditChoice =
   | Readonly<{ joinedAudit: true; changesStoredData?: undefined }>
   | Readonly<{ joinedAudit?: false; changesStoredData: boolean }>;
 
+/** What stopped a request: its deadline, or a cancel from the client. */
+export type McpRequestInterruption = "deadline" | "cancelled";
+
+export type McpFinishDurablyOptions = Readonly<{
+  startAfterInterruption?: boolean;
+}>;
+
 export type McpExecutionContext = Readonly<{
   throwIfExpired(): void;
   /** What stopped the request, or null while it still runs. */
-  interruption(): "deadline" | "cancelled" | null;
+  interruption(): McpRequestInterruption | null;
   run<Result>(operation: () => Promise<Result>): Promise<Result>;
   /**
    * Finishes the operation even if the request stops while it runs. Without
@@ -180,7 +187,7 @@ export type McpExecutionContext = Readonly<{
    */
   finishDurably<Result>(
     operation: () => Promise<Result>,
-    options?: Readonly<{ startAfterInterruption?: boolean }>,
+    options?: McpFinishDurablyOptions,
   ): Promise<Result>;
 }>;
 

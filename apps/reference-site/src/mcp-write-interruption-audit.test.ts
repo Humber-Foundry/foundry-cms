@@ -19,6 +19,7 @@ import {
   type McpConnectionGrant,
   type McpConnectionPrincipal,
   type McpReadAuditEvent,
+  type McpRequestInterruption,
 } from "@humber-foundry/application";
 import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 
@@ -44,8 +45,6 @@ const revisionId = createCampaignRevisionId(
   "22222222-2222-4222-8222-222222222222",
 );
 const postId = "44444444-4444-4444-8444-444444444444";
-
-type Interruption = "deadline" | "cancelled";
 
 function principal(scopes: ReadonlyArray<string>): McpConnectionPrincipal {
   return {
@@ -272,7 +271,7 @@ function archivedResult(input: Parameters<McpBlogRuntime["archivePost"]>[0]) {
 
 async function interrupt(
   state: ReturnType<typeof fixture>,
-  interruption: Interruption,
+  interruption: McpRequestInterruption,
 ) {
   if (interruption === "deadline") {
     await vi.advanceTimersByTimeAsync(requestTimeoutMs);

@@ -69,9 +69,19 @@ type ExecuteCall = Readonly<{
 }>;
 
 /**
+ * The one call whose operation is a parameter: it refuses input that failed
+ * validation, for any tool, and its run() only throws. It changes nothing.
+ */
+const callsWithoutAnOperationName = ["mcp-read.ts"];
+
+/**
  * Each `execute({` or `base.executeScoped({` call in the MCP application
  * files, read up to its `run`. The operation is the literal in the call, or
  * the `const operation = "..."` just before it.
+ *
+ * The scan reads source text. So that a call written in another shape cannot
+ * pass without a check, every `execute(` and `executeScoped(` call in the
+ * files must be one this scan reads.
  */
 function executeCalls(): ExecuteCall[] {
   const calls: ExecuteCall[] = [];
@@ -84,6 +94,15 @@ function executeCalls(): ExecuteCall[] {
   for (const file of files) {
     const source = readFileSync(resolve(applicationSource, file), "utf8");
     const callStart = /return (?:base\.executeScoped|execute)\(\{\n/g;
+    const everyCall = /\b(?:executeScoped|execute)\s*(?:<[^>]*>)?\s*\(/g;
+    const definitions = /\b(?:async function execute|executeScoped<Result>\(input|executeScoped: execute)\b/g;
+    expect(
+      [...source.matchAll(callStart)].length,
+      `${file}: every execute call must have the shape this scan reads`,
+    ).toBe(
+      [...source.matchAll(everyCall)].length -
+        [...source.matchAll(definitions)].length,
+    );
     for (const match of source.matchAll(callStart)) {
       const start = match.index + match[0].length;
       const runAt = source.slice(start).search(/\n\s+(?:async run\(|run\(|run:)/);
@@ -95,11 +114,18 @@ function executeCalls(): ExecuteCall[] {
           .slice(Math.max(0, start - 600), start)
           .matchAll(/const operation[^=]*=\s*"([^"]+)"/g),
       ].at(-1)?.[1];
-      const flag = /changesStoredData: (true|false),/.exec(options)?.[1];
+      const flag = /changesStoredData:\s*(true|false)\b/.exec(options)?.[1];
+      const joinedAudit = /joinedAudit:\s*true\b/.test(options);
+      if (!joinedAudit && literal === undefined && declared === undefined) {
+        expect(
+          callsWithoutAnOperationName,
+          `${file}: a call has no operation name this scan can read`,
+        ).toContain(file);
+      }
       calls.push({
         file,
         operation: literal ?? declared ?? null,
-        joinedAudit: /joinedAudit: true,/.test(options),
+        joinedAudit,
         changesStoredData: flag === undefined ? null : flag === "true",
       });
     }
@@ -171,7 +197,7 @@ describe("MCP write audit coverage (#452)", () => {
     expect(writes).toEqual(
       [...nonJoinedWriteTools, ...joinedWriteTools].sort(),
     );
-    const reads = new Set(
+    const reads = new Set<string>(
       tools
         .filter((tool) => tool.annotations.readOnlyHint !== false)
         .map((tool) => tool.name),
