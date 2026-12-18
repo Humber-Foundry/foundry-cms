@@ -337,6 +337,10 @@ function accentValues(host: HTMLElement): string[] {
   ).map((input) => input.value);
 }
 
+function siteNameEdit(body: SaveBody): unknown {
+  return body.edits.find((edit) => edit.path === siteNamePath)?.value;
+}
+
 function accentEdit(body: SaveBody): unknown {
   return body.edits.find((edit) => edit.path === "design.colour.accent")?.value;
 }
@@ -804,17 +808,44 @@ describe("editing while an autosave runs", () => {
 
       if (outcome === "external sent" || outcome === "external other") {
         // Another editor of this workspace saves revision 5 while this save
-        // runs, so this save is refused as out of date when it ends.
+        // runs, so this save is refused as out of date when it ends. That
+        // refusal is a late answer: the editor already has revision 5. It is
+        // dropped and adds no message (#456).
         const elsewhere = route.storeElsewhere(
           withSiteName(outcome === "external sent" ? nameA : nameX),
         );
         editor.setHead(elsewhere.revision, elsewhere.definition);
         expect(name().value).toBe(finalName);
         route.saves[0]!.finish("ok");
-        await waitFor(
-          () => host.textContent?.includes(conflictMessage) === true,
-          "conflict_message_not_shown",
-        );
+        const sendsAgain = outcome === "external sent" && action !== "nothing";
+        if (outcome === "external sent") {
+          // Revision 5 holds the value this save sent, so nothing conflicts.
+          if (sendsAgain) {
+            // The owner's later value is sent next, on revision 5.
+            await waitFor(
+              () => route.saves.length === 2,
+              "edit_not_sent_on_the_newer_revision",
+            );
+            expect(route.saves[1]!.body.baseRevision).toBe(5);
+            expect(siteNameEdit(route.saves[1]!.body)).toBe(finalName);
+          } else {
+            await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+            await quietPeriod();
+          }
+          expect(statusLabel(host)).not.toBe("Out of date");
+        } else {
+          // Revision 5 holds another value: the editor stops at a conflict.
+          await waitFor(
+            () => statusLabel(host) === "Out of date",
+            "conflict_not_shown",
+          );
+          expect(
+            host.querySelector(".editor-publication-note")?.textContent,
+          ).toBe("Text you have not saved was changed elsewhere.");
+          expect(toolbarButton(host, "Reload latest")).toBeDefined();
+          expect(name().disabled || name().readOnly).toBe(true);
+        }
+        expect(host.textContent).not.toContain(conflictMessage);
         expect(name().value).toBe(finalName);
         // Browser recovery storage keeps the value on screen as a change
         // against revision 5, or nothing when the two are the same.
@@ -827,7 +858,7 @@ describe("editing while an autosave runs", () => {
                 storedName(record) === finalName,
           "edit_not_stored_against_the_newer_revision",
         );
-        expect(route.saves).toHaveLength(1);
+        expect(route.saves).toHaveLength(sendsAgain ? 2 : 1);
         return;
       }
 
