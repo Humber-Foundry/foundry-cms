@@ -12,6 +12,7 @@ import {
   mcpCampaignDraftScope,
   mcpContentDraftScope,
   mcpInitialScope,
+  McpReadError,
   type Campaign,
   type CampaignRevision,
   type McpBlogRuntime,
@@ -33,7 +34,11 @@ import {
 // is written even if the deadline or a client cancel has stopped the request.
 // When a write's run() throws after the request stopped, the write may or may
 // not be committed: the row is "allowed" with reason DEADLINE_EXCEEDED or
-// CANCELLED. Every test awaits the deferred Worker work, so it proves the row
+// CANCELLED. A stop changes only whether the row can be written, never what a
+// known result says: a write that refused with its own error code after the
+// stop gets the same "denied" row it gets without a stop. See
+// https://github.com/Humber-Foundry/foundry-cms/issues/452#issuecomment-7855418997.
+// Every test awaits the deferred Worker work, so it proves the row
 // is written, not only that the work was handed off.
 
 const now = "2026-08-06T18:00:00.000Z";
@@ -127,12 +132,14 @@ function sampleRevision(): CampaignRevision {
 function fixture(
   options: Readonly<{
     beforeRecordInvocation?: () => Promise<void>;
+    beforeFindConnection?: () => Promise<void>;
     createStandalone?: McpCampaignRuntime["createStandalone"];
     archivePost?: McpBlogRuntime["archivePost"];
   }> = {},
 ) {
   const audit: McpReadAuditEvent[] = [];
   let auditsStarted = 0;
+  let unexpectedFailures = 0;
   const grant: McpConnectionGrant = {
     ...principal([mcpCampaignDraftScope, mcpContentDraftScope]),
     status: "active",
@@ -154,6 +161,7 @@ function fixture(
     },
     connections: {
       async findCurrentConnection() {
+        await options.beforeFindConnection?.();
         return grant;
       },
       async recordInvocation(event) {
@@ -172,6 +180,9 @@ function fixture(
     },
     createInvocationId: () => "invocation-452",
     now: () => now,
+    reportUnexpectedFailure() {
+      unexpectedFailures += 1;
+    },
   });
   const campaigns = createMcpCampaignApplication({
     base: read,
@@ -221,6 +232,7 @@ function fixture(
     deferred,
     request,
     auditsStarted: () => auditsStarted,
+    unexpectedFailures: () => unexpectedFailures,
   };
 }
 
@@ -401,6 +413,96 @@ describe("MCP write audit when the request stops (#452)", () => {
           "foundry.blog.archive",
           unknownResultReason[interruption],
         );
+        state.request.dispose();
+      });
+
+      it("records the refusal when a blog archive write refuses with its own code after the request stopped", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const write = gate();
+        const state = fixture({
+          async archivePost() {
+            await write.wait();
+            throw new McpReadError(
+              "VALIDATION_FAILED",
+              "The blog command is not valid in the post's current state.",
+            );
+          },
+        });
+        const settled = archivePost(state).catch((error: unknown) => error);
+        await write.isReached;
+        await interrupt(state, interruption);
+        write.resolve();
+        // The client still gets the interruption error.
+        expect(await settled).toBeInstanceOf(interruptionError[interruption]);
+        // The refusal is a known result: nothing changed. The row is the
+        // same "denied" row the refusal gets without a stop, and it is still
+        // written as deferred Worker work.
+        expect(state.deferred).toHaveLength(1);
+        await Promise.all(state.deferred);
+        expect(state.audit).toHaveLength(1);
+        expect(state.audit[0]).toMatchObject({
+          invocationId: "invocation-452",
+          operation: "foundry.blog.archive",
+          outcome: "denied",
+          reason: "VALIDATION_FAILED",
+          scopesEvaluated: [mcpContentDraftScope],
+        });
+        state.request.dispose();
+      });
+
+      it("records allowed with the unknown-result reason when a write throws an unexpected error after the request stopped", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const write = gate();
+        const state = fixture();
+        const settled = state.read
+          .executeScoped({
+            principal: principal([mcpContentDraftScope]),
+            operation: "foundry.blog.archive",
+            auditInput: {},
+            requiredScopes: [mcpContentDraftScope],
+            context: state.request.context,
+            changesStoredData: true,
+            async run() {
+              await write.wait();
+              throw new Error("storage_unavailable");
+            },
+          })
+          .catch((error: unknown) => error);
+        await write.isReached;
+        await interrupt(state, interruption);
+        write.resolve();
+        expect(await settled).toBeInstanceOf(interruptionError[interruption]);
+        await Promise.all(state.deferred);
+        expectOneAllowedRow(
+          state,
+          "foundry.blog.archive",
+          unknownResultReason[interruption],
+        );
+        state.request.dispose();
+      });
+
+      it("writes no row for a write that the request stopped before it was admitted", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const lookup = gate();
+        let writes = 0;
+        const state = fixture({
+          beforeFindConnection: () => lookup.wait(),
+          async archivePost() {
+            writes += 1;
+            throw new Error("unused");
+          },
+        });
+        const settled = archivePost(state).catch((error: unknown) => error);
+        await lookup.isReached;
+        await interrupt(state, interruption);
+        lookup.resolve();
+        expect(await settled).toBeInstanceOf(interruptionError[interruption]);
+        await Promise.all(state.deferred);
+        expect(writes).toBe(0);
+        // The stop is not a fault, so it is not reported as one.
+        expect(state.unexpectedFailures()).toBe(0);
+        expect(state.auditsStarted()).toBe(0);
+        expect(state.deferred).toEqual([]);
         state.request.dispose();
       });
 

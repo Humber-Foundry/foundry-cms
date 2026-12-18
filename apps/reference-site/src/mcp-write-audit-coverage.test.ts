@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -22,8 +23,12 @@ import {
 // #452. A tool without joinedAudit lets execute() write its invocation audit
 // row, and must say whether it changes stored data. When the request stops
 // while a write's run() is still working, the write may be committed, so it
-// still gets an "allowed" row with DEADLINE_EXCEEDED or CANCELLED. A new
-// write tool must not skip that, so this test fails until it chooses.
+// still gets an audit row. A new write tool must not skip that, so this test
+// fails until it chooses.
+//
+// The scan reads each call from the TypeScript syntax tree, not from the
+// source text. Comments are not part of the tree, so a flag in a comment
+// cannot count. A call the scan cannot read fails the test.
 
 /** Every write tool whose row execute() writes. */
 const nonJoinedWriteTools = [
@@ -56,92 +61,227 @@ const joinedWriteTools = [
   "foundry.workspace.open",
 ];
 
+/**
+ * The method that holds the one non-joined call whose operation is a
+ * parameter. It refuses input that failed validation, for any tool, and its
+ * run() only throws, so it changes nothing.
+ */
+const invalidInputRefusal = "rejectInvalidInput";
+
 const applicationSource = resolve(
   import.meta.dirname,
   "../../../packages/application/src",
 );
 
 type ExecuteCall = Readonly<{
-  file: string;
+  where: string;
   operation: string | null;
   joinedAudit: boolean;
   changesStoredData: boolean | null;
 }>;
 
-/**
- * The method that holds the one non-joined call whose operation is a
- * parameter. The call must start within a few lines of this name. It refuses input that failed validation, for any tool, and its
- * run() only throws, so it changes nothing.
- */
-const invalidInputRefusal = "rejectInvalidInput(";
+/** Whether the call is `execute(...)` or `<something>.executeScoped(...)`. */
+function isExecuteCall(node: ts.CallExpression) {
+  const callee = node.expression;
+  return (
+    (ts.isIdentifier(callee) && callee.text === "execute") ||
+    (ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "executeScoped")
+  );
+}
 
-/** The source text without its comments, so a comment cannot be counted. */
-function withoutComments(source: string) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+function propertyName(name: ts.PropertyName) {
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null;
+}
+
+/** The name of the method or function that holds the node. */
+function enclosingMethodName(node: ts.Node) {
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (
+      (ts.isMethodDeclaration(parent) ||
+        ts.isFunctionDeclaration(parent) ||
+        ts.isPropertyAssignment(parent)) &&
+      parent.name !== undefined
+    ) {
+      return propertyName(parent.name);
+    }
+  }
+  return null;
+}
+
+/** The string a `const operation = "..."` in an enclosing block holds. */
+function declaredOperation(node: ts.Node) {
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (!ts.isBlock(parent)) continue;
+    for (const statement of parent.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (
+          ts.isIdentifier(declaration.name) &&
+          declaration.name.text === "operation" &&
+          declaration.initializer !== undefined &&
+          ts.isStringLiteralLike(declaration.initializer)
+        ) {
+          return declaration.initializer.text;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function booleanValue(initializer: ts.Expression, where: string, name: string) {
+  if (initializer.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (initializer.kind === ts.SyntaxKind.FalseKeyword) return false;
+  throw new Error(`${where}: ${name} must be the literal true or false`);
 }
 
 /**
- * Each `execute({` or `base.executeScoped({` call in the MCP application
- * files, read up to its `run`. The operation is the literal in the call, or
- * the `const operation = "..."` just before it.
- *
- * The scan reads source text. So that a call written in another shape cannot
- * pass without a check, every `execute(` and `executeScoped(` call in the
- * files must be one this scan reads.
+ * Each execute call in one source file, read from the syntax tree. It throws
+ * when a call has a shape it cannot read, so no call can pass unchecked.
  */
-function executeCalls(): ExecuteCall[] {
-  const calls: ExecuteCall[] = [];
-  const files = readdirSync(applicationSource).filter(
-    (name) =>
-      name.startsWith("mcp-") &&
-      name.endsWith(".ts") &&
-      !name.endsWith(".test.ts"),
+function readExecuteCalls(fileName: string, sourceText: string): ExecuteCall[] {
+  const source = ts.createSourceFile(
+    fileName,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
   );
-  for (const file of files) {
-    const source = readFileSync(resolve(applicationSource, file), "utf8");
-    const callStart = /return (?:base\.executeScoped|execute)\(\{\n/g;
-    const everyCall = /\b(?:executeScoped|execute)\s*(?:<[^>]*>)?\s*\(/g;
-    const definitions = /\b(?:async function execute|executeScoped<Result>\(input)\b/g;
-    const code = withoutComments(source);
-    expect(
-      [...code.matchAll(callStart)].length,
-      `${file}: every execute call must have the shape this scan reads`,
-    ).toBe(
-      [...code.matchAll(everyCall)].length -
-        [...code.matchAll(definitions)].length,
-    );
-    for (const match of source.matchAll(callStart)) {
-      const start = match.index + match[0].length;
-      const runAt = source.slice(start).search(/\n\s+(?:async run\(|run\(|run:)/);
-      expect(runAt, `${file}: a call has no run`).toBeGreaterThan(-1);
-      const options = source.slice(start, start + runAt);
-      const literal = /operation: "([^"]+)"/.exec(options)?.[1];
-      const declared = [
-        ...source
-          .slice(Math.max(0, start - 600), start)
-          .matchAll(/const operation[^=]*=\s*"([^"]+)"/g),
-      ].at(-1)?.[1];
-      const flag = /changesStoredData:\s*(true|false)\b/.exec(options)?.[1];
-      const joinedAudit = /joinedAudit:\s*true\b/.test(options);
-      if (!joinedAudit && literal === undefined && declared === undefined) {
-        const method = source.lastIndexOf(invalidInputRefusal, start);
-        expect(
-          method !== -1 && start - method < 400,
-          `${file}: a call has no operation name this scan can read`,
-        ).toBe(true);
+  const calls: ExecuteCall[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && isExecuteCall(node)) {
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const where = `${fileName}:${line}`;
+      const options = node.arguments[0];
+      if (
+        node.arguments.length !== 1 ||
+        options === undefined ||
+        !ts.isObjectLiteralExpression(options)
+      ) {
+        throw new Error(`${where}: the call must take one object literal`);
       }
-      calls.push({
-        file,
-        operation: literal ?? declared ?? null,
-        joinedAudit,
-        changesStoredData: flag === undefined ? null : flag === "true",
-      });
+      let operation: string | null = null;
+      let operationIsNamed = false;
+      let joinedAudit = false;
+      let changesStoredData: boolean | null = null;
+      for (const property of options.properties) {
+        if (ts.isSpreadAssignment(property)) {
+          throw new Error(`${where}: the options must not use a spread`);
+        }
+        if (ts.isShorthandPropertyAssignment(property)) {
+          const name = property.name.text;
+          if (name === "operation") operationIsNamed = true;
+          if (name === "joinedAudit" || name === "changesStoredData") {
+            throw new Error(`${where}: ${name} must be the literal true or false`);
+          }
+          continue;
+        }
+        if (!ts.isPropertyAssignment(property)) continue;
+        const name = propertyName(property.name);
+        if (name === "operation") {
+          operationIsNamed = true;
+          if (ts.isStringLiteralLike(property.initializer)) {
+            operation = property.initializer.text;
+          }
+        } else if (name === "joinedAudit") {
+          joinedAudit = booleanValue(property.initializer, where, name);
+        } else if (name === "changesStoredData") {
+          changesStoredData = booleanValue(property.initializer, where, name);
+        }
+      }
+      if (!operationIsNamed) {
+        throw new Error(`${where}: the call has no operation`);
+      }
+      operation ??= declaredOperation(node);
+      if (
+        operation === null &&
+        !joinedAudit &&
+        enclosingMethodName(node) !== invalidInputRefusal
+      ) {
+        throw new Error(
+          `${where}: a call without joinedAudit has no operation name this scan can read`,
+        );
+      }
+      calls.push({ where, operation, joinedAudit, changesStoredData });
     }
-  }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return calls;
 }
 
-function registeredTools() {
+function applicationExecuteCalls() {
+  return readdirSync(applicationSource)
+    .filter(
+      (name) =>
+        name.startsWith("mcp-") &&
+        name.endsWith(".ts") &&
+        !name.endsWith(".test.ts"),
+    )
+    .flatMap((name) =>
+      readExecuteCalls(
+        name,
+        readFileSync(resolve(applicationSource, name), "utf8"),
+      ),
+    );
+}
+
+type RegisteredTool = Readonly<{ name: string; readOnly: boolean }>;
+
+/** Every way the calls and the registry break the #452 audit rule. */
+function coverageProblems(
+  calls: ReadonlyArray<ExecuteCall>,
+  tools: ReadonlyArray<RegisteredTool>,
+) {
+  const problems: string[] = [];
+  for (const call of calls) {
+    if (call.joinedAudit && call.changesStoredData !== null) {
+      problems.push(`${call.where}: a joined call must not set changesStoredData`);
+    }
+    if (!call.joinedAudit && call.changesStoredData === null) {
+      problems.push(`${call.where}: ${call.operation} must set changesStoredData`);
+    }
+  }
+  const marked = calls
+    .filter((call) => call.changesStoredData === true)
+    .map((call) => call.operation ?? "(no name)")
+    .sort();
+  if (JSON.stringify(marked) !== JSON.stringify(nonJoinedWriteTools)) {
+    problems.push(
+      `the calls marked as writes are ${JSON.stringify(marked)}, not the listed non-joined write tools`,
+    );
+  }
+  const writes = tools
+    .filter((tool) => !tool.readOnly)
+    .map((tool) => tool.name)
+    .sort();
+  const listed = [...nonJoinedWriteTools, ...joinedWriteTools].sort();
+  if (JSON.stringify(writes) !== JSON.stringify(listed)) {
+    problems.push(
+      `the registry write tools are ${JSON.stringify(writes)}, not the listed joined and non-joined write tools`,
+    );
+  }
+  const reads = new Set(
+    tools.filter((tool) => tool.readOnly).map((tool) => tool.name),
+  );
+  for (const call of calls) {
+    if (call.operation === null) continue;
+    if (reads.has(call.operation) && call.changesStoredData !== false) {
+      problems.push(
+        `${call.where}: read tool ${call.operation} must set changesStoredData: false`,
+      );
+    }
+    if (!call.joinedAudit && joinedWriteTools.includes(call.operation)) {
+      problems.push(
+        `${call.where}: joined write tool ${call.operation} reaches execute() without joinedAudit`,
+      );
+    }
+  }
+  return problems;
+}
+
+function registeredTools(): RegisteredTool[] {
   const application = {
     openWorkspace() {},
     requestPublication() {},
@@ -154,77 +294,149 @@ function registeredTools() {
     testReadiness() {},
     readAnalytics() {},
   } as unknown as McpReadApplication;
-  return createMcpToolRegistry(application).list({
-    connectionId: "connection-452",
-    actorId: "actor-452",
-    clientId: "https://client.example/mcp.json",
-    siteId: referenceSiteDefinition.site.id,
-    scopes: [
-      mcpInitialScope,
-      mcpContentDraftScope,
-      mcpDesignDraftScope,
-      mcpPublicationScheduleScope,
-      mcpPublicationPublishScope,
-      mcpCampaignDraftScope,
-      mcpCampaignTestScope,
-      mcpAnalyticsReadScope,
-    ],
-  });
+  return createMcpToolRegistry(application)
+    .list({
+      connectionId: "connection-452",
+      actorId: "actor-452",
+      clientId: "https://client.example/mcp.json",
+      siteId: referenceSiteDefinition.site.id,
+      scopes: [
+        mcpInitialScope,
+        mcpContentDraftScope,
+        mcpDesignDraftScope,
+        mcpPublicationScheduleScope,
+        mcpPublicationPublishScope,
+        mcpCampaignDraftScope,
+        mcpCampaignTestScope,
+        mcpAnalyticsReadScope,
+      ],
+    })
+    .map((tool) => ({
+      name: tool.name,
+      readOnly: tool.annotations.readOnlyHint !== false,
+    }));
+}
+
+/** A small source file with one execute call, for the regression cases. */
+function oneCall(options: string) {
+  return `export function createExample(base: Base) {
+  return {
+    archive(principal: Principal, context: Context) {
+      return base.executeScoped({
+${options}
+        async run() {
+          return {};
+        },
+      });
+    },
+  };
+}
+`;
 }
 
 describe("MCP write audit coverage (#452)", () => {
-  it("makes every call without joinedAudit say whether it changes stored data", () => {
-    const calls = executeCalls();
+  it("reads every execute call in the MCP application files", () => {
+    const calls = applicationExecuteCalls();
     expect(calls.length).toBeGreaterThan(20);
-    for (const call of calls) {
-      if (call.joinedAudit) {
-        expect(call.changesStoredData, `${call.file} ${call.operation}`).toBeNull();
-      } else {
-        expect(
-          call.changesStoredData,
-          `${call.file} ${call.operation} must set changesStoredData`,
-        ).not.toBeNull();
-      }
-    }
+    expect(calls.filter((call) => call.joinedAudit).length).toBeGreaterThan(5);
   });
 
-  it("lists every non-joined write tool, and each one is marked as a write", () => {
-    const marked = executeCalls()
-      .filter((call) => call.changesStoredData === true)
-      .map((call) => call.operation)
-      .sort();
-    expect(marked).toEqual(nonJoinedWriteTools);
+  it("lists every non-joined write tool, marks it as a write, and covers every registry write tool", () => {
+    expect(
+      coverageProblems(applicationExecuteCalls(), registeredTools()),
+    ).toEqual([]);
   });
 
-  it("covers every write tool in the registry as either joined or marked", () => {
-    const tools = registeredTools();
-    const writes = tools
-      .filter((tool) => tool.annotations.readOnlyHint === false)
-      .map((tool) => tool.name)
-      .sort();
-    expect(writes).toEqual(
-      [...nonJoinedWriteTools, ...joinedWriteTools].sort(),
-    );
-    const reads = new Set<string>(
-      tools
-        .filter((tool) => tool.annotations.readOnlyHint !== false)
-        .map((tool) => tool.name),
-    );
-    for (const call of executeCalls()) {
-      if (call.operation !== null && reads.has(call.operation)) {
-        expect(call.changesStoredData, call.operation).toBe(false);
-      }
-    }
-  });
+  describe("regression cases for the scan itself", () => {
+    it("does not count a flag that is only in a comment", () => {
+      const calls = readExecuteCalls(
+        "example.ts",
+        oneCall(`        principal,
+        operation: "foundry.blog.archive",
+        context,
+        // changesStoredData: true,
+        /* changesStoredData: true, */
+        changesStoredData: false,`),
+      );
+      expect(calls).toEqual([
+        expect.objectContaining({
+          operation: "foundry.blog.archive",
+          changesStoredData: false,
+        }),
+      ]);
+      // Put this call in place of the real blog archive call: the write is
+      // now marked as a read, and the coverage check reports it.
+      const others = applicationExecuteCalls().filter(
+        (call) => call.operation !== "foundry.blog.archive",
+      );
+      const problems = coverageProblems([...others, ...calls], registeredTools());
+      expect(
+        problems.some((problem) =>
+          problem.startsWith("the calls marked as writes are"),
+        ),
+      ).toBe(true);
+    });
 
-  it("does not let a joined write tool reach execute() without joinedAudit", () => {
-    const unjoined = new Set(
-      executeCalls()
-        .filter((call) => !call.joinedAudit)
-        .map((call) => call.operation),
-    );
-    for (const name of joinedWriteTools) {
-      expect(unjoined.has(name), name).toBe(false);
-    }
+    it("does not count a flag that is only in a comment when the real flag is missing", () => {
+      const calls = readExecuteCalls(
+        "example.ts",
+        oneCall(`        principal,
+        operation: "foundry.blog.archive",
+        context,
+        // changesStoredData: true,`),
+      );
+      expect(calls[0]?.changesStoredData).toBeNull();
+      expect(coverageProblems(calls, registeredTools())).toContain(
+        "example.ts:4: foundry.blog.archive must set changesStoredData",
+      );
+    });
+
+    it("reports a write tool marked as a read", () => {
+      const calls = applicationExecuteCalls().map((call) =>
+        call.operation === "foundry.blog.archive"
+          ? { ...call, changesStoredData: false }
+          : call,
+      );
+      expect(
+        coverageProblems(calls, registeredTools()).some((problem) =>
+          problem.startsWith("the calls marked as writes are"),
+        ),
+      ).toBe(true);
+    });
+
+    it("refuses a call shape it cannot read", () => {
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          "export const run = (base: Base, options: Options) => base.executeScoped(options);\n",
+        ),
+      ).toThrow("example.ts:1: the call must take one object literal");
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        ...shared,
+        operation: "foundry.blog.archive",
+        changesStoredData: true,`),
+        ),
+      ).toThrow("example.ts:4: the options must not use a spread");
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        operation: "foundry.blog.archive",
+        changesStoredData: isWrite,`),
+        ),
+      ).toThrow(
+        "example.ts:4: changesStoredData must be the literal true or false",
+      );
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        operation: name,
+        changesStoredData: true,`),
+        ),
+      ).toThrow(
+        "example.ts:4: a call without joinedAudit has no operation name this scan can read",
+      );
+    });
   });
 });

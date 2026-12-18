@@ -812,28 +812,18 @@ export function createMcpReadApplication({
       };
     } catch (error) {
       const interruption = context.interruption();
-      if (
+      // A write tool without joinedAudit whose run() threw after the request
+      // stopped still gets a row (#452). Any other call that the request
+      // stopped gets no row here.
+      const stoppedWrite =
         interruption !== null &&
         !joinedAudit &&
         changesStoredData &&
         allowedAudit !== null &&
-        !completedAuditStarted
-      ) {
-        // run() threw after the request stopped, so the write may or may not
-        // be committed. The call was admitted, so the outcome stays
-        // "allowed"; the reason says why the result is not known (#452).
-        // finishDurably then throws the interruption error.
-        const unknownResultAudit: McpReadAuditEvent = {
-          ...allowedAudit,
-          reason:
-            interruption === "deadline" ? "DEADLINE_EXCEEDED" : "CANCELLED",
-        };
-        await context.finishDurably(
-          () => connections.recordInvocation(unknownResultAudit),
-          { startAfterInterruption: true },
-        );
+        !completedAuditStarted;
+      if (!stoppedWrite) {
+        context.throwIfExpired();
       }
-      context.throwIfExpired();
       const safeError =
         error instanceof McpReadError
           ? error
@@ -877,16 +867,60 @@ export function createMcpReadApplication({
               "TEMPORARILY_UNAVAILABLE",
               "The request could not be completed safely.",
             );
+      const scopesEvaluated =
+        safeError.requiredScopes.length > 0
+          ? safeError.requiredScopes
+          : requiredScopes;
+      const deniedAudit: McpReadAuditEvent = {
+        invocationId,
+        connectionId: principal.connectionId,
+        actorId: principal.actorId,
+        siteId: principal.siteId,
+        operation,
+        inputHash,
+        protocolVersion: mcpProtocolVersion,
+        scopesEvaluated,
+        outcome: "denied",
+        reason: safeError.code,
+        occurredAt: observedAt,
+        contractVersion: mcpContractVersion,
+      };
+      if (stoppedWrite && allowedAudit !== null) {
+        // The stop changes only whether the row can be written, never what a
+        // known result says. A refusal with its own error code is a known
+        // result: nothing changed, so the row is the "denied" row it gets
+        // without a stop. Any other error leaves the result unknown: the
+        // write may or may not be committed. The call was admitted, so the
+        // outcome stays "allowed", and the reason says why the result is not
+        // known. See #452.
+        const knownRefusal =
+          error instanceof McpReadError &&
+          safeError.code !== "TEMPORARILY_UNAVAILABLE";
+        const stoppedAudit: McpReadAuditEvent = knownRefusal
+          ? deniedAudit
+          : {
+              ...allowedAudit,
+              reason:
+                interruption === "deadline"
+                  ? "DEADLINE_EXCEEDED"
+                  : "CANCELLED",
+            };
+        if (!(knownRefusal && safeError.auditRecorded)) {
+          // finishDurably starts the write, hands it to deferred Worker
+          // work, and throws the interruption error.
+          await context.finishDurably(
+            () => connections.recordInvocation(stoppedAudit),
+            { startAfterInterruption: true },
+          );
+        }
+        context.throwIfExpired();
+      }
       if (
         !(error instanceof McpReadError) &&
         safeError.code === "TEMPORARILY_UNAVAILABLE"
       ) {
         reportUnexpectedFailureSafely(operation, error);
       }
-      const scopesEvaluated =
-        safeError.requiredScopes.length > 0
-          ? safeError.requiredScopes
-          : requiredScopes;
       const contextualError = new McpReadError(
         safeError.code,
         safeError.message,
@@ -941,20 +975,7 @@ export function createMcpReadApplication({
       }
       if (!joinedFailureRecorded) {
         await context.finishDurably(() =>
-          connections.recordInvocation({
-            invocationId,
-            connectionId: principal.connectionId,
-            actorId: principal.actorId,
-            siteId: principal.siteId,
-            operation,
-            inputHash,
-            protocolVersion: mcpProtocolVersion,
-            scopesEvaluated,
-            outcome: "denied",
-            reason: safeError.code,
-            occurredAt: observedAt,
-            contractVersion: mcpContractVersion,
-          }),
+          connections.recordInvocation(deniedAudit),
         );
       }
       throw new McpReadError(
