@@ -69,10 +69,16 @@ type ExecuteCall = Readonly<{
 }>;
 
 /**
- * The one call whose operation is a parameter: it refuses input that failed
- * validation, for any tool, and its run() only throws. It changes nothing.
+ * The method that holds the one non-joined call whose operation is a
+ * parameter. The call must start within a few lines of this name. It refuses input that failed validation, for any tool, and its
+ * run() only throws, so it changes nothing.
  */
-const callsWithoutAnOperationName = ["mcp-read.ts"];
+const invalidInputRefusal = "rejectInvalidInput(";
+
+/** The source text without its comments, so a comment cannot be counted. */
+function withoutComments(source: string) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
 
 /**
  * Each `execute({` or `base.executeScoped({` call in the MCP application
@@ -95,13 +101,14 @@ function executeCalls(): ExecuteCall[] {
     const source = readFileSync(resolve(applicationSource, file), "utf8");
     const callStart = /return (?:base\.executeScoped|execute)\(\{\n/g;
     const everyCall = /\b(?:executeScoped|execute)\s*(?:<[^>]*>)?\s*\(/g;
-    const definitions = /\b(?:async function execute|executeScoped<Result>\(input|executeScoped: execute)\b/g;
+    const definitions = /\b(?:async function execute|executeScoped<Result>\(input)\b/g;
+    const code = withoutComments(source);
     expect(
-      [...source.matchAll(callStart)].length,
+      [...code.matchAll(callStart)].length,
       `${file}: every execute call must have the shape this scan reads`,
     ).toBe(
-      [...source.matchAll(everyCall)].length -
-        [...source.matchAll(definitions)].length,
+      [...code.matchAll(everyCall)].length -
+        [...code.matchAll(definitions)].length,
     );
     for (const match of source.matchAll(callStart)) {
       const start = match.index + match[0].length;
@@ -117,10 +124,11 @@ function executeCalls(): ExecuteCall[] {
       const flag = /changesStoredData:\s*(true|false)\b/.exec(options)?.[1];
       const joinedAudit = /joinedAudit:\s*true\b/.test(options);
       if (!joinedAudit && literal === undefined && declared === undefined) {
+        const method = source.lastIndexOf(invalidInputRefusal, start);
         expect(
-          callsWithoutAnOperationName,
+          method !== -1 && start - method < 400,
           `${file}: a call has no operation name this scan can read`,
-        ).toContain(file);
+        ).toBe(true);
       }
       calls.push({
         file,
