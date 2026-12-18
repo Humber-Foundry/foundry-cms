@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attemptBaseRevision,
   contentEditorAutosaveInput,
   createContentEditorTabLease,
   createContentEditorWorkspaceCoordinator,
@@ -289,5 +290,17 @@ describe("what autosave is given (#456)", () => {
       expect(input({ status }).enabled).toBe(false);
     }
     expect(input({ canSave: false }).enabled).toBe(false);
+  });
+});
+
+describe("the revision a save attempt was built on (#456)", () => {
+  it("is read from the attempt's own request body", () => {
+    expect(attemptBaseRevision(attempt)).toBe(6);
+  });
+
+  it("is unknown when the body names no revision, or is not JSON", () => {
+    expect(attemptBaseRevision({ body: "{}" })).toBeUndefined();
+    expect(attemptBaseRevision({ body: '{"baseRevision":"6"}' })).toBeUndefined();
+    expect(attemptBaseRevision({ body: "not json" })).toBeUndefined();
   });
 });

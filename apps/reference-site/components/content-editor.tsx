@@ -95,6 +95,7 @@ import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
+  attemptBaseRevision,
   contentEditorAutosaveInput,
   useContentEditorAutosave,
   useContentEditorPersistence,
@@ -1350,9 +1351,11 @@ export function ContentEditor({
         definition: draftAtStart,
       });
     }
-    // The revision the editor had when it sent this save. If the editor
-    // takes a newer revision before the answer comes, the answer is late.
-    const sentFrom = state.persistedRevision;
+    // The revision this save was built on: the attempt's own base. A
+    // restored attempt can be older than the revision the editor has. An
+    // answer to a save from an older revision than the latest one is late,
+    // also when the editor took the newer revision before it sent the save.
+    const sentFrom = attemptBaseRevision(attempt) ?? state.persistedRevision;
     const failureIsLate = () =>
       !saveAnswerIsCurrent(latestPersistedRevision.current.current, { sentFrom });
     /**
@@ -1364,7 +1367,7 @@ export function ContentEditor({
      */
     const endLateSave = () => {
       persistence.discardAttempt();
-      dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
+      dispatch({ type: "lateAnswer" });
     };
     // The request leaves after browser recovery storage holds the attempt.
     await stored;
@@ -1489,6 +1492,29 @@ export function ContentEditor({
         throw new Error("content_revision_save_failed");
       }
       const saved = body as SaveResponse;
+      if (saved.revision === latestPersistedRevision.current.current) {
+        // An answer for the revision the editor already has: the editor took
+        // this save's own revision before the answer came. It only ends
+        // "saving", and browser recovery storage takes the acknowledgement
+        // as for any answer (#456). It shows no message and changes nothing
+        // else on the page.
+        void persistence
+          .acknowledge(
+            attempt.idempotencyKey,
+            saved.revision,
+            definitionsAreEqual(latestWorkingDefinition.current, sent ?? saved.definition)
+              ? []
+              : draftRecoveryEdits(saved.definition, latestWorkingDefinition.current),
+          )
+          .catch(() => undefined);
+        dispatch({
+          type: "saved",
+          definition: saved.definition,
+          revision: saved.revision,
+          sent,
+        });
+        return;
+      }
       // The edits still to save after this one: the working draft against
       // the stored revision, as the "saved" step below works them out. One
       // write replaces the record with them, before that step renders, so
@@ -1617,7 +1643,10 @@ export function ContentEditor({
 
   const autosave = contentEditorAutosaveInput({
     status: state.status,
-    baseRevision: state.persistedRevision,
+    baseRevision:
+      (persistence.attempt === null
+        ? undefined
+        : attemptBaseRevision(persistence.attempt)) ?? state.persistedRevision,
     edits: recoverableEdits,
     // A kept attempt is sent again even with nothing else to save: an undo
     // made while it ran can leave no pending edits, and the server may

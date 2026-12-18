@@ -479,6 +479,27 @@ describe("a late save answer after another tab's revision that does not conflict
     expect(fieldValue(answered.workingDefinition, eyebrowPath)).toBe(otherTabEyebrow);
   });
 
+  // Layer: the editor's reducer. The content editor drops a late answer
+  // with this action (Codex round 1 on #456, finding 1). It only ends
+  // "saving": the errors, the revision and the drafts stay, and a conflict
+  // is never changed.
+  it("keeps the errors and the conflict when a late answer is dropped", () => {
+    const { sent, saving } = ownerSaveInFlight(false);
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: withField(referenceSiteDefinition, eyebrowPath, otherTabEyebrow),
+      revision: 1,
+      sent,
+    });
+    const withErrors = { ...merged, errors: { [eyebrowPath]: "Enter a shorter eyebrow." } };
+
+    const ended = contentEditorReducer(withErrors, { type: "lateAnswer" });
+    expect(ended).toEqual({ ...withErrors, status: "dirty" });
+
+    const inConflict = { ...withErrors, status: "conflict" as const };
+    expect(contentEditorReducer(inConflict, { type: "lateAnswer" })).toBe(inConflict);
+  });
+
   // Layers: the editor's reducer builds the save; the content revision
   // application and its in-memory store answer it.
   it("sends the Owner's later change again on the newer revision after a late success", async () => {

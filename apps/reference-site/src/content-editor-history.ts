@@ -935,6 +935,11 @@ export type ContentEditorAction =
        */
       sent?: SiteDefinition;
     }>
+  /**
+   * A late save answer (#456): it only ends "saving". It changes no
+   * revision, no draft, no conflict and no error.
+   */
+  | Readonly<{ type: "lateAnswer" }>
   | Readonly<{
       type: "failed";
       errors: Readonly<Record<string, string>>;
@@ -1259,6 +1264,8 @@ export function contentEditorReducer(
           ),
         },
       };
+    case "lateAnswer":
+      return endSaving(state);
     case "failed":
       if (
         action.baseRevision !== undefined &&

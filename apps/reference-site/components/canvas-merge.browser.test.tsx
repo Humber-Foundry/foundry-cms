@@ -256,6 +256,8 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "a late save answer after another tab's save, in 'French' (#456) > keeps the conflict and the canvas text as the other tab's save left them, and stores nothing over the other tab's text": 1,
   "a late save answer after another tab's save, in 'French' (#456) > keeps the conflict and the side-panel field as the other tab's save left them, and stores nothing over the other tab's text": 1,
   "a save restored after a reload whose answer is late (#456) > keeps the Owner's text in the recovery record and sends it once on the newer revision": 2,
+  "a save restored after a reload whose answer is late (#456) > drops the refusal of a restored save from an older revision the editor already had, and shows the refusal of the resend": 2,
+  "a save restored after a reload whose answer is late (#456) > only ends saving for a save answer for the revision the editor already has": 1,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'fields'": 2,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'conflict'": 2,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'stale'": 2,
@@ -1956,9 +1958,12 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
    * revision. The resend's refusal is held until the editor has taken
    * revision 3.
    */
-  async function reloadWithLateRefusal(workspaceId: string) {
+  /**
+   * Writes the record a tab leaves when it closes during a save from
+   * revision 2 that holds the Owner's headline.
+   */
+  async function writeRestoredAttempt(workspaceId: string, start: SiteDefinition) {
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite(language);
     const ownerDraft = withFieldText(start, title, language, ownersHeadline);
     const edits = draftRecoveryEdits(start, ownerDraft);
     await writeContentEditorOutbox({
@@ -1976,6 +1981,11 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
       },
       newerEdits: [],
     });
+  }
+
+  async function reloadWithLateRefusal(workspaceId: string) {
+    const start = startSite(language);
+    await writeRestoredAttempt(workspaceId, start);
 
     const route = fakeRevisionsRoute(start);
     route.refuseOlderBase();
@@ -2082,6 +2092,102 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     expect(fieldText(route.stored(), eyebrow, language)).toBe("Eyebrow from another tab");
     await autosaveIntervals(2);
     expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Codex round 1 on #456, finding 1. The newer revision reaches the editor
+  // before browser recovery storage is read, so the restored save from
+  // revision 2 is sent after the editor already has revision 3. Its answer
+  // is judged by the attempt's own base: the refusal is late. The Owner's
+  // text then goes out once on revision 3, and a refusal of that save is a
+  // real conflict that the Owner sees.
+  it("drops the refusal of a restored save from an older revision the editor already had, and shows the refusal of the resend", async () => {
+    const workspaceId = "workspace_late_save_replay_after_newer_revision";
+    const start = startSite(language);
+    await writeRestoredAttempt(workspaceId, start);
+    const route = fakeRevisionsRoute(start);
+    route.refuseOlderBase();
+    const elsewhere = withFieldText(start, eyebrow, language, "Eyebrow from another tab");
+    const otherTabRevision = route.saveElsewhere(elsewhere);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    editor.receive(elsewhere, otherTabRevision);
+    await waitFor(() => route.heldAnswers() === 1, "the restored save to be sent again");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+    await enterEditMode(editor.host);
+
+    // The refusal of the save from revision 2 comes. The resend is refused
+    // as a real conflict, and its answer is held.
+    route.refuseNext("conflict");
+    route.releaseAnswers();
+    route.holdAnswers();
+    await waitFor(
+      () => route.saves() === 2 || editorStatus(editor.host) === "conflict",
+      "the refusal of the restored save to be handled",
+    );
+    // That refusal is late: no conflict and no message.
+    expect(editorStatus(editor.host)).not.toBe("conflict");
+    expect(editor.host.textContent).not.toContain("This draft changed somewhere else");
+    // Autosave sends the Owner's text once, on revision 3.
+    expect(route.bodies()).toHaveLength(2);
+    const next = route.bodies()[1]!;
+    expect(next.baseRevision).toBe(otherTabRevision);
+    expect(next.edits.filter((edit) => edit.path === title)).toEqual([
+      expect.objectContaining({ path: title, value: ownersHeadline }),
+    ]);
+
+    // The refusal of the resend is current: the Owner sees the conflict.
+    route.releaseAnswers();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict status");
+    await waitFor(
+      () => editor.host.textContent?.includes("This draft changed somewhere else") === true,
+      "the conflict message",
+    );
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Codex round 1 on #456, finding 2. The editor takes this save's own
+  // revision before the save's answer comes. That answer is for the
+  // revision the editor already has: it only ends "saving", and browser
+  // recovery storage takes the acknowledgement. The message on the page
+  // stays.
+  it("only ends saving for a save answer for the revision the editor already has", async () => {
+    const workspaceId = "workspace_save_answer_equal_revision";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: draftRecoveryEdits(start, ownerDraft),
+    });
+    const route = fakeRevisionsRoute(start);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    const recovered = "Unsaved browser edits were recovered.";
+    await waitFor(
+      () => editor.host.textContent?.includes(recovered) === true,
+      "the recovery message",
+    );
+    await waitFor(() => route.heldAnswers() === 1, "the save to be sent");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+
+    // The editor takes revision 3, which this save stored, before the
+    // answer comes.
+    editor.receive(route.stored(), route.revision());
+    route.releaseAnswers();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    await settle();
+    expect(editor.host.textContent).toContain(recovered);
+    expect(editor.host.textContent).not.toContain(
+      "Saved, but this browser could not clear its local recovery copy.",
+    );
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(1);
     await clearContentEditorOutbox(workspaceId);
   });
 

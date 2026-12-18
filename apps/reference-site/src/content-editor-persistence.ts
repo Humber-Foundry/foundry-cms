@@ -481,7 +481,8 @@ export const contentEditorAutosaveRetryMs = 500;
  *   nothing to send never starts a save.
  * - Its fingerprint is the revision the edits are on and the edits. The
  *   same edits on a newer revision are new work: they have not been sent
- *   on that revision. A refused save on the same revision, with the same
+ *   on that revision. While a kept attempt waits to be sent again, the
+ *   revision is the attempt's own base, because that is what is sent. A refused save on the same revision, with the same
  *   edits, is not sent again until there is a new edit or a newer revision.
  */
 export function contentEditorAutosaveInput({
@@ -502,6 +503,25 @@ export function contentEditorAutosaveInput({
     enabled: canSave && status === "dirty" && (edits.length > 0 || attemptKept),
     fingerprint: JSON.stringify([baseRevision, edits]),
   };
+}
+
+/**
+ * The revision a save attempt was built on, read from its request body.
+ * `undefined` when the body does not name one. A restored attempt can be
+ * older than the revision the editor has (#456).
+ */
+export function attemptBaseRevision(
+  attempt: Readonly<{ body: string }>,
+): number | undefined {
+  try {
+    const body = JSON.parse(attempt.body) as { baseRevision?: unknown } | null;
+    return typeof body?.baseRevision === "number" &&
+      Number.isSafeInteger(body.baseRevision)
+      ? body.baseRevision
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function useContentEditorAutosave({
