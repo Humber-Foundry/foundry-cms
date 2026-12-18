@@ -25,6 +25,7 @@ const range = { fromLocalDate: "2026-07-10", toLocalDate: "2026-08-06" };
 
 const context = {
   throwIfExpired() {},
+  interruption: () => null,
   run: <Result>(operation: () => Promise<Result>) => operation(),
   finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
 };

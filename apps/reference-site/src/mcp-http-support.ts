@@ -75,8 +75,12 @@ export type RequestExecutionContext = Readonly<{
   signal: AbortSignal;
   cancel(): void;
   throwIfExpired(): void;
+  interruption(): "deadline" | "cancelled" | null;
   run<Result>(operation: () => Promise<Result>): Promise<Result>;
-  finishDurably<Result>(operation: () => Promise<Result>): Promise<Result>;
+  finishDurably<Result>(
+    operation: () => Promise<Result>,
+    options?: Readonly<{ startAfterInterruption?: boolean }>,
+  ): Promise<Result>;
 }>;
 
 export function createRequestExecutionContext(
@@ -127,11 +131,32 @@ export function createRequestExecutionContext(
       controller.abort("cancelled");
     },
     throwIfExpired,
+    interruption() {
+      if (!controller.signal.aborted) return null;
+      return controller.signal.reason === "cancelled" ? "cancelled" : "deadline";
+    },
     run<Result>(operation: () => Promise<Result>) {
       throwIfExpired();
       return waitForStarted(operation());
     },
-    async finishDurably<Result>(operation: () => Promise<Result>) {
+    async finishDurably<Result>(
+      operation: () => Promise<Result>,
+      options?: Readonly<{ startAfterInterruption?: boolean }>,
+    ) {
+      // With startAfterInterruption, the operation starts even when the
+      // request has already stopped. It then goes to deferred Worker work,
+      // and the caller gets the interruption error. Without the option, no
+      // work starts after the request stops.
+      if (options?.startAfterInterruption === true && controller.signal.aborted) {
+        const started = operation();
+        defer(
+          started.then(
+            () => undefined,
+            () => undefined,
+          ),
+        );
+        throw interrupted();
+      }
       throwIfExpired();
       const started = operation();
       try {

@@ -13,6 +13,7 @@ import {
   mcpPublicationScheduleScope,
   type McpConnectionPrincipal,
   type McpExecutionContext,
+  type McpInvocationAuditChoice,
 } from "./mcp-read";
 
 /**
@@ -77,7 +78,7 @@ type McpBlogApplicationBase = Readonly<{
     requiredScopes: ReadonlyArray<string>;
     context: McpExecutionContext;
     run(context: McpExecutionContext): Promise<Result>;
-  }): Promise<unknown>;
+  } & McpInvocationAuditChoice): Promise<unknown>;
 }>;
 
 /**
@@ -209,6 +210,7 @@ export function createMcpBlogApplication({
         auditInput: input,
         requiredScopes,
         context,
+        changesStoredData: true,
         async run() {
           try {
             const post = await currentPost(principal, input.postId);
@@ -255,6 +257,7 @@ export function createMcpBlogApplication({
         auditInput: input,
         requiredScopes,
         context,
+        changesStoredData: true,
         async run() {
           try {
             const post = await currentPost(principal, input.postId);
@@ -308,6 +311,7 @@ export function createMcpBlogApplication({
         auditInput: input,
         requiredScopes,
         context,
+        changesStoredData: true,
         async run() {
           try {
             await currentPost(principal, input.postId);

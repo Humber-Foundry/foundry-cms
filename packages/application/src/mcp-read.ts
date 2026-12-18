@@ -112,7 +112,7 @@ export type McpReadAuditEvent = Readonly<{
   protocolVersion: typeof mcpProtocolVersion;
   scopesEvaluated: ReadonlyArray<string>;
   outcome: "allowed" | "denied";
-  reason: McpReadErrorCode | null;
+  reason: McpAuditReason | null;
   occurredAt: string;
   contractVersion: typeof mcpContractVersion;
 }>;
@@ -154,10 +154,34 @@ export type McpCursorCodec = Readonly<{
   decode(cursor: string): Promise<McpCursorBinding>;
 }>;
 
+/**
+ * How an MCP tool's invocation audit row is written.
+ *
+ * A tool with `joinedAudit` writes its row inside its own write. Every other
+ * tool lets execute() write the row, and must say whether it changes stored
+ * data. That choice matters when the request stops while run() is still
+ * working: a write may then be committed, so it still gets a row (#452). A
+ * read that is cut off changes nothing and gets no row.
+ */
+export type McpInvocationAuditChoice =
+  | Readonly<{ joinedAudit: true; changesStoredData?: undefined }>
+  | Readonly<{ joinedAudit?: false; changesStoredData: boolean }>;
+
 export type McpExecutionContext = Readonly<{
   throwIfExpired(): void;
+  /** What stopped the request, or null while it still runs. */
+  interruption(): "deadline" | "cancelled" | null;
   run<Result>(operation: () => Promise<Result>): Promise<Result>;
-  finishDurably<Result>(operation: () => Promise<Result>): Promise<Result>;
+  /**
+   * Finishes the operation even if the request stops while it runs. Without
+   * `startAfterInterruption`, no operation starts after the request stopped.
+   * With it, the operation starts anyway and finishes as deferred Worker work,
+   * and the caller gets the interruption error.
+   */
+  finishDurably<Result>(
+    operation: () => Promise<Result>,
+    options?: Readonly<{ startAfterInterruption?: boolean }>,
+  ): Promise<Result>;
 }>;
 
 export type McpReadErrorCode =
@@ -174,6 +198,19 @@ export type McpReadErrorCode =
   | "PUBLICATION_BUSY"
   | "RESULT_UNKNOWN"
   | "TEMPORARILY_UNAVAILABLE";
+
+/**
+ * The reason stored on an MCP invocation audit row. It is an error code, or
+ * one of two audit-only values for an admitted write whose run() threw after
+ * the request stopped (#452). The write may or may not be committed, so the
+ * row stays "allowed" and the reason says why the result is not known:
+ * DEADLINE_EXCEEDED for the request deadline, CANCELLED for a client cancel.
+ * Clients never receive these two values as error codes.
+ */
+export type McpAuditReason =
+  | McpReadErrorCode
+  | "DEADLINE_EXCEEDED"
+  | "CANCELLED";
 
 /**
  * The named reason, and its sentence, for a draft write refused because the
@@ -642,6 +679,7 @@ export function createMcpReadApplication({
 
   const uninterruptedContext: McpExecutionContext = {
     throwIfExpired() {},
+    interruption: () => null,
     run: (operation) => operation(),
     finishDurably: (operation) => operation(),
   };
@@ -667,6 +705,7 @@ export function createMcpReadApplication({
     requiredScopes = [mcpInitialScope],
     successfulScopesEvaluated,
     joinedAudit = false,
+    changesStoredData = false,
     recordJoinedFailure,
   }: {
     principal: McpConnectionPrincipal;
@@ -679,18 +718,18 @@ export function createMcpReadApplication({
     context: McpExecutionContext;
     requiredScopes?: ReadonlyArray<string>;
     successfulScopesEvaluated?: () => ReadonlyArray<string>;
-    joinedAudit?: boolean;
     recordJoinedFailure?: (
       audit: McpReadAuditEvent,
       error: McpReadError,
     ) => Promise<McpReadError | void>;
-  }): Promise<McpSuccess<Result>> {
+  } & McpInvocationAuditChoice): Promise<McpSuccess<Result>> {
     const invocationId = createInvocationId();
     const observedAt = now();
     const inputHash = await context.run(() =>
       sha256CanonicalJson(auditInput),
     );
     let allowedAudit: McpReadAuditEvent | null = null;
+    let completedAuditStarted = false;
     try {
       const current = await loadConnection(principal, context);
       if (current === null || !isAuthenticConnection(current, principal)) {
@@ -732,17 +771,22 @@ export function createMcpReadApplication({
         contractVersion: mcpContractVersion,
       };
       const result = await run(context, allowedAudit);
-      context.throwIfExpired();
       if (!joinedAudit) {
+        // When run() returns, the work is finished. The row is written even
+        // if the deadline or a client cancel stopped the request meanwhile;
+        // the client then still gets the interruption error (#452).
         const completedAudit = {
           ...allowedAudit,
           scopesEvaluated:
             successfulScopesEvaluated?.() ?? requiredScopes,
         };
-        await context.finishDurably(() =>
-          connections.recordInvocation(completedAudit),
+        completedAuditStarted = true;
+        await context.finishDurably(
+          () => connections.recordInvocation(completedAudit),
+          { startAfterInterruption: true },
         );
       }
+      context.throwIfExpired();
       const replayed =
         typeof result === "object" &&
         result !== null &&
@@ -760,6 +804,28 @@ export function createMcpReadApplication({
         },
       };
     } catch (error) {
+      const interruption = context.interruption();
+      if (
+        interruption !== null &&
+        !joinedAudit &&
+        changesStoredData &&
+        allowedAudit !== null &&
+        !completedAuditStarted
+      ) {
+        // run() threw after the request stopped, so the write may or may not
+        // be committed. The call was admitted, so the outcome stays
+        // "allowed"; the reason says why the result is not known (#452).
+        // finishDurably then throws the interruption error.
+        const unknownResultAudit: McpReadAuditEvent = {
+          ...allowedAudit,
+          reason:
+            interruption === "deadline" ? "DEADLINE_EXCEEDED" : "CANCELLED",
+        };
+        await context.finishDurably(
+          () => connections.recordInvocation(unknownResultAudit),
+          { startAfterInterruption: true },
+        );
+      }
       context.throwIfExpired();
       const safeError =
         error instanceof McpReadError
@@ -925,6 +991,7 @@ export function createMcpReadApplication({
         operation,
         auditInput: input,
         context,
+        changesStoredData: false,
         requiredScopes,
         async run(): Promise<never> {
           throw new McpReadError(
@@ -944,6 +1011,7 @@ export function createMcpReadApplication({
         operation: "foundry.site.get",
         auditInput: input,
         context,
+        changesStoredData: false,
         async run(execution) {
           const definition = await execution.run(() =>
             site.queries.getPublishedSite(),
@@ -995,6 +1063,7 @@ export function createMcpReadApplication({
         operation: "foundry.schema.content.get",
         auditInput: {},
         context,
+        changesStoredData: false,
         async run(execution) {
           const definition = await execution.run(() =>
             site.queries.getPublishedSite(),
@@ -1022,6 +1091,7 @@ export function createMcpReadApplication({
         operation: "foundry.schema.design.get",
         auditInput: {},
         context,
+        changesStoredData: false,
         async run(execution) {
           const definition = await execution.run(() =>
             site.queries.getPublishedSite(),
@@ -1051,6 +1121,7 @@ export function createMcpReadApplication({
         operation: "foundry.section.list",
         auditInput: {},
         context,
+        changesStoredData: false,
         async run() {
           return { sections: siteSectionTypes(pageComponents) };
         },
@@ -1071,6 +1142,7 @@ export function createMcpReadApplication({
         operation: "foundry.content.list",
         auditInput: input,
         context,
+        changesStoredData: false,
         async run(execution) {
           if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100) {
             throw new McpReadError(
@@ -1178,6 +1250,7 @@ export function createMcpReadApplication({
         operation: "foundry.content.get",
         auditInput: input,
         context,
+        changesStoredData: false,
         async run(execution) {
           const definition = await execution.run(() =>
             site.queries.getPublishedSite(),
