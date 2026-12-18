@@ -1520,9 +1520,18 @@ describe.each([
       ? "Text you have not saved was changed elsewhere."
       : "Text you have not saved was changed elsewhere. Some of it is in French.";
 
-  /** The status the owner reads in the toolbar. */
+  /**
+   * The status the owner reads in the toolbar: the label's own text, without
+   * the "?" help button inside it.
+   */
   function statusLabel(host: HTMLElement): string | null {
-    return host.querySelector(".state-label")?.textContent?.trim() ?? null;
+    const label = host.querySelector(".state-label");
+    if (label === null) return null;
+    return [...label.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent ?? "")
+      .join("")
+      .trim();
   }
 
   /**
