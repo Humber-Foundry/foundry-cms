@@ -776,3 +776,37 @@ describe("a French text changed after 'Still correct', kept in the outbox (#300)
     ).toBe(true);
   });
 });
+
+describe("a late save answer's acknowledgement (#456)", () => {
+  const otherTab = {
+    path: "section_hero.title",
+    baseValue: "Headline from another tab",
+    value: "Owner's headline",
+  } as const;
+
+  it("does not replace or clear the record written for a newer revision", async () => {
+    const { driver, records } = memoryDriver();
+    const tab = createContentEditorOutboxController(
+      "workspace_late_answer",
+      driver,
+      "tab_one",
+    );
+    // The owner's save was sent from revision 2 and stored as revision 3.
+    // Before its answer came, another tab's revision 4 arrived. The editor
+    // dropped the attempt and wrote its unsaved edit against revision 4.
+    await tab.snapshot(4, [otherTab]);
+
+    // The late answer for revision 3 comes. Its working draft equals what
+    // it sent, so it has nothing still to save.
+    await tab.acknowledge(3, []);
+    expect(records.get("workspace_late_answer::tab_one")).toEqual({
+      workspaceId: "workspace_late_answer::tab_one",
+      baseRevision: 4,
+      edits: [otherTab],
+    });
+
+    // A late answer with edits still to save does not move the record back.
+    await tab.acknowledge(3, [{ ...otherTab, baseValue: "Owner's headline" }]);
+    expect(records.get("workspace_late_answer::tab_one")?.baseRevision).toBe(4);
+  });
+});

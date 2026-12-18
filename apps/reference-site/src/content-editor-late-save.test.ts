@@ -26,6 +26,7 @@ import {
   homePage,
   listEditableSiteFields,
   referenceSiteDefinition,
+  updateEditableSiteField,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -251,5 +252,297 @@ describe("a save answer that arrives after another tab's newer revision (#456)",
 
       expect(await server.storedTitle()).toBe(otherTabTitle);
     });
+  });
+});
+
+describe("other save answers around another tab's newer revision (#456)", () => {
+  type ContentEditorAction = Parameters<typeof contentEditorReducer>[1];
+
+  // Layer: the editor's reducer. The dashboard passed in the Owner's own
+  // revision before the answer came, so the editor already has it. It is
+  // the same save, so the answer only ends "saving".
+  it("only ends the saving status, and adds no error, for an answer for the revision the editor has", () => {
+    const initial = createContentEditorState({
+      definition: referenceSiteDefinition,
+      revision: 0,
+    });
+    const edited = contentEditorReducer(initial, {
+      type: "edit",
+      path: titlePath,
+      value: ownerTitle,
+    });
+    const sent = edited.workingDefinition;
+    const saving = contentEditorReducer(edited, { type: "saving" });
+    const taken = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: withTitle(ownerTitle),
+      revision: 1,
+      sent,
+    });
+    expect(taken.persistedRevision).toBe(1);
+    expect(taken.status).toBe("saving");
+
+    const answered = contentEditorReducer(taken, {
+      type: "saved",
+      definition: withTitle(ownerTitle),
+      revision: 1,
+      sent,
+    });
+    expect(answered).toEqual({ ...taken, status: "saved" });
+    expect(answered.persistedDefinition).toBe(taken.persistedDefinition);
+    expect(answered.workingDefinition).toBe(taken.workingDefinition);
+    expect(answered.errors).toEqual({});
+  });
+
+  // Layer: the editor's reducer. An answer for the revision the editor has
+  // never ends a conflict.
+  it("keeps the conflict for an answer for the revision the editor has", () => {
+    const { sent, afterOtherTab } = ownerSaveInFlightThenOtherTab();
+    expect(afterOtherTab.status).toBe("conflict");
+
+    const answered = contentEditorReducer(afterOtherTab, {
+      type: "saved",
+      definition: withTitle(ownerTitle),
+      revision: 2,
+      sent,
+    });
+    expect(answered).toBe(afterOtherTab);
+  });
+
+  // Layer: the editor's reducer. A refusal of the Owner's save sent from
+  // revision 0 comes after the other tab's revision 2.
+  it.each([
+    {
+      answer: "field errors",
+      action: { type: "failed", baseRevision: 0, errors: { [titlePath]: "Too long" } },
+    },
+    {
+      answer: "a conflict",
+      action: { type: "failed", baseRevision: 0, conflict: "conflict", errors: {} },
+    },
+    {
+      answer: "a stale draft",
+      action: {
+        type: "failed",
+        baseRevision: 0,
+        conflict: "stale",
+        acknowledgedRevision: 1,
+        errors: {},
+      },
+    },
+    { answer: "a failed save", action: { type: "failed", baseRevision: 0, errors: {} } },
+  ])("changes nothing for a late answer with $answer", ({ action }) => {
+    const { afterOtherTab } = ownerSaveInFlightThenOtherTab();
+    expect(afterOtherTab.status).toBe("conflict");
+
+    const afterLateAnswer = contentEditorReducer(
+      afterOtherTab,
+      action as unknown as ContentEditorAction,
+    );
+
+    expect(afterLateAnswer).toBe(afterOtherTab);
+  });
+
+  // Layer: the editor's reducer. No regression: an answer for a newer
+  // revision than the editor has is taken as before.
+  it("takes an answer for a newer revision", () => {
+    const initial = createContentEditorState({
+      definition: referenceSiteDefinition,
+      revision: 0,
+    });
+    const edited = contentEditorReducer(initial, {
+      type: "edit",
+      path: titlePath,
+      value: ownerTitle,
+    });
+    const sent = edited.workingDefinition;
+    const saving = contentEditorReducer(edited, { type: "saving" });
+    const answered = contentEditorReducer(saving, {
+      type: "saved",
+      definition: withTitle(ownerTitle),
+      revision: 1,
+      sent,
+    });
+    expect(answered.persistedRevision).toBe(1);
+    expect(answered.status).toBe("saved");
+    expect(heroTitle(answered.persistedDefinition)).toBe(ownerTitle);
+  });
+
+  // Layer: the editor's reducer. A refusal of a save sent from the revision
+  // the editor has is still shown.
+  it("shows a refusal of a save sent from the revision the editor has", () => {
+    const initial = createContentEditorState({
+      definition: referenceSiteDefinition,
+      revision: 0,
+    });
+    const edited = contentEditorReducer(initial, {
+      type: "edit",
+      path: titlePath,
+      value: ownerTitle,
+    });
+    const saving = contentEditorReducer(edited, { type: "saving" });
+    const refused = contentEditorReducer(saving, {
+      type: "failed",
+      baseRevision: 0,
+      errors: { [titlePath]: "Too long" },
+    } as unknown as ContentEditorAction);
+    expect(refused.status).toBe("dirty");
+    expect(refused.errors).toEqual({ [titlePath]: "Too long" });
+  });
+});
+
+describe("a late save answer after another tab's revision that does not conflict (#456)", () => {
+  type ContentEditorAction = Parameters<typeof contentEditorReducer>[1];
+  const eyebrowPath = "section_hero.eyebrow";
+  const summaryPath = "section_hero.summary";
+  const otherTabEyebrow = "Other tab's eyebrow";
+  const ownerSummary = "Owner's summary, typed while the save ran";
+
+  function withField(definition: SiteDefinition, path: string, value: string) {
+    const changed = updateEditableSiteField(definition, { path, value });
+    if (changed === null) throw new Error(`cannot change ${path}`);
+    return changed;
+  }
+
+  function fieldValue(definition: SiteDefinition, path: string) {
+    return listEditableSiteFields(definition).find((field) => field.path === path)?.value;
+  }
+
+  /** The Owner's title save is in flight. `typedDuringSave` edits the summary too. */
+  function ownerSaveInFlight(typedDuringSave: boolean) {
+    const initial = createContentEditorState({
+      definition: referenceSiteDefinition,
+      revision: 0,
+    });
+    const edited = contentEditorReducer(initial, {
+      type: "edit",
+      path: titlePath,
+      value: ownerTitle,
+    });
+    const sent = edited.workingDefinition;
+    const saving = contentEditorReducer(edited, { type: "saving" });
+    const typed = typedDuringSave
+      ? contentEditorReducer(saving, { type: "edit", path: summaryPath, value: ownerSummary })
+      : saving;
+    return { sent, saving: typed };
+  }
+
+  // Layer: the editor's reducer. The Owner's save was stored as revision 1;
+  // the other tab then changed the eyebrow (revision 2). That merges without
+  // a conflict, so the status is still "saving" when the late answer comes.
+  it("ends saving as saved after a late success, and keeps the newer revision", () => {
+    const { sent, saving } = ownerSaveInFlight(false);
+    const revision2 = withField(withTitle(ownerTitle), eyebrowPath, otherTabEyebrow);
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: revision2,
+      revision: 2,
+      sent,
+    });
+    expect(merged.status).toBe("saving");
+
+    const answered = lateOwnerAnswer(merged, sent);
+
+    expect(answered).toEqual({ ...merged, status: "saved" });
+    expect(answered.persistedDefinition).toBe(merged.persistedDefinition);
+    expect(answered.workingDefinition).toBe(merged.workingDefinition);
+  });
+
+  // Layer: the editor's reducer. The other tab's eyebrow came first
+  // (revision 1), so the server refuses the Owner's save sent from 0. The
+  // refusal is late: it ends "saving" as "dirty", with no conflict and no
+  // error, so the Owner's title is sent again on revision 1.
+  it("ends saving as dirty after a late failure, with no conflict and no error", () => {
+    const { sent, saving } = ownerSaveInFlight(false);
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: withField(referenceSiteDefinition, eyebrowPath, otherTabEyebrow),
+      revision: 1,
+      sent,
+    });
+    expect(merged.status).toBe("saving");
+
+    const answered = contentEditorReducer(merged, {
+      type: "failed",
+      baseRevision: 0,
+      conflict: "conflict",
+      errors: {},
+    } as unknown as ContentEditorAction);
+
+    expect(answered).toEqual({ ...merged, status: "dirty" });
+    expect(heroTitle(answered.workingDefinition)).toBe(ownerTitle);
+    expect(fieldValue(answered.workingDefinition, eyebrowPath)).toBe(otherTabEyebrow);
+  });
+
+  // Layers: the editor's reducer builds the save; the content revision
+  // application and its in-memory store answer it.
+  it("sends the Owner's later change again on the newer revision after a late success", async () => {
+    const workspaceId = createContentWorkspaceId("workspace_late_save_merge");
+    const actorId = createContentActorId("membership-late-save");
+    const application = createContentRevisionApplication({
+      siteDefinition: referenceSiteDefinition,
+      store: createInMemoryContentRevisionStore(),
+      workspaceId,
+      actorId,
+      rendererVersion: "renderer-v1",
+      productionBase: `git:${"a".repeat(40)}@content:${"b".repeat(64)}`,
+      now: () => "2026-12-16T10:00:00.000Z",
+    });
+    await application.commands.create({
+      actorId,
+      workspaceId,
+      idempotencyKey: "create-late-save-merge",
+    });
+    // Revision 1: the Owner's title save, whose answer is late.
+    await application.commands.save({
+      actorId,
+      workspaceId,
+      schemaVersion: referenceSiteDefinition.schemaVersion,
+      baseRevision: 0,
+      edits: [{ path: titlePath, value: ownerTitle }],
+      idempotencyKey: "save-late-save-merge-0001",
+    });
+    // Revision 2: the other tab changes the eyebrow.
+    const revision2 = await application.commands.save({
+      actorId,
+      workspaceId,
+      schemaVersion: referenceSiteDefinition.schemaVersion,
+      baseRevision: 1,
+      edits: [{ path: eyebrowPath, value: otherTabEyebrow }],
+      idempotencyKey: "save-late-save-merge-0002",
+    });
+
+    // The Owner typed a summary while the title save ran.
+    const { sent, saving } = ownerSaveInFlight(true);
+    const merged = contentEditorReducer(saving, {
+      type: "externalRevision",
+      definition: revision2.definition,
+      revision: revision2.revision,
+      sent,
+    });
+    const answered = lateOwnerAnswer(merged, sent);
+    expect(answered.status).toBe("dirty");
+
+    // The next save, as the editor builds it: from the newer revision.
+    const baseRevision = answered.persistedRevision;
+    expect(baseRevision).toBe(2);
+    const edits = changedFieldEdits(
+      listEditableSiteFields(answered.persistedDefinition),
+      listEditableSiteFields(answered.workingDefinition),
+    );
+    expect(edits).toEqual([{ path: summaryPath, value: ownerSummary }]);
+    const saved = await application.commands.save({
+      actorId,
+      workspaceId,
+      schemaVersion: answered.persistedDefinition.schemaVersion,
+      baseRevision,
+      edits,
+      idempotencyKey: "save-late-save-merge-0003",
+    });
+    expect(saved.revision).toBe(3);
+    const stored = (await application.queries.getCurrent()).definition;
+    expect(heroTitle(stored)).toBe(ownerTitle);
+    expect(fieldValue(stored, eyebrowPath)).toBe(otherTabEyebrow);
+    expect(fieldValue(stored, summaryPath)).toBe(ownerSummary);
   });
 });

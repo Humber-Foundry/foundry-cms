@@ -24,7 +24,11 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { ContentEditor } from "./content-editor";
-import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import {
+  clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
+  outboxRecordEdits,
+} from "../src/content-editor-outbox";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -171,6 +175,12 @@ function revisionOf(
 function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
+  // While a hold is on, a save is stored when it arrives, but its answer
+  // waits until the hold is released (#456).
+  let hold: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let heldAnswers = 0;
+  let saves = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -187,6 +197,7 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
         if (body.operation !== undefined) {
           return new Promise<Response>(() => undefined);
         }
+        saves += 1;
         let next = stored;
         for (const composition of body.compositions ?? []) {
           const target = findPageByCompositionSlotId(next, composition.slotId)!;
@@ -214,10 +225,15 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
         }
         stored = edited.definition;
         revision += 1;
-        return Response.json({
+        const answer = Response.json({
           ...revisionOf(body.workspaceId, stored, revision),
           previewUrl: "/preview/canvas-merge",
         });
+        if (hold !== null) {
+          heldAnswers += 1;
+          await hold;
+        }
+        return answer;
       }
       return new Promise<Response>(() => undefined);
     }),
@@ -225,6 +241,21 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
   return {
     stored: () => stored,
     revision: () => revision,
+    /** How many saves the route has received. */
+    saves: () => saves,
+    /** How many save answers wait for the hold to be released. */
+    heldAnswers: () => heldAnswers,
+    /** Stores each save when it arrives, but keeps its answer back. */
+    holdAnswers(): void {
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    },
+    /** Sends the answers that the hold kept back. */
+    releaseAnswers(): void {
+      hold = null;
+      release();
+    },
     /** Another tab saves: the stored draft moves on by one revision. */
     saveElsewhere(next: SiteDefinition): number {
       stored = next;
@@ -1432,5 +1463,308 @@ describe.each([
       expect(panelMessage(editor.host)).toBeNull();
       await clearContentEditorOutbox(workspaceId);
     });
+  });
+});
+
+/**
+ * Issue #456 in a real browser. The owner's save is stored, but its answer
+ * is late. Before the answer comes, another tab saves the same text, so the
+ * editor shows a conflict: the status says "Out of date", the side-panel
+ * fields are locked, "Reload latest" shows, and a note says that text was
+ * changed elsewhere.
+ * The late answer is for an older revision than the editor now has. It must
+ * change nothing: the conflict and the screen stay as the newer revision
+ * left them, and the owner's next keystroke stores nothing over the other
+ * tab's text.
+ */
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a late save answer after another tab's save, in $name (#456)", ({ language }) => {
+  const newsletterTitle = "section_newsletter.props.title";
+
+  /** Every notice the owner can see: on a text, in the toolbar, or as an alert. */
+  function notices(host: HTMLElement): string[] {
+    const selectors = "[data-changed-elsewhere], .editor-publication-note, [role='alert']";
+    return [
+      ...host.querySelectorAll<HTMLElement>(selectors),
+      ...(canvasOf(host)?.querySelectorAll<HTMLElement>(selectors) ?? []),
+    ]
+      .map((element) => element.textContent?.trim() ?? "")
+      .filter((text) => text !== "");
+  }
+
+  /** Every line of text the owner can see, on the dashboard and the canvas. */
+  function visibleLines(host: HTMLElement): string[] {
+    return [host.innerText, canvasOf(host)?.body?.innerText ?? ""]
+      .join("\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+  }
+
+  /**
+   * The text that shows when the conflict starts and did not show before:
+   * every conflict cue the owner can see. Written to the console as evidence.
+   */
+  function recordCues(step: string, earlier: string[], host: HTMLElement): string[] {
+    const cues = visibleLines(host).filter((line) => !earlier.includes(line));
+    console.log(`#456 cues ${JSON.stringify({ step, language, cues })}`);
+    return cues;
+  }
+
+  // The conflict note: in English for an English text, and naming French
+  // for a French text.
+  const conflictNoteText =
+    language === "en"
+      ? "Text you have not saved was changed elsewhere."
+      : "Text you have not saved was changed elsewhere. Some of it is in French.";
+
+  /** The status the owner reads in the toolbar. */
+  function statusLabel(host: HTMLElement): string | null {
+    return host.querySelector(".state-label")?.textContent?.trim() ?? null;
+  }
+
+  /**
+   * The browser recovery record after the late answer: one record, on the
+   * other tab's revision, that still holds the owner's text for the field.
+   */
+  async function recoveryHoldsOwnersText(
+    workspaceId: string,
+    revision: number,
+    path: string,
+    text: string | null | undefined,
+  ): Promise<void> {
+    const records = await listContentEditorOutboxRecords(workspaceId);
+    console.log(`#456 recovery ${JSON.stringify({ language, records })}`);
+    expect(records).toHaveLength(1);
+    expect(records[0]!.baseRevision).toBe(revision);
+    expect(
+      outboxRecordEdits(records[0]!).some(
+        (edit) => edit.path === path && edit.value === text,
+      ),
+    ).toBe(true);
+  }
+
+  /** Whether the conflict's "Reload latest" button shows. */
+  function reloadShown(host: HTMLElement): boolean {
+    return [...host.querySelectorAll<HTMLButtonElement>("button")].some(
+      (button) => button.textContent?.trim() === "Reload latest",
+    );
+  }
+
+  /** Whether the owner can type in a field: false when it is locked. */
+  function canType(target: HTMLElement | HTMLInputElement | HTMLTextAreaElement | null): boolean {
+    if (target === null || !target.isConnected) return false;
+    if ("value" in target) return !target.disabled && !target.readOnly;
+    return target.isContentEditable;
+  }
+
+  type Seen = Readonly<{
+    status: string | null;
+    label: string | null;
+    text: string | null | undefined;
+    notices: string[];
+    reload: boolean;
+    canType: boolean;
+    focused: boolean;
+  }>;
+
+  /** What the owner sees now. Also written to the console as evidence. */
+  function observe(
+    step: string,
+    host: HTMLElement,
+    target: HTMLElement | HTMLInputElement | HTMLTextAreaElement | null,
+  ): Seen {
+    const seen: Seen = {
+      status: editorStatus(host),
+      label: statusLabel(host),
+      text:
+        target === null
+          ? null
+          : "value" in target
+            ? target.value
+            : target.textContent,
+      notices: notices(host),
+      reload: reloadShown(host),
+      canType: canType(target),
+      focused: target !== null && target.ownerDocument.activeElement === target,
+    };
+    console.log(`#456 observation ${JSON.stringify({ step, language, ...seen })}`);
+    return seen;
+  }
+
+  /** Waits long enough for a save that the editor would start to be stored. */
+  async function settleSaves(): Promise<void> {
+    for (let index = 0; index < 5; index += 1) await settle();
+  }
+
+  it("keeps the conflict and the canvas text as the other tab's save left them, and stores nothing over the other tab's text", async () => {
+    const workspaceId = `workspace_late_save_canvas_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    try {
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+
+      // The owner types a new headline and leaves the text. The save is
+      // stored, but its answer is late.
+      route.holdAnswers();
+      typeWithoutLeaving(editor.host, title, "Owner's headline", 0).blur();
+      await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
+      const earlier = visibleLines(editor.host);
+
+      // Before the answer comes, another tab saves a new headline.
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      recordCues("canvas, when the conflict starts", earlier, editor.host);
+
+      // The canvas text can still take the caret in the conflict. A
+      // keystroke there starts no save and stores nothing.
+      const savesInConflict = route.saves();
+      const inConflict = canvasText(editor.host, title)!;
+      inConflict.focus();
+      inConflict.textContent = `${inConflict.textContent ?? ""}!`;
+      inConflict.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      inConflict.blur();
+      await settleSaves();
+      expect(route.saves()).toBe(savesInConflict);
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+
+      const before = observe("canvas, before the late answer", editor.host, canvasText(editor.host, title));
+      const otherTabRevision = route.revision();
+      expect(before.label).toBe("Out of date");
+      expect(before.reload).toBe(true);
+      expect(before.notices).toContain(conflictNoteText);
+
+      route.releaseAnswers();
+      await settleSaves();
+      const after = observe("canvas, after the late answer", editor.host, canvasText(editor.host, title));
+      expect(after.status).toBe("conflict");
+      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, title, before.text);
+
+      // One keystroke in the headline, if the owner can type in it, then
+      // the owner leaves it.
+      const target = canvasText(editor.host, title);
+      const typed = canType(target);
+      if (typed) {
+        target!.focus();
+        target!.textContent = `${target!.textContent ?? ""}!`;
+        target!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        target!.blur();
+      }
+      await settleSaves();
+      const stored = fieldText(route.stored(), title, language);
+      console.log(
+        `#456 observation ${JSON.stringify({
+          step: "canvas, after one keystroke",
+          typed,
+          status: editorStatus(editor.host),
+          stored,
+          storedRevision: route.revision(),
+        })}`,
+      );
+
+      expect(after.label).toBe("Out of date");
+      expect(after.text).toBe(before.text);
+      expect(after.notices).toEqual(before.notices);
+      expect(after.notices).toContain(conflictNoteText);
+      expect(after.reload).toBe(true);
+      expect(after.canType).toBe(before.canType);
+      expect(stored).toBe("Headline from another tab");
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("keeps the conflict and the side-panel field as the other tab's save left them, and stores nothing over the other tab's text", async () => {
+    const workspaceId = `workspace_late_save_panel_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    try {
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+      await userEvent.click(canvasOf(editor.host)!.getElementById("section_newsletter_title")!);
+      await waitFor(
+        () => panelInput(editor.host, newsletterTitle) !== null,
+        "the newsletter title field",
+      );
+      await userEvent.click(panelInput(editor.host, newsletterTitle)!);
+      const field = panelInput(editor.host, newsletterTitle)!;
+      expect(field.ownerDocument.activeElement).toBe(field);
+
+      // The owner types one character. The save is stored, but its answer
+      // is late.
+      route.holdAnswers();
+      await userEvent.keyboard("!");
+      await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
+      const earlier = visibleLines(editor.host);
+
+      // Before the answer comes, another tab saves a new title. The
+      // conflict locks the field, so it can lose the caret.
+      const elsewhere = withFieldText(route.stored(), newsletterTitle, language, "Title from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      recordCues("side panel, when the conflict starts", earlier, editor.host);
+      const before = observe(
+        "side panel, before the late answer",
+        editor.host,
+        panelInput(editor.host, newsletterTitle),
+      );
+      const otherTabRevision = route.revision();
+      expect(before.label).toBe("Out of date");
+      expect(before.reload).toBe(true);
+      expect(before.notices).toContain(conflictNoteText);
+      expect(before.canType).toBe(false);
+
+      route.releaseAnswers();
+      await settleSaves();
+      const after = observe(
+        "side panel, after the late answer",
+        editor.host,
+        panelInput(editor.host, newsletterTitle),
+      );
+      expect(after.status).toBe("conflict");
+      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, newsletterTitle, before.text);
+
+      // One more keystroke in the field, if the owner can type in it. The
+      // owner clicks the field first when it has lost the caret.
+      const current = panelInput(editor.host, newsletterTitle);
+      const typed = canType(current);
+      const clicked = typed && current!.ownerDocument.activeElement !== current;
+      if (clicked) await userEvent.click(current!);
+      if (typed) await userEvent.keyboard("?");
+      await settleSaves();
+      const stored = fieldText(route.stored(), newsletterTitle, language);
+      console.log(
+        `#456 observation ${JSON.stringify({
+          step: "side panel, after one keystroke",
+          typed,
+          clicked,
+          status: editorStatus(editor.host),
+          text: panelInput(editor.host, newsletterTitle)?.value,
+          stored,
+          storedRevision: route.revision(),
+        })}`,
+      );
+
+      expect(after.label).toBe("Out of date");
+      expect(after.text).toBe(before.text);
+      expect(after.notices).toEqual(before.notices);
+      expect(after.notices).toContain(conflictNoteText);
+      expect(after.reload).toBe(true);
+      expect(after.canType).toBe(false);
+      expect(after.focused).toBe(before.focused);
+      expect(stored).toBe("Title from another tab");
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
   });
 });

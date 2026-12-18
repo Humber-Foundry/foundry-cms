@@ -6,6 +6,7 @@ import {
   contentEditorPersistenceTransition,
   outboxAttemptMatchesWorkspace,
   withContentEditorWorkspaceCoordination,
+  type ContentEditorPersistenceEvent,
   type ContentEditorPersistenceState,
   type ContentEditorLeaseChannel,
 } from "./content-editor-persistence";
@@ -41,6 +42,37 @@ describe("content editor persistence lifecycle", () => {
       { phase: "attempt", attempt },
       { phase: "ready", attempt: null },
     ]);
+  });
+
+  // #456: a save answer that comes after its attempt was dropped, or after
+  // another attempt began, is late. It must not end the current state.
+  it("is not moved to acknowledged by a late save answer", () => {
+    const late = {
+      type: "acknowledged",
+      idempotencyKey: attempt.idempotencyKey,
+    } as ContentEditorPersistenceEvent;
+    const saving = contentEditorPersistenceTransition(loading, {
+      type: "attempt",
+      attempt,
+    });
+    // A newer revision arrived: the editor dropped the attempt.
+    const dropped = contentEditorPersistenceTransition(saving, {
+      type: "snapshot",
+    });
+    expect(contentEditorPersistenceTransition(dropped, late)).toBe(dropped);
+
+    // A newer attempt began after the one that answers late.
+    const newer = contentEditorPersistenceTransition(dropped, {
+      type: "attempt",
+      attempt: { ...attempt, idempotencyKey: "persistence-transition-0002" },
+    });
+    expect(contentEditorPersistenceTransition(newer, late)).toBe(newer);
+
+    // The answer for the current attempt still acknowledges it.
+    expect(contentEditorPersistenceTransition(saving, late)).toEqual({
+      phase: "ready",
+      attempt: null,
+    });
   });
 
   it("keeps a recovered stable attempt when hydration finishes", () => {
