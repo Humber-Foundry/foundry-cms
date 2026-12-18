@@ -468,6 +468,11 @@ export function useContentEditorPersistence({
   };
 }
 
+/** How long autosave waits after a change before it starts a save. */
+export const contentEditorAutosaveDelayMs = 250;
+/** How long autosave waits before it tries again when a save cannot start. */
+export const contentEditorAutosaveRetryMs = 500;
+
 export function useContentEditorAutosave({
   enabled,
   fingerprint,
@@ -507,9 +512,9 @@ export function useContentEditorAutosave({
         lastSavedFingerprint.current = fingerprint;
         return;
       }
-      timer = window.setTimeout(save, 500);
+      timer = window.setTimeout(save, contentEditorAutosaveRetryMs);
     };
-    timer = window.setTimeout(save, 250);
+    timer = window.setTimeout(save, contentEditorAutosaveDelayMs);
     window.addEventListener("blur", save);
     return () => {
       window.clearTimeout(timer);
