@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  contentEditorAutosaveInput,
   createContentEditorTabLease,
   createContentEditorWorkspaceCoordinator,
   contentEditorPersistenceTransition,
@@ -237,5 +238,56 @@ describe("content editor persistence lifecycle", () => {
     second.release();
     await expect(first.isScopeLive("tab_second")).resolves.toBe(false);
     first.release();
+  });
+});
+
+describe("what autosave is given (#456)", () => {
+  const ownersEdit = {
+    path: "site.name",
+    value: "Owner's name",
+    baseValue: "Start name",
+  } as const;
+  const input = (
+    overrides: Partial<Parameters<typeof contentEditorAutosaveInput>[0]>,
+  ) =>
+    contentEditorAutosaveInput({
+      status: "dirty",
+      baseRevision: 4,
+      edits: [ownersEdit],
+      attemptKept: false,
+      canSave: true,
+      ...overrides,
+    });
+
+  it("starts no save after a successful save on a newer revision", () => {
+    // The save ended: the status is "saved", and nothing is left to send.
+    expect(input({ status: "saved", baseRevision: 5, edits: [] }).enabled).toBe(
+      false,
+    );
+  });
+
+  it("starts no save when another tab's revision arrives and the owner made no edit", () => {
+    expect(input({ baseRevision: 5, edits: [] }).enabled).toBe(false);
+  });
+
+  it("sends a kept attempt again with no other edit, as before (#326)", () => {
+    expect(input({ edits: [], attemptKept: true }).enabled).toBe(true);
+  });
+
+  it("treats the same edits on a newer revision as new work", () => {
+    expect(input({ baseRevision: 5 }).fingerprint).not.toBe(
+      input({ baseRevision: 4 }).fingerprint,
+    );
+  });
+
+  it("gives a refused save's revision and edits the same fingerprint, so they are not sent again", () => {
+    expect(input({}).fingerprint).toBe(input({}).fingerprint);
+  });
+
+  it("starts no save in a conflict, while stale, while saving, or when the editor cannot save", () => {
+    for (const status of ["conflict", "stale", "saving"] as const) {
+      expect(input({ status }).enabled).toBe(false);
+    }
+    expect(input({ canSave: false }).enabled).toBe(false);
   });
 });

@@ -95,6 +95,7 @@ import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
+  contentEditorAutosaveInput,
   useContentEditorAutosave,
   useContentEditorPersistence,
   type ContentEditorAttemptEdits,
@@ -1614,18 +1615,23 @@ export function ContentEditor({
     }
   }
 
-  useContentEditorAutosave({
-    enabled:
+  const autosave = contentEditorAutosaveInput({
+    status: state.status,
+    baseRevision: state.persistedRevision,
+    edits: recoverableEdits,
+    // A kept attempt is sent again even with nothing else to save: an undo
+    // made while it ran can leave no pending edits, and the server may
+    // still hold the attempt (#326).
+    attemptKept: persistence.attempt !== null,
+    canSave:
       !hasInvalidRichText &&
       persistence.coordinated &&
       persistence.ready &&
-      state.status === "dirty" &&
-      // A kept attempt is sent again even with nothing else to save: an undo
-      // made while it ran can leave no pending edits, and the server may
-      // still hold the attempt (#326).
-      (recoverableEdits.length > 0 || persistence.attempt !== null) &&
       recoveryConflicts.length === 0,
-    fingerprint: JSON.stringify(recoverableEdits),
+  });
+  useContentEditorAutosave({
+    enabled: autosave.enabled,
+    fingerprint: autosave.fingerprint,
     onSave: startSave,
   });
 

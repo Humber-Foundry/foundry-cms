@@ -473,6 +473,37 @@ export const contentEditorAutosaveDelayMs = 250;
 /** How long autosave waits before it tries again when a save cannot start. */
 export const contentEditorAutosaveRetryMs = 500;
 
+/**
+ * What autosave needs to know, from the editor's state (#456).
+ *
+ * - It runs only while the status is "dirty" and there is something to
+ *   send: an edit, or a kept attempt to send again. A newer revision with
+ *   nothing to send never starts a save.
+ * - Its fingerprint is the revision the edits are on and the edits. The
+ *   same edits on a newer revision are new work: they have not been sent
+ *   on that revision. A refused save on the same revision, with the same
+ *   edits, is not sent again until there is a new edit or a newer revision.
+ */
+export function contentEditorAutosaveInput({
+  status,
+  baseRevision,
+  edits,
+  attemptKept,
+  canSave,
+}: {
+  status: "saved" | "dirty" | "saving" | "conflict" | "stale";
+  baseRevision: number;
+  edits: ReadonlyArray<StaleRecoveryEdit>;
+  attemptKept: boolean;
+  /** Every other condition the editor puts on a save. */
+  canSave: boolean;
+}): Readonly<{ enabled: boolean; fingerprint: string }> {
+  return {
+    enabled: canSave && status === "dirty" && (edits.length > 0 || attemptKept),
+    fingerprint: JSON.stringify([baseRevision, edits]),
+  };
+}
+
 export function useContentEditorAutosave({
   enabled,
   fingerprint,
