@@ -29,6 +29,16 @@ import {
 // The scan reads each call from the TypeScript syntax tree, not from the
 // source text. Comments are not part of the tree, so a flag in a comment
 // cannot count. A call the scan cannot read fails the test.
+//
+// Known limits. The scan guards against honest mistakes, not against code
+// written to get past it. It does not see a call made in these ways:
+// - through a variable or property that holds the function, for example
+//   `const write = base.executeScoped; write({...})`;
+// - with options built somewhere else and passed in, for example from a
+//   helper function that returns the options object;
+// - through Reflect.apply, Function.prototype.call or apply, or bind.
+// The control is the runtime rule in execute(), which the interruption tests
+// prove. This scan only stops a new write tool from forgetting the flag.
 
 /** Every write tool whose row execute() writes. */
 const nonJoinedWriteTools = [
@@ -80,11 +90,16 @@ type ExecuteCall = Readonly<{
   changesStoredData: boolean | null;
 }>;
 
-/** Whether the call is `execute(...)` or `<something>.executeScoped(...)`. */
+const executeNames = new Set(["execute", "executeScoped"]);
+
+/**
+ * Whether the call is `execute(...)`, `executeScoped(...)` or
+ * `<something>.executeScoped(...)`.
+ */
 function isExecuteCall(node: ts.CallExpression) {
   const callee = node.expression;
   return (
-    (ts.isIdentifier(callee) && callee.text === "execute") ||
+    (ts.isIdentifier(callee) && executeNames.has(callee.text)) ||
     (ts.isPropertyAccessExpression(callee) &&
       callee.name.text === "executeScoped")
   );
@@ -152,6 +167,20 @@ function readExecuteCalls(fileName: string, sourceText: string): ExecuteCall[] {
   );
   const calls: ExecuteCall[] = [];
   const visit = (node: ts.Node) => {
+    // `const { executeScoped: write } = base` gives the function another
+    // name, and the scan cannot follow it. Refuse it.
+    if (
+      ts.isBindingElement(node) &&
+      node.propertyName !== undefined &&
+      ts.isIdentifier(node.propertyName) &&
+      executeNames.has(node.propertyName.text)
+    ) {
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      throw new Error(
+        `${fileName}:${line}: ${node.propertyName.text} must not be renamed`,
+      );
+    }
     if (ts.isCallExpression(node) && isExecuteCall(node)) {
       const line =
         source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -506,6 +535,56 @@ describe("MCP write audit coverage (#452)", () => {
       expect(problems).toEqual([
         "example.ts:4: write tool foundry.blog.archive must set changesStoredData: true",
       ]);
+    });
+
+    it("reads a bare executeScoped call next to a correct one", () => {
+      const calls = readExecuteCalls(
+        "example.ts",
+        `export function createExample(base: Base) {
+  return {
+    archive(principal: Principal, context: Context) {
+      return base.executeScoped({
+        operation: "foundry.blog.archive",
+        changesStoredData: true,
+        async run() {
+          return {};
+        },
+      });
+    },
+    archiveAgain(principal: Principal, context: Context) {
+      const { executeScoped } = base;
+      return executeScoped({
+        operation: "foundry.blog.archive",
+        changesStoredData: false,
+        async run() {
+          return {};
+        },
+      });
+    },
+  };
+}
+`,
+      );
+      expect(calls).toHaveLength(2);
+      const real = applicationExecuteCalls().filter(
+        (call) => call.operation !== "foundry.blog.archive",
+      );
+      expect(coverageProblems([...real, ...calls], registeredTools())).toEqual([
+        "example.ts:14: write tool foundry.blog.archive must set changesStoredData: true",
+      ]);
+    });
+
+    it("refuses an execute function given another name", () => {
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          `export function archive(base: Base) {
+  const { executeScoped: write } = base;
+  return write({ operation: "foundry.blog.archive", changesStoredData: false });
+}
+`,
+        ),
+      ).toThrow("example.ts:2: executeScoped must not be renamed");
     });
 
     it("refuses a call shape it cannot read", () => {
