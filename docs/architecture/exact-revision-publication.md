@@ -139,22 +139,24 @@ from being mistaken for an authorized content publication. The release marker
 and build authorization gate hash the same shared versioned projection, so an
 unchanged legacy artifact remains deployable while its reader is upgraded.
 Completed and in-flight approvals retain their recorded serialization contract
-across that rollout. A retained canonical-JSON v1 operation is restored,
-reconciled, or safely retried with its original single-file byte hash and v1
-HMAC payload. A retained v2 operation keeps its original
+across that rollout. A retained canonical-JSON v1 operation is restored or
+reconciled with its original single-file byte hash and v1 HMAC payload. A v1
+approval can no longer publish or retry: it is refused as `approval_stale`
+(ADR-0073). A retained v2 operation keeps its original
 `packages/site-definition/src/published-site.json` path, Markdown manifest, and
 v2 HMAC payload. New approvals use the v3 JSON-plus-Markdown manifest at the
 installation-owned path. Once a legacy release is restored as a current draft,
 its next human-approved publication advances through v3 rather than rewriting
 the historical evidence.
 The required Cloudflare watch-filter expansions are the only compatible
-channel transitions. For a retained v1 approval, the live adapter computes the
-old fingerprint by removing the exact `content/rich-text/*` and `foundry/*`
+channel transitions. For a retained v1 approval, the live adapter can compute
+the old fingerprint by removing the exact `content/rich-text/*` and `foundry/*`
 includes. For a retained v2 approval, it removes only the exact `foundry/*`
 include. Both projections retain every other repository, destination, trigger,
 branch, exclusion, environment, and secret-rotation field. A cryptographic
-match permits the retained operation; any other channel difference still
-vetoes it. New approvals always require the complete live v3 filter
+match permits a retained v2 operation; any other channel difference still
+vetoes it. The approval check no longer asks for the v1 projection
+(ADR-0073). New approvals always require the complete live v3 filter
 configuration.
 
 The client-owned GitHub App token is repository-limited and requests only

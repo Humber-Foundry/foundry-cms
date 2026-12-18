@@ -161,6 +161,8 @@ names the draft and not the approval. So the publication check now refuses an
 approval whose fingerprint names another schema version with
 `approval_stale`, before it reads the draft. A legacy
 (`foundry.site-definition.canonical-json.v1`) approval keeps its own rule.
+Amended 2026-12-15: a legacy approval no longer has its own rule. It is
+refused as `approval_stale` at the same place (ADR-0073).
 
 ### 8. The language view leaves a missing SEO title or description blank
 
