@@ -130,6 +130,9 @@ function declaredOperation(node: ts.Node) {
   return null;
 }
 
+/** The options whose value decides how the audit row is written. */
+const auditOptions = new Set(["joinedAudit", "changesStoredData"]);
+
 function booleanValue(initializer: ts.Expression, where: string, name: string) {
   if (initializer.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (initializer.kind === ts.SyntaxKind.FalseKeyword) return false;
@@ -165,20 +168,40 @@ function readExecuteCalls(fileName: string, sourceText: string): ExecuteCall[] {
       let operationIsNamed = false;
       let joinedAudit = false;
       let changesStoredData: boolean | null = null;
+      const seen = new Set<string>();
       for (const property of options.properties) {
         if (ts.isSpreadAssignment(property)) {
           throw new Error(`${where}: the options must not use a spread`);
         }
+        // Every other property form has a name. The scan reads only a plain
+        // identifier or string key, so it knows the name the runtime sees.
+        const name =
+          property.name === undefined ? null : propertyName(property.name);
+        if (name === null) {
+          throw new Error(
+            `${where}: an option name must be a plain identifier or string`,
+          );
+        }
+        if (seen.has(name)) {
+          throw new Error(`${where}: the option ${name} is given twice`);
+        }
+        seen.add(name);
         if (ts.isShorthandPropertyAssignment(property)) {
-          const name = property.name.text;
           if (name === "operation") operationIsNamed = true;
-          if (name === "joinedAudit" || name === "changesStoredData") {
+          if (auditOptions.has(name)) {
             throw new Error(`${where}: ${name} must be the literal true or false`);
           }
           continue;
         }
-        if (!ts.isPropertyAssignment(property)) continue;
-        const name = propertyName(property.name);
+        if (!ts.isPropertyAssignment(property)) {
+          // A method, getter or setter. Only run() may have this form.
+          if (auditOptions.has(name) || name === "operation") {
+            throw new Error(
+              `${where}: ${name} must be a plain property, not a method or accessor`,
+            );
+          }
+          continue;
+        }
         if (name === "operation") {
           operationIsNamed = true;
           if (ts.isStringLiteralLike(property.initializer)) {
@@ -241,6 +264,15 @@ function coverageProblems(
     }
     if (!call.joinedAudit && call.changesStoredData === null) {
       problems.push(`${call.where}: ${call.operation} must set changesStoredData`);
+    } else if (
+      !call.joinedAudit &&
+      call.operation !== null &&
+      nonJoinedWriteTools.includes(call.operation) &&
+      call.changesStoredData !== true
+    ) {
+      problems.push(
+        `${call.where}: write tool ${call.operation} must set changesStoredData: true`,
+      );
     }
   }
   const marked = calls
@@ -402,6 +434,78 @@ describe("MCP write audit coverage (#452)", () => {
           problem.startsWith("the calls marked as writes are"),
         ),
       ).toBe(true);
+    });
+
+    it("refuses a computed option name that could override a flag", () => {
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        operation: "foundry.blog.archive",
+        changesStoredData: true,
+        ["changes" + "StoredData"]: false,`),
+        ),
+      ).toThrow(
+        "example.ts:4: an option name must be a plain identifier or string",
+      );
+    });
+
+    it("refuses an option given twice", () => {
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        operation: "foundry.blog.archive",
+        changesStoredData: true,
+        "changesStoredData": false,`),
+        ),
+      ).toThrow("example.ts:4: the option changesStoredData is given twice");
+    });
+
+    it("refuses a flag given as shorthand", () => {
+      expect(() =>
+        readExecuteCalls(
+          "example.ts",
+          oneCall(`        operation: "foundry.blog.archive",
+        changesStoredData,`),
+        ),
+      ).toThrow(
+        "example.ts:4: changesStoredData must be the literal true or false",
+      );
+    });
+
+    it("refuses a flag given as a method, getter or setter", () => {
+      for (const form of [
+        "changesStoredData() { return false; },",
+        "get changesStoredData() { return false; },",
+        "set changesStoredData(value: boolean) {},",
+      ]) {
+        expect(() =>
+          readExecuteCalls(
+            "example.ts",
+            oneCall(`        operation: "foundry.blog.archive",
+        ${form}`),
+          ),
+          form,
+        ).toThrow(
+          "example.ts:4: changesStoredData must be a plain property, not a method or accessor",
+        );
+      }
+    });
+
+    it("reports a second call to a write tool marked as a read next to a correct one", () => {
+      const extra = readExecuteCalls(
+        "example.ts",
+        oneCall(`        principal,
+        operation: "foundry.blog.archive",
+        context,
+        changesStoredData: false,`),
+      );
+      const problems = coverageProblems(
+        [...applicationExecuteCalls(), ...extra],
+        registeredTools(),
+      );
+      expect(problems).toEqual([
+        "example.ts:4: write tool foundry.blog.archive must set changesStoredData: true",
+      ]);
     });
 
     it("refuses a call shape it cannot read", () => {
