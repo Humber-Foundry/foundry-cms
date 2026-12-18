@@ -28,7 +28,9 @@ import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
   outboxRecordEdits,
+  writeContentEditorOutbox,
 } from "../src/content-editor-outbox";
+import { draftRecoveryEdits } from "../src/content-editor-recovery";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -142,6 +144,7 @@ function startSite(language: Language): SiteDefinition {
 
 type SaveBody = Readonly<{
   workspaceId: string;
+  baseRevision?: number;
   edits: ReadonlyArray<SiteDefinitionEdit>;
   compositions?: ReadonlyArray<PageComposition>;
   clearedTranslations?: ReadonlyArray<TranslationClear>;
@@ -181,6 +184,10 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
   let release: () => void = () => undefined;
   let heldAnswers = 0;
   let saves = 0;
+  const bodies: SaveBody[] = [];
+  // When on, a save from an older revision is refused as the real save
+  // route refuses it: 409 revision_conflict (#456).
+  let refuseOlderBase = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -198,6 +205,19 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         saves += 1;
+        bodies.push(body);
+        if (
+          refuseOlderBase &&
+          body.baseRevision !== undefined &&
+          body.baseRevision < revision
+        ) {
+          const refusal = Response.json({ error: "revision_conflict" }, { status: 409 });
+          if (hold !== null) {
+            heldAnswers += 1;
+            await hold;
+          }
+          return refusal;
+        }
         let next = stored;
         for (const composition of body.compositions ?? []) {
           const target = findPageByCompositionSlotId(next, composition.slotId)!;
@@ -243,6 +263,12 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
     revision: () => revision,
     /** How many saves the route has received. */
     saves: () => saves,
+    /** Every save body the route has received, in order. */
+    bodies: () => bodies,
+    /** Refuses a save from an older revision, as the real route does. */
+    refuseOlderBase(): void {
+      refuseOlderBase = true;
+    },
     /** How many save answers wait for the hold to be released. */
     heldAnswers: () => heldAnswers,
     /** Stores each save when it arrives, but keeps its answer back. */
@@ -1778,5 +1804,143 @@ describe.each([
       route.releaseAnswers();
       await clearContentEditorOutbox(workspaceId);
     }
+  });
+});
+
+/**
+ * #456, a save restored after a reload. The tab closed while the Owner's
+ * save was in flight. On reload the editor sends that save again. Another
+ * tab's revision was stored first, so the server refuses the resend, and
+ * the refusal comes after the editor has taken that newer revision: it is
+ * late. Dropping the late attempt must never clear the recovery record or
+ * move it back. The record keeps the Owner's text against the newer
+ * revision, and the next autosave sends that text once, on the newer base.
+ */
+describe("a save restored after a reload whose answer is late (#456)", () => {
+  const language: Language = "en";
+
+  it("keeps the Owner's text in the recovery record and sends it once on the newer revision", async () => {
+    const workspaceId = "workspace_late_save_reload";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const ownersHeadline = "Owner's headline from before the reload";
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    const edits = draftRecoveryEdits(start, ownerDraft);
+    // The record a tab leaves when it closes during a save from revision 2.
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits,
+      attempt: {
+        body: JSON.stringify({
+          workspaceId,
+          schemaVersion: start.schemaVersion,
+          baseRevision: 2,
+          edits: edits.map(({ baseValue: _baseValue, ...edit }) => edit),
+        }),
+        idempotencyKey: "late-save-reload-0001",
+      },
+      newerEdits: [],
+    });
+
+    // Another tab's eyebrow is stored first, as revision 3. The server
+    // refuses a save from an older revision.
+    const route = fakeRevisionsRoute(start);
+    route.refuseOlderBase();
+    const elsewhere = withFieldText(start, eyebrow, language, "Eyebrow from another tab");
+    const otherTabRevision = route.saveElsewhere(elsewhere);
+
+    // The reload: the editor opens on revision 2 and sends the save again.
+    // Its refusal is held.
+    route.holdAnswers();
+    const editor = mount(workspaceId, start, language);
+    await waitFor(() => route.heldAnswers() === 1, "the restored save to be sent again");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+
+    // The editor takes the other tab's revision before the refusal comes.
+    editor.receive(elsewhere, otherTabRevision);
+    await enterEditMode(editor.host);
+    await waitFor(
+      () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+      "the other tab's eyebrow on the canvas",
+    );
+
+    // Watch every write to browser recovery storage from now until the next
+    // save arrives.
+    const deleted: unknown[] = [];
+    const written: Array<{ workspaceId: string; baseRevision: number }> = [];
+    const ownRecord = (key: unknown) =>
+      typeof key === "string" && (key === workspaceId || key.startsWith(`${workspaceId}::`));
+    const remove = IDBObjectStore.prototype.delete;
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
+      this: IDBObjectStore,
+      key: IDBValidKey | IDBKeyRange,
+    ) {
+      if (ownRecord(key)) deleted.push(key);
+      return remove.call(this, key);
+    });
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      value: unknown,
+      key?: IDBValidKey,
+    ) {
+      const record = value as { workspaceId?: unknown; baseRevision?: unknown };
+      if (ownRecord(record.workspaceId)) {
+        written.push(value as { workspaceId: string; baseRevision: number });
+      }
+      return put.call(this, value, key);
+    });
+
+    // The late refusal comes. The next save is held when it arrives.
+    route.releaseAnswers();
+    route.holdAnswers();
+    await waitFor(() => route.heldAnswers() === 2, "the next save to be sent");
+    const recordsAtNextSave = await listContentEditorOutboxRecords(workspaceId);
+    vi.mocked(IDBObjectStore.prototype.delete).mockRestore();
+    vi.mocked(IDBObjectStore.prototype.put).mockRestore();
+    console.log(
+      `#456 reload ${JSON.stringify({
+        status: editorStatus(editor.host),
+        deleted,
+        written: written.map(({ baseRevision }) => baseRevision),
+        records: recordsAtNextSave,
+        bodies: route.bodies().map(({ baseRevision, edits: sent }) => ({ baseRevision, sent })),
+      })}`,
+    );
+
+    // The late refusal shows no conflict and no message.
+    expect(editorStatus(editor.host)).not.toBe("conflict");
+    expect(editor.host.textContent).not.toContain("This draft changed somewhere else");
+    // Recovery storage was never cleared, and never moved back.
+    expect(deleted).toEqual([]);
+    expect(written.length).toBeGreaterThan(0);
+    for (const record of written) {
+      expect(record.baseRevision).toBe(otherTabRevision);
+      expect(
+        outboxRecordEdits(record as never).some(
+          (edit) => edit.path === title && edit.value === ownersHeadline,
+        ),
+      ).toBe(true);
+    }
+    expect(recordsAtNextSave).toHaveLength(1);
+    expect(recordsAtNextSave[0]!.baseRevision).toBe(otherTabRevision);
+    // The next save sends the Owner's text once, on the newer revision.
+    const next = route.bodies()[1]!;
+    expect(next.baseRevision).toBe(otherTabRevision);
+    expect(next.edits.filter((edit) => edit.path === title)).toEqual([
+      expect.objectContaining({ path: title, value: ownersHeadline }),
+    ]);
+
+    route.releaseAnswers();
+    await waitFor(
+      () => fieldText(route.stored(), title, language) === ownersHeadline,
+      "the Owner's text to be stored",
+    );
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    await settle();
+    expect(fieldText(route.stored(), eyebrow, language)).toBe("Eyebrow from another tab");
+    expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
   });
 });
