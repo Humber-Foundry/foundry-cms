@@ -34,6 +34,7 @@ describe("content editor persistence lifecycle", () => {
     });
     const acknowledged = contentEditorPersistenceTransition(saving, {
       type: "acknowledged",
+      idempotencyKey: attempt.idempotencyKey,
     });
 
     expect([ready.phase, snapshotted.phase, saving, acknowledged]).toEqual([

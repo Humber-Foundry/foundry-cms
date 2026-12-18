@@ -34,7 +34,10 @@ import {
   contentEditorReducer,
   contentEditorStatusLocked,
   createContentEditorState,
+  saveAnswerIsCurrent,
+  takeLatestRevision,
   type ContentEditorState,
+  type LatestPersistedRevision,
 } from "./content-editor-history";
 import { changedFieldEdits } from "./content-editor-recovery";
 
@@ -205,8 +208,10 @@ describe("a save answer that arrives after another tab's newer revision (#456)",
     // Layers: the editor's reducer builds the save; the content revision
     // application and its in-memory store answer it. This is the state
     // straight after the late answer, before the editor takes the other
-    // tab's revision again.
-    it("is refused by the server when it is built straight after the late answer", async () => {
+    // tab's revision again. On main the late answer moved the editor back to
+    // revision 1 and the server refused the save. Now the late answer keeps
+    // the conflict, so the editor sends no save.
+    it("is not sent, and nothing is stored, when it is built straight after the late answer", async () => {
       const { sent, afterOtherTab } = ownerSaveInFlightThenOtherTab();
       const afterLateAnswer = lateOwnerAnswer(afterOtherTab, sent);
       const typedAgain = contentEditorReducer(afterLateAnswer, {
@@ -218,7 +223,7 @@ describe("a save answer that arrives after another tab's newer revision (#456)",
 
       const result = await server.sendNextSave(typedAgain);
 
-      expect(result.refused).toBe(true);
+      expect(result).toEqual({ refused: false, sent: false });
       expect(await server.storedTitle()).toBe(otherTabTitle);
     });
 
@@ -530,7 +535,9 @@ describe("a late save answer after another tab's revision that does not conflict
       listEditableSiteFields(answered.persistedDefinition),
       listEditableSiteFields(answered.workingDefinition),
     );
-    expect(edits).toEqual([{ path: summaryPath, value: ownerSummary }]);
+    expect(edits.map(({ path, value }) => ({ path, value }))).toEqual([
+      { path: summaryPath, value: ownerSummary },
+    ]);
     const saved = await application.commands.save({
       actorId,
       workspaceId,
@@ -544,5 +551,36 @@ describe("a late save answer after another tab's revision that does not conflict
     expect(heroTitle(stored)).toBe(ownerTitle);
     expect(fieldValue(stored, eyebrowPath)).toBe(otherTabEyebrow);
     expect(fieldValue(stored, summaryPath)).toBe(ownerSummary);
+  });
+});
+
+describe("the check a save answer passes in the content editor (#456)", () => {
+  // Layer: the check save() runs on each answer, with the ref the content
+  // editor keeps. The editor moves the ref in the same step as it
+  // dispatches a newer revision. The late answer comes before React renders
+  // that revision, so state.persistedRevision would still say 2; the ref
+  // already says 4.
+  it("sees a newer revision taken just before the late answer, before the next render", () => {
+    const latest: LatestPersistedRevision = { current: 2 };
+    const renderedPersistedRevision = 2;
+
+    // The effect takes another tab's revision 4 and dispatches it.
+    takeLatestRevision(latest, 4);
+    expect(renderedPersistedRevision).toBe(2);
+
+    // The late answers: a success stored as revision 3, and failures of
+    // saves sent from revision 2.
+    expect(saveAnswerIsCurrent(latest.current, { revision: 3 })).toBe(false);
+    expect(saveAnswerIsCurrent(latest.current, { sentFrom: 2 })).toBe(false);
+    // Answers that are current are kept.
+    expect(saveAnswerIsCurrent(latest.current, { revision: 4 })).toBe(true);
+    expect(saveAnswerIsCurrent(latest.current, { revision: 5 })).toBe(true);
+    expect(saveAnswerIsCurrent(latest.current, { sentFrom: 4 })).toBe(true);
+  });
+
+  it("never moves the latest revision back", () => {
+    const latest: LatestPersistedRevision = { current: 4 };
+    takeLatestRevision(latest, 3);
+    expect(latest.current).toBe(4);
   });
 });

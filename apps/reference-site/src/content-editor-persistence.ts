@@ -179,7 +179,11 @@ export type ContentEditorPersistenceEvent =
   | Readonly<{ type: "hydrated" }>
   | Readonly<{ type: "snapshot" }>
   | Readonly<{ type: "attempt"; attempt: SaveAttempt }>
-  | Readonly<{ type: "acknowledged" }>;
+  /**
+   * The server answered the attempt with this key. An answer for an attempt
+   * that is no longer the current one is late and changes nothing (#456).
+   */
+  | Readonly<{ type: "acknowledged"; idempotencyKey: string }>;
 
 export function contentEditorPersistenceTransition(
   state: ContentEditorPersistenceState,
@@ -196,7 +200,9 @@ export function contentEditorPersistenceTransition(
     case "attempt":
       return { phase: "attempt", attempt: event.attempt };
     case "acknowledged":
-      return { phase: "ready", attempt: null };
+      return state.attempt?.idempotencyKey === event.idempotencyKey
+        ? { phase: "ready", attempt: null }
+        : state;
   }
 }
 
@@ -441,10 +447,11 @@ export function useContentEditorPersistence({
      * take the lock either) land before it and be overwritten.
      */
     acknowledge(
+      idempotencyKey: string,
       revision: number,
       remaining: ReadonlyArray<StaleRecoveryEdit>,
     ): Promise<void> {
-      transition({ type: "acknowledged" });
+      transition({ type: "acknowledged", idempotencyKey });
       writesWithoutLock.current += 1;
       return controller.acknowledge(revision, remaining);
     },
