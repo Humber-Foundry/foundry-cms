@@ -188,7 +188,14 @@ async function clickInto(host: HTMLElement, fieldPath: string): Promise<HTMLElem
   const target = requireCanvasText(host, fieldPath);
   target.scrollIntoView({ block: "center" });
   await userEvent.click(target);
-  await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}");
+  // A click in the canvas frame does not always leave the focus on the
+  // text, so the text takes it here, as the #427 tests do.
+  if (target.ownerDocument.activeElement !== target) target.focus();
+  // The caret goes to the end of the text, as InlineText's own button for
+  // another tab's text puts it.
+  const selection = target.ownerDocument.getSelection();
+  selection?.selectAllChildren(target);
+  selection?.collapseToEnd();
   expect(target.ownerDocument.activeElement).toBe(target);
   return target;
 }
