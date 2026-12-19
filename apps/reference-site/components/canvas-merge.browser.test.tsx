@@ -24,6 +24,21 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { ContentEditor } from "./content-editor";
+import * as historyModule from "../src/content-editor-history";
+
+// The reducer's conflict check, wrapped so a test can see the editor call it
+// (#462). The wrapper calls the real function, so every test runs as before.
+// It sees only calls that go through the module export. The reducer calls
+// the function inside its own module, not through the export, so the wrapper
+// never sees the reducer's call. The test proves only that ContentEditor
+// calls the exported function.
+vi.mock("../src/content-editor-history", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    concurrentConflicts: vi.fn(actual.concurrentConflicts as (...args: unknown[]) => unknown),
+  };
+});
 import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
@@ -264,6 +279,32 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'stale'": 2,
   "a newer revision with nothing to save (#456) > sends no save after a successful save moves the revision on": 1,
   "a newer revision with nothing to save (#456) > sends no save when another tab's revision arrives and the Owner has no edits": 0,
+  "canvas text during a conflict, in 'English' (#462) > locks a canvas text the Owner clicks during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps the Owner's typing from before the conflict on screen and in the recovery record, locks the text, and recovers the typing after a reload": 2,
+  "canvas text during a conflict, in 'English' (#462) > locks the rich-text body during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'English' (#462) > locks a registered section's canvas text during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'English' (#462) > shows no photo control during the conflict": 1,
+  "canvas text during a conflict, in 'French' (#462) > locks a canvas text the Owner clicks during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing from before the conflict on screen and in the recovery record, locks the text, and recovers the typing after a reload": 2,
+  "canvas text during a conflict, in 'French' (#462) > locks the rich-text body during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'French' (#462) > locks a registered section's canvas text during the conflict, keeps its text, and sends no save": 1,
+  "canvas text during a conflict, in 'French' (#462) > shows no photo control during the conflict": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps typing unsent in the text with the caret when another tab changes another field": 0,
+  "canvas text during a conflict, in 'French' (#462) > keeps typing unsent in the text with the caret when another tab changes another field": 0,
+  "canvas text during a conflict, in 'English' (#462) > keeps the Owner's typing when another tab's save conflicts with another committed edit, and locks the text": 1,
+  "canvas text during a conflict, in 'English' (#462) > shows both fields as changed elsewhere when another tab also changed the text with the Owner's unsent typing": 1,
+  "canvas text during a conflict, in 'English' (#462) > checks another tab's save with the reducer's own conflict function": 1,
+  "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing when another tab's save conflicts with another committed edit, and locks the text": 1,
+  "canvas text during a conflict, in 'French' (#462) > shows both fields as changed elsewhere when another tab also changed the text with the Owner's unsent typing": 1,
+  "canvas text during a conflict, in 'French' (#462) > checks another tab's save with the reducer's own conflict function": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
+  "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
+  "canvas text during a conflict, in 'French' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
+  "canvas text during a conflict, in 'English' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
+  "canvas text during a conflict, in 'French' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
+  "canvas text during a conflict, in 'English' (#462) > saves canvas text and the rich-text body typed after a publish attempt": 2,
+  "canvas text during a conflict, in 'French' (#462) > saves canvas text and the rich-text body typed after a publish attempt": 2,
 };
 const saveCountsRecorded = true;
 
@@ -419,17 +460,22 @@ const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }>
   [];
 
 /**
- * Mounts the editor in one language. `receive` passes in a newer revision
+ * Mounts the editor in one language, on `revision`. `receive` passes in a newer revision
  * head, as the dashboard does when another tab saves.
  */
-function mount(workspaceId: string, definition: SiteDefinition, language: Language) {
+function mount(
+  workspaceId: string,
+  definition: SiteDefinition,
+  language: Language,
+  revision = 2,
+) {
   const host = document.createElement("div");
   host.className = "dashboard";
   document.body.append(host);
   const root = createRoot(host);
   const props = {
     csrfToken: "csrf-canvas-merge-test",
-    initialRevision: revisionOf(workspaceId, definition, 2) as never,
+    initialRevision: revisionOf(workspaceId, definition, revision) as never,
     initialPreviewUrl: "/preview/canvas-merge",
     activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
     heading: "Pages",
@@ -1790,8 +1836,8 @@ describe.each([
       await settle();
       recordCues("canvas, when the conflict starts", earlier, editor.host);
 
-      // The canvas text can still take the caret in the conflict. A
-      // keystroke there starts no save and stores nothing.
+      // The canvas text is locked in the conflict (#462). A change made to
+      // it by script still starts no save and stores nothing.
       const savesInConflict = route.saves();
       const inConflict = canvasText(editor.host, title)!;
       inConflict.focus();
@@ -2320,5 +2366,873 @@ describe("a newer revision with nothing to save (#456)", () => {
     await autosaveIntervals(2);
     expect(route.saves()).toBe(0);
     await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Issue #462 in a real browser: while the editor shows a conflict, canvas
+ * text is locked the same way as the side-panel field. A keystroke or a
+ * click in the conflict changes no text on screen, sends no save and puts
+ * nothing in the recovery record. No new message shows: the conflict note
+ * already says what happened.
+ *
+ * Typing made before the conflict starts, while the caret is still in a
+ * canvas text, is kept (the orchestrator's ruling on #462). It goes into
+ * the draft as leaving the text puts it there, before the conflict locks
+ * the text. The recovery record then holds it, and a reload brings it back.
+ *
+ * The conflict here is a save refused with 409 revision_conflict: another
+ * save landed first. Each step under test uses real input only: a mouse
+ * click and the keyboard.
+ */
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("canvas text during a conflict, in $name (#462)", ({ language }) => {
+  const storyTitle = "section_story.props.title";
+  const ownersEyebrow = "Owner's eyebrow";
+  // A refused save carries no field errors, so the note names no language.
+  const conflictNoteText = "Text you have not saved was changed elsewhere.";
+  // Another tab's save gives one error per field, so in French the note
+  // names French.
+  const externalConflictNoteText =
+    language === "en" ? conflictNoteText : `${conflictNoteText} Some of it is in French.`;
+
+  /** Every notice the Owner can see: on a text, in the toolbar, or as an alert. */
+  function notices(host: HTMLElement): string[] {
+    const selectors = "[data-changed-elsewhere], .editor-publication-note, [role='alert']";
+    return [
+      ...host.querySelectorAll<HTMLElement>(selectors),
+      ...(canvasOf(host)?.querySelectorAll<HTMLElement>(selectors) ?? []),
+    ]
+      .map((element) => element.textContent?.trim() ?? "")
+      .filter((text) => text !== "");
+  }
+
+  /** Whether the conflict's "Reload latest" button shows. */
+  function reloadShown(host: HTMLElement): boolean {
+    return [...host.querySelectorAll<HTMLButtonElement>("button")].some(
+      (button) => button.textContent?.trim() === "Reload latest",
+    );
+  }
+
+  /** Whether the Owner can type in a canvas text: false when it is locked. */
+  function canType(target: HTMLElement | null): boolean {
+    return target !== null && target.isConnected && target.isContentEditable;
+  }
+
+  /**
+   * The "Change photo" controls on the canvas. The button also holds an
+   * icon, so its text is the icon and then "Change photo".
+   */
+  function photoControls(host: HTMLElement): HTMLButtonElement[] {
+    return [...(canvasOf(host)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].filter(
+      (button) => button.textContent?.trim().endsWith("Change photo") === true,
+    );
+  }
+
+  /** The installed site with a story section that draws a photo. */
+  function withStory(site: SiteDefinition): SiteDefinition {
+    const story = {
+      id: "section_story",
+      type: "registered",
+      component: "attentionStory",
+      props: {
+        title: "How it works",
+        introduction: "People call it many things.",
+        statementBefore: "What it comes down to is ",
+        statementHighlight: "paying attention",
+        body: "To what is said, and to what sits beneath it.",
+        attentionLabel: "Worth paying attention to:",
+        attentionHint: "go on, move them around",
+        notes: [{ id: "note_space", body: "the space between people", tone: "green" }],
+        quote: "That is not accidental.",
+        imageSrc: "/foundry-workshop.svg",
+        imageAlt: "A presenter writing on a whiteboard.",
+      },
+    } as unknown as SiteDefinition["pages"][number]["sections"][number];
+    const home = homePage(site);
+    return {
+      ...site,
+      pages: site.pages.map((candidate) =>
+        candidate.id === home.id
+          ? {
+              ...candidate,
+              sections: [candidate.sections[0]!, story, ...candidate.sections.slice(1)],
+            }
+          : candidate,
+      ),
+    };
+  }
+
+  async function openEditor(workspaceId: string, site: SiteDefinition) {
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(site);
+    const editor = mount(workspaceId, site, language);
+    await enterEditMode(editor.host);
+    return { route, editor };
+  }
+
+  /**
+   * The Owner changes the eyebrow and leaves it. The save is sent and
+   * refused with a 409: revision_conflict, or revision_stale when `refusal`
+   * says so. When `held`, its answer waits for `route.releaseAnswers()`.
+   */
+  async function ownersEyebrowSave(
+    route: ReturnType<typeof fakeRevisionsRoute>,
+    host: HTMLElement,
+    held: boolean,
+    refusal: "conflict" | "stale" = "conflict",
+  ): Promise<void> {
+    if (held) route.holdAnswers();
+    route.refuseNext(refusal);
+    typeWithoutLeaving(host, eyebrow, ownersEyebrow, 0).blur();
+    if (held) {
+      await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
+    } else {
+      await waitFor(() => editorStatus(host) === "conflict", "the conflict");
+      await settle();
+    }
+  }
+
+  /** Waits long enough for a save that the editor would start to be stored. */
+  async function settleSaves(): Promise<void> {
+    for (let index = 0; index < 5; index += 1) await settle();
+  }
+
+  /**
+   * A mouse click at the target's place on the screen, as the Owner's mouse
+   * clicks. In a conflict the canvas is inert: a click on the target itself
+   * waits for it to take pointer events, which it never does, and an inert
+   * target may not be found by its label at all. So the click goes to the
+   * test page's body, which is not inert, at the point where the target is
+   * drawn. The browser then sends it to whatever is at that point.
+   */
+  async function clickInConflict(target: HTMLElement): Promise<void> {
+    target.scrollIntoView({ block: "center" });
+    const frame = target.ownerDocument.defaultView!.frameElement as HTMLElement;
+    const frameBox = frame.getBoundingClientRect();
+    // The canvas frame can be drawn smaller than its own size.
+    const scale = frameBox.width / frame.offsetWidth;
+    const box = target.getBoundingClientRect();
+    const bodyBox = document.body.getBoundingClientRect();
+    await userEvent.click(document.body, {
+      position: {
+        x: frameBox.left + (box.left + box.width / 2) * scale - bodyBox.left,
+        y: frameBox.top + (box.top + box.height / 2) * scale - bodyBox.top,
+      },
+    });
+  }
+
+  /** The edits in the one recovery record, on `revision`. Logged as evidence. */
+  async function recordedEdits(workspaceId: string, step: string, revision = 2) {
+    const records = await listContentEditorOutboxRecords(workspaceId);
+    console.log(`#462 recovery ${JSON.stringify({ step, language, records })}`);
+    expect(records).toHaveLength(1);
+    expect(records[0]!.baseRevision).toBe(revision);
+    return outboxRecordEdits(records[0]!);
+  }
+
+  /** Writes what the Owner sees to the console as evidence. */
+  function observe(step: string, host: HTMLElement, target: HTMLElement | null): void {
+    console.log(
+      `#462 observation ${JSON.stringify({
+        step,
+        language,
+        status: editorStatus(host),
+        text: target?.textContent ?? null,
+        canType: canType(target),
+        focused: target !== null && target.ownerDocument.activeElement === target,
+        notices: notices(host),
+        reload: reloadShown(host),
+      })}`,
+    );
+  }
+
+  /** Takes the editor off the page, as closing the tab does. */
+  function closeEditor(host: HTMLElement): void {
+    const index = mounted.findIndex((entry) => entry.host === host);
+    const [entry] = mounted.splice(index, 1);
+    flushSync(() => entry!.root.unmount());
+    entry!.host.remove();
+  }
+
+  it("locks a canvas text the Owner clicks during the conflict, keeps its text, and sends no save", async () => {
+    const workspaceId = `workspace_conflict_canvas_text_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      await ownersEyebrowSave(route, editor.host, false);
+      const savesInConflict = route.saves();
+      const noticesInConflict = notices(editor.host);
+      const before = canvasText(editor.host, title)!.textContent;
+
+      await clickInConflict(canvasText(editor.host, title)!);
+      await userEvent.keyboard("!");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("plain text, after a click and a key", editor.host, target);
+
+      expect(target!.textContent).toBe(before);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toEqual(noticesInConflict);
+      expect(notices(editor.host)).toContain(conflictNoteText);
+      const edits = await recordedEdits(workspaceId, "plain text");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title)).toBe(false);
+      expect(canType(target)).toBe(false);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462: typing made before the Owner could
+  // know about the conflict is treated as if the Owner left the text a
+  // moment before the 409. It goes into the draft as one Undo step, and
+  // then the text is locked. No save is sent while the conflict lasts.
+  it("keeps the Owner's typing from before the conflict on screen and in the recovery record, locks the text, and recovers the typing after a reload", async () => {
+    const workspaceId = `workspace_conflict_canvas_typing_${language}`;
+    const start = startSite(language);
+    const { route, editor } = await openEditor(workspaceId, start);
+    try {
+      // The eyebrow save is sent. Its refusal waits.
+      await ownersEyebrowSave(route, editor.host, true);
+
+      // While the save runs, the Owner clicks in the headline and types one
+      // key at its end. The headline keeps the caret, so nothing is sent.
+      const original = canvasText(editor.host, title)!.textContent!;
+      const typed = `${original}!`;
+      await userEvent.click(canvasText(editor.host, title)!);
+      typeWithoutLeaving(editor.host, title, undefined, original.length);
+      await userEvent.keyboard("!");
+      expect(canvasText(editor.host, title)!.textContent).toBe(typed);
+
+      // The refusal comes while the caret is still in the headline.
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      const savesInConflict = route.saves();
+      const noticesInConflict = notices(editor.host);
+      observe("typing, when the conflict starts", editor.host, canvasText(editor.host, title));
+
+      // A key after the lock changes nothing.
+      await userEvent.keyboard("?");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("typing, after a key in the conflict", editor.host, target);
+
+      expect(target!.textContent).toBe(typed);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toEqual(noticesInConflict);
+      expect(notices(editor.host)).toContain(conflictNoteText);
+      const edits = await recordedEdits(workspaceId, "typing");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title && edit.value === typed)).toBe(true);
+      expect(canType(target)).toBe(false);
+
+      // After a reload, the recovered edits hold the typing, and the save
+      // that follows stores it.
+      closeEditor(editor.host);
+      const again = mount(workspaceId, start, language);
+      await enterEditMode(again.host);
+      await waitFor(
+        () => canvasText(again.host, title)?.textContent === typed,
+        "the recovered headline",
+      );
+      expect(canvasText(again.host, eyebrow)?.textContent).toBe(ownersEyebrow);
+      await waitFor(
+        () => fieldText(route.stored(), title, language) === typed,
+        "the recovered headline to be stored",
+      );
+      expect(fieldText(route.stored(), eyebrow, language)).toBe(ownersEyebrow);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("locks the rich-text body during the conflict, keeps its text, and sends no save", async () => {
+    const workspaceId = `workspace_conflict_canvas_body_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+      await ownersEyebrowSave(route, editor.host, false);
+      const savesInConflict = route.saves();
+      const noticesInConflict = notices(editor.host);
+      const before = canvasBody(editor.host)!.textContent;
+
+      await clickInConflict(canvasBody(editor.host)!);
+      await userEvent.keyboard("!");
+      await settleSaves();
+      const target = canvasBody(editor.host);
+      observe("rich text, after a click and a key", editor.host, target);
+
+      expect(target!.textContent).toBe(before);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toEqual(noticesInConflict);
+      expect(notices(editor.host)).toContain(conflictNoteText);
+      const edits = await recordedEdits(workspaceId, "rich text");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === `${contact}.body`)).toBe(false);
+      expect(canType(target)).toBe(false);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The newsletter's texts are drawn on the canvas for reading only, and
+  // edited in the side panel. The story's texts are edited in place, so the
+  // story's title is the registered section's canvas text here.
+  it("locks a registered section's canvas text during the conflict, keeps its text, and sends no save", async () => {
+    const workspaceId = `workspace_conflict_canvas_registered_${language}`;
+    const { route, editor } = await openEditor(workspaceId, withStory(startSite(language)));
+    try {
+      await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title");
+      await ownersEyebrowSave(route, editor.host, false);
+      const savesInConflict = route.saves();
+      const noticesInConflict = notices(editor.host);
+      const before = canvasText(editor.host, storyTitle)!.textContent;
+
+      await clickInConflict(canvasText(editor.host, storyTitle)!);
+      await userEvent.keyboard("!");
+      await settleSaves();
+      const target = canvasText(editor.host, storyTitle);
+      observe("registered text, after a click and a key", editor.host, target);
+
+      expect(target!.textContent).toBe(before);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toEqual(noticesInConflict);
+      expect(notices(editor.host)).toContain(conflictNoteText);
+      const edits = await recordedEdits(workspaceId, "registered text");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === storyTitle)).toBe(false);
+      expect(canType(target)).toBe(false);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("shows no photo control during the conflict", async () => {
+    const workspaceId = `workspace_conflict_canvas_photo_${language}`;
+    const { route, editor } = await openEditor(workspaceId, withStory(startSite(language)));
+    try {
+      await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title");
+      // The eyebrow save is sent. Its refusal waits.
+      await ownersEyebrowSave(route, editor.host, true);
+
+      // Before the conflict, a click on the story selects it, and its photo
+      // shows the "Change photo" control.
+      await userEvent.click(canvasText(editor.host, storyTitle)!);
+      await waitFor(() => photoControls(editor.host).length === 1, "the photo control");
+
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      const savesInConflict = route.saves();
+
+      // In the conflict, a click on the story shows no photo control.
+      await clickInConflict(canvasText(editor.host, storyTitle)!);
+      await settleSaves();
+      observe("photo, after a click on the story", editor.host, canvasText(editor.host, storyTitle));
+
+      expect(photoControls(editor.host)).toEqual([]);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  /** The "Use the other tab's text" buttons, on the dashboard or the canvas. */
+  function useOtherTabButtons(host: HTMLElement): HTMLButtonElement[] {
+    return [
+      ...host.querySelectorAll<HTMLButtonElement>("button"),
+      ...(canvasOf(host)?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+    ].filter((button) => button.textContent?.trim() === useOtherTabText);
+  }
+
+  /**
+   * The Owner changes the eyebrow and leaves it. The save is sent; its
+   * refusal waits. Then the Owner clicks in the headline and types one key
+   * at its end, and keeps the caret there.
+   */
+  async function eyebrowSentAndHeadlineTyped(
+    route: ReturnType<typeof fakeRevisionsRoute>,
+    host: HTMLElement,
+    refusal: "conflict" | "stale" = "conflict",
+  ): Promise<string> {
+    await ownersEyebrowSave(route, host, true, refusal);
+    const original = canvasText(host, title)!.textContent!;
+    await userEvent.click(canvasText(host, title)!);
+    typeWithoutLeaving(host, title, undefined, original.length);
+    await userEvent.keyboard("!");
+    expect(canvasText(host, title)!.textContent).toBe(`${original}!`);
+    return `${original}!`;
+  }
+
+  // The orchestrator's ruling on #462: when another tab's save conflicts
+  // with a committed edit, unsent typing in the text with the caret goes
+  // into the draft first, and then the editor is locked.
+  it("keeps the Owner's typing when another tab's save conflicts with another committed edit, and locks the text", async () => {
+    const workspaceId = `workspace_conflict_external_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const typed = await eyebrowSentAndHeadlineTyped(route, editor.host);
+
+      // Another tab saves a new eyebrow: a conflict with the Owner's eyebrow.
+      const elsewhere = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
+      const otherTabRevision = route.saveElsewhere(elsewhere);
+      editor.receive(elsewhere, otherTabRevision);
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      const savesInConflict = route.saves();
+      const noticesInConflict = notices(editor.host);
+
+      // A key after the lock changes nothing.
+      await userEvent.keyboard("?");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("external conflict, after a key in the conflict", editor.host, target);
+
+      expect(target!.textContent).toBe(typed);
+      expect(canvasText(editor.host, eyebrow)?.textContent).toBe(ownersEyebrow);
+      expect(route.saves()).toBe(savesInConflict);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toEqual(noticesInConflict);
+      const edits = await recordedEdits(workspaceId, "external conflict", otherTabRevision);
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title && edit.value === typed)).toBe(true);
+      expect(canType(target)).toBe(false);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462, rule 3: the conflict is on the
+  // committed eyebrow, and the other tab also changed the headline that
+  // holds the Owner's unsent typing. After the flush the Owner sees that
+  // both changed elsewhere, and the other tab's headline never replaces
+  // the typing without the Owner seeing it.
+  it("shows both fields as changed elsewhere when another tab also changed the text with the Owner's unsent typing", async () => {
+    const workspaceId = `workspace_conflict_mixed_${language}`;
+    const start = startSite(language);
+    const { route, editor } = await openEditor(workspaceId, start);
+    try {
+      const typed = await eyebrowSentAndHeadlineTyped(route, editor.host);
+
+      // Another tab saves a new eyebrow and a new headline.
+      const elsewhere = withFieldText(
+        withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab"),
+        title,
+        language,
+        "Headline from another tab",
+      );
+      const otherTabRevision = route.saveElsewhere(elsewhere);
+      editor.receive(elsewhere, otherTabRevision);
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("mixed conflict", editor.host, target);
+
+      // In the conflict: the Owner's text in both fields, locked. The
+      // headline keeps the #427 message that another tab changed it, and the
+      // conflict note shows. While the text is locked, the button to load the
+      // other tab's text is not on the page at all (the orchestrator's ruling
+      // on #462, rule 3). The side-panel notes per field are #461.
+      expect(target!.textContent).toBe(typed);
+      expect(canvasText(editor.host, eyebrow)?.textContent).toBe(ownersEyebrow);
+      expect(editorStatus(editor.host)).toBe("conflict");
+      expect(reloadShown(editor.host)).toBe(true);
+      expect(notices(editor.host)).toContain(externalConflictNoteText);
+      expect(changedMessage(editor.host, title)?.textContent).toContain(changedElsewhere);
+      expect(useOtherTabButtons(editor.host)).toEqual([]);
+      expect(canType(target)).toBe(false);
+      const edits = await recordedEdits(workspaceId, "mixed conflict", otherTabRevision);
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title && edit.value === typed)).toBe(true);
+
+      // After a reload on the other tab's revision, the recovered edits
+      // list both fields, each with the latest text and the Owner's text.
+      closeEditor(editor.host);
+      const again = mount(workspaceId, elsewhere, language, otherTabRevision);
+      await waitFor(
+        () => again.host.querySelector(".editor-recovery-conflicts") !== null,
+        "the recovered edits that clash",
+      );
+      const clashes = [
+        ...again.host.querySelectorAll<HTMLElement>(".editor-recovery-conflicts li"),
+      ].map((item) => item.textContent ?? "");
+      console.log(`#462 clashes ${JSON.stringify({ language, clashes })}`);
+      const clashOn = (path: string) => clashes.find((item) => item.includes(path));
+      expect(clashOn(title)).toContain("Latest: Headline from another tab");
+      expect(clashOn(title)).toContain(`Your unsaved value: ${typed}`);
+      expect(clashOn(eyebrow)).toContain("Latest: Eyebrow from another tab");
+      expect(clashOn(eyebrow)).toContain(`Your unsaved value: ${ownersEyebrow}`);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462: a save refused as stale (409
+  // revision_stale) locks the editor too. Typing not sent yet goes into the
+  // draft first, on the same path as a conflict, and then the lock applies.
+  it("keeps the Owner's typing from before a stale refusal in the draft, and locks the text", async () => {
+    const workspaceId = `workspace_stale_canvas_typing_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const typed = await eyebrowSentAndHeadlineTyped(route, editor.host, "stale");
+
+      // The stale refusal comes while the caret is still in the headline.
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "stale", "the stale status");
+      await settle();
+      const savesWhenStale = route.saves();
+
+      // A key after the lock changes nothing.
+      await userEvent.keyboard("?");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("stale, after a key", editor.host, target);
+
+      expect(target!.textContent).toBe(typed);
+      expect(route.saves()).toBe(savesWhenStale);
+      expect(editorStatus(editor.host)).toBe("stale");
+      const edits = await recordedEdits(workspaceId, "stale");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title && edit.value === typed)).toBe(true);
+      expect(canType(target)).toBe(false);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // Codex round 1 on #462, finding 1. The Owner commits a new headline,
+  // then goes back and types the stored headline again. Another tab's
+  // headline arrives before autosave sends anything. The check on the
+  // committed draft finds a conflict, so the typing is flushed. The flushed
+  // draft holds the stored headline again, so the reducer finds no conflict
+  // and takes the other tab's headline. No lock starts. The typing is then
+  // unsent typing in a text another tab changed: the #427 message shows,
+  // and leaving the text saves the Owner's text.
+  //
+  // Autosave starts 250 ms after a change, so the steps up to the other
+  // tab's save run in one block, with scripted typing as in the #427 tests.
+  it("keeps typing that puts back the stored text when another tab's save comes before autosave", async () => {
+    const workspaceId = `workspace_conflict_back_to_stored_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const stored = canvasText(editor.host, title)!.textContent!;
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+
+      // The Owner commits a new headline, goes back, types the stored
+      // headline again and keeps the caret there. Another tab's headline
+      // arrives before autosave sends anything.
+      typeWithoutLeaving(editor.host, title, `${stored}!`, 0).blur();
+      const typing = typeWithoutLeaving(editor.host, title, stored, stored.length);
+      expect(route.saves()).toBe(0);
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      expect(route.saves()).toBe(0);
+      await waitFor(
+        () => changedMessage(editor.host, title) !== null,
+        "the changed-in-another-tab message",
+      );
+      observe("back to the stored text", editor.host, canvasText(editor.host, title));
+
+      expect(editorStatus(editor.host)).not.toBe("conflict");
+      expect(canvasText(editor.host, title)).toBe(typing);
+      expect(typing.textContent).toBe(stored);
+      expect(canType(typing)).toBe(true);
+
+      // Leaving the text saves the Owner's text over the other tab's (#427).
+      // Browser timers run late here (#466), so the wait is by real time,
+      // and the assert after it says what failed.
+      typing.blur();
+      const waitStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== stored &&
+        performance.now() - waitStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(stored);
+      expect(canvasText(editor.host, title)?.textContent).toBe(stored);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      // One save, with the Owner's text. The flush already put that text in
+      // the draft once; leaving sends it once more only because the other
+      // tab's text had replaced it. Nothing is sent twice.
+      await autosaveIntervals(1);
+      expect(route.saves()).toBe(1);
+      expect(
+        route.bodies()[0]!.edits.filter((edit) => edit.path === title).map((edit) => edit.value),
+      ).toEqual([stored]);
+
+      // Leaving made one Undo step: Undo brings back the other tab's text.
+      await userEvent.click(undoButton(editor.host));
+      await waitFor(
+        () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+        "the other tab's headline after one Undo",
+      );
+      // The Undo is a change too, so autosave sends it: the second save.
+      const undoStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== "Headline from another tab" &&
+        performance.now() - undoStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      expect(route.saves()).toBe(2);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // A publish attempt locks the editor and then unlocks it, with no change
+  // to the page. Puck may not draw the sections again when the lock ends,
+  // so a section can keep the lock it was drawn with (#462).
+  it("saves canvas text and the rich-text body typed after a publish attempt", async () => {
+    const workspaceId = `workspace_after_publish_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+      const routeFetch = globalThis.fetch;
+      let approvals = 0;
+      let answerApproval: () => void = () => undefined;
+      const approvalAnswered = new Promise<void>((resolve) => {
+        answerApproval = resolve;
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const body =
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : {};
+          if (url.endsWith("/api/foundry-cms/revisions") && body.operation === "open_preview") {
+            return Response.json({ previewUrl: "/preview/after-publish" });
+          }
+          if (url.endsWith("/api/foundry-cms/publications") && body.operation === "approve") {
+            approvals += 1;
+            // The answer waits, so the test sees the lock. A refused
+            // approval then ends the publish attempt.
+            await approvalAnswered;
+            return Response.json({ error: "approval_failed" }, { status: 500 });
+          }
+          return routeFetch(input, init);
+        }),
+      );
+      vi.stubGlobal(
+        "open",
+        vi.fn().mockReturnValue({ opener: null, location: { href: "" }, close: vi.fn() }),
+      );
+
+      const buttons = () => [...editor.host.querySelectorAll<HTMLButtonElement>("button")];
+      await userEvent.click(buttons().find((button) => button.textContent === "Preview ↗")!);
+      await waitFor(
+        () => editor.host.textContent?.includes("Previewed. Ready to publish.") === true,
+        "the preview",
+      );
+      await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+      const publish = buttons().find((button) => button.textContent === "Publish now")!;
+      await waitFor(() => !publish.disabled, "Publish now to turn on");
+      await userEvent.click(publish);
+      await waitFor(() => approvals === 1, "the publish attempt");
+      // The editor is locked while the attempt runs, and the canvas is drawn
+      // locked.
+      await waitFor(() => !canType(canvasText(editor.host, title)), "the locked canvas text");
+      expect(canType(canvasBody(editor.host))).toBe(false);
+      answerApproval();
+      await waitFor(
+        () => buttons().find((button) => button.textContent === "Publish now")?.disabled === false,
+        "the publish attempt to end",
+      );
+      expect(route.saves()).toBe(0);
+      // The Owner closes the publish menu.
+      await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+      await waitFor(
+        () => editor.host.querySelector<HTMLDetailsElement>(".publish-menu")?.open === false,
+        "the publish menu to close",
+      );
+
+      // The canvas text, with real clicks and keys.
+      const stored = canvasText(editor.host, title)!.textContent!;
+      // A click gives the frame the keyboard focus. The caret goes to the
+      // end of the text, and the key is a real key.
+      await userEvent.click(canvasText(editor.host, title)!);
+      typeWithoutLeaving(editor.host, title, undefined, stored.length);
+      await userEvent.keyboard("!");
+      observe("after a key", editor.host, canvasText(editor.host, title));
+      canvasText(editor.host, title)!.blur();
+      // Browser timers run late here (#466), so each wait is by real time,
+      // and the assert after it says what failed.
+      const textStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== `${stored}!` &&
+        performance.now() - textStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(`${stored}!`);
+      expect(route.saves()).toBe(1);
+
+      // The rich-text body.
+      const body = canvasBody(editor.host)!;
+      const storedBody = fieldBody(route.stored(), language)!;
+      expect(canType(body)).toBe(true);
+      body.focus();
+      await userEvent.keyboard("!");
+      observe("rich text, after a key", editor.host, body);
+      // The key goes where focus puts the caret. The stored body must be the
+      // body as the Owner sees it, with the key in it.
+      const shownBody = body.textContent!;
+      expect(shownBody).not.toBe(storedBody);
+      expect(shownBody.replace("!", "")).toBe(storedBody);
+      body.blur();
+      const bodyStarted = performance.now();
+      while (
+        fieldBody(route.stored(), language) !== shownBody &&
+        performance.now() - bodyStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldBody(route.stored(), language)).toBe(shownBody);
+      await autosaveIntervals(1);
+      expect(route.saves()).toBe(2);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462, rule 5: the editor decides whether
+  // another tab's save is a conflict with the reducer's own exported check,
+  // never a copy. This fails if the editor stops calling that export. It
+  // proves only that: the reducer's own call stays inside its module and
+  // does not go through the wrapped export (see the vi.mock above).
+  // No flush is in this case: the fault is on main too (#462). The canvas
+  // last reported the page with the Owner's saved text. Another tab's save
+  // is drawn on the canvas, and before the stable Puck onChange that redraw
+  // was not reported. So the canvas dropped the Owner's text typed again as
+  // no change, and the Owner saw a text that was not saved.
+  it("saves the Owner's saved text typed again over another tab's save", async () => {
+    const workspaceId = `workspace_conflict_typed_again_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const owners = `${canvasText(editor.host, title)!.textContent!}!`;
+      typeWithoutLeaving(editor.host, title, owners, 0).blur();
+      // Browser timers run late here (#466), so each wait is by real time,
+      // and the assert after it says what failed.
+      const saveStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== owners &&
+        performance.now() - saveStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(owners);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      expect(route.saves()).toBe(1);
+
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(
+        () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+        "the other tab's headline on the canvas",
+      );
+      expect(editorStatus(editor.host)).toBe("saved");
+
+      typeWithoutLeaving(editor.host, title, owners, 0).blur();
+      const againStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== owners &&
+        performance.now() - againStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(owners);
+      expect(canvasText(editor.host, title)?.textContent).toBe(owners);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      await autosaveIntervals(1);
+      expect(route.saves()).toBe(2);
+      expect(
+        route.bodies()[1]!.edits.filter((edit) => edit.path === title).map((edit) => edit.value),
+      ).toEqual([owners]);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("checks another tab's save with the reducer's own conflict function", async () => {
+    const workspaceId = `workspace_conflict_same_check_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const check = (historyModule as unknown as { concurrentConflicts?: unknown })
+        .concurrentConflicts;
+      expect(vi.isMockFunction(check)).toBe(true);
+      const calls = vi.mocked(check as () => unknown).mock.calls.length;
+
+      await eyebrowSentAndHeadlineTyped(route, editor.host);
+      const elsewhere = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+
+      expect(vi.mocked(check as () => unknown).mock.calls.length).toBeGreaterThan(calls);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462: another tab's save that changes only
+  // another field is no conflict. The #427 behaviour stays: the typing is
+  // not put into the draft, and it stays unsent in the text with the caret.
+  it("keeps typing unsent in the text with the caret when another tab changes another field", async () => {
+    const workspaceId = `workspace_conflict_other_field_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const original = canvasText(editor.host, title)!.textContent!;
+      const typed = `${original}!`;
+      await userEvent.click(canvasText(editor.host, title)!);
+      typeWithoutLeaving(editor.host, title, undefined, original.length);
+      await userEvent.keyboard("!");
+      const typing = canvasText(editor.host, title)!;
+      expect(typing.textContent).toBe(typed);
+
+      const elsewhere = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(
+        () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+        "the other tab's eyebrow on the canvas",
+      );
+      await settleSaves();
+      observe("another field changed elsewhere", editor.host, canvasText(editor.host, title));
+
+      expect(editorStatus(editor.host)).not.toBe("conflict");
+      expect(canvasText(editor.host, title)).toBe(typing);
+      expect(typing.textContent).toBe(typed);
+      expect(typing.ownerDocument.activeElement).toBe(typing);
+      expect(canType(typing)).toBe(true);
+      expect(route.saves()).toBe(0);
+      expect(fieldText(route.stored(), title, language)).toBe(original);
+      const records = await listContentEditorOutboxRecords(workspaceId);
+      expect(
+        records.flatMap((record) => outboxRecordEdits(record)).some((edit) => edit.path === title),
+      ).toBe(false);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
   });
 });

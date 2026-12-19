@@ -1300,6 +1300,37 @@ describe("content editor edits made while a save is running", () => {
     expect(saved.status).toBe("dirty");
   });
 
+  // Issue #462: typing in a canvas text that is still unsent when the save is
+  // refused with a conflict goes into the draft first, as leaving the text
+  // puts it there. The refusal then locks the editor. The typing is one
+  // undo step, and the refusal keeps it.
+  it("keeps a canvas change made just before the save is refused with a conflict, as one undo step (#462)", () => {
+    const saving = savingAfterEdit("Sent headline");
+    const sent = saving.workingDefinition;
+    const recomposed = replacePage(sent, {
+      ...homePage(sent),
+      sections: homePage(sent).sections.map((section) =>
+        section.id === "section_hero" ? { ...section, title: "Typed headline" } : section,
+      ),
+    });
+
+    const composed = contentEditorReducer(saving, {
+      type: "compose",
+      definition: recomposed,
+    });
+    const refused = contentEditorReducer(composed, {
+      type: "failed",
+      baseRevision: 4,
+      conflict: "conflict",
+      errors: {},
+    });
+
+    expect(refused.status).toBe("conflict");
+    expect(refused.workingDefinition).toBe(recomposed);
+    expect(refused.past).toHaveLength(saving.past.length + 1);
+    expect(refused.past.at(-1)).toBe(sent);
+  });
+
   it("keeps the newer edit when the save fails, with the save's errors", () => {
     const saving = savingAfterEdit("Sent headline");
     const edited = contentEditorReducer(saving, {
