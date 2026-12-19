@@ -22,6 +22,7 @@ import {
   type ContentEditorOutboxRecord,
 } from "../src/content-editor-outbox";
 
+import { checkSaveCount } from "../src/test-support/save-count";
 import { ContentEditor } from "./content-editor";
 
 /**
@@ -148,10 +149,76 @@ function applySave(definition: SiteDefinition, body: SaveBody): SiteDefinition {
  * refused as out of date, as the real route refuses it. A replayed attempt gets
  * the answer its idempotency key already has.
  */
+/** The save count of the route the current test made, for the check after it. */
+let currentRouteSaves: (() => number) | null = null;
+
+/**
+ * The exact number of saves each test sends (#456). A change that makes
+ * autosave send one save more, or one less, fails the test that shows it.
+ */
+/**
+ * The exact number of saves each test sends (#456), by full test name.
+ * Recorded from a run of this file before autosave resent the same edits
+ * on a newer revision. The tests that need that resend expect 2.
+ */
+const expectedSaves: Readonly<Record<string, number>> = {
+  "editing while an autosave runs > keeps a design choice made during a save and sends it next, on the new revision": 2,
+  "editing while an autosave runs > keeps the choice and resends the running save under its own key when the save fails on the network": 3,
+  "editing while an autosave runs > undoes a choice made during a save, and redoes it": 2,
+  "editing while an autosave runs > keeps a page field typed during a save": 2,
+  "editing while an autosave runs > keeps a section added on the canvas during a save": 2,
+  "editing while an autosave runs > keeps a choice made in the same moment the autosave starts": 2,
+  "editing while an autosave runs > keeps a choice made during a failed save when the page reloads before the retry lands": 4,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'success', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'success', 'edit'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'success', 'undo to start'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'lost answer', 'nothing'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'lost answer', 'edit'": 3,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'lost answer', 'undo to start'": 3,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'conflict', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'conflict', 'edit'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'conflict', 'undo to start'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'stale', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'stale', 'edit'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'stale', 'undo to start'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'acknowledged stale', 'nothing'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'acknowledged stale', 'edit'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'acknowledged stale', 'undo to start'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'idempotency_key_conflict', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'idempotency_key_conflict', 'edit'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'idempotency_key_conflict', 'undo to start'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > '422', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > '422', 'edit'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > '422', 'undo to start'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'network failure', 'nothing'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'network failure', 'edit'": 3,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'network failure', 'undo to start'": 3,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with the sent value', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with the sent value', 'edit'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with the sent value', 'undo to start'": 2,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with another value', 'nothing'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with another value', 'edit'": 1,
+  "editing while an autosave runs > no edit made during a save is lost while the tab stays open > 'external revision with another value', 'undo to start'": 1,
+  "editing while an autosave runs > a tab closed during a save > offers back an edit made during a save that then failed on the network, and resends the save unchanged first": 3,
+  "editing while an autosave runs > a tab closed during a save > keeps an edit made during a save the server took but whose answer was lost, when the reload opens the saved revision": 2,
+  "editing while an autosave runs > a tab closed during a save > keeps an undo to start made during a save the server took but whose answer was lost, when the reload opens the saved revision": 2,
+  "editing while an autosave runs > a tab closed during a save > keeps an edit made during a save when the tab closes at the first storage write after the save succeeds": 2,
+  "editing while an autosave runs > a tab closed during a save > keeps a field put back to its start value during a save across two reloads and a lost retry, with a second field still to save": 3,
+  "editing while an autosave runs > a tab closed during a save > keeps a pending edit that a record with an attempt and no newer edits field holds beside that attempt": 2,
+  "editing while an autosave runs > a tab closed during a save > keeps a pending edit stored beside an attempt in main's shape across a failed retry and a second reload": 3,
+  "editing while an autosave runs > a tab closed during a save > offers an edit back and saves it when the tab closed while its save attempt waited for the workspace lock another tab held (#364)": 1,
+  "editing while an autosave runs > a tab closed during a save > offers back an edit typed while the clear of an already applied record waited for the workspace lock (#373)": 1,
+  "editing while an autosave runs > a tab closed during a save > offers back an edit typed while the snapshot after a recovery choice waited for the workspace lock (#373)": 1,
+  "editing while an autosave runs > a tab closed during a save > leaves another tab's record and its newer edit alone when this tab's save succeeds": 2,
+  "editing while an autosave runs > a tab closed during a save > recovers a record with an attempt and no newer edits list, and resends that attempt unchanged": 1,
+};
+const saveCountsRecorded = true;
+
 function standInRevisionsRoute(workspaceId: string, { hold = true } = {}) {
   let stored = { revision: 4, definition: referenceSiteDefinition };
   const receipts = new Map<string, Response>();
   const saves: HeldSave[] = [];
+  currentRouteSaves = () => saves.length;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     const body =
@@ -337,6 +404,10 @@ function accentValues(host: HTMLElement): string[] {
   ).map((input) => input.value);
 }
 
+function siteNameEdit(body: SaveBody): unknown {
+  return body.edits.find((edit) => edit.path === siteNamePath)?.value;
+}
+
 function accentEdit(body: SaveBody): unknown {
   return body.edits.find((edit) => edit.path === "design.colour.accent")?.value;
 }
@@ -479,7 +550,19 @@ describe("editing while an autosave runs", () => {
     return editor;
   }
 
-  afterEach(async () => {
+  afterEach(async (context) => {
+    const saves = currentRouteSaves;
+    currentRouteSaves = null;
+    try {
+      if (saves !== null) {
+        await checkSaveCount(context.task, expectedSaves, saveCountsRecorded, saves);
+      }
+    } finally {
+      await cleanUp();
+    }
+  });
+
+  async function cleanUp() {
     for (const root of mounted.splice(0)) {
       flushSync(() => root.unmount());
     }
@@ -491,7 +574,7 @@ describe("editing while an autosave runs", () => {
     for (const workspaceId of workspaces.splice(0)) {
       await clearContentEditorOutbox(workspaceId);
     }
-  });
+  }
 
   it("keeps a design choice made during a save and sends it next, on the new revision", async () => {
     const route = standInRevisionsRoute("workspace_autosave_design");
@@ -804,17 +887,44 @@ describe("editing while an autosave runs", () => {
 
       if (outcome === "external sent" || outcome === "external other") {
         // Another editor of this workspace saves revision 5 while this save
-        // runs, so this save is refused as out of date when it ends.
+        // runs, so this save is refused as out of date when it ends. That
+        // refusal is a late answer: the editor already has revision 5. It is
+        // dropped and adds no message (#456).
         const elsewhere = route.storeElsewhere(
           withSiteName(outcome === "external sent" ? nameA : nameX),
         );
         editor.setHead(elsewhere.revision, elsewhere.definition);
         expect(name().value).toBe(finalName);
         route.saves[0]!.finish("ok");
-        await waitFor(
-          () => host.textContent?.includes(conflictMessage) === true,
-          "conflict_message_not_shown",
-        );
+        const sendsAgain = outcome === "external sent" && action !== "nothing";
+        if (outcome === "external sent") {
+          // Revision 5 holds the value this save sent, so nothing conflicts.
+          if (sendsAgain) {
+            // The owner's later value is sent next, on revision 5.
+            await waitFor(
+              () => route.saves.length === 2,
+              "edit_not_sent_on_the_newer_revision",
+            );
+            expect(route.saves[1]!.body.baseRevision).toBe(5);
+            expect(siteNameEdit(route.saves[1]!.body)).toBe(finalName);
+          } else {
+            await waitFor(() => statusLabel(host) === "Saved", "draft_not_saved");
+            await quietPeriod();
+          }
+          expect(statusLabel(host)).not.toBe("Out of date");
+        } else {
+          // Revision 5 holds another value: the editor stops at a conflict.
+          await waitFor(
+            () => statusLabel(host) === "Out of date",
+            "conflict_not_shown",
+          );
+          expect(
+            host.querySelector(".editor-publication-note")?.textContent,
+          ).toBe("Text you have not saved was changed elsewhere.");
+          expect(toolbarButton(host, "Reload latest")).toBeDefined();
+          expect(name().disabled || name().readOnly).toBe(true);
+        }
+        expect(host.textContent).not.toContain(conflictMessage);
         expect(name().value).toBe(finalName);
         // Browser recovery storage keeps the value on screen as a change
         // against revision 5, or nothing when the two are the same.
@@ -827,7 +937,7 @@ describe("editing while an autosave runs", () => {
                 storedName(record) === finalName,
           "edit_not_stored_against_the_newer_revision",
         );
-        expect(route.saves).toHaveLength(1);
+        expect(route.saves).toHaveLength(sendsAgain ? 2 : 1);
         return;
       }
 

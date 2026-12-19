@@ -24,11 +24,22 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { ContentEditor } from "./content-editor";
-import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import {
+  clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
+  outboxRecordEdits,
+  writeContentEditorOutbox,
+} from "../src/content-editor-outbox";
+import { draftRecoveryEdits } from "../src/content-editor-recovery";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
+import { checkSaveCount } from "../src/test-support/save-count";
+import {
+  contentEditorAutosaveDelayMs,
+  contentEditorAutosaveRetryMs,
+} from "../src/content-editor-persistence";
 
 /**
  * Issue #427 in a real browser: after another tab's save merges without a
@@ -138,6 +149,7 @@ function startSite(language: Language): SiteDefinition {
 
 type SaveBody = Readonly<{
   workspaceId: string;
+  baseRevision?: number;
   edits: ReadonlyArray<SiteDefinitionEdit>;
   compositions?: ReadonlyArray<PageComposition>;
   clearedTranslations?: ReadonlyArray<TranslationClear>;
@@ -168,9 +180,119 @@ function revisionOf(
  * in the order the real save command does: compositions, then pruning, then
  * cleared translations, then field edits.
  */
+/** The save count of the route the current test made, for the check after it. */
+let currentRouteSaves: (() => number) | null = null;
+
+/**
+ * The exact number of saves each test sends (#456). A change that makes
+ * autosave send one save more, or one less, fails the test that shows it.
+ */
+/**
+ * The exact number of saves each test sends (#456), by full test name.
+ * Recorded from a run of this file before autosave resent the same edits
+ * on a newer revision. The tests that need that resend expect 2.
+ */
+const expectedSaves: Readonly<Record<string, number>> = {
+  "the canvas after another tab's save, in 'English' (#427) > shows another tab's text at once when no text has the caret, and keeps the selection": 0,
+  "the canvas after another tab's save, in 'English' (#427) > keeps every typed character and the caret while another tab's change to another text shows, and the later save keeps that change": 1,
+  "the canvas after another tab's save, in 'English' (#427) > does not rewrite the text that has the caret, says it changed in another tab, and loads the new text on request": 1,
+  "the canvas after another tab's save, in 'English' (#427) > loads the new text when the owner leaves the text without typing": 0,
+  "the canvas after another tab's save, in 'English' (#427) > saves the owner's typing over the other tab's text as one undo step, and Undo brings the other tab's text back": 2,
+  "the canvas after another tab's save, in 'English' (#427) > drops only this text's unsent typing when the button is pressed, and keeps the owner's other edit": 1,
+  "the canvas after another tab's save, in 'English' (#427) > saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change": 1,
+  "the canvas after another tab's save, in 'English' (#427) > keeps a later change from another tab when the owner typed only under an earlier message": 0,
+  "the canvas after another tab's save, in 'English' (#427) > saves the owner's text after a keystroke under the current message, after an earlier message went": 1,
+  "the canvas after another tab's save, in 'English' (#427) > never shows the message on a text with no conflict": 0,
+  "the canvas after another tab's save, in 'English' (#427) > keeps another tab's change when the owner types in a side-panel field that had the caret": 1,
+  "the canvas after another tab's save, in 'English' (#427) > does not rewrite the rich-text body that has the caret, and loads the other tab's text on request or on leaving": 0,
+  "the canvas after another tab's save, in 'English' (#427) > puts the rich-text body's status region before the body": 0,
+  "the canvas after another tab's save, in 'English' (#427) > saves the owner's typing in the rich-text body over the other tab's text as one undo step": 2,
+  "the canvas after another tab's save, in 'English' (#427) > puts the other tab's body back as one new undo step when the button is pressed after the owner typed": 3,
+  "the canvas after another tab's save, in 'English' (#427) > with the keyboard > Tab to the button and Enter loads the other tab's text and saves nothing of the owner's": 0,
+  "the canvas after another tab's save, in 'English' (#427) > with the keyboard > Tab past the button saves the owner's text": 1,
+  "the canvas after another tab's save, in 'English' (#427) > with the keyboard > Shift+Tab from the button back to the text keeps the typing, saves nothing and keeps the message": 0,
+  "the canvas after another tab's save, in 'English' (#427) > with the keyboard > keeps the typing when another save arrives while the focus is on the button, and Enter loads the newest text": 0,
+  "the canvas after another tab's save, in 'English' (#427) > with the keyboard > announces the message once in a polite status region that is there before it": 0,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > shows the message on the field, and the button loads the other tab's text with the caret at the end": 1,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > saves a keystroke after the message as one undo step, and Undo brings back the other tab's text": 3,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > puts the other tab's text back as one new undo step when the button is pressed after a keystroke": 4,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > keeps the other tab's text and saves nothing when the owner leaves with no keystroke after the message": 1,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change": 2,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > never shows the message when another tab changed another field or saved the same text": 1,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > lets a keyboard owner Tab to the button and back without a change, and Enter loads the other tab's text": 1,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > takes a later change from another tab after the owner leaves the button by 'Tab'": 1,
+  "the canvas after another tab's save, in 'English' (#427) > in a side-panel field > takes a later change from another tab after the owner leaves the button by 'a blur'": 1,
+  "the canvas after another tab's save, in 'French' (#427) > shows another tab's text at once when no text has the caret, and keeps the selection": 0,
+  "the canvas after another tab's save, in 'French' (#427) > keeps every typed character and the caret while another tab's change to another text shows, and the later save keeps that change": 1,
+  "the canvas after another tab's save, in 'French' (#427) > does not rewrite the text that has the caret, says it changed in another tab, and loads the new text on request": 1,
+  "the canvas after another tab's save, in 'French' (#427) > loads the new text when the owner leaves the text without typing": 0,
+  "the canvas after another tab's save, in 'French' (#427) > saves the owner's typing over the other tab's text as one undo step, and Undo brings the other tab's text back": 2,
+  "the canvas after another tab's save, in 'French' (#427) > drops only this text's unsent typing when the button is pressed, and keeps the owner's other edit": 1,
+  "the canvas after another tab's save, in 'French' (#427) > saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change": 1,
+  "the canvas after another tab's save, in 'French' (#427) > keeps a later change from another tab when the owner typed only under an earlier message": 0,
+  "the canvas after another tab's save, in 'French' (#427) > saves the owner's text after a keystroke under the current message, after an earlier message went": 1,
+  "the canvas after another tab's save, in 'French' (#427) > never shows the message on a text with no conflict": 0,
+  "the canvas after another tab's save, in 'French' (#427) > keeps another tab's change when the owner types in a side-panel field that had the caret": 1,
+  "the canvas after another tab's save, in 'French' (#427) > does not rewrite the rich-text body that has the caret, and loads the other tab's text on request or on leaving": 0,
+  "the canvas after another tab's save, in 'French' (#427) > puts the rich-text body's status region before the body": 0,
+  "the canvas after another tab's save, in 'French' (#427) > saves the owner's typing in the rich-text body over the other tab's text as one undo step": 2,
+  "the canvas after another tab's save, in 'French' (#427) > puts the other tab's body back as one new undo step when the button is pressed after the owner typed": 3,
+  "the canvas after another tab's save, in 'French' (#427) > with the keyboard > Tab to the button and Enter loads the other tab's text and saves nothing of the owner's": 0,
+  "the canvas after another tab's save, in 'French' (#427) > with the keyboard > Tab past the button saves the owner's text": 1,
+  "the canvas after another tab's save, in 'French' (#427) > with the keyboard > Shift+Tab from the button back to the text keeps the typing, saves nothing and keeps the message": 0,
+  "the canvas after another tab's save, in 'French' (#427) > with the keyboard > keeps the typing when another save arrives while the focus is on the button, and Enter loads the newest text": 0,
+  "the canvas after another tab's save, in 'French' (#427) > with the keyboard > announces the message once in a polite status region that is there before it": 0,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > shows the message on the field, and the button loads the other tab's text with the caret at the end": 1,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > saves a keystroke after the message as one undo step, and Undo brings back the other tab's text": 3,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > puts the other tab's text back as one new undo step when the button is pressed after a keystroke": 4,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > keeps the other tab's text and saves nothing when the owner leaves with no keystroke after the message": 1,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > saves the owner's text after a keystroke following the message, also when it is the text from before the other tab's change": 2,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > never shows the message when another tab changed another field or saved the same text": 1,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > lets a keyboard owner Tab to the button and back without a change, and Enter loads the other tab's text": 1,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > takes a later change from another tab after the owner leaves the button by 'Tab'": 1,
+  "the canvas after another tab's save, in 'French' (#427) > in a side-panel field > takes a later change from another tab after the owner leaves the button by 'a blur'": 1,
+  "a late save answer after another tab's save, in 'English' (#456) > keeps the conflict and the canvas text as the other tab's save left them, and stores nothing over the other tab's text": 1,
+  "a late save answer after another tab's save, in 'English' (#456) > keeps the conflict and the side-panel field as the other tab's save left them, and stores nothing over the other tab's text": 1,
+  "a late save answer after another tab's save, in 'French' (#456) > keeps the conflict and the canvas text as the other tab's save left them, and stores nothing over the other tab's text": 1,
+  "a late save answer after another tab's save, in 'French' (#456) > keeps the conflict and the side-panel field as the other tab's save left them, and stores nothing over the other tab's text": 1,
+  "a save restored after a reload whose answer is late (#456) > keeps the Owner's text in the recovery record and sends it once on the newer revision": 2,
+  "a save restored after a reload whose answer is late (#456) > drops the refusal of a restored save from an older revision the editor already had, and shows the refusal of the resend": 2,
+  "a save restored after a reload whose answer is late (#456) > only ends saving for a save answer for the revision the editor already has": 1,
+  "a save restored after a reload whose answer is late (#456) > says the browser could not clear its recovery copy when the acknowledgement of an answer for the revision the editor has fails": 1,
+  "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'fields'": 2,
+  "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'conflict'": 2,
+  "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'stale'": 2,
+  "a newer revision with nothing to save (#456) > sends no save after a successful save moves the revision on": 1,
+  "a newer revision with nothing to save (#456) > sends no save when another tab's revision arrives and the Owner has no edits": 0,
+};
+const saveCountsRecorded = true;
+
+/** Waits `intervals` real autosave intervals: the delay and the retry wait. */
+async function autosaveIntervals(intervals: number): Promise<void> {
+  await new Promise((resolve) =>
+    window.setTimeout(
+      resolve,
+      intervals * (contentEditorAutosaveDelayMs + contentEditorAutosaveRetryMs),
+    ),
+  );
+}
+
 function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
+  // While a hold is on, a save is stored when it arrives, but its answer
+  // waits until the hold is released (#456).
+  let hold: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let heldAnswers = 0;
+  let saves = 0;
+  const bodies: SaveBody[] = [];
+  // When on, a save from an older revision is refused as the real save
+  // route refuses it: 409 revision_conflict (#456).
+  let refuseOlderBase = false;
+  // A refusal for the next save, as the real route can refuse it (#456).
+  let nextRefusal: (() => Response) | null = null;
+  currentRouteSaves = () => saves;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -186,6 +308,29 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
         const body = JSON.parse(init.body) as SaveBody & { operation?: string };
         if (body.operation !== undefined) {
           return new Promise<Response>(() => undefined);
+        }
+        saves += 1;
+        bodies.push(body);
+        if (nextRefusal !== null) {
+          const refusal = nextRefusal();
+          nextRefusal = null;
+          if (hold !== null) {
+            heldAnswers += 1;
+            await hold;
+          }
+          return refusal;
+        }
+        if (
+          refuseOlderBase &&
+          body.baseRevision !== undefined &&
+          body.baseRevision < revision
+        ) {
+          const refusal = Response.json({ error: "revision_conflict" }, { status: 409 });
+          if (hold !== null) {
+            heldAnswers += 1;
+            await hold;
+          }
+          return refusal;
         }
         let next = stored;
         for (const composition of body.compositions ?? []) {
@@ -214,10 +359,15 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
         }
         stored = edited.definition;
         revision += 1;
-        return Response.json({
+        const answer = Response.json({
           ...revisionOf(body.workspaceId, stored, revision),
           previewUrl: "/preview/canvas-merge",
         });
+        if (hold !== null) {
+          heldAnswers += 1;
+          await hold;
+        }
+        return answer;
       }
       return new Promise<Response>(() => undefined);
     }),
@@ -225,6 +375,37 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
   return {
     stored: () => stored,
     revision: () => revision,
+    /** How many saves the route has received. */
+    saves: () => saves,
+    /** Every save body the route has received, in order. */
+    bodies: () => bodies,
+    /** Refuses the next save: field errors, a conflict, or a stale workspace. */
+    refuseNext(kind: "fields" | "conflict" | "stale"): void {
+      nextRefusal = () =>
+        kind === "fields"
+          ? Response.json({ fields: { [title]: "Enter a shorter title." } }, { status: 422 })
+          : Response.json(
+              { error: kind === "conflict" ? "revision_conflict" : "revision_stale" },
+              { status: 409 },
+            );
+    },
+    /** Refuses a save from an older revision, as the real route does. */
+    refuseOlderBase(): void {
+      refuseOlderBase = true;
+    },
+    /** How many save answers wait for the hold to be released. */
+    heldAnswers: () => heldAnswers,
+    /** Stores each save when it arrives, but keeps its answer back. */
+    holdAnswers(): void {
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    },
+    /** Sends the answers that the hold kept back. */
+    releaseAnswers(): void {
+      hold = null;
+      release();
+    },
     /** Another tab saves: the stored draft moves on by one revision. */
     saveElsewhere(next: SiteDefinition): number {
       stored = next;
@@ -424,17 +605,25 @@ beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
-afterEach(async () => {
+afterEach(async (context) => {
   try {
-    while (mounted.length > 0) {
-      const entry = mounted.pop()!;
-      flushSync(() => entry.root.unmount());
-      entry.host.remove();
+    const saves = currentRouteSaves;
+    if (saves !== null) {
+      await checkSaveCount(context.task, expectedSaves, saveCountsRecorded, saves);
     }
-    await waitForSavesInFlight();
   } finally {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
+    try {
+      while (mounted.length > 0) {
+        const entry = mounted.pop()!;
+        flushSync(() => entry.root.unmount());
+        entry.host.remove();
+      }
+      await waitForSavesInFlight();
+    } finally {
+      currentRouteSaves = null;
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   }
 });
 
@@ -1432,5 +1621,704 @@ describe.each([
       expect(panelMessage(editor.host)).toBeNull();
       await clearContentEditorOutbox(workspaceId);
     });
+  });
+});
+
+/**
+ * Issue #456 in a real browser. The owner's save is stored, but its answer
+ * is late. Before the answer comes, another tab saves the same text, so the
+ * editor shows a conflict: the status says "Out of date", the side-panel
+ * fields are locked, "Reload latest" shows, and a note says that text was
+ * changed elsewhere.
+ * The late answer is for an older revision than the editor now has. It must
+ * change nothing: the conflict and the screen stay as the newer revision
+ * left them, and the owner's next keystroke stores nothing over the other
+ * tab's text.
+ */
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a late save answer after another tab's save, in $name (#456)", ({ language }) => {
+  const newsletterTitle = "section_newsletter.props.title";
+
+  /** Every notice the owner can see: on a text, in the toolbar, or as an alert. */
+  function notices(host: HTMLElement): string[] {
+    const selectors = "[data-changed-elsewhere], .editor-publication-note, [role='alert']";
+    return [
+      ...host.querySelectorAll<HTMLElement>(selectors),
+      ...(canvasOf(host)?.querySelectorAll<HTMLElement>(selectors) ?? []),
+    ]
+      .map((element) => element.textContent?.trim() ?? "")
+      .filter((text) => text !== "");
+  }
+
+  /** Every line of text the owner can see, on the dashboard and the canvas. */
+  function visibleLines(host: HTMLElement): string[] {
+    return [host.innerText, canvasOf(host)?.body?.innerText ?? ""]
+      .join("\n")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+  }
+
+  /**
+   * The text that shows when the conflict starts and did not show before:
+   * every conflict cue the owner can see. Written to the console as evidence.
+   */
+  function recordCues(step: string, earlier: string[], host: HTMLElement): string[] {
+    const cues = visibleLines(host).filter((line) => !earlier.includes(line));
+    console.log(`#456 cues ${JSON.stringify({ step, language, cues })}`);
+    return cues;
+  }
+
+  // The conflict note: in English for an English text, and naming French
+  // for a French text.
+  const conflictNoteText =
+    language === "en"
+      ? "Text you have not saved was changed elsewhere."
+      : "Text you have not saved was changed elsewhere. Some of it is in French.";
+
+  /**
+   * The status the owner reads in the toolbar: the label's own text, without
+   * the "?" help button inside it.
+   */
+  function statusLabel(host: HTMLElement): string | null {
+    const label = host.querySelector(".state-label");
+    if (label === null) return null;
+    return [...label.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent ?? "")
+      .join("")
+      .trim();
+  }
+
+  /**
+   * The browser recovery record after the late answer: one record, on the
+   * other tab's revision, that still holds the owner's text for the field.
+   */
+  async function recoveryHoldsOwnersText(
+    workspaceId: string,
+    revision: number,
+    path: string,
+    text: string | null | undefined,
+  ): Promise<void> {
+    const records = await listContentEditorOutboxRecords(workspaceId);
+    console.log(`#456 recovery ${JSON.stringify({ language, records })}`);
+    expect(records).toHaveLength(1);
+    expect(records[0]!.baseRevision).toBe(revision);
+    expect(
+      outboxRecordEdits(records[0]!).some(
+        (edit) => edit.path === path && edit.value === text,
+      ),
+    ).toBe(true);
+  }
+
+  /** Whether the conflict's "Reload latest" button shows. */
+  function reloadShown(host: HTMLElement): boolean {
+    return [...host.querySelectorAll<HTMLButtonElement>("button")].some(
+      (button) => button.textContent?.trim() === "Reload latest",
+    );
+  }
+
+  /** Whether the owner can type in a field: false when it is locked. */
+  function canType(target: HTMLElement | HTMLInputElement | HTMLTextAreaElement | null): boolean {
+    if (target === null || !target.isConnected) return false;
+    if ("value" in target) return !target.disabled && !target.readOnly;
+    return target.isContentEditable;
+  }
+
+  type Seen = Readonly<{
+    status: string | null;
+    label: string | null;
+    text: string | null | undefined;
+    notices: string[];
+    reload: boolean;
+    canType: boolean;
+    focused: boolean;
+  }>;
+
+  /** What the owner sees now. Also written to the console as evidence. */
+  function observe(
+    step: string,
+    host: HTMLElement,
+    target: HTMLElement | HTMLInputElement | HTMLTextAreaElement | null,
+  ): Seen {
+    const seen: Seen = {
+      status: editorStatus(host),
+      label: statusLabel(host),
+      text:
+        target === null
+          ? null
+          : "value" in target
+            ? target.value
+            : target.textContent,
+      notices: notices(host),
+      reload: reloadShown(host),
+      canType: canType(target),
+      focused: target !== null && target.ownerDocument.activeElement === target,
+    };
+    console.log(`#456 observation ${JSON.stringify({ step, language, ...seen })}`);
+    return seen;
+  }
+
+  /** Waits long enough for a save that the editor would start to be stored. */
+  async function settleSaves(): Promise<void> {
+    for (let index = 0; index < 5; index += 1) await settle();
+  }
+
+  it("keeps the conflict and the canvas text as the other tab's save left them, and stores nothing over the other tab's text", async () => {
+    const workspaceId = `workspace_late_save_canvas_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    try {
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+
+      // The owner types a new headline and leaves the text. The save is
+      // stored, but its answer is late.
+      route.holdAnswers();
+      const ownersHeadline = "Owner's headline";
+      typeWithoutLeaving(editor.host, title, ownersHeadline, 0).blur();
+      await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
+      const earlier = visibleLines(editor.host);
+
+      // Before the answer comes, another tab saves a new headline.
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      recordCues("canvas, when the conflict starts", earlier, editor.host);
+
+      // The canvas text can still take the caret in the conflict. A
+      // keystroke there starts no save and stores nothing.
+      const savesInConflict = route.saves();
+      const inConflict = canvasText(editor.host, title)!;
+      inConflict.focus();
+      inConflict.textContent = `${inConflict.textContent ?? ""}!`;
+      inConflict.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      inConflict.blur();
+      await settleSaves();
+      expect(route.saves()).toBe(savesInConflict);
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+
+      const before = observe("canvas, before the late answer", editor.host, canvasText(editor.host, title));
+      const otherTabRevision = route.revision();
+      expect(before.label).toBe("Out of date");
+      expect(before.reload).toBe(true);
+      expect(before.notices).toContain(conflictNoteText);
+
+      route.releaseAnswers();
+      await settleSaves();
+      const after = observe("canvas, after the late answer", editor.host, canvasText(editor.host, title));
+      expect(after.status).toBe("conflict");
+      // The record holds the Owner's headline from before the conflict. The
+      // keystroke made during the conflict was never taken into the draft.
+      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, title, ownersHeadline);
+
+      // One keystroke in the headline, if the owner can type in it, then
+      // the owner leaves it.
+      const target = canvasText(editor.host, title);
+      const typed = canType(target);
+      if (typed) {
+        target!.focus();
+        target!.textContent = `${target!.textContent ?? ""}!`;
+        target!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        target!.blur();
+      }
+      await settleSaves();
+      const stored = fieldText(route.stored(), title, language);
+      console.log(
+        `#456 observation ${JSON.stringify({
+          step: "canvas, after one keystroke",
+          typed,
+          status: editorStatus(editor.host),
+          stored,
+          storedRevision: route.revision(),
+        })}`,
+      );
+
+      expect(after.label).toBe("Out of date");
+      expect(after.text).toBe(before.text);
+      expect(after.notices).toEqual(before.notices);
+      expect(after.notices).toContain(conflictNoteText);
+      expect(after.reload).toBe(true);
+      expect(after.canType).toBe(before.canType);
+      expect(stored).toBe("Headline from another tab");
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("keeps the conflict and the side-panel field as the other tab's save left them, and stores nothing over the other tab's text", async () => {
+    const workspaceId = `workspace_late_save_panel_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    try {
+      const editor = mount(workspaceId, start, language);
+      await enterEditMode(editor.host);
+      await userEvent.click(canvasOf(editor.host)!.getElementById("section_newsletter_title")!);
+      await waitFor(
+        () => panelInput(editor.host, newsletterTitle) !== null,
+        "the newsletter title field",
+      );
+      await userEvent.click(panelInput(editor.host, newsletterTitle)!);
+      const field = panelInput(editor.host, newsletterTitle)!;
+      expect(field.ownerDocument.activeElement).toBe(field);
+
+      // The owner types one character. The save is stored, but its answer
+      // is late.
+      route.holdAnswers();
+      await userEvent.keyboard("!");
+      await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
+      const earlier = visibleLines(editor.host);
+
+      // Before the answer comes, another tab saves a new title. The
+      // conflict locks the field, so it can lose the caret.
+      const elsewhere = withFieldText(route.stored(), newsletterTitle, language, "Title from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await settle();
+      recordCues("side panel, when the conflict starts", earlier, editor.host);
+      const before = observe(
+        "side panel, before the late answer",
+        editor.host,
+        panelInput(editor.host, newsletterTitle),
+      );
+      const otherTabRevision = route.revision();
+      expect(before.label).toBe("Out of date");
+      expect(before.reload).toBe(true);
+      expect(before.notices).toContain(conflictNoteText);
+      expect(before.canType).toBe(false);
+
+      route.releaseAnswers();
+      await settleSaves();
+      const after = observe(
+        "side panel, after the late answer",
+        editor.host,
+        panelInput(editor.host, newsletterTitle),
+      );
+      expect(after.status).toBe("conflict");
+      await recoveryHoldsOwnersText(workspaceId, otherTabRevision, newsletterTitle, before.text);
+
+      // One more keystroke in the field, if the owner can type in it. The
+      // owner clicks the field first when it has lost the caret.
+      const current = panelInput(editor.host, newsletterTitle);
+      const typed = canType(current);
+      const clicked = typed && current!.ownerDocument.activeElement !== current;
+      if (clicked) await userEvent.click(current!);
+      if (typed) await userEvent.keyboard("?");
+      await settleSaves();
+      const stored = fieldText(route.stored(), newsletterTitle, language);
+      console.log(
+        `#456 observation ${JSON.stringify({
+          step: "side panel, after one keystroke",
+          typed,
+          clicked,
+          status: editorStatus(editor.host),
+          text: panelInput(editor.host, newsletterTitle)?.value,
+          stored,
+          storedRevision: route.revision(),
+        })}`,
+      );
+
+      expect(after.label).toBe("Out of date");
+      expect(after.text).toBe(before.text);
+      expect(after.notices).toEqual(before.notices);
+      expect(after.notices).toContain(conflictNoteText);
+      expect(after.reload).toBe(true);
+      expect(after.canType).toBe(false);
+      expect(after.focused).toBe(before.focused);
+      expect(stored).toBe("Title from another tab");
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+});
+
+/**
+ * #456, a save restored after a reload. The tab closed while the Owner's
+ * save was in flight. On reload the editor sends that save again. Another
+ * tab's revision was stored first, so the server refuses the resend, and
+ * the refusal comes after the editor has taken that newer revision: it is
+ * late. Dropping the late attempt must never clear the recovery record or
+ * move it back. The record keeps the Owner's text against the newer
+ * revision, and autosave sends that text once, on the newer base.
+ */
+describe("a save restored after a reload whose answer is late (#456)", () => {
+  const language: Language = "en";
+  const ownersHeadline = "Owner's headline from before the reload";
+
+  /**
+   * Opens the editor on revision 2 with the record a tab leaves when it
+   * closes during a save from revision 2. Another tab's eyebrow is stored
+   * first, as revision 3, and the route refuses a save from an older
+   * revision. The resend's refusal is held until the editor has taken
+   * revision 3.
+   */
+  /**
+   * Writes the record a tab leaves when it closes during a save from
+   * revision 2 that holds the Owner's headline.
+   */
+  async function writeRestoredAttempt(workspaceId: string, start: SiteDefinition) {
+    await clearContentEditorOutbox(workspaceId);
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    const edits = draftRecoveryEdits(start, ownerDraft);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits,
+      attempt: {
+        body: JSON.stringify({
+          workspaceId,
+          schemaVersion: start.schemaVersion,
+          baseRevision: 2,
+          edits: edits.map(({ baseValue: _baseValue, ...edit }) => edit),
+        }),
+        idempotencyKey: `${workspaceId}-0001`,
+      },
+      newerEdits: [],
+    });
+  }
+
+  async function reloadWithLateRefusal(workspaceId: string) {
+    const start = startSite(language);
+    await writeRestoredAttempt(workspaceId, start);
+
+    const route = fakeRevisionsRoute(start);
+    route.refuseOlderBase();
+    const elsewhere = withFieldText(start, eyebrow, language, "Eyebrow from another tab");
+    const otherTabRevision = route.saveElsewhere(elsewhere);
+
+    route.holdAnswers();
+    const editor = mount(workspaceId, start, language);
+    await waitFor(() => route.heldAnswers() === 1, "the restored save to be sent again");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+
+    editor.receive(elsewhere, otherTabRevision);
+    await enterEditMode(editor.host);
+    await waitFor(
+      () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+      "the other tab's eyebrow on the canvas",
+    );
+    return { route, editor, otherTabRevision };
+  }
+
+  it("keeps the Owner's text in the recovery record and sends it once on the newer revision", async () => {
+    const workspaceId = "workspace_late_save_reload";
+    const { route, editor, otherTabRevision } = await reloadWithLateRefusal(workspaceId);
+
+    // Watch every write to browser recovery storage while the late refusal
+    // is handled.
+    const deleted: unknown[] = [];
+    const written: Array<{ workspaceId: string; baseRevision: number }> = [];
+    const ownRecord = (key: unknown) =>
+      typeof key === "string" && (key === workspaceId || key.startsWith(`${workspaceId}::`));
+    const remove = IDBObjectStore.prototype.delete;
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(function (
+      this: IDBObjectStore,
+      key: IDBValidKey | IDBKeyRange,
+    ) {
+      if (ownRecord(key)) deleted.push(key);
+      return remove.call(this, key);
+    });
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      value: unknown,
+      key?: IDBValidKey,
+    ) {
+      const record = value as { workspaceId?: unknown; baseRevision?: unknown };
+      if (ownRecord(record.workspaceId)) {
+        written.push(value as { workspaceId: string; baseRevision: number });
+      }
+      return put.call(this, value, key);
+    });
+
+    // The late refusal comes. The next save is held when it arrives. The
+    // test waits for what the Owner sees, the status leaving "saving", then
+    // one real autosave interval, and only then checks the next save.
+    route.releaseAnswers();
+    route.holdAnswers();
+    await waitFor(() => editorStatus(editor.host) !== "saving", "the late refusal to be handled");
+    await autosaveIntervals(1);
+    const recordsAtNextSave = await listContentEditorOutboxRecords(workspaceId);
+    vi.mocked(IDBObjectStore.prototype.delete).mockRestore();
+    vi.mocked(IDBObjectStore.prototype.put).mockRestore();
+    console.log(
+      `#456 reload ${JSON.stringify({
+        status: editorStatus(editor.host),
+        deleted,
+        written: written.map(({ baseRevision }) => baseRevision),
+        records: recordsAtNextSave,
+        bodies: route.bodies().map(({ baseRevision, edits: sent }) => ({ baseRevision, sent })),
+      })}`,
+    );
+
+    // The late refusal shows no conflict and no message.
+    expect(editorStatus(editor.host)).not.toBe("conflict");
+    expect(editor.host.textContent).not.toContain("This draft changed somewhere else");
+    // Recovery storage was never cleared, and never moved back.
+    expect(deleted).toEqual([]);
+    expect(recordsAtNextSave).toHaveLength(1);
+    expect(recordsAtNextSave[0]!.baseRevision).toBe(otherTabRevision);
+    // Autosave sends the Owner's text once, on the newer revision.
+    expect(route.bodies()).toHaveLength(2);
+    const next = route.bodies()[1]!;
+    expect(next.baseRevision).toBe(otherTabRevision);
+    expect(next.edits.filter((edit) => edit.path === title)).toEqual([
+      expect.objectContaining({ path: title, value: ownersHeadline }),
+    ]);
+    // Every write to recovery storage, the resend's attempt record too, is on
+    // the newer revision and holds the Owner's text.
+    expect(written.length).toBeGreaterThan(0);
+    for (const record of written) {
+      expect(record.baseRevision).toBe(otherTabRevision);
+      expect(
+        outboxRecordEdits(record as never).some(
+          (edit) => edit.path === title && edit.value === ownersHeadline,
+        ),
+      ).toBe(true);
+    }
+
+    route.releaseAnswers();
+    await waitFor(
+      () => fieldText(route.stored(), title, language) === ownersHeadline,
+      "the Owner's text to be stored",
+    );
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    expect(fieldText(route.stored(), eyebrow, language)).toBe("Eyebrow from another tab");
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Codex round 1 on #456, finding 1. The newer revision reaches the editor
+  // before browser recovery storage is read, so the restored save from
+  // revision 2 is sent after the editor already has revision 3. Its answer
+  // is judged by the attempt's own base: the refusal is late. The Owner's
+  // text then goes out once on revision 3, and a refusal of that save is a
+  // real conflict that the Owner sees.
+  it("drops the refusal of a restored save from an older revision the editor already had, and shows the refusal of the resend", async () => {
+    const workspaceId = "workspace_late_save_replay_after_newer_revision";
+    const start = startSite(language);
+    await writeRestoredAttempt(workspaceId, start);
+    const route = fakeRevisionsRoute(start);
+    route.refuseOlderBase();
+    const elsewhere = withFieldText(start, eyebrow, language, "Eyebrow from another tab");
+    const otherTabRevision = route.saveElsewhere(elsewhere);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    editor.receive(elsewhere, otherTabRevision);
+    await waitFor(() => route.heldAnswers() === 1, "the restored save to be sent again");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+    await enterEditMode(editor.host);
+
+    // The refusal of the save from revision 2 comes. The resend is refused
+    // as a real conflict, and its answer is held.
+    route.refuseNext("conflict");
+    route.releaseAnswers();
+    route.holdAnswers();
+    await waitFor(
+      () => route.saves() === 2 || editorStatus(editor.host) === "conflict",
+      "the refusal of the restored save to be handled",
+    );
+    // That refusal is late: no conflict and no message.
+    expect(editorStatus(editor.host)).not.toBe("conflict");
+    expect(editor.host.textContent).not.toContain("This draft changed somewhere else");
+    // Autosave sends the Owner's text once, on revision 3.
+    expect(route.bodies()).toHaveLength(2);
+    const next = route.bodies()[1]!;
+    expect(next.baseRevision).toBe(otherTabRevision);
+    expect(next.edits.filter((edit) => edit.path === title)).toEqual([
+      expect.objectContaining({ path: title, value: ownersHeadline }),
+    ]);
+
+    // The refusal of the resend is current: the Owner sees the conflict.
+    route.releaseAnswers();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict status");
+    await waitFor(
+      () => editor.host.textContent?.includes("This draft changed somewhere else") === true,
+      "the conflict message",
+    );
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Codex round 1 on #456, finding 2. The editor takes this save's own
+  // revision before the save's answer comes. That answer is for the
+  // revision the editor already has: it only ends "saving", and browser
+  // recovery storage takes the acknowledgement. The message on the page
+  // stays.
+  it("only ends saving for a save answer for the revision the editor already has", async () => {
+    const workspaceId = "workspace_save_answer_equal_revision";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: draftRecoveryEdits(start, ownerDraft),
+    });
+    const route = fakeRevisionsRoute(start);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    const recovered = "Unsaved browser edits were recovered.";
+    await waitFor(
+      () => editor.host.textContent?.includes(recovered) === true,
+      "the recovery message",
+    );
+    await waitFor(() => route.heldAnswers() === 1, "the save to be sent");
+    expect(route.bodies()[0]!.baseRevision).toBe(2);
+
+    // The editor takes revision 3, which this save stored, before the
+    // answer comes.
+    editor.receive(route.stored(), route.revision());
+    route.releaseAnswers();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    await settle();
+    expect(editor.host.textContent).toContain(recovered);
+    expect(editor.host.textContent).not.toContain(
+      "Saved, but this browser could not clear its local recovery copy.",
+    );
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // The ruling on Codex round 1, item (a): on the same path, a failed
+  // acknowledgement in browser recovery storage is shown as for any answer.
+  it("says the browser could not clear its recovery copy when the acknowledgement of an answer for the revision the editor has fails", async () => {
+    const workspaceId = "workspace_save_answer_equal_revision_storage_fails";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: draftRecoveryEdits(start, ownerDraft),
+    });
+    const route = fakeRevisionsRoute(start);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    await waitFor(() => route.heldAnswers() === 1, "the save to be sent");
+    editor.receive(route.stored(), route.revision());
+    // The newer revision holds the Owner's text, so the record is cleared.
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if ((await listContentEditorOutboxRecords(workspaceId)).length === 0) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    expect(await listContentEditorOutboxRecords(workspaceId)).toEqual([]);
+
+    // From now on, browser recovery storage cannot clear a record.
+    vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(() => {
+      throw new DOMException("The clear failed.", "UnknownError");
+    });
+    try {
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      // This wait is limited by real time, not by a number of tries. In
+      // browser test runs a 20 ms timer fires about six times late (#466),
+      // so 250 tries of 20 ms take longer than the test's time limit, and a
+      // missing message would end on that limit, not on the assert below.
+      // 5 s is what 250 tries of 20 ms are meant to give.
+      const notCleared = "Saved, but this browser could not clear its local recovery copy.";
+      const messageLines = () =>
+        Array.from(editor.host.querySelectorAll(".editor-message")).map(
+          (message) => message.textContent?.trim() ?? "",
+        );
+      const waitStarted = performance.now();
+      while (
+        !messageLines().includes(notCleared) &&
+        performance.now() - waitStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(messageLines()).toContain(notCleared);
+    } finally {
+      vi.mocked(IDBObjectStore.prototype.delete).mockRestore();
+    }
+    expect(route.bodies()).toHaveLength(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Condition 3 of the ruling on #456: no resend loop. The save autosave
+  // sends on the newer revision is refused. No further save starts over two
+  // autosave intervals, because nothing changed: no new edit and no newer
+  // revision.
+  it.each([
+    { refusal: "fields" as const, status: "dirty" },
+    { refusal: "conflict" as const, status: "conflict" },
+    { refusal: "stale" as const, status: "stale" },
+  ])("sends no further save after the resend on the newer revision is refused with $refusal", async ({ refusal, status }) => {
+    const workspaceId = `workspace_late_save_reload_refused_${refusal}`;
+    const { route, editor, otherTabRevision } = await reloadWithLateRefusal(workspaceId);
+
+    route.refuseNext(refusal);
+    route.releaseAnswers();
+    await waitFor(() => editorStatus(editor.host) !== "saving", "the late refusal to be handled");
+    await autosaveIntervals(1);
+    expect(route.bodies()).toHaveLength(2);
+    expect(route.bodies()[1]!.baseRevision).toBe(otherTabRevision);
+    await waitFor(() => editorStatus(editor.host) === status, `the ${status} status`);
+
+    await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(2);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+// Condition 1 of the ruling on #456: a newer revision with no edits to
+// send never starts a save.
+describe("a newer revision with nothing to save (#456)", () => {
+  const language: Language = "en";
+
+  it("sends no save after a successful save moves the revision on", async () => {
+    const workspaceId = "workspace_newer_revision_after_save";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+
+    typeWithoutLeaving(editor.host, title, "Headline saved once", 0).blur();
+    await waitFor(
+      () => fieldText(route.stored(), title, language) === "Headline saved once",
+      "the headline to be saved",
+    );
+    await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+    expect(route.saves()).toBe(1);
+
+    await autosaveIntervals(2);
+    expect(route.saves()).toBe(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("sends no save when another tab's revision arrives and the Owner has no edits", async () => {
+    const workspaceId = "workspace_newer_revision_no_edits";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+
+    const elsewhere = withFieldText(start, eyebrow, language, "Eyebrow from another tab");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(
+      () => canvasText(editor.host, eyebrow)?.textContent === "Eyebrow from another tab",
+      "the other tab's eyebrow on the canvas",
+    );
+    expect(editorStatus(editor.host)).toBe("saved");
+
+    await autosaveIntervals(2);
+    expect(route.saves()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
   });
 });

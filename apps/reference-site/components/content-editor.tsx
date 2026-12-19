@@ -40,6 +40,9 @@ import {
   contentEditorStatusLocked,
   createContentEditorState,
   definitionsAreEqual,
+  saveAnswerIsCurrent,
+  takeLatestRevision,
+  type LatestPersistedRevision,
 } from "../src/content-editor-history";
 import { outboxRecordEdits } from "../src/content-editor-outbox";
 import {
@@ -92,6 +95,8 @@ import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
   outboxAttemptMatchesWorkspace,
+  attemptBaseRevision,
+  contentEditorAutosaveInput,
   useContentEditorAutosave,
   useContentEditorPersistence,
   type ContentEditorAttemptEdits,
@@ -284,6 +289,12 @@ export function ContentEditor({
       stale: initialStale,
     }),
   );
+  // The newest revision this editor has taken. It moves in the same step
+  // as each dispatch that takes a newer revision, so a save answer that
+  // comes before the next render is checked against it (#456).
+  const latestPersistedRevision = useRef<LatestPersistedRevision>({
+    current: state.persistedRevision,
+  });
   const [message, setMessage] = useState(
     initialStale
       ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
@@ -780,6 +791,7 @@ export function ContentEditor({
           ? attemptDraft.current.definition
           : undefined;
       persistence.discardAttempt();
+      takeLatestRevision(latestPersistedRevision.current, revisionHead.revision);
       dispatch({
         type: "externalRevision",
         definition: revisionHead.definition,
@@ -1339,6 +1351,24 @@ export function ContentEditor({
         definition: draftAtStart,
       });
     }
+    // The revision this save was built on: the attempt's own base. A
+    // restored attempt can be older than the revision the editor has. An
+    // answer to a save from an older revision than the latest one is late,
+    // also when the editor took the newer revision before it sent the save.
+    const sentFrom = attemptBaseRevision(attempt) ?? state.persistedRevision;
+    const failureIsLate = () =>
+      !saveAnswerIsCurrent(latestPersistedRevision.current.current, { sentFrom });
+    /**
+     * A late answer (#456) changes no revision, no draft, no conflict and no
+     * error, and shows no message. It only ends "saving". Its attempt is
+     * dropped, so the next save is built again on the newer revision and
+     * this one is not sent again. No newer attempt can exist yet: a save
+     * starts only after this one ends.
+     */
+    const endLateSave = () => {
+      persistence.discardAttempt();
+      dispatch({ type: "lateAnswer" });
+    };
     // The request leaves after browser recovery storage holds the attempt.
     await stored;
     // The draft this attempt was built from. Edits made while the save runs
@@ -1355,6 +1385,24 @@ export function ContentEditor({
       });
       const { response, body } = result;
       setMutationToken(result.mutationToken);
+      if (response.ok) {
+        const answered = (body as Partial<SaveResponse> | null)?.revision;
+        if (
+          typeof answered === "number" &&
+          !saveAnswerIsCurrent(latestPersistedRevision.current.current, {
+            revision: answered,
+          })
+        ) {
+          // A success for an older revision than the latest one is late. It
+          // does not touch browser recovery storage, the message or the
+          // revision head.
+          endLateSave();
+          return;
+        }
+      } else if (failureIsLate()) {
+        endLateSave();
+        return;
+      }
       if (
         response.status === 422 &&
         typeof body === "object" &&
@@ -1366,6 +1414,7 @@ export function ContentEditor({
         persistence.discardAttempt();
         dispatch({
           type: "failed",
+          baseRevision: sentFrom,
           errors: body.fields as Record<string, string>,
         });
         setMessage(saveRefusalMessage(body.fields as Record<string, string>));
@@ -1381,6 +1430,7 @@ export function ContentEditor({
         persistence.discardAttempt();
         dispatch({
           type: "failed",
+          baseRevision: sentFrom,
           conflict: "conflict",
           errors: {},
         });
@@ -1403,8 +1453,12 @@ export function ContentEditor({
             ? (body.acknowledgedRevision as number)
             : undefined;
         persistence.discardAttempt();
+        if (acknowledgedRevision !== undefined) {
+          takeLatestRevision(latestPersistedRevision.current, acknowledgedRevision);
+        }
         dispatch({
           type: "failed",
+          baseRevision: sentFrom,
           conflict: "stale",
           acknowledgedRevision,
           errors: {},
@@ -1430,7 +1484,7 @@ export function ContentEditor({
         // replay, so the attempt is dropped and the next Save asks afresh.
         // Keeping it would re-send the same refused request for ever.
         persistence.discardAttempt();
-        dispatch({ type: "failed", errors: {} });
+        dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
         setMessage("The save did not finish. Press Save to try again.");
         return;
       }
@@ -1438,6 +1492,37 @@ export function ContentEditor({
         throw new Error("content_revision_save_failed");
       }
       const saved = body as SaveResponse;
+      if (saved.revision === latestPersistedRevision.current.current) {
+        // An answer for the revision the editor already has: the editor took
+        // this save's own revision before the answer came. It only ends
+        // "saving", and browser recovery storage takes the acknowledgement
+        // as for any answer (#456). A failed acknowledgement is shown as for
+        // any answer. Nothing else on the page changes.
+        const acknowledged = persistence
+          .acknowledge(
+            attempt.idempotencyKey,
+            saved.revision,
+            definitionsAreEqual(latestWorkingDefinition.current, sent ?? saved.definition)
+              ? []
+              : draftRecoveryEdits(saved.definition, latestWorkingDefinition.current),
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+        dispatch({
+          type: "saved",
+          definition: saved.definition,
+          revision: saved.revision,
+          sent,
+        });
+        if (!(await acknowledged)) {
+          setMessage(
+            "Saved, but this browser could not clear its local recovery copy.",
+          );
+        }
+        return;
+      }
       // The edits still to save after this one: the working draft against
       // the stored revision, as the "saved" step below works them out. One
       // write replaces the record with them, before that step renders, so
@@ -1445,6 +1530,7 @@ export function ContentEditor({
       const workingNow = latestWorkingDefinition.current;
       const outboxCleared = persistence
         .acknowledge(
+          attempt.idempotencyKey,
           saved.revision,
           definitionsAreEqual(workingNow, sent ?? saved.definition)
             ? []
@@ -1483,6 +1569,7 @@ export function ContentEditor({
           window.history.replaceState(null, "", editorUrl);
         }
       }
+      takeLatestRevision(latestPersistedRevision.current, saved.revision);
       dispatch({
         type: "saved",
         definition: saved.definition,
@@ -1508,7 +1595,11 @@ export function ContentEditor({
         );
       }
     } catch {
-      dispatch({ type: "failed", errors: {} });
+      if (failureIsLate()) {
+        endLateSave();
+        return;
+      }
+      dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
       setMessage(
         "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.",
       );
@@ -1558,18 +1649,26 @@ export function ContentEditor({
     }
   }
 
-  useContentEditorAutosave({
-    enabled:
+  const autosave = contentEditorAutosaveInput({
+    status: state.status,
+    baseRevision:
+      (persistence.attempt === null
+        ? undefined
+        : attemptBaseRevision(persistence.attempt)) ?? state.persistedRevision,
+    edits: recoverableEdits,
+    // A kept attempt is sent again even with nothing else to save: an undo
+    // made while it ran can leave no pending edits, and the server may
+    // still hold the attempt (#326).
+    attemptKept: persistence.attempt !== null,
+    canSave:
       !hasInvalidRichText &&
       persistence.coordinated &&
       persistence.ready &&
-      state.status === "dirty" &&
-      // A kept attempt is sent again even with nothing else to save: an undo
-      // made while it ran can leave no pending edits, and the server may
-      // still hold the attempt (#326).
-      (recoverableEdits.length > 0 || persistence.attempt !== null) &&
       recoveryConflicts.length === 0,
-    fingerprint: JSON.stringify(recoverableEdits),
+  });
+  useContentEditorAutosave({
+    enabled: autosave.enabled,
+    fingerprint: autosave.fingerprint,
     onSave: startSave,
   });
 
