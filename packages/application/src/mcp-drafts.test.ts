@@ -3377,6 +3377,66 @@ describe("MCP photo tools", () => {
       ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
       expectNoMediaWrite(fixtureValue, mediaCallsBefore);
     });
+
+    it("refuses a stale expected revision for a page another caller deleted, as STALE_REVISION", async () => {
+      // The agent read revision 1, which holds the page. Another caller
+      // then deleted the page at revision 2. The agent's request is stale,
+      // so it is refused as stale, not as a page the draft does not hold.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-deleted",
+      );
+      const page = resultOf<{ pageId: string }>(
+        await fixtureValue.application.createPage(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-deleted-page",
+            title: "Workshop",
+            slug: "workshop",
+            startingLayout: "introduction",
+          },
+          context,
+        ),
+      );
+      await fixtureValue.application.deletePage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "media-place-deleted-delete",
+          pageId: page.pageId,
+        },
+        context,
+      );
+
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 1,
+            idempotencyKey: "media-place-deleted-0001",
+            pageId: page.pageId,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 2 });
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
+      expect(
+        fixtureValue.audit.filter(
+          (row) => row === "foundry.media.place:denied",
+        ),
+      ).toHaveLength(1);
+      expect(
+        fixtureValue.audit.filter((row) =>
+          row.startsWith("foundry.media.place:"),
+        ),
+      ).toStrictEqual(["foundry.media.place:denied"]);
+    });
   });
 
   it("refuses a photo this site does not hold and a page this draft does not hold", async () => {

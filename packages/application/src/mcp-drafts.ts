@@ -2456,6 +2456,15 @@ export function createMcpDraftApplication({
         refusalReason: mediaPlaceRefusedReason,
         async run(application, command) {
           const current = await application.queries.getCurrent();
+          // Every refusal the draft save can know in advance runs before the
+          // photo is placed, because the placement writes the photo store
+          // and nothing undoes it (#446). A stale expected revision is
+          // refused first, as STALE_REVISION, so a page another caller
+          // deleted after the agent read the draft is refused as stale, not
+          // as a page the draft does not hold.
+          if (current.revision !== command.baseRevision) {
+            throw new ContentRevisionConflictError(current.revision);
+          }
           const page = findPageById(current.definition, input.pageId);
           if (page === undefined) {
             throw new McpReadError(
@@ -2465,13 +2474,6 @@ export function createMcpDraftApplication({
             );
           }
           const occurrenceId = pageMediaOccurrenceId(page, input.slot);
-          // Every refusal the draft save can know in advance runs before the
-          // photo is placed, because the placement writes the photo store
-          // and nothing undoes it (#446). A stale expected revision is
-          // refused here as STALE_REVISION.
-          if (current.revision !== command.baseRevision) {
-            throw new ContentRevisionConflictError(current.revision);
-          }
           await application.queries.checkMediaOccurrenceSave({
             actorId: command.actorId,
             workspaceId: command.workspaceId,
