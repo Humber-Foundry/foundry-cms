@@ -20,6 +20,7 @@ import {
 } from "@humber-foundry/application";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { campaignStringsFor } from "./campaign-strings";
 import { type SiteId } from "@humber-foundry/site-definition";
 
 import { createBrevoNewsletterDeliveryAdapter } from "./brevo-newsletter-delivery-adapter";
@@ -240,6 +241,10 @@ function bindApplications(
     // site address that would make a post share image absolute are unused.
     findPostRevision: async () => null,
     resolveAudience: parts.resolveAudience,
+    // The published site the Worker serves. Its languages decide the
+    // languages a campaign revision is written for (ADR-0071).
+    readPublishedSite: async () => installedSiteDefinition,
+    campaignStrings: campaignStringsFor,
     channelConfiguration: parts.channelConfiguration,
     siteCanonicalOrigin: "",
     rendererVersion: parts.rendererVersion,
@@ -322,7 +327,7 @@ export function createMcpCampaignRuntime({
   }
 
   return {
-    async createStandalone({ principal, requestId, editable }) {
+    async createStandalone({ principal, requestId, editable, language }) {
       const installation = await load();
       const { application } = bindApplications(
         installation,
@@ -332,9 +337,17 @@ export function createMcpCampaignRuntime({
         actor: mcpUnusedCampaignActor,
         requestId,
         input: editable,
+        ...(language === undefined ? {} : { language }),
       });
     },
-    async edit({ principal, requestId, campaignId, expectedVersion, editable }) {
+    async edit({
+      principal,
+      requestId,
+      campaignId,
+      expectedVersion,
+      editable,
+      language,
+    }) {
       const installation = await load();
       const { application } = bindApplications(
         installation,
@@ -346,6 +359,7 @@ export function createMcpCampaignRuntime({
         campaignId,
         expectedVersion,
         input: editable,
+        ...(language === undefined ? {} : { language }),
       });
     },
     async getCampaign({ principal, campaignId }) {

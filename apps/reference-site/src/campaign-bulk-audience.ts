@@ -1,7 +1,7 @@
 import {
   createSubscriberId,
   requireCanonicalAudienceDefinition,
-  type CampaignBulkAudienceRecipient,
+  type CampaignBulkAudienceCandidate,
   type CampaignRevision,
   type SubscriberLedgerStore,
 } from "@humber-foundry/application";
@@ -21,7 +21,7 @@ export function createCampaignBulkAudience({
   store: SubscriberLedgerStore;
 }) {
   async function eligible(): Promise<
-    ReadonlyArray<CampaignBulkAudienceRecipient>
+    ReadonlyArray<CampaignBulkAudienceCandidate>
   > {
     return (await store.listSubscribers(siteId))
       .filter(({ state, email }) => state === "active" && email !== null)
@@ -29,6 +29,9 @@ export function createCampaignBulkAudience({
         subscriberId: subscriber.id,
         identityKey: subscriber.identityKey,
         address: subscriber.email!,
+        // The language the subscriber signed up in decides the language of
+        // their email (ADR-0071). The snapshot keeps only the result.
+        preferredLanguage: subscriber.preferredLanguage ?? null,
       }));
   }
 

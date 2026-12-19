@@ -7,11 +7,23 @@ import {
   type NewsletterTestRequest,
 } from "@humber-foundry/application";
 
+import { brevoCampaignMessageBody } from "./brevo-campaign-message-request";
 import { createBrevoNewsletterDeliveryAdapter } from "./brevo-newsletter-delivery-adapter";
 import {
   brevoTestRecipientFingerprint,
   type BrevoTestWebhookEvidenceReader,
 } from "./brevo-test-webhook-evidence";
+
+// Spy on the shared request builder without changing what it does, so a test
+// can show the request came from it (ADR-0071).
+vi.mock("./brevo-campaign-message-request", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./brevo-campaign-message-request")>();
+  return {
+    ...actual,
+    brevoCampaignMessageBody: vi.fn(actual.brevoCampaignMessageBody),
+  };
+});
 
 const configurationFingerprint = "a".repeat(64);
 const senderConfiguration = {
@@ -23,6 +35,20 @@ const senderConfiguration = {
 } as const;
 const correlationId =
   "brevo-transactional-40000000-0000-4000-8000-000000000001";
+const exactHtml = {
+  channel: "html",
+  bytes: "<html><body>Exact body</body></html>",
+  fingerprint: "c".repeat(64),
+  schemaVersion: "1.8.0",
+  rendererVersion: "1".repeat(40),
+} as const;
+const exactText = {
+  channel: "text",
+  bytes: "Exact body",
+  fingerprint: "d".repeat(64),
+  schemaVersion: "1.8.0",
+  rendererVersion: "1".repeat(40),
+} as const;
 const request: NewsletterTestRequest = {
   executionId: "40000000-0000-4000-8000-000000000001",
   providerCampaignId: null,
@@ -34,20 +60,19 @@ const request: NewsletterTestRequest = {
     revisionNumber: 1,
     campaignFingerprint: "b".repeat(64),
     eligibleSubscriberCount: 3,
-    html: {
-      channel: "html",
-      bytes: "<html><body>Exact body</body></html>",
-      fingerprint: "c".repeat(64),
-      schemaVersion: "1.8.0",
-      rendererVersion: "1".repeat(40),
-    },
-    text: {
-      channel: "text",
-      bytes: "Exact body",
-      fingerprint: "d".repeat(64),
-      schemaVersion: "1.8.0",
-      rendererVersion: "1".repeat(40),
-    },
+    html: exactHtml,
+    text: exactText,
+    defaultLanguage: "en",
+    languages: [
+      {
+        language: "en",
+        subject: "An exact test campaign",
+        previewText: "Review this exact delivery.",
+        html: exactHtml,
+        text: exactText,
+      },
+    ],
+    incompleteLanguages: [],
   },
   subject: "An exact test campaign",
   previewText: "Review this exact delivery.",
@@ -140,7 +165,7 @@ function proofBearingEvidence(
 describe("Brevo newsletter delivery adapter", () => {
   it("uses Brevo's exact transactional wire contract for one provider write", async () => {
     const fetcher = vi.fn().mockResolvedValue(
-      response(201, { messageId: "<message-17@brevo.test>" }),
+      response(201, { messageIds: ["<message-17@brevo.test>"] }),
     );
     const delivery = adapter(fetcher);
     const prepared = await prepareRequest(delivery);
@@ -162,14 +187,17 @@ describe("Brevo newsletter delivery adapter", () => {
       expect.objectContaining({
         method: "POST",
         signal: expect.any(AbortSignal),
+        // The same `messageVersions` request a bulk send makes (ADR-0071):
+        // one version for the one language, to the test recipients.
         body: JSON.stringify({
           sender: {
             email: "sender@example.test",
             name: "Foundry Sender",
           },
-          to: [{ email: "owner-primary@example.test" }],
+          messageVersions: [{ to: [{ email: "owner-primary@example.test" }] }],
           subject: request.subject,
           htmlContent: request.renderedCampaign.html.bytes,
+          textContent: request.renderedCampaign.text.bytes,
           tags: [request.executionId],
           headers: {
             "Idempotency-Key": request.executionId,
@@ -816,7 +844,7 @@ describe("Brevo newsletter delivery adapter", () => {
       apiTestDelivery: "supported",
       explicitRecipients: "supported",
       ambiguousOutcomeReconciliation: "supported",
-      plainTextArtifact: "unsupported",
+      plainTextArtifact: "supported",
     });
     const health = await delivery.health();
     expect(health).toEqual({
@@ -923,5 +951,299 @@ describe("Brevo newsletter delivery adapter", () => {
       credential: "verified",
       senderIdentity: "invalid",
     });
+  });
+});
+
+describe("a test of a campaign in two languages (ADR-0071)", () => {
+  const frenchHtml = {
+    channel: "html",
+    bytes: '<html lang="fr"><body>Corps exact</body></html>',
+    fingerprint: "e".repeat(64),
+    schemaVersion: "1.8.0",
+    rendererVersion: "1".repeat(40),
+  } as const;
+  const frenchText = {
+    channel: "text",
+    bytes: "Corps exact",
+    fingerprint: "f".repeat(64),
+    schemaVersion: "1.8.0",
+    rendererVersion: "1".repeat(40),
+  } as const;
+  const bilingual: NewsletterTestRequest = {
+    ...request,
+    recipients: [
+      { id: "owner-primary", address: "owner-primary@example.test" },
+      { id: "owner-second", address: "owner-second@example.test" },
+    ],
+    renderedCampaign: {
+      ...request.renderedCampaign,
+      languages: [
+        ...request.renderedCampaign.languages,
+        {
+          language: "fr",
+          subject: "Une campagne de test exacte",
+          previewText: "Relisez cet envoi exact.",
+          html: frenchHtml,
+          text: frenchText,
+        },
+      ],
+    },
+  };
+  const englishId = "<message-en@brevo.test>";
+  const frenchId = "<message-fr@brevo.test>";
+
+  function webhookProof(
+    messageIds: ReadonlyArray<string>,
+  ): BrevoTestWebhookEvidenceReader {
+    return {
+      async listVerified({ executionId, foundrySendProof }) {
+        const rows = [];
+        let index = 0;
+        for (const messageId of messageIds) {
+          for (const recipient of bilingual.recipients) {
+            index += 1;
+            rows.push({
+              eventFingerprint: index.toString(16).padStart(64, "0"),
+              payloadFingerprint: (index + 100).toString(16).padStart(64, "0"),
+              siteId: "site_reference" as never,
+              executionId,
+              foundrySendProof,
+              providerMessageId: messageId,
+              recipientFingerprint: await brevoTestRecipientFingerprint(
+                "p".repeat(64),
+                recipient.address,
+              ),
+              eventType: "delivered" as const,
+              occurredAt: "2026-07-29T19:06:00.000Z",
+              receivedAt: "2026-07-29T19:06:01.000Z",
+            });
+          }
+        }
+        return rows;
+      },
+    };
+  }
+
+  /** Brevo's answers for one sent message: its rows, then each row's content. */
+  function sentMessage(
+    messageId: string,
+    subject: string,
+    body: string,
+  ): Response[] {
+    return [
+      response(200, {
+        count: 2,
+        transactionalEmails: bilingual.recipients.map((recipient, index) => ({
+          email: recipient.address,
+          messageId,
+          subject,
+          uuid: `${messageId}-${index}`,
+        })),
+      }),
+      ...bilingual.recipients.map((recipient) =>
+        response(200, { email: recipient.address, subject, body }),
+      ),
+    ];
+  }
+
+  function taggedEvents(messageIds: ReadonlyArray<string>) {
+    return response(200, {
+      events: messageIds.flatMap((messageId) =>
+        bilingual.recipients.map((recipient) => ({
+          email: recipient.address,
+          event: "delivered",
+          messageId,
+          from: "sender@example.test",
+          tag: request.executionId,
+        })),
+      ),
+    });
+  }
+
+  it("builds the test request with the same builder as a bulk send", async () => {
+    vi.mocked(brevoCampaignMessageBody).mockClear();
+    const fetcher = vi.fn().mockResolvedValue(
+      response(201, { messageIds: [englishId, frenchId] }),
+    );
+    const delivery = adapter(fetcher);
+    await delivery.sendTest(await prepareRequest(delivery, bilingual));
+
+    expect(brevoCampaignMessageBody).toHaveBeenCalledTimes(1);
+    const addresses = bilingual.recipients.map(({ address }) => address);
+    expect(
+      vi.mocked(brevoCampaignMessageBody).mock.calls[0]![0].versions,
+    ).toEqual([
+      { addresses, language: "en" },
+      { addresses, language: "fr" },
+    ]);
+    expect(
+      JSON.parse(String(fetcher.mock.calls[0]![1].body)),
+    ).toEqual(vi.mocked(brevoCampaignMessageBody).mock.results[0]!.value);
+  });
+
+  it("sends one version per language, each to every test recipient, in one request", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      response(201, { messageIds: [frenchId, englishId] }),
+    );
+    const delivery = adapter(fetcher);
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(delivery.sendTest(prepared)).resolves.toMatchObject({
+      outcome: "accepted",
+      providerMessageId: `${englishId},${frenchId}`,
+      providerReceipt: { messageId: `${englishId},${frenchId}` },
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
+    const everyone = [
+      { email: "owner-primary@example.test" },
+      { email: "owner-second@example.test" },
+    ];
+    expect(body.messageVersions).toEqual([
+      { to: everyone },
+      {
+        to: everyone,
+        subject: "Une campagne de test exacte",
+        htmlContent: frenchHtml.bytes,
+        textContent: frenchText.bytes,
+      },
+    ]);
+    expect(body.htmlContent).toBe(request.renderedCampaign.html.bytes);
+    expect(body.textContent).toBe(request.renderedCampaign.text.bytes);
+  });
+
+  it("keeps the test uncertain when Brevo does not give one message id per language", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      response(201, { messageIds: [englishId] }),
+    );
+    const delivery = adapter(fetcher);
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(delivery.sendTest(prepared)).resolves.toMatchObject({
+      outcome: "ambiguous",
+    });
+  });
+
+  it("is refused whole when Brevo refuses the request, so no language goes out alone", async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      response(400, { code: "invalid_parameter" }),
+    );
+    const delivery = adapter(fetcher);
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(delivery.sendTest(prepared)).resolves.toEqual({
+      outcome: "rejected",
+      code: "provider_test_rejected",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles when each message is exactly one language's email and every copy has webhook proof", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(taggedEvents([englishId, frenchId]));
+    for (const answer of [
+      ...sentMessage(englishId, request.subject, request.renderedCampaign.html.bytes),
+      ...sentMessage(frenchId, "Une campagne de test exacte", frenchHtml.bytes),
+    ]) {
+      fetcher.mockResolvedValueOnce(answer);
+    }
+    const delivery = adapter(fetcher, webhookProof([englishId, frenchId]));
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(
+      delivery.reconcileTest({
+        request: prepared,
+        providerCampaignId: correlationId,
+      }),
+    ).resolves.toMatchObject({
+      outcome: "accepted",
+      providerMessageId: `${englishId},${frenchId}`,
+    });
+  });
+
+  it("refuses when two messages carry the same language and no message carries the other", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(taggedEvents([englishId, frenchId]));
+    for (const answer of [
+      ...sentMessage(englishId, request.subject, request.renderedCampaign.html.bytes),
+      ...sentMessage(frenchId, request.subject, request.renderedCampaign.html.bytes),
+    ]) {
+      fetcher.mockResolvedValueOnce(answer);
+    }
+    const delivery = adapter(fetcher, webhookProof([englishId, frenchId]));
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(
+      delivery.reconcileTest({
+        request: prepared,
+        providerCampaignId: correlationId,
+      }),
+    ).resolves.toEqual({
+      outcome: "rejected",
+      code: "provider_campaign_fingerprint_mismatch",
+    });
+  });
+
+  it("refuses a message whose body is neither language's email", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(taggedEvents([englishId, frenchId]));
+    for (const answer of [
+      ...sentMessage(englishId, request.subject, request.renderedCampaign.html.bytes),
+      ...sentMessage(frenchId, "Une campagne de test exacte", "<html>autre</html>"),
+    ]) {
+      fetcher.mockResolvedValueOnce(answer);
+    }
+    const delivery = adapter(fetcher, webhookProof([englishId, frenchId]));
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(
+      delivery.reconcileTest({
+        request: prepared,
+        providerCampaignId: correlationId,
+      }),
+    ).resolves.toEqual({
+      outcome: "rejected",
+      code: "provider_campaign_fingerprint_mismatch",
+    });
+  });
+
+  it("stays uncertain while one language's message has no webhook proof", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(taggedEvents([englishId, frenchId]));
+    for (const answer of [
+      ...sentMessage(englishId, request.subject, request.renderedCampaign.html.bytes),
+      ...sentMessage(frenchId, "Une campagne de test exacte", frenchHtml.bytes),
+    ]) {
+      fetcher.mockResolvedValueOnce(answer);
+    }
+    const delivery = adapter(fetcher, webhookProof([englishId]));
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(
+      delivery.reconcileTest({
+        request: prepared,
+        providerCampaignId: correlationId,
+      }),
+    ).resolves.toMatchObject({ outcome: "ambiguous" });
+  });
+
+  it("stays uncertain while the report shows fewer messages than languages", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(taggedEvents([englishId]));
+    const delivery = adapter(fetcher, webhookProof([englishId]));
+    const prepared = await prepareRequest(delivery, bilingual);
+
+    await expect(
+      delivery.reconcileTest({
+        request: prepared,
+        providerCampaignId: correlationId,
+      }),
+    ).resolves.toMatchObject({ outcome: "ambiguous" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

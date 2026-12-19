@@ -16,6 +16,10 @@ import { withWorkerHarness } from "./lib/worker-harness.mjs";
  * 3. The campaign API list then has that draft.
  * 4. The subscribers API list answers 200. This site has no subscriber yet,
  *    so the list is empty.
+ * 5. The campaign report renders the draft in the published site's default
+ *    language (#304, ADR-0071). The email says `<html lang>` in that
+ *    language, and the send review gives a count for each language that
+ *    adds up to the total, with no address in it.
  *
  * Each request goes from the signed-in page, so it carries the same Access
  * assertion a browser sends. The request token comes from the revisions API,
@@ -96,7 +100,17 @@ try {
         const subscribers = await read(
           await fetch("/api/foundry-cms/subscribers", { cache: "no-store" }),
         );
-        return { tokenAnswer, created, listed, subscribers };
+        const createdId = created.body?.campaign?.id;
+        const report =
+          typeof createdId === "string"
+            ? await read(
+                await fetch(
+                  `/api/foundry-cms/campaigns?campaignId=${createdId}`,
+                  { cache: "no-store" },
+                ),
+              )
+            : undefined;
+        return { tokenAnswer, created, listed, subscribers, report };
       }, subject);
 
       const describe = (answer) => JSON.stringify(answer ?? null);
@@ -119,6 +133,26 @@ try {
         answers.subscribers.body.subscribers.length !== 0
       ) {
         throw new Error(`subscriber_list_refused:${describe(answers.subscribers)}`);
+      }
+
+      // 5. The report renders in the published default language.
+      const rendered = answers.report?.body?.rendered;
+      const summary = answers.report?.body?.sendSummary;
+      const defaultLanguage = rendered?.defaultLanguage;
+      const counts = summary?.recipientCountByLanguage;
+      if (
+        answers.report?.status !== 200 ||
+        typeof defaultLanguage !== "string" ||
+        summary?.defaultLanguage !== defaultLanguage ||
+        rendered?.languages?.[0]?.language !== defaultLanguage ||
+        !String(rendered?.html?.bytes).includes(`<html lang="${defaultLanguage}"`) ||
+        counts === null ||
+        typeof counts !== "object" ||
+        Object.values(counts).reduce((sum, count) => sum + count, 0) !==
+          summary.recipientCount ||
+        JSON.stringify(counts).includes("@")
+      ) {
+        throw new Error(`campaign_report_languages:${describe(answers.report)}`);
       }
 
       await page.context().close();

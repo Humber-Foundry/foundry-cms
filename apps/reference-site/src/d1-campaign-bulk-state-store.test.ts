@@ -215,6 +215,100 @@ function sendArtifact(
 }
 
 describe("D1 campaign bulk state store", () => {
+  it("stores a recipient's language only on the audience snapshot recipient (ADR-0071)", async () => {
+    const store = createD1CampaignBulkStateStore(
+      database as unknown as D1DatabaseBinding,
+    );
+    await store.saveAuthorization({
+      requestId: "bulk-owner-authorization-52",
+      inputHash: "1".repeat(64),
+      authorization: authorization(),
+    });
+    await store.createSendOperation({
+      requestId: "bulk-send-operation-0052",
+      inputHash: "3".repeat(64),
+      operation: sendOperation(),
+    });
+    const claimed = await store.claimOperation({
+      siteId,
+      operationId: sendOperation().id,
+      expectedCampaignRevisionId: revisionId,
+      expectedOwnerActorId: "membership-owner",
+      heldLeaseToken: null,
+      now: "2026-08-01T00:04:01.000Z",
+      leaseToken: "lease-52",
+      leaseExpiresAt: "2026-08-01T00:09:01.000Z",
+    });
+    // A language tag that no other seeded row holds, so every place it is
+    // written can be found.
+    const language = "x-recipient-language";
+    const snapshot = audienceSnapshot();
+    const saved = await store.saveAudienceSnapshot({
+      operation: claimed!,
+      snapshot: {
+        ...snapshot,
+        recipients: snapshot.recipients.map((recipient) => ({
+          ...recipient,
+          language,
+        })),
+      },
+      sendArtifact: sendArtifact(),
+      sendArtifactHash: "6".repeat(64),
+      now: "2026-08-01T00:04:02.000Z",
+    });
+    const published = await store.recordArtifactPublication({
+      operation: saved!,
+      outcome: { outcome: "committed", commitSha: "7".repeat(40) },
+      now: "2026-08-01T00:04:03.000Z",
+    });
+    await store.beginProviderAttempt({
+      operation: published,
+      activeSubscriberIds: ["subscriber-52"],
+      providerCampaignId: "provider-campaign-52",
+      providerSendProof: "5".repeat(64),
+      now: "2026-08-01T00:04:04.000Z",
+    });
+
+    const { results: tables } = await database
+      .prepare(
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table'
+           AND name NOT LIKE 'sqlite_%'
+           AND name NOT LIKE '_cf_%'
+         ORDER BY name`,
+      )
+      .all<{ name: string }>();
+    const places: string[] = [];
+    for (const { name } of tables) {
+      const { results: rows } = await database
+        .prepare(`SELECT * FROM "${name}"`)
+        .all<Record<string, unknown>>();
+      for (const row of rows) {
+        for (const [column, value] of Object.entries(row)) {
+          if (typeof value === "string" && value.includes(language)) {
+            places.push(`${name}.${column}`);
+          }
+        }
+      }
+    }
+    expect(places).toEqual([
+      "campaign_bulk_send_operations.audience_snapshot_json",
+    ]);
+    const { results } = await database
+      .prepare(
+        `SELECT audience_snapshot_json FROM campaign_bulk_send_operations`,
+      )
+      .all<{ audience_snapshot_json: string }>();
+    const stored = JSON.parse(results[0]!.audience_snapshot_json);
+    // Inside the snapshot, only each recipient holds it.
+    expect(
+      JSON.stringify({ ...stored, recipients: [] }).includes(language),
+    ).toBe(false);
+    expect(
+      stored.recipients.map((recipient: { language: string }) => recipient.language),
+    ).toEqual([language]);
+  });
+
   it("agrees with the application about which events prove a send was attempted", async () => {
     // The rule lives in three places: the application, this store's SQL, and
     // the bulk-delivery migration's durable guard. If they disagree, the

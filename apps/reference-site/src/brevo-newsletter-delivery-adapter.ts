@@ -9,6 +9,11 @@ import {
 } from "@humber-foundry/application";
 
 import {
+  brevoAcceptedMessageIds,
+  brevoCampaignMessageBody,
+  type BrevoCampaignEmail,
+} from "./brevo-campaign-message-request";
+import {
   brevoTestRecipientFingerprint,
   type BrevoTestWebhookEvidenceReader,
 } from "./brevo-test-webhook-evidence";
@@ -70,6 +75,36 @@ function providerMessageId(value: unknown): string | null {
     : null;
 }
 
+/** The email of each language the campaign has, the default language first. */
+function campaignEmails(
+  request: NewsletterTestRequest,
+): ReadonlyArray<BrevoCampaignEmail> {
+  return request.renderedCampaign.languages.map((email) => ({
+    language: email.language,
+    subject: email.subject,
+    htmlContent: email.html.bytes,
+    textContent: email.text.bytes,
+  }));
+}
+
+/** One version per language, each to every test recipient. */
+function testMessageVersions(request: NewsletterTestRequest) {
+  const addresses = request.recipients.map(({ address }) => address);
+  return request.renderedCampaign.languages.map(({ language }) => ({
+    addresses,
+    language,
+  }));
+}
+
+/**
+ * The provider message identity of one test: its one message id, or, for a
+ * campaign in several languages, the id of each language's message, sorted
+ * and joined by commas. A test recorded before #304 keeps its one id.
+ */
+function testMessageIdsKey(messageIds: ReadonlyArray<string>): string {
+  return [...messageIds].sort().join(",");
+}
+
 function recipientAddress(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim().toLowerCase();
@@ -128,7 +163,8 @@ export function createBrevoNewsletterDeliveryAdapter({
         apiTestDelivery: "supported",
         explicitRecipients: "supported",
         ambiguousOutcomeReconciliation: "supported",
-        plainTextArtifact: "unsupported",
+        // A test sends the text part too, the same as a bulk send (ADR-0071).
+        plainTextArtifact: "supported",
       }) satisfies NewsletterDeliveryCapabilities,
   );
 
@@ -281,28 +317,26 @@ export function createBrevoNewsletterDeliveryAdapter({
         };
       }
       try {
+        // The same builder as a bulk send (ADR-0071). A test sends one
+        // version per language, each to every test recipient, so the Owner
+        // reads each language exactly as Brevo sends it.
+        const versions = testMessageVersions(request);
         const sent = await fetcher(`${endpoint}/smtp/email`, {
           method: "POST",
           headers: headers(apiKey),
           signal: AbortSignal.timeout(30_000),
-          body: JSON.stringify({
-            sender: {
-              email: sender.email,
-              name: sender.name,
-            },
-            to: request.recipients.map((recipient) => ({
-              email: recipient.address,
-            })),
-            subject: request.subject,
-            htmlContent: request.renderedCampaign.html.bytes,
-            tags: [request.executionId],
-            headers: {
-              "Idempotency-Key": request.executionId,
-              "X-Mailin-custom":
+          body: JSON.stringify(
+            brevoCampaignMessageBody({
+              sender,
+              emails: campaignEmails(request),
+              versions,
+              tag: request.executionId,
+              idempotencyKey: request.executionId,
+              custom:
                 `foundry_execution:${request.executionId}` +
                 `|foundry_proof:${sendProof}`,
-            },
-          }),
+            }),
+          ),
         });
         if (sent.status !== 201) {
           if (sent.ok || outcomeCouldBeAmbiguous(sent.status)) {
@@ -320,16 +354,18 @@ export function createBrevoNewsletterDeliveryAdapter({
             code: "provider_test_rejected",
           } as const;
         }
-        const body = await json(sent) as { messageId?: unknown } | null;
-        const messageId = providerMessageId(body?.messageId);
-        if (messageId === null) {
+        const messageIds = brevoAcceptedMessageIds(
+          await json(sent),
+          versions.length,
+        );
+        if (messageIds === null) {
           return {
             outcome: "ambiguous",
             providerCampaignId: correlationId,
             foundrySendProof: sendProof,
           } as const;
         }
-        return accepted(request, messageId);
+        return accepted(request, testMessageIdsKey(messageIds));
       } catch {
         return {
           outcome: "ambiguous",
@@ -395,6 +431,8 @@ export function createBrevoNewsletterDeliveryAdapter({
           }>;
         } | null;
         const senderEmail = recipientAddress(sender.email);
+        // One message per language, each to every test recipient.
+        const expectedEmails = campaignEmails(request);
         const events = (eventsBody?.events ?? []).filter(
           (event) => event.tag === request.executionId,
         );
@@ -429,7 +467,7 @@ export function createBrevoNewsletterDeliveryAdapter({
             (address) =>
               address !== null && !expectedRecipients.has(address),
           ) ||
-          observedMessageIds.size > 1 ||
+          observedMessageIds.size > expectedEmails.length ||
           [...eventSenders].some(
             (address) => address !== null && address !== senderEmail,
           );
@@ -492,7 +530,7 @@ export function createBrevoNewsletterDeliveryAdapter({
         }
         if (
           messageIds.has(null) ||
-          observedMessageIds.size !== 1
+          observedMessageIds.size !== expectedEmails.length
         ) {
           return {
             outcome: "ambiguous",
@@ -500,148 +538,32 @@ export function createBrevoNewsletterDeliveryAdapter({
             foundrySendProof: request.foundrySendProof,
           };
         }
-        const messageId = [...observedMessageIds][0]!;
-        const emailListResponse = await fetcher(
-          `${endpoint}/smtp/emails?messageId=${encodeURIComponent(messageId!)}`,
-          {
-            method: "GET",
-            headers: headers(apiKey),
-            signal: AbortSignal.timeout(30_000),
-          },
-        );
-        if (!emailListResponse.ok) {
-          return {
-            outcome: "ambiguous",
-            providerCampaignId: correlationId,
-            foundrySendProof: request.foundrySendProof,
-            ...(emailListResponse.status === 429
-              ? { code: "provider_rate_limited" }
-              : {}),
-          } as const;
-        }
-        const emailList = await json(emailListResponse) as {
-          transactionalEmails?: ReadonlyArray<{
-            email?: unknown;
-            messageId?: unknown;
-            subject?: unknown;
-            uuid?: unknown;
-          }>;
-        } | null;
-        const rows = emailList?.transactionalEmails ?? [];
-        const listedRecipients = new Set(
-          rows.map((row) => recipientAddress(row.email)),
-        );
-        const conflictingRows =
-          [...listedRecipients].some(
-            (address) =>
-              address !== null && !expectedRecipients.has(address),
-          ) ||
-          rows.some(
-            (row) =>
-              (row.messageId !== undefined &&
-                row.messageId !== null &&
-                row.messageId !== messageId) ||
-              (row.subject !== undefined &&
-                row.subject !== null &&
-                row.subject !== request.subject),
-          );
-        if (conflictingRows) {
-          return {
-            outcome: "rejected",
-            code: "provider_campaign_fingerprint_mismatch",
-          };
-        }
-        if (
-          rows.length !== expectedRecipients.size ||
-          listedRecipients.has(null) ||
-          listedRecipients.size !== expectedRecipients.size ||
-          rows.some(
-            (row) =>
-              row.messageId !== messageId ||
-              row.subject !== request.subject ||
-              typeof row.uuid !== "string" ||
-              row.uuid.length === 0,
-          )
-        ) {
-          return {
-            outcome: "ambiguous",
-            providerCampaignId: correlationId,
-            foundrySendProof: request.foundrySendProof,
-          };
-        }
-        const contentResponses = await Promise.all(
-          rows.map((row) =>
-            fetcher(
-              `${endpoint}/smtp/emails/${encodeURIComponent(
-                row.uuid as string,
-              )}`,
-              {
-                method: "GET",
-                headers: headers(apiKey),
-                signal: AbortSignal.timeout(30_000),
-              },
-            )
-          ),
-        );
-        if (contentResponses.some((response) => !response.ok)) {
-          const rateLimited = contentResponses.some(
-            (response) => response.status === 429,
-          );
-          return {
-            outcome: "ambiguous",
-            providerCampaignId: correlationId,
-            foundrySendProof: request.foundrySendProof,
-            ...(rateLimited ? { code: "provider_rate_limited" } : {}),
-          };
-        }
-        const contents = await Promise.all(
-          contentResponses.map((response) => json(response)),
-        ) as ReadonlyArray<{
-          email?: unknown;
-          subject?: unknown;
-          body?: unknown;
-        } | null>;
-        const contentRecipients = new Set(
-          contents.map((content) =>
-            recipientAddress(content?.email)
-          ),
-        );
-        const conflictingContents =
-          [...contentRecipients].some(
-            (address) =>
-              address !== null && !expectedRecipients.has(address),
-          ) ||
-          contents.some(
-            (content) =>
-              content !== null &&
-              ((content.subject !== undefined &&
-                content.subject !== null &&
-                content.subject !== request.subject) ||
-                (content.body !== undefined &&
-                  content.body !== null &&
-                  content.body !== request.renderedCampaign.html.bytes)),
-          );
-        if (conflictingContents) {
-          return {
-            outcome: "rejected",
-            code: "provider_campaign_fingerprint_mismatch",
-          };
-        }
-        if (
-          contentRecipients.has(null) ||
-          contentRecipients.size !== expectedRecipients.size ||
-          contents.some(
-            (content) =>
-              content === null ||
-              content.subject !== request.subject ||
-              content.body !== request.renderedCampaign.html.bytes,
-          )
-        ) {
-          return {
-            outcome: "ambiguous",
-            providerCampaignId: correlationId,
-            foundrySendProof: request.foundrySendProof,
-          };
+        const ambiguous = {
+          outcome: "ambiguous",
+          providerCampaignId: correlationId,
+          foundrySendProof: request.foundrySendProof,
+        } as const;
+        const mismatch = {
+          outcome: "rejected",
+          code: "provider_campaign_fingerprint_mismatch",
+        } as const;
+        // Each message must be exactly one language's email, and each
+        // language's email exactly one message.
+        const matchedLanguages = new Set<string>();
+        for (const messageId of observedMessageIds) {
+          const verdict = await verifyTestMessage(messageId);
+          if (verdict.outcome !== "matched") {
+            return verdict.outcome === "mismatch"
+              ? mismatch
+              : {
+                  ...ambiguous,
+                  ...(verdict.rateLimited
+                    ? { code: "provider_rate_limited" as const }
+                    : {}),
+                };
+          }
+          if (matchedLanguages.has(verdict.language)) return mismatch;
+          matchedLanguages.add(verdict.language);
         }
         const expectedWebhookRecipients = new Set(
           await Promise.all(
@@ -657,34 +579,179 @@ export function createBrevoNewsletterDeliveryAdapter({
           executionId: request.executionId,
           foundrySendProof: request.foundrySendProof,
         });
-        const webhookRecipients = new Set(
-          proofBearingEvidence.map((event) => event.recipientFingerprint),
-        );
         const conflictingWebhookEvidence =
           proofBearingEvidence.some(
             (event) =>
-              event.providerMessageId !== messageId ||
+              !observedMessageIds.has(event.providerMessageId) ||
               !expectedWebhookRecipients.has(event.recipientFingerprint),
           );
-        if (conflictingWebhookEvidence) {
-          return {
-            outcome: "rejected",
-            code: "provider_campaign_fingerprint_mismatch",
-          };
-        }
+        if (conflictingWebhookEvidence) return mismatch;
+        // Every test recipient's copy of every language's message has
+        // authenticated webhook proof.
+        const covered = new Set(
+          proofBearingEvidence.map(
+            (event) =>
+              `${event.providerMessageId}\u0000${event.recipientFingerprint}`,
+          ),
+        );
         if (
-          webhookRecipients.size !== expectedWebhookRecipients.size ||
-          [...expectedWebhookRecipients].some(
-            (fingerprint) => !webhookRecipients.has(fingerprint),
+          [...observedMessageIds].some((messageId) =>
+            [...expectedWebhookRecipients].some(
+              (fingerprint) => !covered.has(`${messageId}\u0000${fingerprint}`),
+            ),
           )
         ) {
-          return {
-            outcome: "ambiguous",
-            providerCampaignId: correlationId,
-            foundrySendProof: request.foundrySendProof,
-          };
+          return ambiguous;
         }
-        return accepted(request, messageId!);
+        return accepted(request, testMessageIdsKey([...observedMessageIds]));
+
+        /**
+         * Read one sent message back from Brevo: its rows and the content of
+         * each row. It matches when every test recipient got it, and its
+         * subject and body are exactly one language's email.
+         */
+        async function verifyTestMessage(
+          messageId: string,
+        ): Promise<
+          | Readonly<{ outcome: "matched"; language: string }>
+          | Readonly<{ outcome: "mismatch" }>
+          | Readonly<{ outcome: "ambiguous"; rateLimited: boolean }>
+        > {
+          const emailListResponse = await fetcher(
+            `${endpoint}/smtp/emails?messageId=${encodeURIComponent(messageId)}`,
+            {
+              method: "GET",
+              headers: headers(apiKey),
+              signal: AbortSignal.timeout(30_000),
+            },
+          );
+          if (!emailListResponse.ok) {
+            return {
+              outcome: "ambiguous",
+              rateLimited: emailListResponse.status === 429,
+            };
+          }
+          const emailList = await json(emailListResponse) as {
+            transactionalEmails?: ReadonlyArray<{
+              email?: unknown;
+              messageId?: unknown;
+              subject?: unknown;
+              uuid?: unknown;
+            }>;
+          } | null;
+          const rows = emailList?.transactionalEmails ?? [];
+          const listedRecipients = new Set(
+            rows.map((row) => recipientAddress(row.email)),
+          );
+          const subjects = new Set(
+            expectedEmails.map((email) => email.subject),
+          );
+          const conflictingRows =
+            [...listedRecipients].some(
+              (address) =>
+                address !== null && !expectedRecipients.has(address),
+            ) ||
+            rows.some(
+              (row) =>
+                (row.messageId !== undefined &&
+                  row.messageId !== null &&
+                  row.messageId !== messageId) ||
+                (row.subject !== undefined &&
+                  row.subject !== null &&
+                  (typeof row.subject !== "string" ||
+                    !subjects.has(row.subject))),
+            );
+          if (conflictingRows) return { outcome: "mismatch" };
+          const subject = rows[0]?.subject;
+          if (
+            rows.length !== expectedRecipients.size ||
+            listedRecipients.has(null) ||
+            listedRecipients.size !== expectedRecipients.size ||
+            typeof subject !== "string" ||
+            rows.some(
+              (row) =>
+                row.messageId !== messageId ||
+                row.subject !== subject ||
+                typeof row.uuid !== "string" ||
+                row.uuid.length === 0,
+            )
+          ) {
+            return { outcome: "ambiguous", rateLimited: false };
+          }
+          const contentResponses = await Promise.all(
+            rows.map((row) =>
+              fetcher(
+                `${endpoint}/smtp/emails/${encodeURIComponent(
+                  row.uuid as string,
+                )}`,
+                {
+                  method: "GET",
+                  headers: headers(apiKey),
+                  signal: AbortSignal.timeout(30_000),
+                },
+              )
+            ),
+          );
+          if (contentResponses.some((response) => !response.ok)) {
+            return {
+              outcome: "ambiguous",
+              rateLimited: contentResponses.some(
+                (response) => response.status === 429,
+              ),
+            };
+          }
+          const contents = await Promise.all(
+            contentResponses.map((response) => json(response)),
+          ) as ReadonlyArray<{
+            email?: unknown;
+            subject?: unknown;
+            body?: unknown;
+          } | null>;
+          const candidates = expectedEmails.filter(
+            (email) => email.subject === subject,
+          );
+          const contentRecipients = new Set(
+            contents.map((content) =>
+              recipientAddress(content?.email)
+            ),
+          );
+          const conflictingContents =
+            [...contentRecipients].some(
+              (address) =>
+                address !== null && !expectedRecipients.has(address),
+            ) ||
+            contents.some(
+              (content) =>
+                content !== null &&
+                ((content.subject !== undefined &&
+                  content.subject !== null &&
+                  content.subject !== subject) ||
+                  (content.body !== undefined &&
+                    content.body !== null &&
+                    !candidates.some(
+                      (email) => email.htmlContent === content.body,
+                    ))),
+            );
+          if (conflictingContents) return { outcome: "mismatch" };
+          const body = contents[0]?.body;
+          const language = candidates.find(
+            (email) => email.htmlContent === body,
+          )?.language;
+          if (
+            language === undefined ||
+            contentRecipients.has(null) ||
+            contentRecipients.size !== expectedRecipients.size ||
+            contents.some(
+              (content) =>
+                content === null ||
+                content.subject !== subject ||
+                content.body !== body,
+            )
+          ) {
+            return { outcome: "ambiguous", rateLimited: false };
+          }
+          return { outcome: "matched", language };
+        }
       } catch {
         return {
           outcome: "ambiguous",

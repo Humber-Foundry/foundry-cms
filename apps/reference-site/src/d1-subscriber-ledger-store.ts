@@ -254,8 +254,11 @@ export function createD1SubscriberLedgerStore(
           : event.type === "erased"
             ? database
                 .prepare(
+                  // Erasure removes the language as it removes the email
+                  // (#304, ADR-0071).
                   `UPDATE subscribers
-                   SET email = NULL, state = 'erased', updated_at = ?1
+                   SET email = NULL, preferred_language = NULL,
+                     state = 'erased', updated_at = ?1
                    WHERE id = ?2
                      AND site_id = ?3
                      AND EXISTS (

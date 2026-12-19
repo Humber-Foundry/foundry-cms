@@ -79,8 +79,11 @@ export function createInMemorySubscriberLedgerStore(): SubscriberLedgerStore & {
         events.pop();
         throw new Error("initial_consent_must_create_subscriber");
       } else if (event.type === "erased") {
+        // Erasure removes the language as it removes the email (#304,
+        // ADR-0071).
+        const { preferredLanguage: _erased, ...kept } = current;
         saved = {
-          ...current,
+          ...kept,
           email: null,
           state: "erased",
           updatedAt: subscriber.updatedAt,

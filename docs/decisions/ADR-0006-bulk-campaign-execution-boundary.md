@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-07-30
+- **Amended by:** [ADR-0071](ADR-0071-one-campaign-revision-gives-one-email-per-complete-language.md)
+  (one email per complete language, 2026-12-15)
 - **Amends:** [ADR-0002](ADR-0002-default-newsletter-delivery-adapter.md) for
   bulk delivery only. Test delivery, ownership boundary, event ingestion and
   export remain exactly as ADR-0002 states them.

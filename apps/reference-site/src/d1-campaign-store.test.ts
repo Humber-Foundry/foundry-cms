@@ -14,6 +14,7 @@ import {
   createHumanUserId,
   type ExternalHumanIdentity,
 } from "@humber-foundry/application";
+import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 import {
   createRichTextDocumentFromPlainText,
   createSiteId,
@@ -84,6 +85,8 @@ describe("D1 campaign store", () => {
       identifyActor: () => createHumanMembershipId("membership-editor"),
       findPostRevision: async () => null,
       resolveAudience: async () => ({ eligibleSubscriberCount: 7 }),
+      readPublishedSite: async () => referenceSiteDefinition,
+      campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
       channelConfiguration: configuredCampaignChannel({
         senderIdentityId: "sender_primary",
         complianceFooter: {

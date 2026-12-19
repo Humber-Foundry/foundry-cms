@@ -28,18 +28,17 @@ import {
   type CampaignTestDeliveryStore,
   configuredCampaignChannel,
   type CampaignChannelConfigurationState,
-  type CampaignRevision,
   type CampaignStore,
   type NewsletterDeliveryAdapter,
   type NewsletterDeliveryHealth,
   type NewsletterProviderOwnershipEvidence,
 } from "@humber-foundry/application";
 import {
-  mediaAssetIdFromImageAddress,
   type BlogPost,
   type SiteId,
 } from "@humber-foundry/site-definition";
 import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
+import { campaignStringsFor } from "./campaign-strings";
 
 import { readProviderOwnershipEvidence } from "./campaign-provider-ownership";
 import { createD1CampaignStore } from "./d1-campaign-store";
@@ -82,6 +81,7 @@ import {
   readBrevoCampaignDeliveryConfiguration,
 } from "./brevo-campaign-delivery-configuration";
 import { createCampaignBulkAudience } from "./campaign-bulk-audience";
+import { collectCampaignImageAssetIds } from "./campaign-image-assets";
 import {
   createActiveOwnerCheck,
   createCampaignBulkSourceReader,
@@ -157,23 +157,6 @@ const {
   scheduleProposalStore: localScheduleProposalStore,
   bulkStateStore: localBulkStateStore,
 } = localRuntime.__foundryLocalCampaignState;
-
-/** Every gallery asset one campaign revision's images reference. */
-function collectCampaignImageAssetIds(
-  revision: CampaignRevision,
-  into: Set<string>,
-): void {
-  for (const image of [revision.headerImage, revision.shareImage]) {
-    if (image === null || image === undefined) continue;
-    const assetId = mediaAssetIdFromImageAddress(image.url);
-    if (assetId !== null) into.add(assetId);
-  }
-  for (const block of revision.emailContent.children) {
-    if (block.type !== "image") continue;
-    const assetId = mediaAssetIdFromImageAddress(block.src);
-    if (assetId !== null) into.add(assetId);
-  }
-}
 
 /**
  * The gallery assets every stored campaign references through its header image,
@@ -648,6 +631,9 @@ export async function campaignRequestContextFor(
     identifyActor: () => human.membership.id,
     findPostRevision,
     resolveAudience,
+    readPublishedSite: () =>
+      installedSite.application.queries.getPublishedSite(),
+    campaignStrings: campaignStringsFor,
     channelConfiguration,
     siteCanonicalOrigin: installedSite.definition.site.canonicalOrigin,
     rendererVersion: rendererCommit,

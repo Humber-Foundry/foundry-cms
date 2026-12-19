@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createCampaignId,
@@ -17,6 +17,18 @@ import {
   brevoBulkRecipientLimit,
   createBrevoCampaignBulkDeliveryAdapter,
 } from "./brevo-campaign-bulk-delivery-adapter";
+import { brevoCampaignMessageBody } from "./brevo-campaign-message-request";
+
+// Spy on the shared request builder without changing what it does, so a test
+// can show the request came from it (ADR-0071).
+vi.mock("./brevo-campaign-message-request", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./brevo-campaign-message-request")>();
+  return {
+    ...actual,
+    brevoCampaignMessageBody: vi.fn(actual.brevoCampaignMessageBody),
+  };
+});
 
 const siteId = createSiteId("site_reference");
 const campaignId = createCampaignId("20000000-0000-4000-8000-000000000052");
@@ -591,5 +603,188 @@ describe("Brevo campaign bulk delivery adapter", () => {
     expect(request.operationId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
     );
+  });
+});
+
+describe("a bulk send in two languages (ADR-0071)", () => {
+  const french = {
+    language: "fr",
+    subject: "Message exact",
+    htmlContent: '<html lang="fr">Corps exact</html>',
+    textContent: "Corps exact",
+    htmlFingerprint: "8".repeat(64),
+    textFingerprint: "9".repeat(64),
+  };
+
+  async function bilingualRequest(): Promise<CampaignBulkProviderRequest> {
+    const base = await providerRequest();
+    return {
+      ...base,
+      sendArtifact: {
+        ...base.sendArtifact,
+        version: "foundry.campaign-bulk-send-artifact.v3",
+        defaultLanguage: "en",
+        languages: [french],
+        recipientCount: 2,
+      },
+      recipients: [
+        { ...base.recipients[0]!, language: "en" },
+        {
+          subscriberId: "subscriber-53",
+          identityKey: "e".repeat(64),
+          address: "french@example.test",
+          language: "fr",
+        },
+      ],
+    };
+  }
+
+  function adapterWith(
+    answer: () => Response,
+    bodies: Array<Record<string, unknown>>,
+  ) {
+    return createBrevoCampaignBulkDeliveryAdapter({
+      apiKey: "brevo-test-key",
+      providerConfigurationFingerprint: "f".repeat(64),
+      senders: {
+        sender_primary: {
+          id: 17,
+          email: "sender@example.test",
+          name: "Foundry Sender",
+        },
+      },
+      fetcher: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return answer();
+      },
+      baseUrl: "https://api.brevo.test/v3",
+    });
+  }
+
+  it("sends each recipient the email in their language in one request", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ messageIds: ["m-en", "m-fr"] }, { status: 201 }),
+      bodies,
+    );
+    const request = await bilingualRequest();
+
+    await expect(adapter.sendBulk(request)).resolves.toMatchObject({
+      outcome: "accepted",
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.messageVersions).toEqual([
+      { to: [{ email: "subscriber@example.test" }] },
+      {
+        to: [{ email: "french@example.test" }],
+        subject: french.subject,
+        htmlContent: french.htmlContent,
+        textContent: french.textContent,
+      },
+    ]);
+    expect(bodies[0]!.subject).toBe(request.sendArtifact.subject);
+    expect(bodies[0]!.htmlContent).toBe(request.sendArtifact.htmlContent);
+    expect(bodies[0]!.textContent).toBe(request.sendArtifact.textContent);
+  });
+
+  it("builds the bulk request with the same builder as a test", async () => {
+    vi.mocked(brevoCampaignMessageBody).mockClear();
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ messageIds: ["m-en", "m-fr"] }, { status: 201 }),
+      bodies,
+    );
+    await adapter.sendBulk(await bilingualRequest());
+
+    expect(brevoCampaignMessageBody).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(brevoCampaignMessageBody).mock.calls[0]![0].versions,
+    ).toEqual([
+      { addresses: ["subscriber@example.test"], language: "en" },
+      { addresses: ["french@example.test"], language: "fr" },
+    ]);
+    expect(bodies[0]).toEqual(
+      vi.mocked(brevoCampaignMessageBody).mock.results[0]!.value,
+    );
+  });
+
+  it("sends nothing new about a person to Brevo: no language attribute, tag, list or parameter", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ messageIds: ["m-en", "m-fr"] }, { status: 201 }),
+      bodies,
+    );
+    await adapter.sendBulk(await bilingualRequest());
+
+    const body = bodies[0]!;
+    expect(Object.keys(body).sort()).toEqual(
+      [
+        "headers",
+        "htmlContent",
+        "messageVersions",
+        "sender",
+        "subject",
+        "tags",
+        "textContent",
+      ].sort(),
+    );
+    for (const version of body.messageVersions as Array<object>) {
+      expect(
+        Object.keys(version).every((key) =>
+          ["to", "subject", "htmlContent", "textContent"].includes(key),
+        ),
+      ).toBe(true);
+    }
+    expect(JSON.stringify(body)).not.toMatch(/"fr"|"en"|language|subscriber-5/u);
+  });
+
+  it("sends the default email to a recipient of a send recorded before #304", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ messageIds: ["m-en"] }, { status: 201 }),
+      bodies,
+    );
+    await adapter.sendBulk(await providerRequest());
+
+    expect(bodies[0]!.messageVersions).toEqual([
+      { to: [{ email: "subscriber@example.test" }] },
+    ]);
+  });
+
+  it("fails the whole send with nothing sent when Brevo refuses the request", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ code: "invalid_parameter" }, { status: 400 }),
+      bodies,
+    );
+
+    await expect(adapter.sendBulk(await bilingualRequest())).resolves.toEqual({
+      outcome: "rejected",
+      code: "provider_bulk_send_rejected",
+    });
+    expect(bodies).toHaveLength(1);
+  });
+
+  it("refuses before any request a recipient whose language has no email in the artifact", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const adapter = adapterWith(
+      () => Response.json({ messageIds: ["m-en", "m-de"] }, { status: 201 }),
+      bodies,
+    );
+    const request = await bilingualRequest();
+
+    await expect(
+      adapter.sendBulk({
+        ...request,
+        recipients: [
+          request.recipients[0]!,
+          { ...request.recipients[1]!, language: "de" },
+        ],
+      }),
+    ).resolves.toEqual({
+      outcome: "rejected",
+      code: "provider_campaign_fingerprint_mismatch",
+    });
+    expect(bodies).toHaveLength(0);
   });
 });

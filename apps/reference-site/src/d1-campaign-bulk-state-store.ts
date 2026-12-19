@@ -892,6 +892,23 @@ export function createD1CampaignBulkStateStore(
       }
       return (await findOperation(database, value.siteId, value.id))!;
     },
+    async recordPreparationRefusal({ operation: value, reason, now }) {
+      const result = await database
+        .prepare(
+          `UPDATE campaign_bulk_send_operations
+         SET state = 'blocked', detail = ?1,
+           lease_token = NULL, lease_expires_at = NULL, updated_at = ?2
+         WHERE id = ?3 AND site_id = ?4 AND lease_token = ?5
+           AND state = 'preparing'
+           AND provider_send_proof IS NULL`,
+        )
+        .bind(reason, now, value.id, value.siteId, value.leaseToken)
+        .run();
+      if (changes(result) !== 1) {
+        throw new CampaignBulkDeliveryError("bulk_execution_lease_lost");
+      }
+      return (await findOperation(database, value.siteId, value.id))!;
+    },
     async releaseLease({ operation: value, now }) {
       await database
         .prepare(

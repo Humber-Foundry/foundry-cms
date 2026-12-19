@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import {
+  createRichTextDocumentFromPlainText,
+  referenceSiteDefinition,
+} from "@humber-foundry/site-definition";
 
 import {
   AccessDeniedError,
+  campaignBulkStateReport,
   campaignSenderDetailsNotConfiguredReason,
   CampaignConflictError,
   CampaignIdempotencyError,
@@ -24,6 +28,7 @@ import {
   McpReadError,
   type Campaign,
   type CampaignBulkResolvedTime,
+  type CampaignBulkSendOperation,
   type CampaignBulkStateReport,
   type CampaignRevision,
   type CampaignScheduleProposal,
@@ -378,6 +383,10 @@ describe("mcp campaign assistance", () => {
       context,
     )) as { result: Record<string, unknown> };
     expect(success.result).toEqual({
+      // A campaign saved before #304 reads as one default language.
+      language: "en",
+      languages: { default: "en", available: ["en"] },
+      missingFields: [],
       campaignId,
       version: 1,
       lifecycleState: "draft",
@@ -398,6 +407,27 @@ describe("mcp campaign assistance", () => {
     expect(success.result).not.toHaveProperty("senderIdentityId");
     expect(success.result).not.toHaveProperty("complianceFooter");
     expect(success.result).not.toHaveProperty("eligibleSubscriberCount");
+  });
+
+  it("refuses a test of a revision whose link cannot open, in the Owner's words", async () => {
+    const harness = fixture({
+      async requestTest() {
+        throw new CampaignValidationError("campaign_link_cannot_open");
+      },
+    });
+    harness.activeGrant([mcpCampaignTestScope]);
+    await expect(
+      harness.application.requestTest(
+        principal([mcpCampaignTestScope]),
+        { campaignId, idempotencyKey },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "campaign_link_cannot_open",
+      message:
+        "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.",
+    });
   });
 
   it("requests a test without naming or returning recipients", async () => {
@@ -768,7 +798,9 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
               attempt: 1,
               scheduledInstant: "2026-08-20T17:00:00.000Z",
               recipientCount: 42,
+              recipientCountByLanguage: { en: 30, fr: 12 },
               detail: null,
+              ownerReason: null,
               updatedAt: now,
             },
           },
@@ -796,6 +828,8 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
         state: "sent",
         attempt: 1,
         recipientCount: 42,
+        recipientCountByLanguage: { en: 30, fr: 12 },
+        reason: null,
         updatedAt: now,
       },
       scheduleRequest: null,
@@ -806,6 +840,72 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
     expect(written).not.toContain("a".repeat(64));
     expect(written).not.toContain("44444444-4444-4444-8444-444444444444");
     expect(written).not.toContain("@");
+  });
+
+  function stoppedSend(detail: string): CampaignBulkStateReport {
+    return campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: {
+        id: "operation-1",
+        state: "blocked",
+        attempt: 0,
+        scheduledInstant: "2026-08-20T17:00:00.000Z",
+        audienceSnapshot: null,
+        detail,
+        updatedAt: now,
+      } as unknown as CampaignBulkSendOperation,
+    });
+  }
+
+  it("gives the Owner's words for a send the link check stopped (ADR-0071)", async () => {
+    const harness = fixture({
+      async campaignStatus() {
+        return {
+          campaign: sampleCampaign({ version: 2 }),
+          bulkState: stoppedSend("bulk_send_link_cannot_open"),
+          pendingScheduleRequest: null,
+        };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.campaignStatus(
+      principal([mcpCampaignDraftScope]),
+      { campaignId },
+      context,
+    )) as { result: { send: Record<string, unknown> } };
+
+    expect(success.result.send).toMatchObject({
+      state: "blocked",
+      reason:
+        "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.",
+    });
+    expect(JSON.stringify(success.result)).not.toContain(
+      "bulk_send_link_cannot_open",
+    );
+  });
+
+  it("gives no reason for any other stopped send", async () => {
+    const harness = fixture({
+      async campaignStatus() {
+        return {
+          campaign: sampleCampaign({ version: 2 }),
+          bulkState: stoppedSend("provider_campaign_fingerprint_mismatch"),
+          pendingScheduleRequest: null,
+        };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.campaignStatus(
+      principal([mcpCampaignDraftScope]),
+      { campaignId },
+      context,
+    )) as { result: { send: Record<string, unknown> } };
+
+    expect(success.result.send).toMatchObject({ state: "blocked", reason: null });
+    expect(JSON.stringify(success.result)).not.toContain(
+      "provider_campaign_fingerprint_mismatch",
+    );
   });
 
   it("reports a campaign with nothing set as all empty", async () => {
@@ -900,5 +1000,173 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
       code: "OBJECT_NOT_FOUND",
       reason: "campaign_not_found",
     });
+  });
+});
+
+describe("mcp campaign languages (ADR-0071)", () => {
+  function bilingualRevision(): CampaignRevision {
+    return {
+      ...sampleRevision(),
+      emailContent: createRichTextDocumentFromPlainText("What changed."),
+      languages: { default: "en", available: ["en", "fr", "de"] },
+      translations: {
+        fr: {
+          subject: { value: "Nouvelles d'août", basis: "August news" },
+          "callToAction.label": { value: "Lire la suite", basis: "Read more" },
+        },
+      },
+    };
+  }
+
+  const editable = {
+    subject: "Nouvelles d'août",
+    previewText: "Ce qui a changé ce mois-ci",
+    callToAction: { label: "Lire la suite", href: "/blog/august" },
+    emailContent: {
+      type: "doc",
+      content: [],
+    } as unknown as CampaignRevision["emailContent"],
+  };
+
+  it("reads one language's view, with the languages and the fields still to translate", async () => {
+    const harness = fixture({
+      async getCampaign() {
+        return { campaign: sampleCampaign(), revision: bilingualRevision() };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.getCampaign(
+      principal([mcpCampaignDraftScope]),
+      { campaignId, language: "fr" },
+      context,
+    )) as { result: Record<string, unknown> };
+
+    expect(success.result).toMatchObject({
+      language: "fr",
+      languages: { default: "en", available: ["en", "fr", "de"] },
+      subject: "Nouvelles d'août",
+      previewText: "What changed this month",
+      callToAction: { label: "Lire la suite", href: "/blog/august" },
+      missingFields: ["previewText", "emailContent"],
+    });
+  });
+
+  it("reads the default language when no language is named", async () => {
+    const harness = fixture({
+      async getCampaign() {
+        return { campaign: sampleCampaign(), revision: bilingualRevision() };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    const success = (await harness.application.getCampaign(
+      principal([mcpCampaignDraftScope]),
+      { campaignId },
+      context,
+    )) as { result: Record<string, unknown> };
+
+    expect(success.result).toMatchObject({
+      language: "en",
+      subject: "August news",
+      missingFields: [],
+    });
+  });
+
+  it("refuses to read a language the campaign is not written for", async () => {
+    const harness = fixture({
+      async getCampaign() {
+        return { campaign: sampleCampaign(), revision: bilingualRevision() };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    await expect(
+      harness.application.getCampaign(
+        principal([mcpCampaignDraftScope]),
+        { campaignId, language: "es" },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "campaign_language_unknown",
+    });
+  });
+
+  it("passes the language of an edit and of a create to the campaign commands", async () => {
+    const edits: Array<Record<string, unknown>> = [];
+    const creates: Array<Record<string, unknown>> = [];
+    const harness = fixture({
+      async edit(input) {
+        edits.push({ ...input });
+        return {
+          campaign: sampleCampaign({ version: 2 }),
+          revision: sampleRevision(),
+          replayed: false,
+        };
+      },
+      async createStandalone(input) {
+        creates.push({ ...input });
+        return {
+          campaign: sampleCampaign(),
+          revision: sampleRevision(),
+          replayed: false,
+        };
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    await harness.application.editCampaign(
+      principal([mcpCampaignDraftScope]),
+      { campaignId, expectedVersion: 1, idempotencyKey, language: "fr", ...editable },
+      context,
+    );
+    await harness.application.createCampaign(
+      principal([mcpCampaignDraftScope]),
+      { idempotencyKey, language: "en", ...editable },
+      context,
+    );
+    await harness.application.createCampaign(
+      principal([mcpCampaignDraftScope]),
+      { idempotencyKey: `${idempotencyKey}-2`, ...editable },
+      context,
+    );
+
+    expect(edits[0]).toMatchObject({ language: "fr" });
+    expect(creates[0]).toMatchObject({ language: "en" });
+    expect(creates[1]).not.toHaveProperty("language");
+  });
+
+  it.each([
+    [
+      "campaign_language_not_default",
+      "A new campaign is written in the site's default language first.",
+    ],
+    [
+      "campaign_language_unknown",
+      "This campaign is not written in that language.",
+    ],
+    [
+      "campaign_shared_field_changed",
+      "The images and the link address are the same in every language. Change them in the default language.",
+    ],
+    [
+      "campaign_link_cannot_open",
+      "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.",
+    ],
+    [
+      "campaign_link_needs_site_address",
+      "A link that starts with / needs the site's address, and it is not available here. Write the full address, starting with https://.",
+    ],
+  ])("gives the named reason %s and a plain sentence", async (code, message) => {
+    const harness = fixture({
+      async edit() {
+        throw new CampaignValidationError(code);
+      },
+    });
+    harness.activeGrant([mcpCampaignDraftScope]);
+    await expect(
+      harness.application.editCampaign(
+        principal([mcpCampaignDraftScope]),
+        { campaignId, expectedVersion: 1, idempotencyKey, language: "fr", ...editable },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED", reason: code, message });
   });
 });
