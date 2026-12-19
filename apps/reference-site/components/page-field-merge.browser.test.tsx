@@ -716,28 +716,31 @@ describe.each([
 });
 
 describe("a page field beside the canvas with an edit the draft refuses (#441)", () => {
-  // Before #441 the field showed the draft's value at once, so a text the
-  // draft refused never showed. The field keeps that rule.
-  it("keeps showing the site link the draft holds when the Owner clears its address", async () => {
-    const workspaceId = "workspace_page_field_merge_refused_site_link";
+  // The rule today: a text the draft refuses is not shown. The field keeps
+  // the text the draft holds, and no message says why. #441 keeps this rule
+  // on purpose. #485 is the ticket that changes it; this test then changes
+  // with it.
+  const keywords = "page_home.seo.keywords";
+  const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`).join(", ");
+
+  it("keeps the SEO keywords the draft holds when the Owner enters a 13th keyword, and makes zero saves", async () => {
+    const workspaceId = "workspace_page_field_merge_refused_keywords";
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite("en");
+    const start = withDefaultValue(startSite("en"), keywords, twelve);
     const route = fakeRevisionsRoute(start);
     const editor = mount(workspaceId, start, "en");
     await enterEditMode(editor.host);
-    const link = kinds.find((kind) => kind.path === navHref)!;
-    await waitFor(() => link.control(editor.host) !== null, "the site link");
-    const control = link.control(editor.host) as HTMLInputElement;
-    await userEvent.click(control);
+    await waitFor(() => inField(editor.host, keywords, "input") !== null, "the SEO keywords field");
+    const control = inField<HTMLInputElement>(editor.host, keywords, "input")!;
+    expect(control.value).toBe(twelve);
 
-    // ControlOrMeta is Meta on macOS and Control elsewhere.
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
-    expect(control.value).toBe("hello@example.com");
+    // The whole text in one input, as a paste gives it. The draft refuses
+    // a 13th keyword ("Use at most 12 keywords, separated by commas.").
+    await userEvent.fill(control, `${twelve}, thirteen`);
+    await waitFor(() => control.value === twelve, "the keywords the draft holds in the field");
 
-    expect(
-      await savesOfPathSince(editor.host, route, "en", 0, navHref),
-    ).toBe(0);
-    expect(link.read(route.stored(), "en")).toBe("hello@example.com");
+    expect(await savesOfPathSince(editor.host, route, "en", 0, keywords)).toBe(0);
+    expect(fieldText(route.stored(), keywords, "en")).toBe(twelve);
     await clearContentEditorOutbox(workspaceId);
   });
 });
