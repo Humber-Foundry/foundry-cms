@@ -128,24 +128,30 @@ describe("a browser test script with a dev server from the helper", () => {
     },
   );
 
-  it("on a second SIGTERM during the stop, kills the group at once and exits with the first signal's code", async () => {
-    const { script, ready, exited } = startScript("wait-ignore-term");
-    const { port, group } = await ready;
+  it.each([
+    ["SIGTERM", "SIGTERM", 143],
+    ["SIGINT", "SIGTERM", 130],
+  ])(
+    "on %s and then %s during the stop, kills the group at once and exits %i, the first signal's code",
+    async (first, second, exitCode) => {
+      const { script, ready, exited } = startScript("wait-ignore-term");
+      const { port, group } = await ready;
 
-    script.kill("SIGTERM");
-    // The stop has started when the group leader is gone. Its child ignores
-    // SIGTERM, so the group still runs and the stop waits.
-    expect(await processStops(group)).toBe(true);
-    expect(groupIsRunning(group)).toBe(true);
-    expect(await portIsFree(port)).toBe(false);
+      script.kill(first);
+      // The stop has started when the group leader is gone. Its child ignores
+      // SIGTERM, so the group still runs and the stop waits.
+      expect(await processStops(group)).toBe(true);
+      expect(groupIsRunning(group)).toBe(true);
+      expect(await portIsFree(port)).toBe(false);
 
-    script.kill("SIGTERM");
-    const result = await exited;
+      script.kill(second);
+      const result = await exited;
 
-    expect(result, result.output).toMatchObject({ code: 143, signal: null });
-    expect(groupIsRunning(group)).toBe(false);
-    expect(await portIsFree(port)).toBe(true);
-  });
+      expect(result, result.output).toMatchObject({ code: exitCode, signal: null });
+      expect(groupIsRunning(group)).toBe(false);
+      expect(await portIsFree(port)).toBe(true);
+    },
+  );
 
   it("stops the group on SIGTERM when npm, the group leader, has exited and its child runs on", async () => {
     const { script, ready, exited } = startScript("leader-exits");

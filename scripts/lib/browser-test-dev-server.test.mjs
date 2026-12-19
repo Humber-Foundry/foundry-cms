@@ -188,11 +188,31 @@ describe("the stop on SIGINT or SIGTERM", () => {
     helperHandler(before)("SIGTERM");
 
     expect(() => startBrowserTestDevServer(["--port", "4124"])).toThrow(
-      "startBrowserTestDevServer refused: the dev servers are stopping on SIGTERM.",
+      "Dev server start refused: the dev servers are stopping on SIGTERM.",
     );
     expect(spawnMock).toHaveBeenCalledTimes(1);
     groupRuns = false;
     expect(await exited).toBe(143);
+  });
+
+  it("refuses a server given straight to stopDevServerOnSignal during a stop, and signals it not", async () => {
+    let groupRuns = true;
+    const calls = [];
+    const exited = useTestSystem((pid, signal) => {
+      calls.push([pid, signal]);
+      if (!groupRuns) throw noSuchGroup();
+    });
+    const before = process.listeners("SIGTERM");
+    stopDevServerOnSignal(fakeServer(firstGroup));
+
+    helperHandler(before)("SIGTERM");
+
+    expect(() => stopDevServerOnSignal(fakeServer(secondGroup))).toThrow(
+      "Dev server start refused: the dev servers are stopping on SIGTERM.",
+    );
+    groupRuns = false;
+    expect(await exited).toBe(143);
+    expect(calls.filter(([pid]) => pid === -secondGroup)).toEqual([]);
   });
 
   it("never probes or signals a group again after a probe found it gone", async () => {

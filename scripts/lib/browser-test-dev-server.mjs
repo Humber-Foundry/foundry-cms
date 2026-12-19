@@ -29,11 +29,7 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..");
  *   process environment for this server.
  */
 export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
-  if (stopSignal) {
-    throw new Error(
-      `startBrowserTestDevServer refused: the dev servers are stopping on ${stopSignal}.`,
-    );
-  }
+  refuseDuringStop();
   const server = spawn(
     "npm",
     [
@@ -96,7 +92,8 @@ let stopSignal;
  *   SIGKILL to each group that still runs, and waits up to 2 s more.
  * - A second SIGINT or SIGTERM during the stop sends SIGKILL at once to each
  *   group that still runs. The exit code stays the code of the first signal.
- * - During the stop, `startBrowserTestDevServer` refuses to start a server.
+ * - During the stop, `startBrowserTestDevServer` and this function refuse a
+ *   new server with an error.
  *
  * The browser scripts also stop their server in a `finally` block. A second
  * stop does no harm.
@@ -105,13 +102,13 @@ let stopSignal;
  *   was started with `detached: true`, so its PID is its process group.
  */
 export function stopDevServerOnSignal(server) {
+  refuseDuringStop();
   const group = server.pid;
   // A PID of 1 or less is not a process group that this code may stop:
   // kill(-1) sends the signal to every process of this user.
   if (!Number.isInteger(group) || group <= 1) return;
-  if (liveGroups.size === 0 && !stopSignal) addHandlers();
+  if (liveGroups.size === 0) addHandlers();
   liveGroups.add(group);
-  if (stopSignal) signalGroup(group, "SIGTERM");
   // npm is the group leader. When npm exits, a `next dev` process in its
   // group can still run. So the group stays in the set until a probe finds
   // it gone. The timer does not keep this process running.
@@ -123,6 +120,12 @@ export function stopDevServerOnSignal(server) {
     }
     if (liveGroups.size === 0 && !stopSignal) removeHandlers();
   });
+}
+
+function refuseDuringStop() {
+  if (stopSignal) {
+    throw new Error(`Dev server start refused: the dev servers are stopping on ${stopSignal}.`);
+  }
 }
 
 function addHandlers() {
@@ -144,23 +147,29 @@ function onStopSignal(signal) {
   void stopGroupsAndExit();
 }
 
+// The stop keeps the clock, sleep and exit functions that it started with.
+// So a test that puts the real ones back during a stop cannot make the stop
+// call the real process.exit.
 async function stopGroupsAndExit() {
+  const { exit, now, sleep } = system;
+  const waitForGroupsToStop = async (ms) => {
+    const deadline = now() + ms;
+    for (;;) {
+      forgetGroupsThatStopped();
+      if (liveGroups.size === 0 || now() >= deadline) return;
+      await sleep(pollMs);
+    }
+  };
   for (const group of [...liveGroups]) signalGroup(group, "SIGTERM");
   await waitForGroupsToStop(stopWaitMs);
   for (const group of [...liveGroups]) signalGroup(group, "SIGKILL");
   await waitForGroupsToStop(killWaitMs);
-  system.exit(signalExitCodes[stopSignal]);
+  exit(signalExitCodes[stopSignal]);
 }
 
-// Each step reads the set as it is now, so a group added during the stop is
-// waited for too.
-async function waitForGroupsToStop(ms) {
-  const deadline = system.now() + ms;
-  for (;;) {
-    for (const group of [...liveGroups]) groupIsRunning(group);
-    if (liveGroups.size === 0 || system.now() >= deadline) return;
-    await system.sleep(pollMs);
-  }
+// Probes each group in the set as it is now. A group that is gone is removed.
+function forgetGroupsThatStopped() {
+  for (const group of [...liveGroups]) groupIsRunning(group);
 }
 
 // This function does not throw, so one group that cannot be stopped does
