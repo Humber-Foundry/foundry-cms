@@ -22,22 +22,37 @@ import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
 vi.mock("server-only", () => ({}));
 
-// The production commit the approved draft starts from. The test sets it as
-// FOUNDRY_RELEASE_COMMIT_SHA, and the stub publisher reports it as the live
-// production head.
-const { productionCommit } = vi.hoisted(() => ({
-  productionCommit: "b".repeat(40),
+// Each MCP publication tool (foundry.publication.request, .schedule and
+// .cancel) writes its result row through the publication store. The store
+// writes the joined audit row in the same D1 write. After the store write,
+// the tool writes the audit row again through recordPublicationInvocation,
+// with the same invocation id. D1 keeps only the first of the two rows.
+//
+// This file calls each tool through the production assembly
+// (createMcpProductionApplications) over one migrated D1 database, and
+// counts the rows (#467). It counts rows. It does not compare D1 change
+// counts, because triggers change the change counts.
+//
+// Stubbed, because each one reaches outside the test:
+// - The GitHub content publisher. In production it calls the GitHub API.
+//   foundry.publication.request uses it in publish() for three steps: it
+//   reads the production head, it reads the release marker of the live
+//   site, and it makes the commit. foundry.publication.schedule uses it to
+//   make sure that the approved release commit is still live. The stub says
+//   that the release commit is live and that the commit succeeded. The stub
+//   configuration is empty, because the stub publisher reads none of it.
+//   publish() calls no deploy hook and starts no build. It stops after the
+//   commit. A later refresh follows the deployment.
+// - The private photo bucket (R2). The tools in this file do not use it,
+//   but the production assembly needs one.
+// The test also sets FOUNDRY_RELEASE_COMMIT_SHA, which the deployed site
+// gets from its build. Each new revision records it as its release commit.
+// D1 is not stubbed. It is a real local database.
+
+const { releaseCommit } = vi.hoisted(() => ({
+  releaseCommit: "b".repeat(40),
 }));
 
-// Stubbed, because it reaches outside the test: the GitHub content
-// publisher. In production it calls the GitHub API and reads the release
-// marker of the live site. publication.request reaches it in publish() (the
-// production head, the release marker and the commit). publication.schedule
-// reaches it in the check that the approved production base is still live.
-// The stub reports that the approved base is live and that the commit
-// succeeded. No deploy hook and no build is called: publish() stops at the
-// commit, and the deployment is followed later by a refresh. D1 is not
-// stubbed. It is a real local database.
 vi.mock("./github-content-publisher", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("./github-content-publisher")>();
@@ -46,7 +61,7 @@ vi.mock("./github-content-publisher", async (importOriginal) => {
     readGitHubContentPublisherConfiguration: () => ({}),
     createGitHubContentPublisher: () => ({
       getChannelConfigurationHash: async () => "c".repeat(64),
-      getProductionHead: async () => productionCommit,
+      getProductionHead: async () => releaseCommit,
       isReleaseLive: async () => true,
       createCommit: async () => ({
         state: "committed",
@@ -56,15 +71,6 @@ vi.mock("./github-content-publisher", async (importOriginal) => {
     }),
   };
 });
-
-// Each MCP publication tool (foundry.publication.request, .schedule and
-// .cancel) writes its result row through the publication store, and its
-// audit row through recordPublicationInvocation. The store also writes a
-// linked audit row with the same invocation id in the same D1 write. This
-// file calls each tool through the production assembly
-// (createMcpProductionApplications) over one migrated D1 database, and counts
-// the rows (#467). It counts rows, not D1 change counts, because triggers
-// change the change counts.
 
 const siteId = installedSiteDefinition.site.id;
 const now = "2026-12-18T12:00:00.000Z";
@@ -79,12 +85,6 @@ const bucket: PrivateMediaBucket = {
     return null;
   },
   async delete() {},
-};
-const context = {
-  throwIfExpired() {},
-  interruption: () => null,
-  run: <Result>(operation: () => Promise<Result>) => operation(),
-  finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
 };
 const scopes = [
   mcpInitialScope,
@@ -114,21 +114,40 @@ const post = {
   body: createRichTextDocumentFromPlainText("Doors open at ten."),
 } as const;
 // A schedule time one week after the real clock. The schedule tool refuses
-// a time in the past and a time more than one year ahead.
+// a time in the past. It also refuses a time more than one year later.
 const publishAt = new Date(
   Math.ceil(Date.now() / 60_000) * 60_000 + 7 * 24 * 60 * 60 * 1_000,
 ).toISOString();
 const reportingTimeZone = "America/Toronto";
 
-function resultOf<Result>(value: unknown): Result {
-  return (value as { result: Result }).result;
-}
+const tools = {
+  request: {
+    operation: "foundry.publication.request",
+    idempotencyKey: "publication-request-467-0001",
+    resultTable: "content_publications",
+  },
+  schedule: {
+    operation: "foundry.publication.schedule",
+    idempotencyKey: "publication-schedule-467-0001",
+    resultTable: "blog_post_schedules",
+  },
+  cancel: {
+    operation: "foundry.publication.cancel",
+    idempotencyKey: "publication-cancel-467-0001",
+    resultTable: "blog_post_schedule_cancellations",
+  },
+} as const;
+type Tool = (typeof tools)[keyof typeof tools];
 
 type PublicationResult = Readonly<{
   operationId: string;
-  state: string;
+  state: "committed" | "active" | "cancelled";
   replayed: boolean;
 }>;
+
+function resultOf<Result>(value: unknown): Result {
+  return (value as { result: Result }).result;
+}
 
 describe("each MCP publication tool records one result row and one audit row in D1 (#467)", () => {
   const { database } = useMigratedTestDatabase(
@@ -178,7 +197,7 @@ describe("each MCP publication tool records one result row and one audit row in 
   }
 
   beforeEach(async () => {
-    vi.stubEnv("FOUNDRY_RELEASE_COMMIT_SHA", productionCommit);
+    vi.stubEnv("FOUNDRY_RELEASE_COMMIT_SHA", releaseCommit);
     await database.batch([
       database
         .prepare(
@@ -225,37 +244,89 @@ describe("each MCP publication tool records one result row and one audit row in 
     vi.unstubAllEnvs();
   });
 
-  /** The audit rows the calls left for this operation and retry key. */
-  async function auditFor(operation: string, idempotencyKey: string) {
-    const count = async (outcome: "allowed" | "denied") =>
-      (await database
-        .prepare(
-          `SELECT COUNT(*) AS count FROM mcp_audit_events
-           WHERE site_id = ?1 AND operation = ?2 AND idempotency_key = ?3
-             AND outcome = ?4`,
-        )
-        .bind(siteId, operation, idempotencyKey, outcome)
-        .first<{ count: number }>())!.count;
-    return { allowed: await count("allowed"), denied: await count("denied") };
-  }
-
-  /** The number of rows in one result table. */
-  async function rowsIn(
-    table:
-      | "content_publications"
-      | "blog_post_schedules"
-      | "blog_post_schedule_cancellations",
-  ) {
+  async function count(sql: string, ...values: unknown[]) {
     return (await database
-      .prepare(`SELECT COUNT(*) AS count FROM ${table}`)
+      .prepare(sql)
+      .bind(...values)
       .first<{ count: number }>())!.count;
   }
 
   /**
-   * A draft with one new blog post, a preview the agent prepared of it, and
-   * the Owner's approval of that preview. This is what the preview review
-   * route does when the Owner approves: it approves the exact revision and
-   * records the decision against the preview.
+   * The rows the calls of one tool left: its result rows, and its audit rows
+   * for its retry key. Each test starts from an empty migrated database, so
+   * the result table holds only the rows this test wrote.
+   */
+  async function rowsFor(tool: Tool) {
+    const audit = (condition: string) =>
+      count(
+        `SELECT COUNT(*) AS count FROM mcp_audit_events
+         WHERE site_id = ?1 AND operation = ?2 AND idempotency_key = ?3
+           AND ${condition}`,
+        siteId,
+        tool.operation,
+        tool.idempotencyKey,
+      );
+    return {
+      results: await count(
+        `SELECT COUNT(*) AS count FROM ${tool.resultTable}`,
+      ),
+      allowedAudit: await audit("outcome = 'allowed'"),
+      replayedAudit: await audit("outcome = 'allowed' AND replayed = 1"),
+      deniedAudit: await audit("outcome = 'denied'"),
+    };
+  }
+
+  /** The audit rows of one tool that name this result. */
+  async function auditRowsNaming(tool: Tool, operationId: string) {
+    return count(
+      `SELECT COUNT(*) AS count FROM mcp_audit_events
+       WHERE site_id = ?1 AND operation = ?2 AND idempotency_key = ?3
+         AND ?4 IN (publication_id, schedule_id)`,
+      siteId,
+      tool.operation,
+      tool.idempotencyKey,
+      operationId,
+    );
+  }
+
+  /**
+   * An execution context that runs each operation as given. Before each
+   * write that must finish even if the request stops, it reads the rows of
+   * one tool. On a success, the only such write is the audit row from
+   * recordPublicationInvocation. So the first reading shows the rows that
+   * the store wrote, before that second write.
+   */
+  function contextReading(tool: Tool) {
+    const readings: Array<Awaited<ReturnType<typeof rowsFor>>> = [];
+    return {
+      readings,
+      context: {
+        throwIfExpired() {},
+        interruption: () => null,
+        run: <Result>(operation: () => Promise<Result>) => operation(),
+        finishDurably: async <Result>(operation: () => Promise<Result>) => {
+          readings.push(await rowsFor(tool));
+          return operation();
+        },
+      },
+    };
+  }
+
+  /** An execution context that runs each operation as given. */
+  const context = {
+    throwIfExpired() {},
+    interruption: () => null,
+    run: <Result>(operation: () => Promise<Result>) => operation(),
+    finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
+  };
+
+  /**
+   * A draft with one new blog post, a preview of it that the agent prepared,
+   * and the Owner's approval of that revision. This copies what the preview
+   * review route does when the Owner approves: it approves the exact
+   * revision, then records the decision for the preview. The three tools do
+   * not read the review row. It is here so that the approval is the one a
+   * person gives in production.
    */
   async function approvedDraft() {
     const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
@@ -324,209 +395,222 @@ describe("each MCP publication tool records one result row and one audit row in 
       approvalId: approval.id as string,
     };
   }
+  type ApprovedDraft = Awaited<ReturnType<typeof approvedDraft>>;
 
-  function requestPublication(
-    draft: Awaited<ReturnType<typeof approvedDraft>>,
-    approvalId = draft.approvalId,
+  async function requestPublication(
+    draft: ApprovedDraft,
+    options: { approvalId?: string; context?: typeof context } = {},
   ) {
-    return applications().publicationApplication.requestPublication(
-      principal,
-      {
-        workspaceId: draft.workspaceId,
-        revision: draft.revision,
-        approvalId,
-        idempotencyKey: "publication-request-467-0001",
-      },
-      context,
+    return resultOf<PublicationResult>(
+      await applications().publicationApplication.requestPublication(
+        principal,
+        {
+          workspaceId: draft.workspaceId,
+          revision: draft.revision,
+          approvalId: options.approvalId ?? draft.approvalId,
+          idempotencyKey: tools.request.idempotencyKey,
+        },
+        options.context ?? context,
+      ),
     );
   }
 
-  function schedulePublication(
-    draft: Awaited<ReturnType<typeof approvedDraft>>,
-    at = publishAt,
+  async function schedulePublication(
+    draft: ApprovedDraft,
+    options: { publishAt?: string; context?: typeof context } = {},
   ) {
-    return applications().publicationApplication.schedulePublication(
-      principal,
-      {
-        workspaceId: draft.workspaceId,
-        revision: draft.revision,
-        approvalId: draft.approvalId,
-        publishAt: at,
-        reportingTimeZone,
-        idempotencyKey: "publication-schedule-467-0001",
-      },
-      context,
+    return resultOf<PublicationResult>(
+      await applications().publicationApplication.schedulePublication(
+        principal,
+        {
+          workspaceId: draft.workspaceId,
+          revision: draft.revision,
+          approvalId: draft.approvalId,
+          publishAt: options.publishAt ?? publishAt,
+          reportingTimeZone,
+          idempotencyKey: tools.schedule.idempotencyKey,
+        },
+        options.context ?? context,
+      ),
     );
   }
 
-  function cancelSchedule(
-    draft: Awaited<ReturnType<typeof approvedDraft>>,
+  async function cancelSchedule(
+    draft: ApprovedDraft,
     scheduleId: string,
+    options: { context?: typeof context } = {},
   ) {
-    return applications().publicationApplication.cancelPublicationSchedule(
-      principal,
-      {
-        workspaceId: draft.workspaceId,
-        revision: draft.revision,
-        scheduleId,
-        idempotencyKey: "publication-cancel-467-0001",
-      },
-      context,
+    return resultOf<PublicationResult>(
+      await applications().publicationApplication.cancelPublicationSchedule(
+        principal,
+        {
+          workspaceId: draft.workspaceId,
+          revision: draft.revision,
+          scheduleId,
+          idempotencyKey: tools.cancel.idempotencyKey,
+        },
+        options.context ?? context,
+      ),
     );
+  }
+
+  /**
+   * One success left one result row and one allowed audit row. The store
+   * wrote that audit row in the same D1 write as the result row: the rows
+   * were there before the tool wrote its own audit row. The audit row names
+   * the result.
+   */
+  async function expectOneJoinedSuccess(
+    tool: Tool,
+    result: PublicationResult,
+    readings: ReadonlyArray<Awaited<ReturnType<typeof rowsFor>>>,
+  ) {
+    const one = {
+      results: 1,
+      allowedAudit: 1,
+      replayedAudit: 0,
+      deniedAudit: 0,
+    };
+    expect(readings).toStrictEqual([one]);
+    expect(await rowsFor(tool)).toStrictEqual(one);
+    expect(await auditRowsNaming(tool, result.operationId)).toBe(1);
+  }
+
+  /** A same-key retry added no result row and its own replayed audit row. */
+  async function expectReplayedRetry(
+    tool: Tool,
+    first: PublicationResult,
+    retried: PublicationResult,
+  ) {
+    expect(retried).toStrictEqual({ ...first, replayed: true });
+    expect(await rowsFor(tool)).toStrictEqual({
+      results: 1,
+      allowedAudit: 2,
+      replayedAudit: 1,
+      deniedAudit: 0,
+    });
+    expect(await auditRowsNaming(tool, first.operationId)).toBe(2);
+  }
+
+  /** A refused call left no result row and one denied audit row. */
+  async function expectOneDenial(tool: Tool) {
+    expect(await rowsFor(tool)).toStrictEqual({
+      results: 0,
+      allowedAudit: 0,
+      replayedAudit: 0,
+      deniedAudit: 1,
+    });
   }
 
   describe("foundry.publication.request", () => {
-    const operation = "foundry.publication.request";
-    const key = "publication-request-467-0001";
+    const tool = tools.request;
 
-    it("records one publication row and one audit row for a success", async () => {
+    it("records one publication row and one joined audit row for a success", async () => {
       const draft = await approvedDraft();
+      const { context: reading, readings } = contextReading(tool);
 
-      const result = resultOf<PublicationResult>(
-        await requestPublication(draft),
-      );
+      const result = await requestPublication(draft, { context: reading });
 
       expect(result).toMatchObject({ state: "committed", replayed: false });
-      expect(await rowsIn("content_publications")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 1,
-        denied: 0,
-      });
+      await expectOneJoinedSuccess(tool, result, readings);
     });
 
     it("replays a same-key retry with one allowed audit row per call", async () => {
       const draft = await approvedDraft();
-      const first = resultOf<PublicationResult>(
-        await requestPublication(draft),
-      );
+      const first = await requestPublication(draft);
 
-      const retried = resultOf<PublicationResult>(
-        await requestPublication(draft),
-      );
+      const retried = await requestPublication(draft);
 
-      expect(retried).toStrictEqual({ ...first, replayed: true });
-      expect(await rowsIn("content_publications")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 2,
-        denied: 0,
-      });
+      await expectReplayedRetry(tool, first, retried);
     });
 
     it("records a refused request as one denied row", async () => {
       const draft = await approvedDraft();
 
       await expect(
-        requestPublication(draft, `approval_${"0".repeat(32)}`),
+        requestPublication(draft, { approvalId: `approval_${"0".repeat(32)}` }),
       ).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
 
-      expect(await rowsIn("content_publications")).toBe(0);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 0,
-        denied: 1,
-      });
+      await expectOneDenial(tool);
     });
   });
 
   describe("foundry.publication.schedule", () => {
-    const operation = "foundry.publication.schedule";
-    const key = "publication-schedule-467-0001";
+    const tool = tools.schedule;
 
-    it("records one schedule row and one audit row for a success", async () => {
+    it("records one schedule row and one joined audit row for a success", async () => {
       const draft = await approvedDraft();
+      const { context: reading, readings } = contextReading(tool);
 
-      const result = resultOf<PublicationResult>(
-        await schedulePublication(draft),
-      );
+      const result = await schedulePublication(draft, { context: reading });
 
       expect(result).toMatchObject({ state: "active", replayed: false });
-      expect(await rowsIn("blog_post_schedules")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 1,
-        denied: 0,
-      });
+      await expectOneJoinedSuccess(tool, result, readings);
     });
 
     it("replays a same-key retry with one allowed audit row per call", async () => {
       const draft = await approvedDraft();
-      const first = resultOf<PublicationResult>(
-        await schedulePublication(draft),
-      );
+      const first = await schedulePublication(draft);
 
-      const retried = resultOf<PublicationResult>(
-        await schedulePublication(draft),
-      );
+      const retried = await schedulePublication(draft);
 
-      expect(retried).toStrictEqual({ ...first, replayed: true });
-      expect(await rowsIn("blog_post_schedules")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 2,
-        denied: 0,
-      });
+      await expectReplayedRetry(tool, first, retried);
     });
 
     it("records a refused schedule as one denied row", async () => {
       const draft = await approvedDraft();
 
       await expect(
-        schedulePublication(draft, "2020-01-01T09:00:00.000Z"),
+        schedulePublication(draft, { publishAt: "2020-01-01T09:00:00.000Z" }),
       ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
 
-      expect(await rowsIn("blog_post_schedules")).toBe(0);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 0,
-        denied: 1,
-      });
+      await expectOneDenial(tool);
     });
   });
 
   describe("foundry.publication.cancel", () => {
-    const operation = "foundry.publication.cancel";
-    const key = "publication-cancel-467-0001";
+    const tool = tools.cancel;
 
-    /** A draft with a pending schedule, made by the schedule tool. */
+    /** A draft with an active schedule, made by the schedule tool. */
     async function scheduledDraft() {
       const draft = await approvedDraft();
-      const schedule = resultOf<PublicationResult>(
-        await schedulePublication(draft),
-      );
+      const schedule = await schedulePublication(draft);
       return { draft, scheduleId: schedule.operationId };
     }
 
-    it("records one cancellation row and one audit row for a success", async () => {
+    async function scheduleStates() {
+      return (
+        await database
+          .prepare("SELECT state FROM blog_post_schedules")
+          .all<{ state: string }>()
+      ).results.map((row: { state: string }) => row.state);
+    }
+
+    it("records one cancellation row and one joined audit row for a success", async () => {
       const { draft, scheduleId } = await scheduledDraft();
+      const { context: reading, readings } = contextReading(tool);
 
-      const result = resultOf<PublicationResult>(
-        await cancelSchedule(draft, scheduleId),
-      );
+      const result = await cancelSchedule(draft, scheduleId, {
+        context: reading,
+      });
 
-      expect(result).toMatchObject({
+      expect(result).toStrictEqual({
         operationId: scheduleId,
         state: "cancelled",
         replayed: false,
       });
-      expect(await rowsIn("blog_post_schedule_cancellations")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 1,
-        denied: 0,
-      });
+      await expectOneJoinedSuccess(tool, result, readings);
+      expect(await scheduleStates()).toStrictEqual(["cancelled"]);
     });
 
     it("replays a same-key retry with one allowed audit row per call", async () => {
       const { draft, scheduleId } = await scheduledDraft();
-      const first = resultOf<PublicationResult>(
-        await cancelSchedule(draft, scheduleId),
-      );
+      const first = await cancelSchedule(draft, scheduleId);
 
-      const retried = resultOf<PublicationResult>(
-        await cancelSchedule(draft, scheduleId),
-      );
+      const retried = await cancelSchedule(draft, scheduleId);
 
-      expect(retried).toStrictEqual({ ...first, replayed: true });
-      expect(await rowsIn("blog_post_schedule_cancellations")).toBe(1);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 2,
-        denied: 0,
-      });
+      await expectReplayedRetry(tool, first, retried);
+      expect(await scheduleStates()).toStrictEqual(["cancelled"]);
     });
 
     it("records a refused cancellation as one denied row", async () => {
@@ -536,11 +620,8 @@ describe("each MCP publication tool records one result row and one audit row in 
         cancelSchedule(draft, "schedule-467-missing"),
       ).rejects.toMatchObject({ code: "OBJECT_NOT_FOUND" });
 
-      expect(await rowsIn("blog_post_schedule_cancellations")).toBe(0);
-      expect(await auditFor(operation, key)).toStrictEqual({
-        allowed: 0,
-        denied: 1,
-      });
+      await expectOneDenial(tool);
+      expect(await scheduleStates()).toStrictEqual(["active"]);
     });
   });
 });
