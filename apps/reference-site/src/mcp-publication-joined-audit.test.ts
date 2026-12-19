@@ -43,14 +43,16 @@ vi.mock("server-only", () => ({}));
 //   configuration is empty, because the stub publisher reads none of it.
 //   publish() calls no deploy hook and starts no build. It stops after the
 //   commit. A later refresh follows the deployment.
-// - The execution context. In production the Worker runtime gives one to
-//   each MCP request. The test context never stops. In the success tests,
-//   it also reads the rows before the tool writes its own audit row.
 // - The private photo bucket (R2). The tools in this file do not use it,
 //   but the production assembly needs one.
 // The test also sets FOUNDRY_RELEASE_COMMIT_SHA, which the deployed site
 // gets from its build. Each new revision records it as its release commit.
 // D1 is not stubbed. It is a real local database.
+//
+// Test input, not a stub: the execution context. In production the Worker
+// runtime gives one to each MCP request. The test context never stops. In
+// the success tests, it also reads the rows before the tool writes its own
+// audit row.
 
 const { releaseCommit } = vi.hoisted(() => ({
   releaseCommit: "b".repeat(40),
