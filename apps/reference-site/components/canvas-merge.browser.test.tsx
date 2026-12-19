@@ -299,6 +299,8 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "canvas text during a conflict, in 'French' (#462) > checks another tab's save with the reducer's own conflict function": 1,
   "canvas text during a conflict, in 'English' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
   "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
+  "canvas text during a conflict, in 'French' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
 };
 const saveCountsRecorded = true;
 
@@ -2909,6 +2911,87 @@ describe.each([
       expect(canType(target)).toBe(false);
     } finally {
       route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // Codex round 1 on #462, finding 1. The Owner commits a new headline,
+  // then goes back and types the stored headline again. Another tab's
+  // headline arrives before autosave sends anything. The check on the
+  // committed draft finds a conflict, so the typing is flushed. The flushed
+  // draft holds the stored headline again, so the reducer finds no conflict
+  // and takes the other tab's headline. No lock starts. The typing is then
+  // unsent typing in a text another tab changed: the #427 message shows,
+  // and leaving the text saves the Owner's text.
+  //
+  // Autosave starts 250 ms after a change, so the steps up to the other
+  // tab's save run in one block, with scripted typing as in the #427 tests.
+  it("keeps typing that puts back the stored text when another tab's save comes before autosave", async () => {
+    const workspaceId = `workspace_conflict_back_to_stored_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const stored = canvasText(editor.host, title)!.textContent!;
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+
+      // The Owner commits a new headline, goes back, types the stored
+      // headline again and keeps the caret there. Another tab's headline
+      // arrives before autosave sends anything.
+      typeWithoutLeaving(editor.host, title, `${stored}!`, 0).blur();
+      const typing = typeWithoutLeaving(editor.host, title, stored, stored.length);
+      expect(route.saves()).toBe(0);
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      expect(route.saves()).toBe(0);
+      await waitFor(
+        () => changedMessage(editor.host, title) !== null,
+        "the changed-in-another-tab message",
+      );
+      observe("back to the stored text", editor.host, canvasText(editor.host, title));
+
+      expect(editorStatus(editor.host)).not.toBe("conflict");
+      expect(canvasText(editor.host, title)).toBe(typing);
+      expect(typing.textContent).toBe(stored);
+      expect(canType(typing)).toBe(true);
+
+      // Leaving the text saves the Owner's text over the other tab's (#427).
+      // Browser timers run late here (#466), so the wait is by real time,
+      // and the assert after it says what failed.
+      typing.blur();
+      const waitStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== stored &&
+        performance.now() - waitStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(stored);
+      expect(canvasText(editor.host, title)?.textContent).toBe(stored);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      // One save, with the Owner's text. The flush already put that text in
+      // the draft once; leaving sends it once more only because the other
+      // tab's text had replaced it. Nothing is sent twice.
+      await autosaveIntervals(1);
+      expect(route.saves()).toBe(1);
+      expect(
+        route.bodies()[0]!.edits.filter((edit) => edit.path === title).map((edit) => edit.value),
+      ).toEqual([stored]);
+
+      // Leaving made one Undo step: Undo brings back the other tab's text.
+      await userEvent.click(undoButton(editor.host));
+      await waitFor(
+        () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+        "the other tab's headline after one Undo",
+      );
+      // The Undo is a change too, so autosave sends it: the second save.
+      const undoStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== "Headline from another tab" &&
+        performance.now() - undoStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      expect(route.saves()).toBe(2);
+    } finally {
       await clearContentEditorOutbox(workspaceId);
     }
   });
