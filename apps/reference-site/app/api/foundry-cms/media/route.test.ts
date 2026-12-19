@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentContent: vi.fn(),
   getContentRevision: vi.fn(),
   isRevisionCurrent: vi.fn(),
+  checkMediaOccurrenceSave: vi.fn(),
 }));
 vi.mock("../../../../src/human-access-runtime", () => ({
   authorizeAuthenticatedHumanIdentity: mocks.authorize,
@@ -119,6 +120,7 @@ describe("media endpoint", () => {
         getCurrent: mocks.getCurrentContent,
         getRevision: mocks.getContentRevision,
         isRevisionCurrent: mocks.isRevisionCurrent,
+        checkMediaOccurrenceSave: mocks.checkMediaOccurrenceSave,
       },
     });
     mocks.requireWorkspaceAccess.mockResolvedValue(undefined);
@@ -132,6 +134,7 @@ describe("media endpoint", () => {
       definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.isRevisionCurrent.mockResolvedValue(true);
+    mocks.checkMediaOccurrenceSave.mockResolvedValue(undefined);
     mocks.loadApplication.mockResolvedValue({
       commands: {
         upload: mocks.upload,
@@ -1584,6 +1587,7 @@ describe("media capability scope", () => {
         getCurrent: mocks.getCurrentContent,
         getRevision: mocks.getContentRevision,
         isRevisionCurrent: mocks.isRevisionCurrent,
+        checkMediaOccurrenceSave: mocks.checkMediaOccurrenceSave,
       },
     });
     mocks.requireWorkspaceAccess.mockResolvedValue(undefined);
