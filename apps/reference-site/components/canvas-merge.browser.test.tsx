@@ -2224,18 +2224,24 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     try {
       route.releaseAnswers();
       await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
-      // Only the editor's message lines are read, not the whole page text,
-      // so each try is short and a missing message ends this wait.
-      await waitFor(
-        () =>
-          Array.from(editor.host.querySelectorAll(".editor-message")).some(
-            (message) =>
-              message.textContent?.includes(
-                "Saved, but this browser could not clear its local recovery copy.",
-              ) === true,
-          ),
-        "the message that the recovery copy was not cleared",
-      );
+      // This wait is limited by real time, not by a number of tries. In
+      // browser test runs a 20 ms timer fires about six times late (#466),
+      // so 250 tries of 20 ms take longer than the test's time limit, and a
+      // missing message would end on that limit, not on the assert below.
+      // 5 s is what 250 tries of 20 ms are meant to give.
+      const notCleared = "Saved, but this browser could not clear its local recovery copy.";
+      const messageLines = () =>
+        Array.from(editor.host.querySelectorAll(".editor-message")).map(
+          (message) => message.textContent?.trim() ?? "",
+        );
+      const waitStarted = performance.now();
+      while (
+        !messageLines().includes(notCleared) &&
+        performance.now() - waitStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(messageLines()).toContain(notCleared);
     } finally {
       vi.mocked(IDBObjectStore.prototype.delete).mockRestore();
     }
