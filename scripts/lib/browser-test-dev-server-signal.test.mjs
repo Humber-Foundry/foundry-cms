@@ -1,8 +1,16 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  killChecked,
+  readLines,
+  runnerGroup,
+  wholeNumber,
+} from "./fixtures/test-process-tools.mjs";
 
 // A browser test script stopped by a signal must not leave its dev server
 // running (#483). These tests start a stand-in script with a stub dev server.
@@ -12,100 +20,187 @@ const fixture = fileURLToPath(
   new URL("./fixtures/browser-script-with-stub-server.mjs", import.meta.url),
 );
 
-// Process groups and scripts this file started, so a failed test leaves
-// nothing running. A group that a probe saw gone leaves its set at once: its ID
-// can be given to a new group, and the clean-up must not signal that group. A
-// script leaves its set when it exits.
-const startedGroups = new Set();
-const startedScripts = new Set();
+// Each test waits this long at most for the script's "group" line. It is well
+// inside Vitest's 5 s limit, so the test fails with its own error first.
+const groupLineLimitMs = 2_000;
 
-afterEach(() => {
-  for (const group of startedGroups) {
+/**
+ * Tracks the scripts that tests start and their stub process groups, so that a
+ * failed test leaves nothing running. Every signal goes through killChecked()
+ * with the given kill function.
+ *
+ * - A group is read only from a complete "group <pgid>" line, once.
+ * - A group that a probe saw gone leaves the set at once: its ID can be given
+ *   to a new group, and the clean-up must not signal that group.
+ * - The clean-up closes each script's record. A "group" line read after that
+ *   is not tracked: its group is stopped at once.
+ */
+function createTracker(kill) {
+  const groups = new Set();
+  const records = new Set();
+
+  function send(target, signal) {
+    return killChecked(target, signal, kill);
+  }
+
+  function stopGroup(group) {
+    groups.delete(group);
     try {
-      process.kill(-group, "SIGKILL");
-    } catch {
-      // ESRCH: the group is gone.
+      send(-group, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") console.error(error);
     }
   }
-  startedGroups.clear();
-  for (const script of startedScripts) script.kill("SIGKILL");
-  startedScripts.clear();
-});
 
-const outputs = new WeakMap();
+  function groupIsRunning(group) {
+    try {
+      send(-group, 0);
+      return true;
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      groups.delete(group);
+      return false;
+    }
+  }
 
-function scriptOutput(script) {
-  return outputs.get(script)();
+  function processIsRunning(pid) {
+    try {
+      send(pid, 0);
+      return true;
+    } catch (error) {
+      if (error.code === "ESRCH") return false;
+      throw error;
+    }
+  }
+
+  function track(script) {
+    const record = { closed: false, script };
+    records.add(record);
+    let output = "";
+    let group = null;
+    let startedDone;
+    let startedFail;
+    let readyDone;
+    let readyFail;
+    const started = new Promise((done, fail) => {
+      startedDone = done;
+      startedFail = fail;
+    });
+    const ready = new Promise((done, fail) => {
+      readyDone = done;
+      readyFail = fail;
+    });
+    // A test that does not wait for one of these must not fail on it.
+    started.catch(() => {});
+    ready.catch(() => {});
+
+    const onLine = (line) => {
+      if (line.startsWith("group ") && group === null) {
+        const value = wholeNumber(line.slice("group ".length), 2);
+        if (value === null) {
+          startedFail(new Error(`The script wrote a bad group line: ${JSON.stringify(line)}`));
+          return;
+        }
+        group = value;
+        if (record.closed) {
+          stopGroup(value);
+          return;
+        }
+        groups.add(value);
+        startedDone(value);
+      }
+      const match = /^ready (\d+) (\d+)$/.exec(line);
+      if (match) {
+        const port = wholeNumber(match[1], 1, 65_535);
+        const readyGroup = wholeNumber(match[2], 2);
+        if (port === null || readyGroup === null || readyGroup !== group) {
+          readyFail(new Error(`The script wrote a bad ready line: ${JSON.stringify(line)}`));
+        } else {
+          readyDone({ port, group: readyGroup });
+        }
+      }
+    };
+    script.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    script.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+    script.stdout.on("data", readLines(onLine));
+    const exited = new Promise((done) => {
+      script.on("exit", (code, signal) => done({ code, signal, output }));
+    });
+    exited.then(() => {
+      const error = new Error(`The script stopped before it was ready:\n${output}`);
+      startedFail(error);
+      readyFail(error);
+    });
+
+    // Resolves with the group, or fails the test on its own assert when the
+    // "group" line does not come in time.
+    async function startedInTime() {
+      let timer;
+      const late = new Promise((_, fail) => {
+        timer = setTimeout(
+          () => fail(new Error(`no group line within ${groupLineLimitMs} ms`)),
+          groupLineLimitMs,
+        );
+      });
+      try {
+        return await Promise.race([started, late]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return { script, startedInTime, ready, exited, output: () => output };
+  }
+
+  function cleanUp() {
+    for (const group of [...groups]) stopGroup(group);
+    for (const record of records) {
+      record.closed = true;
+      const { script } = record;
+      if (script.exitCode === null && script.signalCode === null) {
+        try {
+          send(script.pid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") console.error(error);
+        }
+      }
+    }
+    records.clear();
+  }
+
+  return { groups, track, cleanUp, groupIsRunning, processIsRunning };
 }
+
+const tracker = createTracker(process.kill);
+
+afterEach(() => {
+  tracker.cleanUp();
+});
 
 function startScript(mode) {
   const script = spawn(process.execPath, [fixture, mode], { stdio: ["ignore", "pipe", "pipe"] });
-  startedScripts.add(script);
-  script.once("exit", () => startedScripts.delete(script));
-  let output = "";
-  outputs.set(script, () => output);
-  script.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  script.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
-  const exited = new Promise((done) => {
-    script.on("exit", (code, signal) => done({ code, signal, output }));
-  });
-  // Tracks the group once only, from the line that the script writes before
-  // the stub listens. Later output must not track it again after a probe saw
-  // it gone.
-  const trackGroup = () => {
-    const match = /^group (\d+)$/m.exec(output);
-    if (match) {
-      script.stdout.off("data", trackGroup);
-      startedGroups.add(Number(match[1]));
-    }
-  };
-  script.stdout.on("data", trackGroup);
-  const ready = new Promise((done, fail) => {
-    const readWhenReady = () => {
-      const match = /^ready (\d+) (\d+)$/m.exec(output);
-      if (match) {
-        script.stdout.off("data", readWhenReady);
-        done({ port: Number(match[1]), group: Number(match[2]) });
-      }
-    };
-    script.stdout.on("data", readWhenReady);
-    exited.then(() => fail(new Error(`The script stopped before it was ready:\n${output}`)));
-  });
-  return { script, ready, exited };
+  return tracker.track(script);
 }
 
-function groupIsRunning(group) {
-  try {
-    process.kill(-group, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") {
-      startedGroups.delete(group);
-      return false;
-    }
-    throw error;
-  }
+// Starts the script and waits for its "group" line before anything else, so a
+// failed test still has its group tracked.
+async function startScriptAndGroup(mode) {
+  const started = startScript(mode);
+  const group = await started.startedInTime();
+  return { ...started, group };
 }
+
+const groupIsRunning = (group) => tracker.groupIsRunning(group);
 
 // Whether the one process with this PID runs. The group leader is a child of
 // the script, so the script removes it from the process table when it exits.
-function processIsRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    throw error;
-  }
-}
-
 async function processStops(pid) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (!processIsRunning(pid)) return true;
+    if (!tracker.processIsRunning(pid)) return true;
     await new Promise((wait) => setTimeout(wait, 20));
   }
   return false;
@@ -129,6 +224,169 @@ function portIsFree(port) {
   });
 }
 
+// These cases use a fake script and a stub kill function that only records
+// its calls. They start no process and send no signal.
+describe("killChecked and the tracker, with a stub kill", () => {
+  // Above the largest PID on macOS and Linux, so never a real process.
+  const group = 2 ** 30;
+  const fakePid = 2 ** 30 + 1;
+
+  function stubKill() {
+    const calls = [];
+    const kill = (target, signal) => {
+      calls.push([target, signal]);
+      return true;
+    };
+    return { calls, kill };
+  }
+
+  function fakeScript() {
+    const script = new EventEmitter();
+    script.stdout = new EventEmitter();
+    script.stderr = new EventEmitter();
+    script.pid = fakePid;
+    script.exitCode = null;
+    script.signalCode = null;
+    return script;
+  }
+
+  function refusal(action) {
+    try {
+      action();
+    } catch (error) {
+      return error.code;
+    }
+    return "sent";
+  }
+
+  it("refuses each target that could reach a process the tests did not start", () => {
+    const { calls, kill } = stubKill();
+    const targets = [
+      1,
+      0,
+      -1,
+      Number.NaN,
+      1.5,
+      -1.5,
+      "12345",
+      2 ** 53,
+      process.pid,
+      -process.pid,
+      runnerGroup,
+      -runnerGroup,
+    ];
+
+    for (const target of targets) {
+      expect(
+        refusal(() => killChecked(target, "SIGKILL", kill)),
+        String(target),
+      ).toBe("REFUSED");
+    }
+    const tracker = createTracker(kill);
+    expect(refusal(() => tracker.groupIsRunning(1))).toBe("REFUSED");
+    expect(refusal(() => tracker.processIsRunning(1))).toBe("REFUSED");
+    expect(calls).toEqual([]);
+
+    killChecked(-group, "SIGKILL", kill);
+    killChecked(fakePid, 0, kill);
+    expect(calls).toEqual([
+      [-group, "SIGKILL"],
+      [fakePid, 0],
+    ]);
+  });
+
+  it("reads a group line split over two chunks as one complete line", async () => {
+    const { calls, kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    const { startedInTime } = tracker.track(script);
+
+    script.stdout.emit("data", Buffer.from("group 1"));
+    expect([...tracker.groups]).toEqual([]);
+    script.stdout.emit("data", Buffer.from(`${String(group).slice(1)}\n`));
+
+    expect(await startedInTime()).toBe(group);
+    expect([...tracker.groups]).toEqual([group]);
+    tracker.cleanUp();
+    expect(calls).toEqual([
+      [-group, "SIGKILL"],
+      [fakePid, "SIGKILL"],
+    ]);
+  });
+
+  it.each(["group 1\n", "group 0\n", "group 01x\n", "group -5\n", "group \n"])(
+    "tracks no group and signals no group for the line %j",
+    async (line) => {
+      const { calls, kill } = stubKill();
+      const tracker = createTracker(kill);
+      const script = fakeScript();
+      const { startedInTime } = tracker.track(script);
+
+      script.stdout.emit("data", Buffer.from(line));
+
+      await expect(startedInTime()).rejects.toThrow("bad group line");
+      expect([...tracker.groups]).toEqual([]);
+      tracker.cleanUp();
+      expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+    },
+  );
+
+  it("reads a ready line only when it is complete", async () => {
+    const { kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    const { ready } = tracker.track(script);
+    let readyValue = null;
+    ready.then((value) => {
+      readyValue = value;
+    });
+
+    script.stdout.emit("data", Buffer.from(`group ${group}\nready 51234 1`));
+    await new Promise((done) => setImmediate(done));
+    expect(readyValue).toBe(null);
+
+    script.stdout.emit("data", Buffer.from(`${String(group).slice(1)}\n`));
+    expect(await ready).toEqual({ port: 51234, group });
+    tracker.cleanUp();
+  });
+
+  it("stops a group at once, and does not track it, when its line comes after the clean-up", () => {
+    const { calls, kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    tracker.track(script);
+
+    tracker.cleanUp();
+    expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+    script.stdout.emit("data", Buffer.from(`group ${group}\n`));
+
+    expect(calls).toEqual([
+      [fakePid, "SIGKILL"],
+      [-group, "SIGKILL"],
+    ]);
+    expect([...tracker.groups]).toEqual([]);
+  });
+
+  it("fails when no group line comes within the time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const { calls, kill } = stubKill();
+      const tracker = createTracker(kill);
+      const { startedInTime } = tracker.track(fakeScript());
+
+      const waiting = expect(startedInTime()).rejects.toThrow(
+        `no group line within ${groupLineLimitMs} ms`,
+      );
+      await vi.advanceTimersByTimeAsync(groupLineLimitMs);
+      await waiting;
+      tracker.cleanUp();
+      expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("a browser test script with a dev server from the helper", () => {
   it.each([
     ["SIGTERM", 143],
@@ -136,12 +394,12 @@ describe("a browser test script with a dev server from the helper", () => {
   ])(
     "on %s to its PID only, stops the dev server's process group and exits %i",
     async (signal, exitCode) => {
-      const { script, ready, exited } = startScript("wait");
-      const { port, group } = await ready;
+      const { script, ready, exited, group } = await startScriptAndGroup("wait");
+      const { port } = await ready;
       expect(groupIsRunning(group)).toBe(true);
       expect(await portIsFree(port)).toBe(false);
 
-      script.kill(signal);
+      killChecked(script.pid, signal);
       const result = await exited;
 
       expect(result, result.output).toMatchObject({ code: exitCode, signal: null });
@@ -156,17 +414,17 @@ describe("a browser test script with a dev server from the helper", () => {
   ])(
     "on %s and then %s during the stop, kills the group at once and exits %i, the first signal's code",
     async (first, second, exitCode) => {
-      const { script, ready, exited } = startScript("wait-ignore-term");
-      const { port, group } = await ready;
+      const { script, ready, exited, group } = await startScriptAndGroup("wait-ignore-term");
+      const { port } = await ready;
 
-      script.kill(first);
+      killChecked(script.pid, first);
       // The stop has started when the group leader is gone. Its child ignores
       // SIGTERM, so the group still runs and the stop waits.
       expect(await processStops(group)).toBe(true);
       expect(groupIsRunning(group)).toBe(true);
       expect(await portIsFree(port)).toBe(false);
 
-      script.kill(second);
+      killChecked(script.pid, second);
       const result = await exited;
 
       expect(result, result.output).toMatchObject({ code: exitCode, signal: null });
@@ -176,17 +434,16 @@ describe("a browser test script with a dev server from the helper", () => {
   );
 
   it("stops the group on SIGTERM when npm, the group leader, has exited and its child runs on", async () => {
-    const { script, ready, exited } = startScript("leader-exits");
-    const { port, group } = await ready;
+    const { script, ready, exited, output, group } = await startScriptAndGroup("leader-exits");
+    const { port } = await ready;
     await new Promise((done) => {
-      const check = () =>
-        /^leader gone$/m.test(scriptOutput(script)) ? done() : setTimeout(check, 20);
+      const check = () => (/^leader gone$/m.test(output()) ? done() : setTimeout(check, 20));
       check();
     });
     expect(groupIsRunning(group)).toBe(true);
     expect(await portIsFree(port)).toBe(false);
 
-    script.kill("SIGTERM");
+    killChecked(script.pid, "SIGTERM");
     const result = await exited;
 
     expect(result, result.output).toMatchObject({ code: 143, signal: null });
@@ -195,8 +452,8 @@ describe("a browser test script with a dev server from the helper", () => {
   });
 
   it("stops the server in its finally block on a pass, and then holds no signal handler", async () => {
-    const { ready, exited } = startScript("pass");
-    const { port, group } = await ready;
+    const { ready, exited, group } = await startScriptAndGroup("pass");
+    const { port } = await ready;
 
     const result = await exited;
 
@@ -207,8 +464,8 @@ describe("a browser test script with a dev server from the helper", () => {
   });
 
   it("keeps the script's own exit code on a failure, and stops the server", async () => {
-    const { ready, exited } = startScript("fail");
-    const { port, group } = await ready;
+    const { ready, exited, group } = await startScriptAndGroup("fail");
+    const { port } = await ready;
 
     const result = await exited;
 
@@ -218,14 +475,14 @@ describe("a browser test script with a dev server from the helper", () => {
   });
 
   it("forgets a group for the clean-up once a probe saw it gone, and later output does not track it again", async () => {
-    const { script, ready, exited } = startScript("pass");
-    const { group } = await ready;
+    const { script, ready, exited, group } = await startScriptAndGroup("pass");
+    await ready;
     await exited;
 
     expect(await groupStops(group)).toBe(true);
-    expect(startedGroups.has(group)).toBe(false);
+    expect(tracker.groups.has(group)).toBe(false);
 
-    script.stdout.emit("data", Buffer.from("more output\n"));
-    expect(startedGroups.has(group)).toBe(false);
+    script.stdout.emit("data", Buffer.from(`more output\ngroup ${group}\n`));
+    expect(tracker.groups.has(group)).toBe(false);
   });
 });

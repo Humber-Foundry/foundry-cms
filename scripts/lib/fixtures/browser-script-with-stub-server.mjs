@@ -22,6 +22,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { stopDevServerOnSignal } from "../browser-test-dev-server.mjs";
+import { killChecked, readLines, wholeNumber } from "./test-process-tools.mjs";
 
 const mode = process.argv[2];
 
@@ -39,14 +40,25 @@ process.stdout.write(`group ${server.pid}\n`);
 function stopServer(child) {
   if (child.exitCode !== null || child.pid === undefined) return;
   try {
-    process.kill(-child.pid, "SIGTERM");
+    killChecked(-child.pid, "SIGTERM");
   } catch {
-    child.kill("SIGTERM");
+    try {
+      killChecked(child.pid, "SIGTERM");
+    } catch {
+      // ESRCH: the server is gone.
+    }
   }
 }
 
-const port = await new Promise((done) => {
-  server.stdout.once("data", (chunk) => done(String(chunk).trim()));
+// The stub writes its port on one line. Only a complete line is read.
+const port = await new Promise((done, fail) => {
+  const onData = readLines((line) => {
+    server.stdout.off("data", onData);
+    const value = wholeNumber(line, 1, 65_535);
+    if (value === null) fail(new Error(`The stub wrote no port: ${JSON.stringify(line)}`));
+    else done(value);
+  });
+  server.stdout.on("data", onData);
 });
 process.stdout.write(`ready ${port} ${server.pid}\n`);
 
