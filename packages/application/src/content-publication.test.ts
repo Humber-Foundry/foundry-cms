@@ -227,6 +227,21 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
   });
 
+  it("refuses to approve a draft in the pre-1.7.0 home shape as stale, not with a TypeError (#459)", async () => {
+    // The draft keeps the current schema version, so only the shape check
+    // can refuse it. This shape has no `pages` list. The field path check
+    // runs first and leaves this shape fault to the shape check.
+    await expect(
+      createContentApprovalFingerprint(
+        {
+          ...revisionApplication.saved,
+          definition: withLegacyHomeShape(revisionApplication.saved.definition),
+        },
+        "channel-a",
+      ),
+    ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
+  });
+
   it("refuses to approve a revision that repeats a section id across pages, and names the id and the pages (#434)", async () => {
     const error = await createContentApprovalFingerprint(
       {
@@ -2530,6 +2545,22 @@ describe("content publication application", () => {
       await expectNoPublicationClaimed(older);
     },
   );
+
+  it("refuses to publish when the draft changed to the pre-1.7.0 home shape, as stale, not with a TypeError (#459)", async () => {
+    // The draft keeps the current schema version, so only the shape check
+    // can refuse it. This shape has no `pages` list. The field path check
+    // runs first and leaves this shape fault to the shape check.
+    const attempt = await approvalOfChangedRevision({
+      format: "current",
+      definition: withLegacyHomeShape(revisionApplication.saved.definition),
+    });
+
+    await expect(
+      publishApproval(attempt.app, attempt.approval),
+    ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
+    expect(createCommit).not.toHaveBeenCalled();
+    await expectNoPublicationClaimed(attempt);
+  });
 
   it("refuses an older-format approval as stale even when every current check accepts its revision (#447)", async () => {
     const older = await approvalOfChangedRevision({ format: "older" });
