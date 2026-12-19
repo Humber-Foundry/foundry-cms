@@ -693,6 +693,81 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(hiddenIn(redone.workingDefinition, "section_added")).toEqual(["es"]);
   });
 
+  it("drops the undo step without changing the draft or the Owner's unsent typing, and shows the notice", () => {
+    // The orchestrator's conditions on #431: the notice shows only when a
+    // step was dropped, and a dropped step never changes the Owner's
+    // current draft or unsent typing.
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const home = homePage(threeLanguages);
+    const proof = home.sections.find(({ id }) => id === "section_proof")!;
+    const added = replacePage(threeLanguages, {
+      ...home,
+      sections: [
+        ...home.sections,
+        { ...proof, id: "section_added", ...(proof.type === "proof" ? { metrics: [] } : {}) },
+      ],
+    });
+    const saved = autosave(
+      contentEditorReducer(start, { type: "compose", definition: added }),
+      2,
+    );
+    // Unsent typing after the save.
+    const typing = edit(saved, { path: title, value: "Unsent headline" });
+    expect(typing.past).toHaveLength(2);
+
+    const merged = contentEditorReducer(typing, {
+      type: "externalRevision",
+      definition: hide(added, "section_added", "es"),
+      revision: 3,
+    });
+    // The nearer step (before the typing) is kept; the step from before the
+    // section existed is dropped, so Undo stops after one step.
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBe(undoNotice);
+    // The draft is this tab's draft with only the other tab's change added.
+    expect(merged.workingDefinition).toEqual(
+      hide(typing.workingDefinition, "section_added", "es"),
+    );
+    expect(text(merged.workingDefinition, title)).toBe("Unsent headline");
+
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(text(undone.workingDefinition, title)).toBe(text(threeLanguages, title));
+    expect(hiddenIn(undone.workingDefinition, "section_added")).toEqual(["es"]);
+    const stillThere = contentEditorReducer(undone, { type: "undo" });
+    expect(stillThere.workingDefinition).toEqual(undone.workingDefinition);
+  });
+
+  it("shows no notice and keeps the whole history when the other tab changes a section's languages and no step is dropped", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    let state = edit(start, { path: title, value: "Headline 1" });
+    state = edit(state, { path: title, value: "Headline 2" });
+    state = edit(state, { path: quote, value: "Local quote" });
+    state = contentEditorReducer(state, { type: "undo" });
+    expect(state.past).toHaveLength(2);
+    expect(state.future).toHaveLength(1);
+
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: hide(threeLanguages, "section_hero", "es"),
+      revision: 2,
+    });
+    expect(merged.past).toHaveLength(2);
+    expect(merged.future).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+    expect(hiddenIn(merged.workingDefinition, "section_hero")).toEqual(["es"]);
+
+    // Every step is still there, and each one keeps the Spanish hide.
+    let back = contentEditorReducer(merged, { type: "undo" });
+    expect(text(back.workingDefinition, title)).toBe("Headline 1");
+    expect(hiddenIn(back.workingDefinition, "section_hero")).toEqual(["es"]);
+    back = contentEditorReducer(back, { type: "undo" });
+    expect(text(back.workingDefinition, title)).toBe(text(threeLanguages, title));
+    expect(hiddenIn(back.workingDefinition, "section_hero")).toEqual(["es"]);
+    const forward = contentEditorReducer(merged, { type: "redo" });
+    expect(text(forward.workingDefinition, quote)).toBe("Local quote");
+    expect(hiddenIn(forward.workingDefinition, "section_hero")).toEqual(["es"]);
+  });
+
   it("lets Redo move a section to another page with the other tab's Spanish hide", () => {
     // Codex finding 2 on #339: the redo step moves the proof section from
     // the home page to the second page. The other tab hides it in Spanish
