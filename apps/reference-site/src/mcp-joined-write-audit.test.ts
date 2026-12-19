@@ -32,8 +32,8 @@ vi.mock("server-only", () => ({}));
 //
 // This file covers the twelve draft-side joined tools. The three publication
 // tools (foundry.publication.request, .schedule and .cancel) write through
-// the publication store and its own audit path, and are covered by their own
-// follow-up issue, #467.
+// the publication store and its own audit path. They are covered in
+// mcp-publication-joined-audit.test.ts (#467).
 //
 // Stubbed, because it reaches outside the test: the private photo bucket
 // (R2). Nothing else is stubbed; D1 is a real local database.
