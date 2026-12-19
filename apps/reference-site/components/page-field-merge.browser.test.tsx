@@ -339,9 +339,10 @@ function mount(workspaceId: string, definition: SiteDefinition, language: Langua
       );
     },
     /**
-     * Passes in a newer revision head without forcing it on screen at once.
-     * Called inside a browser event, React handles it together with the
-     * other updates of that event.
+     * Passes in a newer revision head without forcing it on screen at once,
+     * so a test can pass it in from inside a browser event. The editor
+     * merges the revision in a later step (an effect after the head is on
+     * screen), not in the same step as that event.
      */
     receiveInSameEvent(next: SiteDefinition, revision: number) {
       root.render(
@@ -803,14 +804,17 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // Only a keystroke that leaves the draft's field unchanged can meet a
-  // clean merge of the same field in the same browser event. A keystroke
-  // that changes the field, against another tab's change to that field, is
-  // a conflict, and the #462 lock handles it. A "," at the end of the
-  // keywords is accepted and stored as the same keywords. This test guards
-  // against a rule that takes the first value after the owner's own edit as
-  // the owner's own: that rule would hide the other tab's change here.
-  it("shows the message when another tab's change to the keywords comes in the same event as a keystroke that leaves them unchanged", async () => {
+  // What this test proves: after a keystroke that leaves the draft's field
+  // unchanged, another tab's change to that field must show the message.
+  // A "," at the end of the keywords is accepted and stored as the same
+  // keywords, so the field's value does not change. The other tab's text
+  // is then the next changed value. A rule that takes the next changed
+  // value after the owner's own edit as the owner's own would hide that
+  // change. (A keystroke that changes the field, against another tab's
+  // change to that field, is a conflict, and the #462 lock handles it.)
+  // The other tab's head is passed in from the keystroke's input event,
+  // but the editor merges it in a later step, not in the same React commit.
+  it("shows the message when another tab's change to the keywords follows a keystroke that leaves them unchanged", async () => {
     const workspaceId = "workspace_page_field_merge_tidied_same_event";
     const { route, editor, control } = await openWithFocus(
       workspaceId,
