@@ -75,7 +75,14 @@ before it reads the draft. The Owner previews and approves again.**
   decision removes. Now one rule refuses it, before the draft is read.
 - The GitHub publisher still computes a v1 channel configuration hash and
   v1 commit artifacts. Reconciliation and restore still use the v1 artifact
-  path. The approval check no longer asks for the v1 channel hash.
+  path. The approval check (`requireApproval`) no longer asks for the v1
+  channel hash.
+- Correction (#458): an earlier version of this record said only that the
+  approval check no longer asks for the v1 channel hash. That is true, but
+  it is not the only caller. Refresh (`refreshPublication`) reads the
+  stored approval directly and does not run the approval check. For a v1
+  approval it still asks for the v1 channel hash, to decide whether an
+  ambiguous v1 commit is reconciled. So the v1 channel hash code stays.
 
 ## Alternatives considered
 
