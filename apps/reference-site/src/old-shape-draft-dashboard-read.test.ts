@@ -232,6 +232,19 @@ function handMadeCurrentVersion(
   return stored;
 }
 
+/**
+ * What a 1.7.0 release stored, with a page at `index`. Schema 1.8.0 reserves
+ * that slug, so the projection refuses the draft and names the page.
+ */
+function refusedByTheProjection(): Record<string, any> {
+  const stored = structuredClone(siteWithPosts) as Record<string, any>;
+  stored.definitionVersion = "1.7.0";
+  stored.schemaVersion = "1.7.0";
+  delete stored.site.languages;
+  stored.pages[1].slug = "index";
+  return stored;
+}
+
 type StoredDraft = Readonly<{
   definition: Record<string, any>;
   schemaVersion: string;
@@ -245,6 +258,10 @@ const drafts = {
   "a current-version draft with the old shape": (): StoredDraft => ({
     definition: handMadeCurrentVersion(),
     schemaVersion: referenceSiteDefinition.schemaVersion,
+  }),
+  "an older-version draft the projection refuses": (): StoredDraft => ({
+    definition: refusedByTheProjection(),
+    schemaVersion: "1.7.0",
   }),
 } as const;
 
@@ -311,8 +328,13 @@ function useStoredDraft(store: ContentRevisionStore) {
     rendererVersion,
     productionBase,
     now: () => createdAt,
+    // The Owner may change the language settings, so that command reaches
+    // the draft.
+    authorizeLanguageSettings: async () => undefined,
   });
 }
+
+type Application = ReturnType<typeof createContentRevisionApplication>;
 
 /**
  * What a request to the page gets: the page, a redirect, a missing page, or
@@ -414,6 +436,48 @@ describe.each([
 
     it.each(pages)("%s answers without a 500", async (_route, run, expected) => {
       expect(await answer(run)).toBe(expected);
+    });
+
+    it("refuses as stale each write these pages offer, and writes nothing", async () => {
+      // The draft is never saved again: the Owner carries its edits to a
+      // fresh draft through the recovery screen.
+      const application = mocks.application as Application;
+      const command = {
+        actorId,
+        workspaceId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 0,
+      } as const;
+      const writes = [
+        application.commands.save({
+          ...command,
+          edits: [
+            { path: "site.name", value: "Renamed site", format: "plainText" },
+          ],
+          idempotencyKey: "old-shape-read-save-0001",
+        }),
+        application.commands.deletePage({
+          ...command,
+          pageId: "page_about",
+          idempotencyKey: "old-shape-read-delete-0001",
+        }),
+        application.commands.changeLanguageSettings({
+          ...command,
+          change: { kind: "add_language", language: "fr" },
+          idempotencyKey: "old-shape-read-language-0001",
+        }),
+      ];
+
+      for (const write of writes) {
+        expect(
+          await write.then(
+            () => "saved",
+            (error: unknown) =>
+              error instanceof Error ? error.name : String(error),
+          ),
+        ).toBe("ContentRevisionStaleError");
+      }
+      expect((await application.queries.getCurrent()).revision).toBe(0);
     });
   });
 
