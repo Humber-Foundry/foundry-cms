@@ -30,20 +30,28 @@ const interruptedExitCodes = { SIGINT: 130, SIGTERM: 143 };
 
 const before = listCacheFiles(cacheFolder);
 
+// The browser tests run in their own process group. npm runs the
+// test:browser:run steps through `sh`, and `sh` does not send a signal on to
+// the step that runs. So this script sends each signal to the whole group.
+// The group does not read the terminal, so stdin is not given to it.
 const run = spawn("npm", ["run", "test:browser:run"], {
   cwd: repositoryRoot,
-  stdio: "inherit",
+  detached: true,
+  stdio: ["ignore", "inherit", "inherit"],
 });
 
-// Send each SIGINT and SIGTERM on to the browser tests, as npm does. This
-// script does not stop on a signal. It waits for the browser tests to stop, so
-// their own clean-up runs before the guard checks the cache, and no browser
-// test process is left without its parent.
+// This script does not stop on SIGINT or SIGTERM. It sends the signal to the
+// browser test group, waits for npm to stop, and then checks the cache.
 let interruptedBy;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     interruptedBy ??= signal;
-    run.kill(signal);
+    try {
+      process.kill(-run.pid, signal);
+    } catch (error) {
+      // ESRCH: the group has already stopped.
+      if (error?.code !== "ESRCH") throw error;
+    }
   });
 }
 
