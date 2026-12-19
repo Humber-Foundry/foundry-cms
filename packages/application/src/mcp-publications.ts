@@ -213,6 +213,18 @@ function requireReadableRevisions(
   }
 }
 
+/** The MCP answer to an approval that is missing or no longer current. */
+function approvalError(error: ContentApprovalInvalidError): McpReadError {
+  return new McpReadError(
+    error.code === "approval_not_found"
+      ? "APPROVAL_REQUIRED"
+      : "APPROVAL_STALE",
+    error.code === "approval_not_found"
+      ? "An exact current human approval is required."
+      : "The human approval is no longer current.",
+  );
+}
+
 function publicationError(
   error: unknown,
   requiredScope:
@@ -221,14 +233,7 @@ function publicationError(
 ): McpReadError {
   if (error instanceof McpReadError) return error;
   if (error instanceof ContentApprovalInvalidError) {
-    return new McpReadError(
-      error.code === "approval_not_found"
-        ? "APPROVAL_REQUIRED"
-        : "APPROVAL_STALE",
-      error.code === "approval_not_found"
-        ? "An exact current human approval is required."
-        : "The human approval is no longer current.",
-    );
+    return approvalError(error);
   }
   if (isContentPublicationIdempotencyError(error)) {
     return new McpReadError(
@@ -946,12 +951,22 @@ export function createMcpPublicationApplication({
             input.workspaceId,
           );
           if (namesPreview(input.operationId)) {
-            const scoped = await authorizedRevision(
-              principal,
-              workspaceId,
-              input.revision,
-              execution,
-            );
+            let scoped: ExactRevision;
+            try {
+              scoped = await authorizedRevision(
+                principal,
+                workspaceId,
+                input.revision,
+                execution,
+              );
+            } catch (error) {
+              // A revision with the wrong shape is refused as a stale
+              // approval, as request and schedule refuse it (#481).
+              if (error instanceof ContentApprovalInvalidError) {
+                throw approvalError(error);
+              }
+              throw error;
+            }
             scopesEvaluated = [
               requiredScope,
               ...scoped.requiredDraftScopes,

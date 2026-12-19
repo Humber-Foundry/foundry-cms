@@ -30,6 +30,7 @@ import {
   type SiteDefinition,
   type SiteDefinitionEdit,
   type SiteId,
+  type SitePage,
   isLanguageTag,
   siteDefinitionSchema,
 } from "@humber-foundry/site-definition";
@@ -1430,7 +1431,8 @@ export function createMcpDraftApplication({
    * `replayedRecordId` names the record a stored receipt was for. A receipt
    * records the revision, not the record, so a create and a duplicate rebuild
    * the id they minted while a rename, a delete and an update already know
-   * it.
+   * it. `replayedDefinition` is the draft of the replayed revision: the
+   * revision the earlier call saved.
    */
   function draftRecordMutation<Input extends McpPageMutationInput>({
     principal,
@@ -1466,6 +1468,7 @@ export function createMcpDraftApplication({
       replayedRecordId(
         workspaceId: ContentWorkspaceId,
         storageKey: string,
+        replayedDefinition: SiteDefinition,
       ): Promise<string>;
     }>) {
     return base.executeScoped({
@@ -1509,7 +1512,11 @@ export function createMcpDraftApplication({
           return {
             ...revisionResult(replayRevision),
             [recordKey]: await execution.run(() =>
-              replayedRecordId(replay.workspaceId, storageKey),
+              replayedRecordId(
+                replay.workspaceId,
+                storageKey,
+                replayRevision.definition,
+              ),
             ),
             replayed: true,
             previewArtifact: await execution.run(() =>
@@ -2531,11 +2538,23 @@ export function createMcpDraftApplication({
             replayed: saved.revision === current.revision,
           };
         },
-        replayedRecordId: async (workspaceId) => {
-          const application = await load(principal, workspaceId);
-          const current = await application.queries.getCurrent();
-          requireReadableStoredDraft(current.definition);
-          const page = findPageById(current.definition, input.pageId);
+        replayedRecordId: async (
+          _workspaceId,
+          _storageKey,
+          replayedDefinition,
+        ) => {
+          // The photo is named from the revision the earlier placement saved,
+          // not from the current draft. A replay of a success gives back that
+          // success. It never answers stale, because a stale answer makes the
+          // agent place the photo again with a new key (#481).
+          let page: SitePage | undefined;
+          try {
+            requireReadableStoredDraft(replayedDefinition);
+            page = findPageById(replayedDefinition, input.pageId);
+          } catch (error) {
+            // A revision saved in the wrong shape has no page to read.
+            if (!(error instanceof ContentRevisionStaleError)) throw error;
+          }
           if (page === undefined) {
             throw new McpReadError(
               "TEMPORARILY_UNAVAILABLE",
