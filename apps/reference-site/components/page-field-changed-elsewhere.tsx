@@ -10,8 +10,38 @@ import {
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
+  FieldAnnouncer,
   focusStaysIn,
 } from "./changed-elsewhere-notice";
+
+/**
+ * What one edit from a page field gave: the text the draft stores for the
+ * field, or why the draft refused the text. `refused` is `null` when the
+ * editor is locked: the field is then disabled, and the editor already says
+ * why.
+ */
+export type PageFieldEditResult =
+  | Readonly<{ stored: string }>
+  | Readonly<{ refused: string | null }>;
+
+/** A text the draft refused, and why (#485). */
+type RefusedText = Readonly<{ text: string; reason: string }>;
+
+/** The words after the reason while a refused text shows (#485). */
+export const notSavedYetMessage =
+  "Not saved yet. If you leave this field now, it shows your draft's text again.";
+
+/** The message while the field shows a text the draft refused (#485). */
+export function refusedWhileTypingMessage(reason: string): string {
+  return `${reason} ${notSavedYetMessage}`;
+}
+
+/** The message after the owner left a text the draft refused (#485). */
+export function refusedAfterLeavingMessage({ text, reason }: RefusedText): string {
+  return text === ""
+    ? `Not saved: an empty field. ${reason}`
+    : `Not saved: “${text}”. ${reason}`;
+}
 
 /**
  * A text field in the page field list beside the canvas: a plain text
@@ -36,8 +66,19 @@ import {
  * A field's write step can store a tidied copy of the text sent: the SEO
  * keywords, a page's name and web address, the site address. So the owner's
  * own edit is known by the text the draft stored for it, which `onChange`
- * returns, never by the text sent. The field then shows that stored text at
- * once, as before #441. This component holds no tidy rule of its own.
+ * returns, never by the text sent. This component holds no tidy rule of its
+ * own.
+ *
+ * A keystroke is never undone (#485):
+ *
+ * - While the owner is in the field, it shows what the owner typed, also
+ *   when the draft stores a tidied copy ("About " is stored as "About").
+ * - A text the draft refuses is not sent. The field keeps it, and says why
+ *   at once in its error slot. A polite status region reads that once for
+ *   each new sentence.
+ * - When the owner leaves the field, or the editor locks, the field shows
+ *   the draft's text. After a refused text, a message quotes the text that
+ *   was not saved, until the owner's next keystroke in the field.
  *
  * The message goes after the field's label, not inside it: a button inside
  * a label changes the name of the field it labels (#300). The holder takes
@@ -53,11 +94,18 @@ export function PageFieldChangedElsewhere({
   locked: boolean;
   /**
    * Sends the text to the draft. Returns the text the draft stores for the
-   * field, which can be a tidied copy of the text sent, or `null` when the
-   * draft refuses it.
+   * field, which can be a tidied copy of the text sent, or why the draft
+   * refuses it.
    */
-  onChange(value: string): string | null;
-  children(field: Readonly<{ value: string; onChange(value: string): void }>): ReactNode;
+  onChange(value: string): PageFieldEditResult;
+  children(
+    field: Readonly<{
+      value: string;
+      onChange(value: string): void;
+      /** The field's own message about a refused text, if any. */
+      message: string | undefined;
+    }>,
+  ): ReactNode;
 }) {
   const holder = useRef<HTMLDivElement>(null);
   // The control in the field that had the focus last, for the caret to go
@@ -78,6 +126,12 @@ export function PageFieldChangedElsewhere({
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   // Goes up by one each time the caret must go back into the field.
   const [caretRequest, setCaretRequest] = useState(0);
+  // The refused text the field shows while the owner is in it (#485).
+  const [refused, setRefused] = useState<RefusedText | null>(null);
+  const refusedRef = useRef(refused);
+  refusedRef.current = refused;
+  // The refused text the owner left, quoted until the next keystroke.
+  const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
 
   const ownerIsHere = (): boolean => {
     const element = holder.current;
@@ -131,24 +185,57 @@ export function PageFieldChangedElsewhere({
   }, [caretRequest]);
 
   /**
-   * Sends the text. The field shows the text the draft stored for it, as
-   * before #441. A text the draft refuses is not shown: the field keeps the
-   * text the draft holds.
+   * Sends the text, and shows it as typed (#485). Returns whether the draft
+   * took it. A text the draft refuses is kept on screen with the reason. A
+   * locked editor takes no text, and its disabled field cannot get one.
    */
   const change = (next: string): boolean => {
-    const storedText = onChange(next);
-    if (storedText === null) return false;
-    stored.current = storedText;
-    setShown(storedText);
-    return true;
+    const result = onChange(next);
+    if ("stored" in result) {
+      stored.current = result.stored;
+      setShown(next);
+      setRefused(null);
+      setNotSaved(null);
+      return true;
+    }
+    if (result.refused === null) return false;
+    setShown(next);
+    setRefused({ text: next, reason: result.refused });
+    setNotSaved(null);
+    return false;
+  };
+
+  /** The field shows the draft's text. A refused text is then quoted. */
+  const showDraftText = () => {
+    const left = refusedRef.current;
+    if (left !== null) {
+      setRefused(null);
+      setNotSaved(left);
+    }
+    setShown(latestValue.current);
   };
 
   /** The owner left the field and its button. */
   const leave = () => {
     setChangedElsewhere(false);
     stored.current = null;
-    setShown(latestValue.current);
+    showDraftText();
   };
+
+  // A lock (a conflict, a stale draft, a publication) counts as leaving: a
+  // refused text never stays in a field the owner cannot change (#485).
+  useLayoutEffect(() => {
+    if (locked && refusedRef.current !== null) showDraftText();
+    // showDraftText reads refs only, so it is left out.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locked]);
+
+  const message =
+    refused !== null
+      ? refusedWhileTypingMessage(refused.reason)
+      : notSaved !== null
+        ? refusedAfterLeavingMessage(notSaved)
+        : undefined;
 
   /**
    * The button loads the other tab's text. When the owner typed after the
@@ -159,6 +246,9 @@ export function PageFieldChangedElsewhere({
     const text = otherTabValue.current;
     if (latestValue.current !== text && !change(text)) return;
     setChangedElsewhere(false);
+    // The other tab's text replaces a refused text, if one shows (#485).
+    setRefused(null);
+    setNotSaved(null);
     setShown(text);
     setCaretRequest((request) => request + 1);
   };
@@ -183,7 +273,8 @@ export function PageFieldChangedElsewhere({
       }}
     >
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
-      {children({ value: shown, onChange: (next) => void change(next) })}
+      <FieldAnnouncer text={message ?? ""} />
+      {children({ value: shown, onChange: (next) => void change(next), message })}
       {changedElsewhere ? (
         <ChangedElsewhereNotice
           onUseOtherTabText={loadOtherTabText}

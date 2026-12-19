@@ -28,6 +28,7 @@ import {
   pageTranslationTexts,
   translationSaveChanges,
   toPageComposition,
+  siteFieldEditRefusal,
   updateEditableSiteField,
   type EditableSiteField,
   type OutOfDateTranslation,
@@ -146,7 +147,10 @@ import {
   publicationLabels,
   type PublicationRecord,
 } from "./publication-history";
-import { PageFieldChangedElsewhere } from "./page-field-changed-elsewhere";
+import {
+  PageFieldChangedElsewhere,
+  type PageFieldEditResult,
+} from "./page-field-changed-elsewhere";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
@@ -1781,19 +1785,30 @@ export function ContentEditor({
    * every language (spec #291 section 4.6).
    *
    * Returns the text the draft stores for the field, as the field list
-   * shows it, or `null` when the edit is refused. A field's write step can
-   * store a tidied copy of the text sent (#441). The text is read from the
-   * new draft the same way the field list reads it (`viewFields`).
+   * shows it. A field's write step can store a tidied copy of the text sent
+   * (#441). The text is read from the new draft the same way the field list
+   * reads it (`viewFields`).
+   *
+   * When the draft refuses the edit, it returns the sentence that says why
+   * (#485), or no sentence when the editor is locked: the fields are then
+   * disabled, and the editor already says why.
    */
-  function editInView(fieldEdit: SiteDefinitionEdit): string | null {
-    const edited = edit(
+  function editInView(fieldEdit: SiteDefinitionEdit): PageFieldEditResult {
+    const sent =
       inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
         ? fieldEdit
-        : { ...fieldEdit, language },
-      true,
-    );
+        : { ...fieldEdit, language };
+    const edited = edit(sent, true);
     if (edited === null) {
-      return null;
+      return {
+        refused: editsAreAccepted()
+          ? siteFieldEditRefusal(
+              state.workingDefinition,
+              sent,
+              installedPageComponentRegistry,
+            )
+          : null,
+      };
     }
     const view = editorLanguageView(
       edited,
@@ -1803,7 +1818,7 @@ export function ContentEditor({
     const stored = listEditableSiteFields(view).find(
       (field) => field.path === fieldEdit.path,
     )?.value;
-    return typeof stored === "string" ? stored : null;
+    return typeof stored === "string" ? { stored } : { refused: null };
   }
 
   /**
@@ -3231,9 +3246,9 @@ function EditorFieldGroups({
   editorLocked: boolean;
   /**
    * Sends one field edit. Returns the text the draft stores for the field,
-   * or `null` when the edit is refused.
+   * or why the edit is refused.
    */
-  edit(edit: SiteDefinitionEdit): string | null;
+  edit(edit: SiteDefinitionEdit): PageFieldEditResult;
   updateRichTextValidation(source: string, invalid: boolean): void;
   /** Fields with no translation in the language shown. */
   missingPaths?: ReadonlySet<string>;
@@ -3477,92 +3492,98 @@ function EditorFieldGroups({
                 // `shownValue` is the text the field shows. A text field
                 // shows the text that `PageFieldChangedElsewhere` gives it,
                 // so another tab's save does not change it under the caret
-                // (#441).
+                // (#441). `ownMessage` is the field's own message about a
+                // text the draft refused (#485). It is newer than a message
+                // from a save or a conflict, so it shows in its place.
                 const renderField = (
                   shownValue: string,
                   onTextChange: (value: string) => void,
-                ) => (
-                  <FieldWrapper
-                    key={field.path}
-                    {...highlightProps(field.path)}
-                    data-field-path={field.path}
-                    className={
-                      [
-                        hasCheck ? "editor-field" : "",
-                        missing ? "editor-field-missing" : "",
-                        highlightedPath === field.path
-                          ? "editor-field-highlight"
-                          : "",
-                      ]
-                        .filter((name) => name !== "")
-                        .join(" ") || undefined
-                    }
-                  >
-                    {fieldLabel}
-                    {fieldHint}
-                    {fieldCheck}
-                    {field.siteHrefTargets !== undefined ? (
-                      <SiteHrefField
-                        id={`${field.path}-field`}
-                        value={shownValue}
-                        targets={field.siteHrefTargets}
-                        disabled={editorLocked}
-                        invalid={Boolean(errors[field.path])}
-                        describedBy={fieldDescribedBy}
-                        onChange={onTextChange}
-                      />
-                    ) : field.values !== undefined ? (
-                      <select
-                        id={inputId}
-                        {...missingNaming}
-                        disabled={editorLocked}
-                        value={field.value}
-                        aria-invalid={Boolean(errors[field.path])}
-                        aria-describedby={fieldDescribedBy}
-                        onChange={(event) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value: event.target.value,
-                          })
-                        }
-                      >
-                        {field.values.map((value) => (
-                          <option key={value} value={value}>
-                            {value}
-                          </option>
-                        ))}
-                      </select>
-                    ) : field.multiline ? (
-                      <textarea
-                        id={inputId}
-                        rows={3}
-                        {...missingNaming}
-                        className="editor-field-textarea"
-                        disabled={editorLocked}
-                        value={shownValue}
-                        aria-invalid={Boolean(errors[field.path])}
-                        aria-describedby={fieldDescribedBy}
-                        onChange={(event) =>
-                          onTextChange(event.target.value)
-                        }
-                      />
-                    ) : (
-                      <input
-                        id={inputId}
-                        {...missingNaming}
-                        disabled={editorLocked}
-                        value={shownValue}
-                        aria-invalid={Boolean(errors[field.path])}
-                        aria-describedby={fieldDescribedBy}
-                        onChange={(event) =>
-                          onTextChange(event.target.value)
-                        }
-                      />
-                    )}
-                    {fieldError}
-                  </FieldWrapper>
-                );
+                  ownMessage?: string,
+                ) => {
+                  const errorText = ownMessage ?? errors[field.path] ?? "";
+                  return (
+                    <FieldWrapper
+                      key={field.path}
+                      {...highlightProps(field.path)}
+                      data-field-path={field.path}
+                      className={
+                        [
+                          hasCheck ? "editor-field" : "",
+                          missing ? "editor-field-missing" : "",
+                          highlightedPath === field.path
+                            ? "editor-field-highlight"
+                            : "",
+                        ]
+                          .filter((name) => name !== "")
+                          .join(" ") || undefined
+                      }
+                    >
+                      {fieldLabel}
+                      {fieldHint}
+                      {fieldCheck}
+                      {field.siteHrefTargets !== undefined ? (
+                        <SiteHrefField
+                          id={`${field.path}-field`}
+                          value={shownValue}
+                          targets={field.siteHrefTargets}
+                          disabled={editorLocked}
+                          invalid={errorText !== ""}
+                          describedBy={fieldDescribedBy}
+                          onChange={onTextChange}
+                        />
+                      ) : field.values !== undefined ? (
+                        <select
+                          id={inputId}
+                          {...missingNaming}
+                          disabled={editorLocked}
+                          value={field.value}
+                          aria-invalid={errorText !== ""}
+                          aria-describedby={fieldDescribedBy}
+                          onChange={(event) =>
+                            edit({
+                              path: field.path,
+                              format: "plainText",
+                              value: event.target.value,
+                            })
+                          }
+                        >
+                          {field.values.map((value) => (
+                            <option key={value} value={value}>
+                              {value}
+                            </option>
+                          ))}
+                        </select>
+                      ) : field.multiline ? (
+                        <textarea
+                          id={inputId}
+                          rows={3}
+                          {...missingNaming}
+                          className="editor-field-textarea"
+                          disabled={editorLocked}
+                          value={shownValue}
+                          aria-invalid={errorText !== ""}
+                          aria-describedby={fieldDescribedBy}
+                          onChange={(event) =>
+                            onTextChange(event.target.value)
+                          }
+                        />
+                      ) : (
+                        <input
+                          id={inputId}
+                          {...missingNaming}
+                          disabled={editorLocked}
+                          value={shownValue}
+                          aria-invalid={errorText !== ""}
+                          aria-describedby={fieldDescribedBy}
+                          onChange={(event) =>
+                            onTextChange(event.target.value)
+                          }
+                        />
+                      )}
+                      <small id={`${field.path}-error`}>{errorText}</small>
+                    </FieldWrapper>
+                  );
+                };
                 // A choice from a list is not text: it shows the draft's
                 // value at once.
                 if (
@@ -3578,7 +3599,7 @@ function EditorFieldGroups({
                     locked={editorLocked}
                     onChange={editText}
                   >
-                    {(text) => renderField(text.value, text.onChange)}
+                    {(text) => renderField(text.value, text.onChange, text.message)}
                   </PageFieldChangedElsewhere>
                 );
               })}
