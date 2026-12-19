@@ -942,6 +942,31 @@ describe("one campaign's screen, browser acceptance", () => {
     expect(buttonNamed(host, "Try the send again")).toBeUndefined();
   });
 
+  it("shows a send stopped because its campaign was changed while it was prepared, and no retry (#440)", async () => {
+    const changed =
+      "This campaign was not sent, because it was changed while the send " +
+      "was being prepared. Send a test, approve it, then send it again.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000443",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: changed,
+      ownerReason: changed,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${changed}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
   it("offers the retry for a send stopped because an earlier attempt may have gone out (#440)", async () => {
     const notRuledOut =
       "This campaign was not sent, because an earlier attempt to send it " +
