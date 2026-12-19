@@ -174,8 +174,11 @@ const {
   loadEditedOrPublishedDefinition,
 } = await import("./dashboard-page-context");
 const { default: OverviewPage } = await import("@/app/dash/page");
-const { default: PagesPage } = await import("@/app/dash/pages/page");
-const { default: DesignPage } = await import("@/app/dash/design/page");
+// The Pages and Design route files only return this component's element,
+// so the test calls the component itself, which reads the draft.
+const { DashboardWorkspacePage } = await import(
+  "@/components/dashboard-workspace-page"
+);
 const { default: MediaPage } = await import("@/app/dash/media/page");
 const { default: BlogPage } = await import("@/app/dash/blog/page");
 const { default: NewBlogPostPage } = await import("@/app/dash/blog/new/page");
@@ -358,8 +361,24 @@ const pages: ReadonlyArray<
   readonly [route: string, run: () => Promise<unknown>, expected: string]
 > = [
   ["/dash", () => OverviewPage({ searchParams: searchParams() }), "page"],
-  ["/dash/pages", () => PagesPage({ searchParams: searchParams() }), "page"],
-  ["/dash/design", () => DesignPage({ searchParams: searchParams() }), "page"],
+  [
+    "/dash/pages",
+    () =>
+      DashboardWorkspacePage({
+        destination: "pages",
+        searchParams: searchParams(),
+      }),
+    "page",
+  ],
+  [
+    "/dash/design",
+    () =>
+      DashboardWorkspacePage({
+        destination: "design",
+        searchParams: searchParams(),
+      }),
+    "page",
+  ],
   ["/dash/media", () => MediaPage({ searchParams: searchParams() }), "page"],
   ["/dash/blog", () => BlogPage({ searchParams: searchParams() }), "page"],
   // The blog writing screens send an older-schema draft to the posts list,
@@ -392,7 +411,11 @@ const pages: ReadonlyArray<
     "/dash/campaigns/<id>",
     () =>
       CampaignPage({
-        params: Promise.resolve({ campaignId: "campaign_one" }),
+        // A campaign id is a UUID. Any other id is a missing page, which
+        // would end the request before the draft is read.
+        params: Promise.resolve({
+          campaignId: "00000000-0000-4000-8000-000000000493",
+        }),
         searchParams: searchParams(),
       }),
     "page",
@@ -448,20 +471,22 @@ describe.each([
         schemaVersion: referenceSiteDefinition.schemaVersion,
         baseRevision: 0,
       } as const;
+      // Each write starts only when the one before it has answered, so no
+      // refusal is left waiting unhandled.
       const writes = [
-        application.commands.save({
+        () => application.commands.save({
           ...command,
           edits: [
             { path: "site.name", value: "Renamed site", format: "plainText" },
           ],
           idempotencyKey: "old-shape-read-save-0001",
         }),
-        application.commands.deletePage({
+        () => application.commands.deletePage({
           ...command,
           pageId: "page_about",
           idempotencyKey: "old-shape-read-delete-0001",
         }),
-        application.commands.changeLanguageSettings({
+        () => application.commands.changeLanguageSettings({
           ...command,
           change: { kind: "add_language", language: "fr" },
           idempotencyKey: "old-shape-read-language-0001",
@@ -470,7 +495,7 @@ describe.each([
 
       for (const write of writes) {
         expect(
-          await write.then(
+          await write().then(
             () => "saved",
             (error: unknown) =>
               error instanceof Error ? error.name : String(error),

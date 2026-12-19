@@ -348,4 +348,47 @@ describe.each([
       ).toBe("not found");
     });
   });
+
+  describe("a current-version draft with the right shape", () => {
+    // The check that refuses a draft with the wrong shape must leave every
+    // readable draft alone. A draft under an older version gets the missing
+    // page already, before this check, because it is not current.
+    let bookmark: string;
+    const params = <Extra extends object>(extra: Extra = {} as Extra) =>
+      Promise.resolve({ workspaceId: String(workspaceId), revision: "0", ...extra });
+    const searchParams = () =>
+      Promise.resolve({ capability: "capability", bookmark });
+
+    async function storeReadableDraft() {
+      bookmark = await storeDraft(
+        await createStore({
+          definition: structuredClone(siteWithPosts) as Record<string, any>,
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+        }),
+      );
+    }
+
+    it("the draft preview of a blog post is drawn", async () => {
+      await storeReadableDraft();
+
+      expect(
+        await answer(() =>
+          BlogPostPreview({
+            params: params({ slug: postSlug }),
+            searchParams: searchParams(),
+          }),
+        ),
+      ).toBe("page");
+    });
+
+    it("the draft preview of the home page is drawn", async () => {
+      await storeReadableDraft();
+
+      expect(
+        await answer(() =>
+          HomePreview({ params: params(), searchParams: searchParams() }),
+        ),
+      ).toBe("page");
+    });
+  });
 });
