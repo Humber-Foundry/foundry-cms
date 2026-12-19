@@ -8,6 +8,7 @@ import {
 } from "./deterministic-hash";
 import {
   campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
   campaignRevisionHasLinkThatCannotOpen,
   renderCampaignRevision,
 } from "./campaign-renderer";
@@ -1056,8 +1057,7 @@ export const bulkSendLinkCannotOpenReason = "bulk_send_link_cannot_open";
  * It is the same text the Owner reads when the check refuses them while
  * present. After a save, a new send replaces the blocked one (#440).
  */
-export const bulkSendLinkCannotOpenSentence =
-  "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+export const bulkSendLinkCannotOpenSentence = campaignLinkCannotOpenSentence;
 
 /**
  * The reason a send that was being prepared ends `blocked` when the Owner
