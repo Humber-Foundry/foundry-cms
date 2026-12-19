@@ -112,12 +112,13 @@ describe("the development photo delete check with a stored draft that is not the
 
     const { refusal, logged } = await deletePhoto(media, photo);
 
+    // The photo first, so a run on older code still shows whether it stayed.
+    expect(await media.queries.getAsset(photo)).not.toBeNull();
     expect(refusal).toMatchObject({
       message: "media_asset_referenced",
       usages: [{ kind: "draft" }],
     });
     expect(logged).toEqual([]);
-    expect(await media.queries.getAsset(photo)).not.toBeNull();
   });
 
   it.each([
@@ -133,12 +134,14 @@ describe("the development photo delete check with a stored draft that is not the
 
       const { refusal, logged } = await deletePhoto(media, photo);
 
+      // The photo first, so a run on older code still shows whether it
+      // stayed.
+      expect(await media.queries.getAsset(photo)).not.toBeNull();
       expect(refusal).toMatchObject({
         message: "media_asset_referenced",
         usages: [{ kind: "unreadable_draft", owner: "you" }],
       });
       expect(logged).toEqual([["stored_draft_unreadable", { reason }]]);
-      expect(await media.queries.getAsset(photo)).not.toBeNull();
     },
   );
 

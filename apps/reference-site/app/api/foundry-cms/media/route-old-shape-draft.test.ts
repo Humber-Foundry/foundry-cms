@@ -319,16 +319,17 @@ describe("photo delete with a stored draft that is not the current shape (#493)"
       assetId: photo,
     });
 
-    expect(answer).toEqual({
+    // The photo first, so a run on older code still shows whether it stayed.
+    await expectPhotoKept(before);
+    expect({ status: answer.status, body: answer.body }).toEqual({
       status: 409,
       body: {
         error: "media_asset_referenced",
         references: 1,
         usages: ["your_draft"],
       },
-      logged: [],
     });
-    await expectPhotoKept(before);
+    expect(answer.logged).toEqual([]);
   });
 
   it.each([
@@ -348,16 +349,18 @@ describe("photo delete with a stored draft that is not the current shape (#493)"
         assetId: photo,
       });
 
-      expect(answer).toEqual({
+      // The photo first, so a run on older code still shows whether it
+      // stayed.
+      await expectPhotoKept(before);
+      expect({ status: answer.status, body: answer.body }).toEqual({
         status: 409,
         body: {
           error: "media_asset_referenced",
           references: 1,
           usages: ["your_unreadable_draft"],
         },
-        logged: [["stored_draft_unreadable", { reason }]],
       });
-      await expectPhotoKept(before);
+      expect(answer.logged).toEqual([["stored_draft_unreadable", { reason }]]);
     },
   );
 
