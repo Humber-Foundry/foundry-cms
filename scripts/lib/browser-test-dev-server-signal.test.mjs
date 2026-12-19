@@ -13,6 +13,8 @@ const fixture = fileURLToPath(
 );
 
 // Process groups this file started, so a failed test leaves nothing running.
+// A group that a probe saw gone leaves this set at once: its ID can be given to
+// a new group, and the clean-up must not signal that group.
 const startedGroups = new Set();
 
 afterEach(() => {
@@ -46,14 +48,18 @@ function startScript(mode) {
     script.on("exit", (code, signal) => done({ code, signal, output }));
   });
   const ready = new Promise((done, fail) => {
-    script.stdout.on("data", () => {
+    // Tracks the group once only. Later output must not track it again after
+    // a probe saw it gone.
+    const trackGroupWhenReady = () => {
       const match = /^ready (\d+) (\d+)$/m.exec(output);
       if (match) {
+        script.stdout.off("data", trackGroupWhenReady);
         const [port, group] = [Number(match[1]), Number(match[2])];
         startedGroups.add(group);
         done({ port, group });
       }
-    });
+    };
+    script.stdout.on("data", trackGroupWhenReady);
     exited.then(() => fail(new Error(`The script stopped before it was ready:\n${output}`)));
   });
   return { script, ready, exited };
@@ -64,7 +70,10 @@ function groupIsRunning(group) {
     process.kill(-group, 0);
     return true;
   } catch (error) {
-    if (error.code === "ESRCH") return false;
+    if (error.code === "ESRCH") {
+      startedGroups.delete(group);
+      return false;
+    }
     throw error;
   }
 }
@@ -193,5 +202,17 @@ describe("a browser test script with a dev server from the helper", () => {
     expect(result, result.output).toMatchObject({ code: 4, signal: null });
     expect(await groupStops(group)).toBe(true);
     expect(await portIsFree(port)).toBe(true);
+  });
+
+  it("forgets a group for the clean-up once a probe saw it gone, and later output does not track it again", async () => {
+    const { script, ready, exited } = startScript("pass");
+    const { group } = await ready;
+    await exited;
+
+    expect(await groupStops(group)).toBe(true);
+    expect(startedGroups.has(group)).toBe(false);
+
+    script.stdout.emit("data", Buffer.from("more output\n"));
+    expect(startedGroups.has(group)).toBe(false);
   });
 });
