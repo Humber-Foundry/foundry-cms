@@ -13,10 +13,12 @@ import {
   type ContentRevisionStore,
   type ContentWorkspaceId,
   type MediaAssetStore,
+  sha256CanonicalJson,
 } from "@humber-foundry/application";
 import {
   homePage,
   referenceSiteDefinition,
+  repeatedSectionIdRefusalKey,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -290,6 +292,61 @@ describe.each([
       ).resolves.toBeNull();
     }
 
+    /**
+     * Stores revision 1 as an earlier release did, before saves refused a
+     * repeated section id (ADR-0072): the home page repeats the
+     * call-to-action section. Revision 0 stays clean, so a check of the
+     * editor's base alone passes, and only the current revision refuses.
+     */
+    async function storeEarlierReleaseRevision() {
+      const store = stores.content();
+      const clean = await store.getCurrent();
+      const definition = {
+        ...clean.definition,
+        pages: clean.definition.pages.map((page) =>
+          page.id === home.id
+            ? {
+                ...page,
+                sections: [...page.sections, structuredClone(callToAction)],
+              }
+            : page,
+        ),
+      } as SiteDefinition;
+      await store.persist({
+        baseRevision: clean.revision,
+        idempotencyKey: "earlier-release-save-0001",
+        requestHash: "earlier-release-request",
+        revision: {
+          workspaceId: clean.workspaceId,
+          createdAt: clean.createdAt,
+          createdBy: clean.createdBy,
+          revision: clean.revision + 1,
+          definition,
+          inputs: {
+            ...clean.inputs,
+            contentHash: await sha256CanonicalJson(definition),
+          },
+        },
+        blogArtifacts: [],
+      });
+    }
+
+    /** The refusal the shared check gives for a repeated section id. */
+    async function expectRepeatedSectionIdRefusal(response: Response) {
+      expect(response.status).toBe(422);
+      const body = (await response.json()) as {
+        error: string;
+        fields: Record<string, string>;
+      };
+      expect(body.error).toBe("validation_failed");
+      expect(Object.keys(body.fields)).toStrictEqual([
+        repeatedSectionIdRefusalKey,
+      ]);
+      expect(body.fields[repeatedSectionIdRefusalKey]).toContain(
+        callToAction.id,
+      );
+    }
+
     beforeEach(() => {
       loseNextDraftWrite = false;
       stores = createStores();
@@ -298,7 +355,11 @@ describe.each([
         contentApplication(createContentActorId(actor));
     });
 
-    it("refuses a replace on a page another tab deleted, and writes no media row", async () => {
+    it("refuses a replace on a photo slot outside the home page, and writes no media row", async () => {
+      // This route binds home page photos only. The About photo slot is
+      // refused by that rule, before the shared draft check runs, whether
+      // or not the About page still exists. The draft check on the current
+      // revision is proved by the "only the current revision" cases below.
       await openDraft(withAbout);
       await contentApplication().commands.deletePage({
         actorId,
@@ -318,7 +379,10 @@ describe.each([
         contentBaseRevision: 0,
       });
 
-      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "validation_failed",
+      });
       expect(await mediaStoreState(aboutHero)).toStrictEqual(before);
       expect(before.head).toBeNull();
       await expectNoReceipt("replace-on-deleted-page-0001");
@@ -337,15 +401,16 @@ describe.each([
         contentBaseRevision: 0,
       });
 
-      expect(response.status).toBe(422);
+      await expectRepeatedSectionIdRefusal(response);
       expect(await mediaStoreState(homeHero)).toStrictEqual(before);
       await expectNoReceipt("replace-on-repeated-id-0001");
       expect((await contentApplication().queries.getCurrent()).revision).toBe(0);
     });
 
-    it("refuses a crop on a page another tab deleted, and writes no media row", async () => {
-      // An agent placed a photo on the About page. The editor then crops it,
-      // after another tab deleted the page.
+    it("refuses a crop on a photo slot outside the home page, and writes no media row", async () => {
+      // An agent placed a photo on the About page, and another tab then
+      // deleted the page. This route binds home page photos only, so the
+      // crop is refused by that rule, before the shared draft check runs.
       await openDraft(withAbout);
       const placed = await mediaApplication().commands.replaceOccurrence({
         actorId,
@@ -392,7 +457,10 @@ describe.each([
         crop: { x: 0, y: 0, width: 0.5, height: 0.5 },
       });
 
-      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "validation_failed",
+      });
       expect(await mediaStoreState(aboutHero)).toStrictEqual(before);
       expect(before.head?.revision).toBe(placed.revision);
       await expectNoReceipt("crop-on-deleted-page-0001");
@@ -421,11 +489,65 @@ describe.each([
         crop: { x: 0, y: 0, width: 0.5, height: 0.5 },
       });
 
-      expect(response.status).toBe(422);
+      await expectRepeatedSectionIdRefusal(response);
       expect(await mediaStoreState(homeHero)).toStrictEqual(before);
       await expectNoReceipt("crop-on-repeated-id-0001");
       expect((await contentApplication().queries.getCurrent()).revision).toBe(0);
     });
+    it("refuses a replace when only the current revision repeats a section id, and writes no media row", async () => {
+      // The editor read revision 0, which is clean. The current revision,
+      // stored by an earlier release, repeats a section id. Checking the
+      // editor's base alone would pass, the photo store would be written,
+      // and the save would then be refused when it rebases onto revision 1.
+      await openDraft(referenceSiteDefinition);
+      await storeEarlierReleaseRevision();
+      const before = await mediaStoreState(homeHero);
+
+      const response = await send("replace-current-repeats-id-0001", {
+        operation: "replace",
+        occurrenceId: homeHero,
+        assetId,
+        baseRevision: 0,
+        contentBaseRevision: 0,
+      });
+
+      await expectRepeatedSectionIdRefusal(response);
+      expect(await mediaStoreState(homeHero)).toStrictEqual(before);
+      expect(before.head).toBeNull();
+      expect(before.audit).toStrictEqual([]);
+      await expectNoReceipt("replace-current-repeats-id-0001");
+      expect((await contentApplication().queries.getCurrent()).revision).toBe(1);
+    });
+
+    it("refuses a crop when only the current revision repeats a section id, and writes no media row", async () => {
+      await openDraft(referenceSiteDefinition);
+      const placed = await mediaApplication().commands.replaceOccurrence({
+        actorId,
+        workspaceId,
+        occurrenceId: homeHero,
+        assetId,
+        baseRevision: 0,
+        idempotencyKey: "earlier-home-photo-0002",
+      });
+      await storeEarlierReleaseRevision();
+      const before = await mediaStoreState(homeHero);
+
+      const response = await send("crop-current-repeats-id-0001", {
+        operation: "crop",
+        occurrenceId: homeHero,
+        baseRevision: placed.revision,
+        contentBaseRevision: 0,
+        crop: { x: 0, y: 0, width: 0.5, height: 0.5 },
+      });
+
+      await expectRepeatedSectionIdRefusal(response);
+      expect(await mediaStoreState(homeHero)).toStrictEqual(before);
+      expect(before.head?.revision).toBe(placed.revision);
+      expect(before.audit).toHaveLength(1);
+      await expectNoReceipt("crop-current-repeats-id-0001");
+      expect((await contentApplication().queries.getCurrent()).revision).toBe(1);
+    });
+
     it("still recovers a replace whose draft write was lost, through the replay receipt", async () => {
       // The editor's recovery path: the photo store took the replace, the
       // draft write was lost, and the editor asks again for the same
