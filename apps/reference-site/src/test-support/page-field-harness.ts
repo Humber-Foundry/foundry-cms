@@ -292,12 +292,32 @@ export function otherNavLabelInput(host: HTMLElement): HTMLInputElement {
 }
 
 /**
+ * The text control of a side-panel field of the selected section. The side
+ * panel shows these fields only while a section is selected.
+ */
+export function sidePanelTextControl(
+  host: HTMLElement,
+  path: string,
+): HTMLInputElement | HTMLTextAreaElement {
+  const control = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `.editor-side [data-field-path="${path}"] input, .editor-side [data-field-path="${path}"] textarea`,
+  );
+  if (control === null) throw new Error(`no side panel field ${path}`);
+  return control;
+}
+
+/**
  * Counts the saves of `path` since `mark` (an index into the route's save
  * bodies). Autosave sends every unsaved change of the draft in one save, so
  * a count is only sure when no save can still come. So this first makes one
  * save that the test can see: it types "?" in the second navigation label
  * and waits until the route stores it. Any change to `path` that was not
  * sent yet goes in that same save, and is counted.
+ *
+ * `controlField` is optional. When a test gives it, the control save types
+ * in that side-panel field of the selected section, in place of the second
+ * navigation label. The navigation label is in the page field list, which
+ * shows only while no section is selected (#488).
  */
 export async function savesOfPathSince(
   host: HTMLElement,
@@ -305,16 +325,22 @@ export async function savesOfPathSince(
   language: Language,
   mark: number,
   path: string,
+  controlField?: string,
 ): Promise<number> {
-  const input = otherNavLabelInput(host);
+  const input =
+    controlField === undefined
+      ? otherNavLabelInput(host)
+      : sidePanelTextControl(host, controlField);
   await userEvent.click(input);
   input.setSelectionRange(input.value.length, input.value.length);
   await userEvent.keyboard("?");
   const typed = input.value;
   expect(typed.endsWith("?")).toBe(true);
   await waitFor(
-    () => fieldText(route.stored(), otherNavLabel, language) === typed,
-    "the control save of the second navigation label",
+    () => fieldText(route.stored(), controlField ?? otherNavLabel, language) === typed,
+    controlField === undefined
+      ? "the control save of the second navigation label"
+      : `the control save of ${controlField}`,
   );
   return route
     .bodies()

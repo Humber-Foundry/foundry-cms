@@ -3,11 +3,6 @@ import { page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 
-// Puck's own styles, as the editor loads them (app/dash/layout.tsx), so the
-// canvas has the Owner's layout. The step that ends a section selection
-// clicks an empty part of Puck's canvas holder, which these styles give.
-import "@puckeditor/core/no-external.css";
-
 import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
@@ -70,6 +65,9 @@ const heroEyebrow = "section_hero.eyebrow";
 const heroSummary = "section_hero.summary";
 const contactTitle = "section_contact.title";
 const storyTitle = "section_story.props.title";
+// The story section's image description. It is a side-panel field: the
+// canvas does not edit it (foundry/page-components.tsx, inlineEditedTextFields).
+const storyImageAlt = "section_story.props.imageAlt";
 
 /** The installed site with a registered story section after the hero. */
 function withStory(site: SiteDefinition): SiteDefinition {
@@ -118,6 +116,7 @@ function startSite(language: Language): SiteDefinition {
     [heroSummary, "Apportez vos notes, nous faisons le reste."],
     [contactTitle, "Parlons de votre projet"],
     [storyTitle, "Comment ça marche"],
+    [storyImageAlt, "Une présentatrice écrit au tableau."],
   ];
   return french.reduce(
     (draft, [path, text]) => withFieldText(draft, path, "fr", text),
@@ -240,58 +239,82 @@ async function clickInto(host: HTMLElement, fieldPath: string): Promise<HTMLElem
 }
 
 /**
- * Ends the section selection the way the Owner does on a desktop screen: a
- * real click on an empty part of the canvas, outside every section. Puck's
- * canvas holder then clears the selection. The page field list beside the
- * canvas shows only while no section is selected, and the save count types
- * in it.
+ * Selects the story section the way the Owner does: a real click on a part
+ * of the section that is not a canvas text. Puck selects the section, and
+ * the side panel shows the story's image description field.
  *
- * The canvas text must be left already, so this click is never the leave,
- * the save or the restore that a test checks. The check below fails the
- * test when the text still has the caret.
+ * In the canvas, Puck turns off pointer events inside a section, except for
+ * canvas texts and other controls. So the click point must hit the section
+ * element itself, and nothing in it.
  */
-async function endSectionSelection(host: HTMLElement, fieldPath: string): Promise<void> {
+async function selectStorySection(host: HTMLElement): Promise<void> {
+  const canvas = canvasOf(host);
+  const section = canvas?.querySelector<HTMLElement>('[data-puck-component="section_story"]');
+  if (canvas === null || canvas === undefined || section === null || section === undefined) {
+    throw new Error("no story section in the canvas");
+  }
+  section.scrollIntoView({ block: "center" });
+  const view = canvas.defaultView;
+  if (view === null) throw new Error("no canvas window");
+  const box = section.getBoundingClientRect();
+  const top = Math.max(box.top, 0);
+  const bottom = Math.min(box.bottom, view.innerHeight);
+  const left = Math.max(box.left, 0);
+  const right = Math.min(box.right, view.innerWidth);
+  // Points on a grid inside the part of the section that shows.
+  const points: Array<readonly [number, number]> = [];
+  for (let row = 1; row < 10; row += 1) {
+    for (let column = 1; column < 10; column += 1) {
+      points.push([
+        left + ((right - left) * column) / 10,
+        top + ((bottom - top) * row) / 10,
+      ]);
+    }
+  }
+  const point = points.find(([x, y]) => {
+    const hit = canvas.elementFromPoint(x, y);
+    return (
+      hit === section &&
+      hit.closest("[data-puck-overlay-portal], [data-inline-edit]") === null
+    );
+  });
+  if (point === undefined) throw new Error("no part of the story section to click");
+  const [x, y] = point;
+  step("story selected", {
+    x: Math.round(x - box.left),
+    y: Math.round(y - box.top),
+    target: canvas.elementFromPoint(x, y)?.tagName ?? null,
+  });
+  await userEvent.click(section, { position: { x: x - box.left, y: y - box.top } });
+  await waitFor(
+    () => host.querySelector(`.editor-side [data-field-path="${storyImageAlt}"] textarea`) !== null,
+    "the story's image description field in the side panel",
+  );
+}
+
+/**
+ * Counts the saves of a canvas text since `mark`. The control save types in
+ * the story's image description, a side-panel field. The page field list
+ * (and so the default control field) shows only while no section is
+ * selected, and a click on a canvas text selects its section. On a desktop,
+ * the Owner has no sure way back to that list (#512).
+ *
+ * The canvas text must be left already, so the clicks that select the story
+ * and type the control character are never the leave, the save or the
+ * restore that a test checks. The check below fails the test when the text
+ * still has the caret.
+ */
+async function savesOfCanvasTextSince(
+  host: HTMLElement,
+  route: FakeRevisionsRoute,
+  language: Language,
+  mark: number,
+  fieldPath: string,
+): Promise<number> {
   const text = requireCanvasText(host, fieldPath);
   expect(text.ownerDocument.activeElement).not.toBe(text);
-  if (host.querySelector(".editor-side-page") === null) {
-    // Puck's canvas holder (its class is "_PuckCanvas_…"). Its click
-    // handler clears the selection when the click lands on no section and
-    // no drop zone.
-    const holder = host.querySelector<HTMLElement>('[class*="_PuckCanvas_"]');
-    if (holder === null) throw new Error("no canvas holder");
-    const box = holder.getBoundingClientRect();
-    const corners: ReadonlyArray<readonly [number, number]> = [
-      [3, box.height - 3],
-      [box.width - 3, box.height - 3],
-      [3, 3],
-      [box.width - 3, 3],
-    ];
-    // An empty part: in the holder, and not the canvas frame, a control, or
-    // a section.
-    const empty = corners.find(([x, y]) => {
-      const hit = document.elementFromPoint(box.left + x, box.top + y);
-      return (
-        hit !== null &&
-        holder.contains(hit) &&
-        hit.closest(
-          "iframe, button, a, input, select, textarea, [data-puck-component], [data-puck-dropzone]",
-        ) === null
-      );
-    });
-    if (empty === undefined) throw new Error("no empty part of the canvas to click");
-    const [x, y] = empty;
-    step("selection ends", {
-      fieldPath,
-      x: Math.round(x),
-      y: Math.round(y),
-      target: document.elementFromPoint(box.left + x, box.top + y)?.className ?? null,
-    });
-    await userEvent.click(holder, { position: { x, y } });
-  }
-  await waitFor(
-    () => host.querySelector(".editor-side-page") !== null,
-    "the page field list beside the canvas",
-  );
+  await selectStorySection(host);
+  return savesOfPathSince(host, route, language, mark, fieldPath, storyImageAlt);
 }
 
 /** Selects all of the text that has the caret, and deletes it. */
@@ -398,8 +421,7 @@ describe.each([
       "the new title to be saved",
     );
     expectNoMessage(editor.host, heroTitle);
-    await endSectionSelection(editor.host, heroTitle);
-    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(1);
     expect(savedValues(route, heroTitle).some((value) => value.trim() === "")).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
@@ -437,8 +459,7 @@ describe.each([
       await userEvent.keyboard("{Escape}");
       await waitFor(() => shown(editor.host, path) === before, "the draft's text after Escape");
 
-      await endSectionSelection(editor.host, path);
-      expect(await savesOfPathSince(editor.host, route, language, mark, path)).toBe(0);
+      expect(await savesOfCanvasTextSince(editor.host, route, language, mark, path)).toBe(0);
       expect(fieldText(route.stored(), path, language)).toBe(before);
       expect(await recoveryHoldsBlank(workspaceId, path)).toBe(false);
       await clearContentEditorOutbox(workspaceId);
@@ -458,8 +479,7 @@ describe.each([
     await userEvent.keyboard("{Enter}");
     await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
     await expectMessage(editor.host, heroTitle, afterLeaving("   ", blankText));
-    await endSectionSelection(editor.host, heroTitle);
-    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -499,8 +519,7 @@ describe.each([
     // The button puts the caret back in the text. The Owner then leaves it.
     // The button dropped the typing, so leaving sends nothing.
     requireCanvasText(editor.host, heroTitle).blur();
-    await endSectionSelection(editor.host, heroTitle);
-    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -521,8 +540,7 @@ describe.each([
     await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
     expect(changedMessage(editor.host, heroTitle)).toBeNull();
 
-    await endSectionSelection(editor.host, heroTitle);
-    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -605,8 +623,7 @@ describe.each([
     expectNoMessage(editor.host, heroTitle);
     expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
 
-    await endSectionSelection(editor.host, heroTitle);
-    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
