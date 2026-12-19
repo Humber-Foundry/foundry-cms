@@ -1828,8 +1828,8 @@ describe.each([
       await settle();
       recordCues("canvas, when the conflict starts", earlier, editor.host);
 
-      // The canvas text can still take the caret in the conflict. A
-      // keystroke there starts no save and stores nothing.
+      // The canvas text is locked in the conflict (#462). A change made to
+      // it by script still starts no save and stores nothing.
       const savesInConflict = route.saves();
       const inConflict = canvasText(editor.host, title)!;
       inConflict.focus();

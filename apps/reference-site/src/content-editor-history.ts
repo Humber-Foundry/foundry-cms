@@ -441,8 +441,10 @@ function withLocalSectionLanguages(
 /**
  * The conflicts between a draft and a revision saved elsewhere: page
  * structure first; text and translations only when the structure agrees.
+ * The editor calls this same function before it applies another tab's
+ * save, so it knows a conflict will lock the canvas (#462).
  */
-function concurrentConflicts(
+export function concurrentConflicts(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent?: SiteDefinition,
