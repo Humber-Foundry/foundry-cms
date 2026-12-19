@@ -16,7 +16,7 @@ import {
   type Translations,
 } from "./index";
 import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
-import { requireUniqueSectionIds } from "./section-ids";
+import { RepeatedSectionIdError, requireUniqueSectionIds } from "./section-ids";
 import {
   designContract,
   designTokenFieldPath,
@@ -1720,7 +1720,14 @@ export function requireUniqueSiteFieldPaths(
   // A repeated section id is the usual cause of a repeated field path. It is
   // refused first, so the Owner reads which id and which pages to fix
   // (ADR-0072).
-  requireUniqueSectionIds(definition);
+  try {
+    requireUniqueSectionIds(definition);
+  } catch (error) {
+    if (error instanceof RepeatedSectionIdError) throw error;
+    // Any other fault is a shape fault, for example a draft in the pre-1.7.0
+    // `home` shape, which has no `pages` list. The validator reports it
+    // (#459).
+  }
   try {
     editableFieldBindings(definition, pageComponents);
   } catch (error) {
