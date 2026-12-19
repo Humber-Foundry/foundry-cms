@@ -159,6 +159,9 @@ function fixture(
       previewId: string | null;
     }>
   >();
+  // The replay count of each success receipt, keyed as `successes`. As D1
+  // (replay_count), each replay of a success adds one.
+  const replayCounts = new Map<string, number>();
   const recordSuccess = (
     audit: JoinedMcpMutationAudit,
     result: JoinedMcpMutationResult,
@@ -301,6 +304,7 @@ function fixture(
               "The idempotency key was already used for different input.",
             );
           }
+          replayCounts.set(key, (replayCounts.get(key) ?? 0) + 1);
           audit.push(`${event.operation}:allowed`);
           return {
             state: "succeeded" as const,
@@ -520,6 +524,7 @@ function fixture(
     audit,
     auditEvents,
     failureEvents,
+    replayCounts,
     driftDeployment() {
       deploymentCurrent = false;
     },
@@ -5558,10 +5563,11 @@ describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", ()
     expect(opened.fixtureValue.mediaCalls).not.toContain("placeMediaOccurrence");
   });
 
-  it("refuses the replay of an earlier foundry.media.place as stale when the draft now has the old shape", async () => {
-    // The replay of a placement that succeeded reads the page of the current
-    // draft to name the placed photo. If the stored draft now has the old
-    // shape, that read must be refused as stale, not fail with a TypeError.
+  it("answers the replay of an earlier foundry.media.place from its own revision when the draft now has the old shape", async () => {
+    // A replay of a placement that succeeded must give back that success. A
+    // stale answer would tell the agent to place the photo again with a new
+    // key. The replay names the placed photo from the revision the placement
+    // saved, which has the current shape, and not from the current draft.
     const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
     const principalValue = fixtureValue.activePrincipal;
     const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
@@ -5579,8 +5585,13 @@ describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", ()
       slot: "hero",
       assetId: "asset_open_day",
     } as const;
-    await fixtureValue.application.placeMedia(principalValue, request, context);
+    const placed = resultOf<Record<string, unknown>>(
+      await fixtureValue.application.placeMedia(principalValue, request, context),
+    );
     const placements = [...fixtureValue.placements];
+    const audit = [...fixtureValue.audit];
+    const auditEvents = [...fixtureValue.auditEvents];
+    const failureEvents = [...fixtureValue.failureEvents];
     // The revision the replay names is still stored. Only the current draft
     // is read in the old shape.
     const placedDraft = fixtureValue.workspaces.get(workspaceId)!;
@@ -5598,13 +5609,22 @@ describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", ()
       },
     });
 
-    await expect(
-      fixtureValue.application.placeMedia(principalValue, request, context),
-    ).rejects.toMatchObject({
-      code: "STALE_REVISION",
-      reason: mcpDraftBaseOutdatedReason,
+    const replayed = resultOf<Record<string, unknown>>(
+      await fixtureValue.application.placeMedia(principalValue, request, context),
+    );
+
+    expect(replayed).toMatchObject({
+      replayed: true,
+      revision: placed.revision,
+      occurrenceId: placed.occurrenceId,
     });
     expect(fixtureValue.placements).toEqual(placements);
+    // The replay writes only what every replay of a success writes: one more
+    // on the receipt's replay count, and one "allowed" audit row.
+    expect([...fixtureValue.replayCounts.values()]).toEqual([1]);
+    expect(fixtureValue.audit).toEqual([...audit, "foundry.media.place:allowed"]);
+    expect(fixtureValue.auditEvents).toEqual(auditEvents);
+    expect(fixtureValue.failureEvents).toEqual(failureEvents);
   });
 
   it("refuses foundry.preview.prepare as stale and prepares no preview", async () => {

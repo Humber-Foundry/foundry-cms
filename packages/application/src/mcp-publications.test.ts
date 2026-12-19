@@ -1433,5 +1433,36 @@ describe("MCP publication orchestration", () => {
         }),
       ]);
     });
+
+    it("refuses foundry.publication.status for a preview with APPROVAL_STALE", async () => {
+      // A review that would be answered if the draft scopes could be read.
+      const { application, readAudit } = await fixture({
+        initialDefinition: olderShape(),
+        previewReview: {
+          previewId,
+          connectionId: principal.connectionId,
+          workspaceId,
+          revision: 0,
+          state: "approved",
+          approvalId,
+          reviewNote: null,
+        },
+      });
+
+      await expect(
+        application.publicationStatus(
+          principal,
+          { workspaceId, revision: 0, operationId: previewId },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "APPROVAL_STALE" });
+      expect(readAudit).toEqual([
+        expect.objectContaining({
+          operation: "foundry.publication.status",
+          outcome: "denied",
+          reason: "APPROVAL_STALE",
+        }),
+      ]);
+    });
   });
 });

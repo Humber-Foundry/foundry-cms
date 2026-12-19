@@ -7,6 +7,7 @@ import {
 import {
   createContentActorId,
   createInMemoryMediaSourceStore,
+  sha256CanonicalJson,
   createMediaAssetApplication,
   createMediaAssetId,
   mcpContentDraftScope,
@@ -20,6 +21,7 @@ import { installedSiteDefinition } from "../foundry/site-definition";
 import { createD1MediaAssetStore } from "./d1-media-asset-store";
 import { createMcpProductionApplications } from "./mcp-production-runtime";
 import type { PrivateMediaBucket } from "./r2-media-source-store";
+import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 
 vi.mock("server-only", () => ({}));
@@ -500,6 +502,92 @@ describe("each joined MCP write tool records one receipt and one audit row in D1
           allowedAudit: 2,
           deniedAudit: 0,
         });
+    });
+
+    it("replays a same-key retry as its success when the current draft now has the pre-1.7.0 home shape (#481)", async () => {
+      // A replay of a placement that succeeded must give back that success.
+      // A stale answer would make the agent place the photo again with a new
+      // key. The replay reads the revision the placement saved, not the
+      // current draft.
+      const { workspaceId } = await openDraft();
+      const assetId = await uploadPhoto();
+      const first = resultOf<{ revision: number; occurrenceId: string }>(
+        await place(workspaceId, assetId),
+      );
+      const mediaAfterFirst = await mediaRows();
+      // An older release then saved the draft in the old shape on top of the
+      // placement: a new current revision with no `pages` list.
+      const placedRow = (await database
+        .prepare(
+          `SELECT definition_json FROM content_revisions
+           WHERE workspace_id = ?1 AND revision = ?2`,
+        )
+        .bind(workspaceId, first.revision)
+        .first<{ definition_json: string }>())!;
+      const oldShape = withLegacyHomeShape(
+        JSON.parse(placedRow.definition_json),
+      );
+      const oldShapeHash = await sha256CanonicalJson(oldShape);
+      await database.batch([
+        database
+          .prepare(
+            `INSERT INTO content_revisions (
+               workspace_id, revision, definition_json, content_hash,
+               schema_version, renderer_version, production_base,
+               request_hash, created_at, created_by
+             )
+             SELECT workspace_id, revision + 1, ?3, ?4, schema_version,
+                    renderer_version, production_base,
+                    'old-shape-request-hash', created_at, created_by
+             FROM content_revisions
+             WHERE workspace_id = ?1 AND revision = ?2`,
+          )
+          .bind(
+            workspaceId,
+            first.revision,
+            JSON.stringify(oldShape),
+            oldShapeHash,
+          ),
+        database
+          .prepare(
+            `UPDATE content_workspaces
+             SET current_revision = ?2 + 1, current_content_hash = ?3
+             WHERE workspace_id = ?1`,
+          )
+          .bind(workspaceId, first.revision, oldShapeHash),
+      ]);
+
+      const retried = await place(workspaceId, assetId);
+
+      expect(
+        resultOf<{ revision: number; occurrenceId: string; replayed: boolean }>(
+          retried,
+        ),
+      ).toMatchObject({
+        revision: first.revision,
+        occurrenceId: first.occurrenceId,
+        replayed: true,
+      });
+      expect(await mediaRows()).toStrictEqual(mediaAfterFirst);
+      // The replay writes only what every replay of a success writes: one
+      // more on the receipt's replay count, and one "allowed" audit row.
+      expect(await rowsFor("foundry.media.place", "media-place-446-0001"))
+        .toStrictEqual({
+          succeededReceipts: 1,
+          failedReceipts: 0,
+          allowedAudit: 2,
+          deniedAudit: 0,
+        });
+      await expect(
+        database
+          .prepare(
+            `SELECT replay_count FROM mcp_mutation_receipts
+             WHERE site_id = ?1 AND operation = 'foundry.media.place'
+               AND idempotency_key = 'media-place-446-0001'`,
+          )
+          .bind(siteId)
+          .first(),
+      ).resolves.toEqual({ replay_count: 1 });
     });
 
     it("records a refused place as one denied row", async () => {

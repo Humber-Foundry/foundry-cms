@@ -8,7 +8,11 @@ import {
   createInMemoryContentRevisionStore,
   type ContentRevisionStore,
 } from "@humber-foundry/application";
-import { referenceSiteDefinition } from "@humber-foundry/site-definition";
+import {
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
+  referenceSiteDefinition,
+} from "@humber-foundry/site-definition";
 
 import { createD1ContentRevisionStore } from "./d1-content-revision-store";
 import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
@@ -77,6 +81,22 @@ type Stores = Readonly<{
   seed(application: ReturnType<typeof createApplication>): Promise<void>;
   /** The row count of each written table. In memory there are no rows. */
   rowCounts(): Promise<Readonly<Record<string, number>> | null>;
+  /** Every rejected blog transition that the store recorded. */
+  rejectedBlogTransitions(): Promise<ReadonlyArray<RejectedBlogTransition>>;
+}>;
+
+type RejectedBlogTransitionRow = Readonly<{
+  post_id: string;
+  command_type: string;
+  reason_code: string;
+  request_id: string;
+}>;
+
+type RejectedBlogTransition = Readonly<{
+  postId: string | null;
+  commandType: string;
+  reasonCode: string;
+  requestId: string;
 }>;
 
 function createApplication(store: ContentRevisionStore) {
@@ -93,7 +113,22 @@ function createApplication(store: ContentRevisionStore) {
 }
 
 function inMemoryStores(): Stores {
-  const store = createInMemoryContentRevisionStore();
+  const memoryStore = createInMemoryContentRevisionStore();
+  // The in-memory store keeps no rejected blog transitions, so this records
+  // the calls the application makes.
+  const rejected: RejectedBlogTransition[] = [];
+  const store: ContentRevisionStore = {
+    ...memoryStore,
+    async recordRejectedBlogTransition(input) {
+      rejected.push({
+        postId: input.postId,
+        commandType: input.commandType,
+        reasonCode: input.reasonCode,
+        requestId: input.requestId,
+      });
+      await memoryStore.recordRejectedBlogTransition(input);
+    },
+  };
   return {
     content: () => store,
     async seed(application) {
@@ -106,6 +141,9 @@ function inMemoryStores(): Stores {
     },
     async rowCounts() {
       return null;
+    },
+    async rejectedBlogTransitions() {
+      return rejected;
     },
   };
 }
@@ -131,6 +169,22 @@ function d1Stores(): Stores {
           .first<{ count: number }>())!.count;
       }
       return counts;
+    },
+    async rejectedBlogTransitions() {
+      const { results } = await database
+        .prepare(
+          `SELECT post_id, command_type, reason_code, request_id
+           FROM blog_post_transition_audit_events
+           WHERE outcome = 'rejected'
+           ORDER BY id`,
+        )
+        .all<RejectedBlogTransitionRow>();
+      return results.map((row: RejectedBlogTransitionRow) => ({
+        postId: row.post_id,
+        commandType: row.command_type,
+        reasonCode: row.reason_code,
+        requestId: row.request_id,
+      }));
     },
   };
 }
@@ -238,6 +292,109 @@ describe.each([
       expect(checked).toBeInstanceOf(ContentRevisionStaleError);
       expect(saved).toBeInstanceOf(ContentRevisionStaleError);
       await expectNothingWritten(opened, "old-shape-photo-0001");
+    });
+
+    describe("a blog command", () => {
+      const postId = createBlogPostId("00000000-0000-4000-8000-000000000481");
+      const post = {
+        slug: "old-shape-post",
+        title: "Old shape post",
+        excerpt: "A post on a draft in the old shape.",
+        seo: {
+          title: "Old shape post | Foundry",
+          description: "A post on a draft in the old shape.",
+          keywords: [],
+          shareImage: null,
+        },
+        mainImage: null,
+        body: createRichTextDocumentFromPlainText("Old shape body."),
+      };
+      const commandBase = {
+        actorId,
+        workspaceId,
+        siteId,
+        schemaVersion: referenceSiteDefinition.schemaVersion,
+        baseRevision: 0,
+      };
+      const commands = [
+        [
+          "blog.post.create",
+          (application: ReturnType<typeof createApplication>, key: string) =>
+            application.commands.createBlogPost({
+              ...commandBase,
+              post: { id: postId, ...post },
+              idempotencyKey: key,
+            }),
+        ],
+        [
+          "blog.post.edit",
+          (application: ReturnType<typeof createApplication>, key: string) =>
+            application.commands.editBlogPost({
+              ...commandBase,
+              postId,
+              post,
+              idempotencyKey: key,
+            }),
+        ],
+        [
+          "blog.post.unpublish",
+          (application: ReturnType<typeof createApplication>, key: string) =>
+            application.commands.unpublishBlogPost({
+              ...commandBase,
+              postId,
+              idempotencyKey: key,
+            }),
+        ],
+        [
+          "blog.post.republish",
+          (application: ReturnType<typeof createApplication>, key: string) =>
+            application.commands.republishBlogPost({
+              ...commandBase,
+              postId,
+              idempotencyKey: key,
+            }),
+        ],
+      ] as const;
+
+      // Every refused blog command records one rejected transition, with the
+      // refusal as its reason. A stale refusal records "content_revision_stale"
+      // (#481). That audit row is the only write.
+      it.each(commands)(
+        "%s is refused as stale, and records only its rejected transition",
+        async (commandType, run) => {
+          const opened = await openOldShapeDraft();
+          const idempotencyKey = `old-shape-${commandType}-0001`;
+
+          const error = await run(opened.application, idempotencyKey).catch(
+            (caught: unknown) => caught,
+          );
+
+          expect(error).toBeInstanceOf(ContentRevisionStaleError);
+          expect((await opened.application.queries.getCurrent()).revision).toBe(
+            0,
+          );
+          expect(
+            await opened.stores.content().replay(idempotencyKey, "any-request"),
+          ).toBeNull();
+          expect(await opened.stores.rejectedBlogTransitions()).toStrictEqual([
+            {
+              postId,
+              commandType,
+              reasonCode: "content_revision_stale",
+              requestId: idempotencyKey,
+            },
+          ]);
+          expect(await opened.stores.rowCounts()).toStrictEqual(
+            opened.before === null
+              ? null
+              : {
+                  ...opened.before,
+                  blog_post_transition_audit_events:
+                    opened.before.blog_post_transition_audit_events + 1,
+                },
+          );
+        },
+      );
     });
   },
 );
