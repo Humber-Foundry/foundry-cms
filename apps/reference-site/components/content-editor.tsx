@@ -36,6 +36,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import {
+  concurrentConflicts,
   contentEditorReducer,
   contentEditorStatusLocked,
   createContentEditorState,
@@ -122,7 +123,7 @@ import {
   translationExistsHint,
   sectionIdOfFieldPath,
 } from "../src/editor-language";
-import { OutOfDateMark } from "./inline-text";
+import { OutOfDateMark, type CanvasTypingFlush } from "./inline-text";
 import {
   notCheckedLabel,
   outOfDateLabel,
@@ -391,6 +392,12 @@ export function ContentEditor({
     staleRecovery === undefined,
   );
   const saveInFlight = useRef(false);
+  /**
+   * The flush of the canvas text that has the caret, if it has one. Called
+   * just before a conflict locks the editor, so typing not sent yet goes
+   * into the draft first, as leaving the text puts it there (#462).
+   */
+  const canvasTyping: CanvasTypingFlush = useRef<(() => void) | null>(null);
   /**
    * The idempotency key of the last attempt this page built, and the working
    * draft it was built from. A retry sends the same attempt, so the editor
@@ -766,6 +773,17 @@ export function ContentEditor({
     recoveryConflicts.length > 0 ||
     publicationBusy;
 
+  // The fields a conflict lists as changed elsewhere, in the language the
+  // owner edits in. The canvas text with the caret shows its message for
+  // one of them while the conflict lasts (#462, the orchestrator's ruling).
+  const canvasConflictPaths = useMemo<ReadonlySet<string>>(() => {
+    if (state.status !== "conflict") return new Set();
+    const errors = errorsInLanguage(state.errors, language, siteLanguages.default);
+    return new Set(
+      Object.keys(errors).filter((path) => (errors[path] ?? "") !== ""),
+    );
+  }, [state.status, state.errors, language, siteLanguages.default]);
+
   // The mark of "Next missing text" ends when the language or the page
   // changes, and when a recovery choice opens: the text it named is no
   // longer the one in front of the owner.
@@ -792,6 +810,17 @@ export function ContentEditor({
           : undefined;
       persistence.discardAttempt();
       takeLatestRevision(latestPersistedRevision.current, revisionHead.revision);
+      // When the reducer will find a conflict, the typing in the canvas text
+      // with the caret goes into the draft first, and then the conflict locks
+      // it. The check is the reducer's own function on the committed draft,
+      // so typing that is not sent yet never makes a conflict: that case
+      // stays with the #427 message (#462, the orchestrator's ruling). The
+      // reducer then runs the same check again on the draft with the typing.
+      if (
+        concurrentConflicts(state, revisionHead.definition, sent).hasConflict
+      ) {
+        canvasTyping.current?.();
+      }
       dispatch({
         type: "externalRevision",
         definition: revisionHead.definition,
@@ -1305,6 +1334,21 @@ export function ContentEditor({
     staleRecovery,
   ]);
 
+  /**
+   * Ends a save the route refused as a conflict or as stale. Both lock the
+   * editor. Typing not sent yet in the canvas text with the caret goes into
+   * the draft first, as leaving the text puts it there, and then the refusal
+   * locks the editor, in the same step (#462, the orchestrator's rulings).
+   */
+  function lockAfterRefusal(refusal: {
+    baseRevision: number | undefined;
+    conflict: "conflict" | "stale";
+    acknowledgedRevision?: number | undefined;
+  }): void {
+    canvasTyping.current?.();
+    dispatch({ type: "failed", ...refusal, errors: {} });
+  }
+
   function startSave(): boolean {
     if (
       hasInvalidRichText ||
@@ -1428,12 +1472,7 @@ export function ContentEditor({
         body.error === "revision_conflict"
       ) {
         persistence.discardAttempt();
-        dispatch({
-          type: "failed",
-          baseRevision: sentFrom,
-          conflict: "conflict",
-          errors: {},
-        });
+        lockAfterRefusal({ baseRevision: sentFrom, conflict: "conflict" });
         setMessage(
           "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.",
         );
@@ -1456,12 +1495,10 @@ export function ContentEditor({
         if (acknowledgedRevision !== undefined) {
           takeLatestRevision(latestPersistedRevision.current, acknowledgedRevision);
         }
-        dispatch({
-          type: "failed",
+        lockAfterRefusal({
           baseRevision: sentFrom,
           conflict: "stale",
           acknowledgedRevision,
-          errors: {},
         });
         onContentStale();
         setMessage(
@@ -3076,6 +3113,8 @@ export function ContentEditor({
             // Another tab's merged text is drawn in place, not by a rebuild,
             // so the owner keeps the caret and the selection (#427).
             mergeVersion={state.mergeVersion}
+            conflictPaths={canvasConflictPaths}
+            typing={canvasTyping}
             disabled={editorLocked}
             media={{
               csrfToken: mutationToken,

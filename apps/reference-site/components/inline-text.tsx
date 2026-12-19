@@ -10,6 +10,13 @@ import {
 } from "./changed-elsewhere-notice";
 
 /**
+ * Where the canvas text with the caret puts its flush (#462). The editor
+ * calls it just before a conflict locks the canvas, so typing not sent yet
+ * goes into the draft first.
+ */
+export type CanvasTypingFlush = { current: (() => void) | null };
+
+/**
  * The text to write into an editable text so that it shows `value` (#357).
  * The text shows with white-space: pre-wrap. There, a last line break does
  * not show. Chromium keeps one line break there as the end of the last line.
@@ -48,6 +55,12 @@ function valueFromText(text: string): string {
  * the click that lands here places the caret, and taking focus selects the
  * section so its controls are in reach. Clicking alone changes nothing — the
  * owner still has to type.
+ *
+ * While the editor is locked, for example in a conflict, the text takes no
+ * typing, the same as a locked side-panel field (#462). Typing not sent when
+ * a conflict starts is put into the draft first, as leaving the text puts it
+ * there: the editor calls the flush this text puts in `typing`. A message on
+ * the text then stays for as long as the lock lasts, without its button.
  */
 export function InlineText({
   path,
@@ -59,6 +72,9 @@ export function InlineText({
   outOfDateMark,
   onCommit,
   onSelectSection,
+  locked = false,
+  conflictedElsewhere = false,
+  typing,
 }: {
   /** Dot path of the field inside the section's props, e.g. "principles.2.text". */
   path: string;
@@ -91,9 +107,21 @@ export function InlineText({
    * selects the section its controls belong to.
    */
   onSelectSection?(): void;
+  /** True while the editor takes no edits: the text then takes no typing. */
+  locked?: boolean;
+  /**
+   * True when a conflict lists this field as changed elsewhere. If the text
+   * has the caret when the lock starts, its message shows (#462).
+   */
+  conflictedElsewhere?: boolean;
+  /** Where the text with the caret puts its flush, for the editor to call. */
+  typing?: CanvasTypingFlush;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const messageRef = useRef<HTMLSpanElement>(null);
+  // For the handlers: whether the text is locked now.
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   // The value the text showed or sent last. A visit that ends with this
   // text still in place sends nothing.
   const lastCommitted = useRef(value);
@@ -111,6 +139,9 @@ export function InlineText({
   // that keystroke the owner's text wins, also when it is the text from
   // before the other tab's change. Only setMessage clears it.
   const typedAfterMessage = useRef(false);
+  // The text that the flush for a lock put into the draft, until the
+  // editor gives it back as the value (#462).
+  const flushed = useRef<string | null>(null);
 
   /**
    * Shows or clears the message. A keystroke counts only for the message
@@ -158,12 +189,24 @@ export function InlineText({
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
+    // While the text is locked, its message stays as it is (#462).
     if (!ownerIsHere()) {
       if (element.textContent !== textForValue(value)) {
         element.textContent = textForValue(value);
       }
       lastCommitted.current = value;
-      setMessage(false);
+      if (!lockedRef.current) setMessage(false);
+      return;
+    }
+    // The text with the caret is not rewritten while it is locked: it shows
+    // the Owner's typing, which the flush put into the draft.
+    if (lockedRef.current) return;
+    // The flush's own commit comes back as the value. It is the Owner's
+    // typing, not a commit that ends the visit, so the last committed value
+    // stays as it was. When no lock follows and another tab's text then
+    // arrives, leaving still commits the Owner's text (#462).
+    if (flushed.current !== null && value === flushed.current) {
+      flushed.current = null;
       return;
     }
     // The text has the caret. A new value that the text already shows, or
@@ -195,8 +238,60 @@ export function InlineText({
     }
     lastCommitted.current = latest;
     changed.current = false;
+    flushed.current = null;
     setMessage(false);
   };
+
+  /**
+   * Puts unsent typing into the draft before the editor locks, the same
+   * commit that leaving the text makes: one Undo step (#462). The text keeps
+   * the caret and its message.
+   *
+   * The text's own record of the visit is not changed: the typing still
+   * counts as typed in this visit. A conflict can end up not being one once
+   * the typing is in the draft, for example when the typing puts back the
+   * stored text and another tab changed it (Codex round 1 on #462). Then no
+   * lock follows, the editor takes the other tab's text, and the text is in
+   * the #427 state: the message shows, and leaving still commits the
+   * Owner's text. When a lock follows, a locked text commits nothing.
+   */
+  const flushForLock = () => {
+    if (!changed.current) return;
+    const next = readValue();
+    const ownerTextWins =
+      next !== lastCommitted.current || typedAfterMessage.current;
+    if (!ownerTextWins || next === latestValue.current) return;
+    if (onCommit(next)) flushed.current = next;
+  };
+  const flushRef = useRef(flushForLock);
+  flushRef.current = flushForLock;
+  // One function for the life of the text, so the editor can tell whose
+  // flush is in `typing`.
+  const registeredFlush = useRef(() => flushRef.current());
+
+  /** Takes this text's flush out of `typing`, when it is there. */
+  const unregisterFlush = () => {
+    if (typing !== undefined && typing.current === registeredFlush.current) {
+      typing.current = null;
+    }
+  };
+  // A text that leaves the page takes its flush with it.
+  useEffect(() => {
+    const flush = registeredFlush.current;
+    return () => {
+      if (typing !== undefined && typing.current === flush) typing.current = null;
+    };
+  }, [typing]);
+
+  // A conflict that lists this field shows the message on the text with the
+  // caret, as another tab's change does (#462, the orchestrator's ruling).
+  useLayoutEffect(() => {
+    if (locked && conflictedElsewhere && ownerIsHere()) {
+      setChangedElsewhere(true);
+    }
+    // ownerIsHere reads the elements only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locked, conflictedElsewhere]);
 
   /**
    * The message's button: loads the draft's text for this field, which is
@@ -221,21 +316,30 @@ export function InlineText({
    */
   const leave = (next: EventTarget | null) => {
     if (focusStaysIn(next, ref.current, messageRef.current)) return;
+    unregisterFlush();
+    flushed.current = null;
+    // A locked text sends nothing and keeps what it shows (#462).
+    if (lockedRef.current) return;
     commit();
   };
 
   // plaintext-only keeps pasted markup out. Assigning it throws where it is
   // unsupported (older Firefox); plain contentEditable is the fallback, and
   // the commit reads innerText, which strips any pasted markup anyway.
+  // A locked text takes no typing (#462).
   useEffect(() => {
     const element = ref.current;
     if (element === null) return;
+    if (locked) {
+      element.contentEditable = "false";
+      return;
+    }
     try {
       element.contentEditable = "plaintext-only";
     } catch {
       element.contentEditable = "true";
     }
-  }, []);
+  }, [locked]);
 
   const readValue = (): string => {
     const element = ref.current;
@@ -336,8 +440,10 @@ export function InlineText({
       onFocus={(event) => {
         // Back from the message's button, the visit goes on: the owner's
         // typing is still in the text and is not sent yet.
+        if (typing !== undefined) typing.current = registeredFlush.current;
         if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
+        flushed.current = null;
         onSelectSection?.();
       }}
       onInput={() => {
@@ -364,7 +470,7 @@ export function InlineText({
           event.currentTarget.blur();
         }
         if (event.key === "Escape") {
-          showLatest();
+          if (!lockedRef.current) showLatest();
           event.currentTarget.blur();
         }
       }}
@@ -373,6 +479,7 @@ export function InlineText({
   const message = changedElsewhere ? (
     <ChangedElsewhereNotice
       ref={messageRef}
+      locked={locked}
       onUseOtherTabText={loadOtherTabText}
       onButtonBlur={(event) => leave(event.relatedTarget)}
     />

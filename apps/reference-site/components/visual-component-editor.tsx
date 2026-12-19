@@ -49,7 +49,12 @@ import {
   ChangedElsewhereNotice,
   focusStaysIn,
 } from "./changed-elsewhere-notice";
-import { InlineText, MissingTranslationText, OutOfDateMark } from "./inline-text";
+import {
+  InlineText,
+  MissingTranslationText,
+  OutOfDateMark,
+  type CanvasTypingFlush,
+} from "./inline-text";
 import type { ChosenPhoto } from "./media-gallery-item";
 import { MediaPicker } from "./media-picker";
 import type {
@@ -99,6 +104,12 @@ type CanvasTextContext = Readonly<{
   /** Shows or hides one section of the page in one language. */
   onSectionShown(sectionId: string, language: string, shown: boolean): void;
   onTextFocus(fieldPath: string): void;
+  /** True while the editor takes no edits: canvas texts take no typing. */
+  locked: boolean;
+  /** The field paths a conflict lists as changed elsewhere (#462). */
+  conflictPaths: ReadonlySet<string>;
+  /** Where the canvas text with the caret puts its flush (#462). */
+  typing: CanvasTypingFlush | undefined;
 }>;
 
 /** The mark of one canvas text to check (#391). */
@@ -120,6 +131,9 @@ const CanvasText = createContext<CanvasTextContext>({
   language: undefined,
   onSectionShown: () => undefined,
   onTextFocus: () => undefined,
+  locked: false,
+  conflictPaths: new Set(),
+  typing: undefined,
 });
 
 /**
@@ -145,6 +159,13 @@ function useCanvasTextProps(section: PageSection) {
           : undefined,
       onFocusText: () => {
         if (fieldPath !== undefined) context.onTextFocus(fieldPath);
+      },
+      // The lock and what a conflict says about this text (#462).
+      lock: {
+        locked: context.locked,
+        conflictedElsewhere:
+          fieldPath !== undefined && context.conflictPaths.has(fieldPath),
+        typing: context.typing,
       },
     };
   };
@@ -381,6 +402,8 @@ function EditableTypedSection({
   // malformed destination — reverts in the editor rather than entering the
   // canvas and breaking the section's render.
   const commitField = (path: string, next: string): boolean => {
+    // A locked editor takes no change from the canvas (#462).
+    if (disabled) return false;
     const liveSelector = getSelectorForId(section.id);
     if (liveSelector === undefined) return false;
     const nextProps = setAtPath(
@@ -419,9 +442,10 @@ function EditableTypedSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText, lock } = textProps(path);
     return (
       <InlineText
+        {...lock}
         key={path}
         path={path}
         value={value}
@@ -511,6 +535,8 @@ function EditableRegisteredSection({
   // destination — reverts in the editor instead of entering the canvas and
   // breaking the section's render.
   const commitField = (path: string, next: string): boolean => {
+    // A locked editor takes no change from the canvas (#462).
+    if (disabled) return false;
     const liveSelector = getSelectorForId(section.id);
     if (liveSelector === undefined) return false;
     const nextProps = setAtPath(
@@ -556,9 +582,10 @@ function EditableRegisteredSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText, lock } = textProps(path);
     return (
       <InlineText
+        {...lock}
         key={path}
         path={path}
         value={value}
@@ -672,6 +699,8 @@ function RenderedCallToActionSection({
   // edit on the page like every other section's words. The body keeps its own
   // rich-text island below.
   const commitField = (path: string, next: string): boolean => {
+    // A locked editor takes no change from the canvas (#462).
+    if (disabled) return false;
     const liveSelector = getSelectorForId(section.id);
     if (liveSelector === undefined) return false;
     const nextSection = setAtPath(
@@ -702,9 +731,10 @@ function RenderedCallToActionSection({
   // Rendered whether or not the section is selected, so the first click lands
   // on editable text rather than being spent selecting the section.
   const inlineText: InlineTextRenderer = (path, value, options) => {
-    const { fieldPath, needsTranslation, outOfDateMark, onFocusText } = textProps(path);
+    const { fieldPath, needsTranslation, outOfDateMark, onFocusText, lock } = textProps(path);
     return (
       <InlineText
+        {...lock}
         key={path}
         path={path}
         value={value}
@@ -741,7 +771,10 @@ function RenderedCallToActionSection({
               <RichTextEditor
                 id={`${section.id}-rendered-body-editor`}
                 value={serializeRichTextDocument(section.body)}
-                disabled={disabled}
+                // Puck does not draw the section again when the lock starts,
+                // so `disabled` can be out of date. The lock also comes from
+                // the canvas context, which every lock change reaches (#462).
+                disabled={disabled || bodyText.lock.locked}
                 invalid={false}
                 describedBy={`${section.id}_title`}
                 label="Body"
@@ -1704,6 +1737,8 @@ export function VisualComponentEditor({
   onTextFocus = ignoreTextFocus,
   missingTextHighlight,
   mergeVersion = 0,
+  conflictPaths = noMissingPaths,
+  typing,
 }: {
   definition: SiteDefinition;
   /**
@@ -1775,6 +1810,16 @@ export function VisualComponentEditor({
    * (#427). The canvas then draws the merged text in place.
    */
   mergeVersion?: number;
+  /**
+   * The field paths a conflict lists as changed elsewhere. The canvas text
+   * with the caret shows its message when the lock starts (#462).
+   */
+  conflictPaths?: ReadonlySet<string>;
+  /**
+   * Where the canvas text with the caret puts its flush. The editor calls it
+   * just before a conflict locks the canvas (#462).
+   */
+  typing?: CanvasTypingFlush;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -1794,6 +1839,9 @@ export function VisualComponentEditor({
       onSectionShown: (sectionId, tag, shown) =>
         sectionShownRef.current(sectionId, tag, shown),
       onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),
+      locked: disabled,
+      conflictPaths,
+      typing,
     }),
     [
       page,
@@ -1805,6 +1853,9 @@ export function VisualComponentEditor({
       notCheckedLabel,
       siteLanguages,
       language,
+      disabled,
+      conflictPaths,
+      typing,
     ],
   );
   const initialData = useMemo(
@@ -1912,6 +1963,16 @@ export function VisualComponentEditor({
     setMessage("");
     onChange(result.definition);
   }
+  // Puck subscribes to its data again each time `onChange` changes. A redraw
+  // made in that gap, such as MergeSync's redraw of another tab's text, is
+  // never reported, so Puck later drops a change back to the last reported
+  // page (#462). One function for the editor's life keeps one subscription.
+  const acceptRef = useRef(accept);
+  acceptRef.current = accept;
+  const acceptPuckChange = useCallback(
+    (data: Data) => acceptRef.current(data),
+    [],
+  );
 
   return (
     <section
@@ -1932,7 +1993,7 @@ export function VisualComponentEditor({
           height="46rem"
           permissions={{ insert: !disabled, drag: !disabled, duplicate: !disabled, delete: !disabled, edit: !disabled }}
           overrides={panelFieldOverrides}
-          onChange={(data) => accept(data as Data)}
+          onChange={acceptPuckChange}
         >
           <Puck.Layout>
             <PermissionRefresher definition={definition} />
