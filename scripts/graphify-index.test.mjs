@@ -195,8 +195,9 @@ function totalCount(counts) {
 //   would.
 // Tries after the last action, such as the release, are not changed.
 // The hook's own update sets FOUNDRY_LOCK_HOOK_NESTED, so the hook does not
-// count it as a try. "grep -q" can stop reading the hook's input early; Git
-// ignores the SIGPIPE that this causes. The hook needs Git 2.28 or later.
+// count it as a try. The hook uses only shell builtins, so each run starts
+// no process other than the shell (#468). It reads all of its input, so Git
+// gets no SIGPIPE. The hook needs Git 2.28 or later.
 // The returned env adds core.hooksPath after any GIT_CONFIG_* entries that
 // the test process already has, so a global core.hooksPath cannot hide the
 // hook and no inherited entry is lost.
@@ -226,18 +227,28 @@ function installLockUpdateHook(actions) {
 if [ -n "$FOUNDRY_LOCK_HOOK_NESTED" ]; then
   exit 0
 fi
-if ! grep -q " ${refreshLockRef}$"; then
+lock_update=
+while read -r line || [ -n "$line" ]; do
+  case "$line" in
+    *" ${refreshLockRef}") lock_update=1 ;;
+  esac
+done
+if [ -z "$lock_update" ]; then
   exit 0
 fi
+count=
+if [ -f "${preparedUpdates}" ]; then
+  read -r count < "${preparedUpdates}"
+fi
 if [ "$1" = prepared ]; then
-  try=$(( $(cat "${preparedUpdates}" 2>/dev/null || echo 0) + 1 ))
+  try=$(( \${count:-0} + 1 ))
   echo "$try" > "${preparedUpdates}"
   case "$try" in
 ${stops}
   esac
 fi
 if [ "$1" = aborted ]; then
-  case "$(cat "${preparedUpdates}" 2>/dev/null)" in
+  case "$count" in
 ${writes}
   esac
 fi
