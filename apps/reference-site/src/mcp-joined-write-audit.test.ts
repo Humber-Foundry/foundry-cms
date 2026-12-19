@@ -479,7 +479,7 @@ describe("each joined MCP write tool records one receipt and one audit row in D1
       await expectOneSuccess("foundry.media.place", "media-place-446-0001");
     });
 
-    it("replays a same-key retry with no second photo write and no second audit row", async () => {
+    it("replays a same-key retry with no second photo write and no second media audit row", async () => {
       const { workspaceId } = await openDraft();
       const assetId = await uploadPhoto();
       const first = resultOf<{ revision: number }>(
