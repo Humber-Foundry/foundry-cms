@@ -51,6 +51,8 @@ import {
   type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
+  type JoinedMcpMutationAudit,
+  type JoinedMcpMutationResult,
   type McpConnectionPrincipal,
   type McpReadAuditEvent,
 } from "./index";
@@ -103,7 +105,7 @@ function fixture(
   ) => {
     let store = workspaceStores.get(workspaceId);
     if (store === undefined) {
-      store = createInMemoryContentRevisionStore();
+      store = storeWithReceipts();
       workspaceStores.set(workspaceId, store);
     }
     const application = createContentRevisionApplication({
@@ -140,6 +142,75 @@ function fixture(
       error: McpMutationFailure;
     }>
   >();
+  // The MCP success receipts. D1 writes one inside the draft write that
+  // carries the joined audit (d1-content-revision-store.ts,
+  // prepareMcpMutationReceiptInsert at :85, written by persist at :773 and
+  // by recordJoinedMcpAudit at :1210). A repeated write of the same input
+  // keeps the first receipt.
+  const successes = new Map<
+    string,
+    Readonly<{
+      inputHash: string;
+      resultHash: string;
+      workspaceId: ContentWorkspaceId;
+      revision: number;
+      contentHash: string;
+      previewId: string | null;
+    }>
+  >();
+  const recordSuccess = (
+    audit: JoinedMcpMutationAudit,
+    result: JoinedMcpMutationResult,
+  ) => {
+    const key =
+      `${audit.siteId}:${audit.actorId}:${audit.operation}:` +
+      `${audit.idempotencyKey}`;
+    if (successes.has(key)) return;
+    successes.set(key, {
+      inputHash: audit.inputHash,
+      resultHash: result.resultHash,
+      workspaceId: result.workspaceId,
+      revision: result.revision,
+      contentHash: result.contentHash,
+      previewId: result.previewId ?? null,
+    });
+  };
+  /** The in-memory draft store, writing the success receipt D1 writes. */
+  const storeWithReceipts = (): ReturnType<
+    typeof createInMemoryContentRevisionStore
+  > => {
+    const base = createInMemoryContentRevisionStore();
+    return {
+      ...base,
+      async initialize(initialRevision, ownerActorId, joinedAudit) {
+        const created = await base.initialize(initialRevision, ownerActorId);
+        if (created && joinedAudit !== undefined) {
+          recordSuccess(joinedAudit, {
+            resultHash: initialRevision.inputs.contentHash,
+            workspaceId: initialRevision.workspaceId,
+            revision: initialRevision.revision,
+            contentHash: initialRevision.inputs.contentHash,
+          });
+        }
+        return created;
+      },
+      async persist(command) {
+        const persisted = await base.persist(command);
+        if (command.joinedAudit !== undefined) {
+          recordSuccess(command.joinedAudit, {
+            resultHash: persisted.revision.inputs.contentHash,
+            workspaceId: persisted.revision.workspaceId,
+            revision: persisted.revision.revision,
+            contentHash: persisted.revision.inputs.contentHash,
+          });
+        }
+        return persisted;
+      },
+      async recordJoinedMcpAudit(audit, result) {
+        recordSuccess(audit, result);
+      },
+    };
+  };
   let deploymentCurrent = true;
   // The photos this site's media library already holds. An agent may name
   // one of these in a blog post, place one on a page, and no other picture.
@@ -216,6 +287,27 @@ function fixture(
         const key =
           `${replayPrincipal.siteId}:${replayPrincipal.actorId}:` +
           `${event.operation}:${event.idempotencyKey}`;
+        // As D1 (d1-mcp-preview-store.ts replayMutation at :236): a success
+        // replays with its stored result, a different input under the same
+        // key is refused, and a failure replays as before.
+        const success = successes.get(key);
+        if (success !== undefined) {
+          if (success.inputHash !== event.inputHash) {
+            throw new McpReadError(
+              "IDEMPOTENCY_KEY_REUSED",
+              "The idempotency key was already used for different input.",
+            );
+          }
+          audit.push(`${event.operation}:allowed`);
+          return {
+            state: "succeeded" as const,
+            workspaceId: success.workspaceId,
+            revision: success.revision,
+            contentHash: success.contentHash,
+            resultHash: success.resultHash,
+            previewId: success.previewId,
+          };
+        }
         const failure = failures.get(key);
         if (failure === undefined) return null;
         if (failure.inputHash !== event.inputHash) {
