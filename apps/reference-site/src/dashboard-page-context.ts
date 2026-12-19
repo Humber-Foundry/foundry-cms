@@ -98,9 +98,10 @@ export const loadEditedOrPublishedDefinition = cache(
       // A draft under an older schema is read upgraded. A draft that cannot
       // be read shows the published site, as a draft that cannot be loaded
       // does below (#493).
+      const current = await application.queries.getCurrent();
       const draft = readStoredDraft(
-        await application.queries.getCurrent(),
-        published.schemaVersion,
+        current.definition,
+        current.inputs.schemaVersion,
       );
       return draft.readable ? draft.definition : published;
     } catch (error) {
@@ -274,7 +275,10 @@ export async function loadDashboardWorkspace(
     const storedRevision = await contentApplication.queries.getCurrent();
     // The read of the stored draft for every editing page (#493). Nothing
     // is written: an older draft is upgraded in memory only.
-    const draft = readStoredDraft(storedRevision, definition.schemaVersion);
+    const draft = readStoredDraft(
+      storedRevision.definition,
+      storedRevision.inputs.schemaVersion,
+    );
     const contentRevision: ContentRevision = {
       ...storedRevision,
       definition: draft.readable ? draft.definition : definition,
@@ -292,7 +296,10 @@ export async function loadDashboardWorkspace(
       if (baseRevision === null) {
         throw new ContentRevisionConfigurationError();
       }
-      const base = readStoredDraft(baseRevision, definition.schemaVersion);
+      const base = readStoredDraft(
+        baseRevision.definition,
+        baseRevision.inputs.schemaVersion,
+      );
       schemaRecovery = base.readable
         ? durableSchemaRecoveryEdits(base.definition, draft.definition)
         : [];

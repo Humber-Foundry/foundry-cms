@@ -1,11 +1,16 @@
 import {
   ContentRevisionStaleError,
   requireReadableStoredDraft,
-  type ContentRevision,
 } from "@humber-foundry/application";
-import type { SiteDefinition } from "@humber-foundry/site-definition";
+import {
+  siteDefinitionReferencedMediaAssetIds,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 
-import { upgradeInstalledSiteDefinition } from "../foundry/site-definition";
+import {
+  installedSiteDefinition,
+  upgradeInstalledSiteDefinition,
+} from "../foundry/site-definition";
 
 /**
  * The site a page can read from a stored draft, or why it cannot read one.
@@ -31,19 +36,24 @@ type UnreadableStoredDraftReason =
   | "stored_draft_shape_unreadable"
   | "stored_draft_upgrade_refused";
 
+/**
+ * Reads one stored draft: its definition as stored, and the schema version
+ * stored with it (a revision's `inputs.schemaVersion`, or a row's
+ * `schema_version`).
+ */
 export function readStoredDraft(
-  revision: Pick<ContentRevision, "definition" | "inputs">,
-  installedSchemaVersion: SiteDefinition["schemaVersion"],
+  definition: unknown,
+  storedSchemaVersion: string,
 ): StoredDraftRead {
-  if (revision.inputs.schemaVersion === installedSchemaVersion) {
-    return isStoredDraftShapeReadable(revision.definition)
-      ? { readable: true, definition: revision.definition }
+  if (storedSchemaVersion === installedSiteDefinition.schemaVersion) {
+    return isStoredDraftShapeReadable(definition as SiteDefinition)
+      ? { readable: true, definition: definition as SiteDefinition }
       : { readable: false };
   }
   try {
     return {
       readable: true,
-      definition: upgradeInstalledSiteDefinition(revision.definition),
+      definition: upgradeInstalledSiteDefinition(definition),
     };
   } catch {
     logUnreadableStoredDraft("stored_draft_upgrade_refused");
@@ -67,6 +77,23 @@ export function isStoredDraftShapeReadable(definition: SiteDefinition): boolean 
     logUnreadableStoredDraft("stored_draft_shape_unreadable");
     return false;
   }
+}
+
+/**
+ * Whether a stored draft uses a photo, for the photo delete check. A draft
+ * that cannot be read is "unreadable": the check must then count the photo
+ * as used, so a photo is never deleted because a draft could not be read.
+ */
+export function storedDraftPhotoUse(
+  definition: unknown,
+  storedSchemaVersion: string,
+  assetId: string,
+): "used" | "unused" | "unreadable" {
+  const draft = readStoredDraft(definition, storedSchemaVersion);
+  if (!draft.readable) return "unreadable";
+  return siteDefinitionReferencedMediaAssetIds(draft.definition).has(assetId)
+    ? "used"
+    : "unused";
 }
 
 function logUnreadableStoredDraft(reason: UnreadableStoredDraftReason): void {
