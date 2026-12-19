@@ -674,9 +674,8 @@ function fieldPathConflictAsValidationError(error: unknown): unknown {
  *
  * It refuses only a wrong shape. A section id used more than once does not
  * throw here: each caller keeps the refusal it gave before, so the Owner
- * still reads the sentence that names the id (ADR-0072). The content
- * revision writes and the MCP draft tools call it before they read the pages
- * of a stored draft.
+ * still reads the sentence that names the id (ADR-0072). Every write path
+ * that reads the pages of a stored draft calls it before that read.
  */
 export function requireReadableStoredDraft(definition: SiteDefinition): void {
   let readable: boolean;
