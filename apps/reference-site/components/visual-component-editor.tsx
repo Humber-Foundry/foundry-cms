@@ -1963,6 +1963,16 @@ export function VisualComponentEditor({
     setMessage("");
     onChange(result.definition);
   }
+  // Puck subscribes to its data again each time `onChange` changes. A redraw
+  // made in that gap, such as MergeSync's redraw of another tab's text, is
+  // never reported, so Puck later drops a change back to the last reported
+  // page (#462). One function for the editor's life keeps one subscription.
+  const acceptRef = useRef(accept);
+  acceptRef.current = accept;
+  const acceptPuckChange = useCallback(
+    (data: Data) => acceptRef.current(data),
+    [],
+  );
 
   return (
     <section
@@ -1983,7 +1993,7 @@ export function VisualComponentEditor({
           height="46rem"
           permissions={{ insert: !disabled, drag: !disabled, duplicate: !disabled, delete: !disabled, edit: !disabled }}
           overrides={panelFieldOverrides}
-          onChange={(data) => accept(data as Data)}
+          onChange={acceptPuckChange}
         >
           <Puck.Layout>
             <PermissionRefresher definition={definition} />
