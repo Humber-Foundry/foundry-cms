@@ -2,12 +2,16 @@
 
 import { useState } from "react";
 
-import type { HumanRole } from "@humber-foundry/application";
+import {
+  campaignTestRecipientLimit,
+  type HumanRole,
+} from "@humber-foundry/application";
 
 import { ConnectionStatus } from "./connection-status";
 import {
   testConfirmed,
   testCoversCurrentEmail,
+  testRecipientLanguageLimitSentence,
   type CampaignSendReport,
   type CampaignSendSummary,
   type DeliveryReadiness,
@@ -120,6 +124,12 @@ export function CampaignSendFlow({
       ? report.testRecipients.ids
       : [report.testRecipients.yours];
   const testStaleAfterEdit = report.testEvidence !== null && !tested;
+  // A test goes out in every language, and one test holds at most five
+  // emails. Stop the request here when it cannot fit, with the same words the
+  // server would answer (ADR-0071).
+  const languageCount = report.rendered.languages.length;
+  const testOverLanguageLimit =
+    testRecipientIds.length > campaignTestRecipientLimit(languageCount);
   // The review describes one exact revision. While the report and the screen
   // hold different ones, no send control is offered at all, because the review
   // would otherwise name a subject nobody is reading.
@@ -184,6 +194,9 @@ export function CampaignSendFlow({
       );
     }
     if (tested) return "A test of this exact email was delivered.";
+    if (testOverLanguageLimit) {
+      return testRecipientLanguageLimitSentence(languageCount);
+    }
     if (report.testReadiness.state === "evaluation_only") {
       return "This site is not set up yet to send to a real address.";
     }
@@ -360,7 +373,12 @@ export function CampaignSendFlow({
             <button
               type="button"
               className="dash-button dash-button-plain"
-              disabled={busy || notConnected || testRecipientIds.length === 0}
+              disabled={
+                busy ||
+                notConnected ||
+                testRecipientIds.length === 0 ||
+                testOverLanguageLimit
+              }
               onClick={() =>
                 onCommand({
                   action: "request_test",

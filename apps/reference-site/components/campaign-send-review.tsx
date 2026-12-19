@@ -1,5 +1,7 @@
 "use client";
 
+import { languageName } from "@humber-foundry/site-definition";
+
 import {
   unsubscribeAddressShown,
   type CampaignSendSummary,
@@ -42,6 +44,43 @@ export function sendLaterLabel(count: number): string {
   return `Send to ${peopleCount(count)} then`;
 }
 
+/**
+ * The exact count of people each language's email goes to, one line for each
+ * language that has an email, the default language first (ADR-0071). A
+ * language nobody gets says 0 people, so the review always says which email
+ * each person gets. Nothing when the campaign has one email.
+ */
+export function recipientLanguageLines(
+  counts: Readonly<Record<string, number>> | null,
+  emailLanguages: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (counts === null || emailLanguages.length < 2) return [];
+  return emailLanguages.map(
+    (language) =>
+      `In ${languageName(language)}: ${peopleCount(counts[language] ?? 0)}.`,
+  );
+}
+
+/**
+ * One short line naming the languages with missing translations. Their
+ * readers get the default-language email. Null when there are none.
+ */
+export function incompleteLanguagesSentence(
+  incomplete: ReadonlyArray<string>,
+  defaultLanguage: string,
+): string | null {
+  if (incomplete.length === 0) return null;
+  const names = new Intl.ListFormat("en", { type: "conjunction" }).format(
+    incomplete.map(languageName),
+  );
+  const one = incomplete.length === 1;
+  return (
+    `${names} ${one ? "has" : "have"} missing translations, so ` +
+    `${one ? "its" : "their"} readers get the ` +
+    `${languageName(defaultLanguage)} email.`
+  );
+}
+
 /** A count of people, so that one person never reads as "1 people". */
 function peopleCount(count: number): string {
   return count === 1 ? "1 person" : `${count} people`;
@@ -70,12 +109,30 @@ export function CampaignSendReview({
   const senderMissing =
     summary.senderName === null || summary.senderAddress === null;
   const noSendingAddress = "This site has no sending address yet.";
+  const languageLines = recipientLanguageLines(
+    summary.recipientCountByLanguage,
+    summary.emailLanguages,
+  );
+  const incompleteLine = incompleteLanguagesSentence(
+    summary.incompleteLanguages,
+    summary.defaultLanguage,
+  );
 
   return (
     <div className="send-review">
       <p className="send-review-count">
         {recipientCountSentence(summary.recipientCount)}
       </p>
+      {languageLines.length === 0 ? null : (
+        <ul className="send-review-languages">
+          {languageLines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {incompleteLine === null ? null : (
+        <p className="send-review-languages-note">{incompleteLine}</p>
+      )}
       <dl className="send-review-facts">
         <ReviewFact name="Subject">{summary.subject}</ReviewFact>
         <ReviewFact name="Sent by">

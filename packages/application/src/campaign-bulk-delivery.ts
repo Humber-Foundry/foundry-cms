@@ -6,7 +6,15 @@ import {
   sha256CanonicalJson,
   sha256Text,
 } from "./deterministic-hash";
-import { renderCampaignRevision } from "./campaign-renderer";
+import {
+  campaignLinkCannotOpenReason,
+  campaignRevisionHasLinkThatCannotOpen,
+  renderCampaignRevision,
+} from "./campaign-renderer";
+import {
+  campaignLegacyLanguage,
+  recipientCampaignLanguage,
+} from "./campaign-languages";
 import {
   campaignSenderDetailsNotConfiguredReason,
   refuseCommandsExcept,
@@ -83,10 +91,41 @@ export type CampaignBulkSchedule = CampaignBulkResolvedTime &
     updatedAt: string;
   }>;
 
+/**
+ * One recipient in an audience snapshot. `language` is the language of the
+ * email this recipient gets: their own language when the campaign has an
+ * email in it, else the default language (ADR-0071). It is derived from the
+ * subscriber's stored language and kept under the snapshot's own rules. A
+ * snapshot written before #304 has no language; its recipients get the
+ * default-language email.
+ */
 export type CampaignBulkAudienceRecipient = Readonly<{
   subscriberId: string;
   identityKey: string;
   address: string;
+  language?: string;
+}>;
+
+/**
+ * One subscriber the audience resolver admits. `preferredLanguage` is the
+ * subscriber's stored language. It decides the recipient's `language` and is
+ * never stored in the snapshot itself.
+ */
+export type CampaignBulkAudienceCandidate = Readonly<{
+  subscriberId: string;
+  identityKey: string;
+  address: string;
+  preferredLanguage?: string | null;
+}>;
+
+/** The email of one non-default language in a send artifact. */
+export type CampaignBulkSendArtifactLanguage = Readonly<{
+  language: string;
+  subject: string;
+  htmlContent: string;
+  textContent: string;
+  htmlFingerprint: string;
+  textFingerprint: string;
 }>;
 
 export type CampaignBulkAudienceSnapshot = Readonly<{
@@ -98,8 +137,20 @@ export type CampaignBulkAudienceSnapshot = Readonly<{
   resolvedAt: string;
 }>;
 
+/**
+ * The Git-committed record of one send. `subject`, `htmlContent` and
+ * `textContent` are the default-language email. Version 3 adds the default
+ * language and the email of each other complete language (ADR-0071). It
+ * holds the total `recipientCount` only, never a count per language: the
+ * count per language stays in D1. Version 2 is still read, because a send
+ * that opened before #304 keeps its committed artifact.
+ */
 export type CampaignBulkSendArtifact = Readonly<{
-  version: "foundry.campaign-bulk-send-artifact.v2";
+  version:
+    | "foundry.campaign-bulk-send-artifact.v2"
+    | "foundry.campaign-bulk-send-artifact.v3";
+  defaultLanguage?: string;
+  languages?: ReadonlyArray<CampaignBulkSendArtifactLanguage>;
   operationId: string;
   stableSendKey: string;
   siteId: SiteId;
@@ -438,6 +489,20 @@ export type CampaignBulkStateStore = Readonly<{
     operation: CampaignBulkSendOperation;
     now: string;
   }): Promise<void>;
+  /**
+   * End a send that was refused before any provider request as `blocked`.
+   * `blocked` is the existing state for a send stopped before any provider
+   * request. Its `detail` names the reason, and the dashboard shows it as a
+   * failed send. Only this
+   * executor's own lease on an operation still in `preparing`, with no
+   * provider proof, can be ended this way. Anything else is refused with
+   * `bulk_execution_lease_lost`.
+   */
+  recordPreparationRefusal(input: {
+    operation: CampaignBulkSendOperation;
+    reason: typeof bulkSendLinkCannotOpenReason;
+    now: string;
+  }): Promise<CampaignBulkSendOperation>;
   beginProviderAttempt(input: {
     operation: CampaignBulkSendOperation;
     activeSubscriberIds: ReadonlyArray<string>;
@@ -514,7 +579,17 @@ export type CampaignBulkStateReport = Readonly<{
     attempt: number;
     scheduledInstant: string | null;
     recipientCount: number | null;
+    /**
+     * How many recipients get each language's email (ADR-0071). Only Owner
+     * surfaces show it. The committed send artifact holds the total only.
+     */
+    recipientCountByLanguage: Readonly<Record<string, number>> | null;
     detail: string | null;
+    /**
+     * The Owner's words for a send this module stopped, or null. Unlike
+     * `detail`, it never holds a raw code, so an agent may read it.
+     */
+    ownerReason: string | null;
     updatedAt: string;
   }> | null;
 }>;
@@ -565,10 +640,42 @@ export function campaignBulkStateReport(
             // A count, never who is in it.
             recipientCount:
               state.operation.audienceSnapshot?.recipientCount ?? null,
-            detail: state.operation.detail,
+            recipientCountByLanguage: recipientCountByLanguage(
+              state.operation,
+            ),
+            // A refusal this module records carries the Owner's words.
+            detail:
+              ownerReason(state.operation.detail) ?? state.operation.detail,
+            ownerReason: ownerReason(state.operation.detail),
             updatedAt: state.operation.updatedAt,
           }),
   });
+}
+
+/** The Owner's words for a stored send detail this module wrote, or null. */
+function ownerReason(detail: string | null): string | null {
+  return detail === bulkSendLinkCannotOpenReason
+    ? bulkSendLinkCannotOpenSentence
+    : null;
+}
+
+/**
+ * Count the snapshot's recipients by the language of the email each one gets.
+ * A recipient saved before #304 has no language and gets the default email.
+ */
+function recipientCountByLanguage(
+  operation: CampaignBulkSendOperation,
+): Readonly<Record<string, number>> | null {
+  const snapshot = operation.audienceSnapshot;
+  if (snapshot === null) return null;
+  const defaultLanguage =
+    operation.sendArtifact?.defaultLanguage ?? campaignLegacyLanguage;
+  const counts: Record<string, number> = {};
+  for (const recipient of snapshot.recipients) {
+    const language = recipient.language ?? defaultLanguage;
+    counts[language] = (counts[language] ?? 0) + 1;
+  }
+  return Object.freeze(counts);
 }
 
 export type CampaignBulkSource = Readonly<{
@@ -774,8 +881,8 @@ export function requireResolvedFutureTime(
 }
 
 function sameRecipients(
-  left: ReadonlyArray<CampaignBulkAudienceRecipient>,
-  right: ReadonlyArray<CampaignBulkAudienceRecipient>,
+  left: ReadonlyArray<CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate>,
+  right: ReadonlyArray<CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate>,
 ) {
   return (
     left.length === right.length &&
@@ -792,8 +899,10 @@ function sameRecipients(
   );
 }
 
-function sortedRecipients(
-  recipients: ReadonlyArray<CampaignBulkAudienceRecipient>,
+function sortedRecipients<
+  T extends CampaignBulkAudienceRecipient | CampaignBulkAudienceCandidate,
+>(
+  recipients: ReadonlyArray<T>,
 ) {
   return [...recipients].sort((left, right) =>
     left.subscriberId.localeCompare(right.subscriberId),
@@ -851,6 +960,32 @@ async function requireExactAuthorizationSource(
     throw new CampaignBulkDeliveryError("bulk_authorization_stale");
   }
   return evidence;
+}
+
+/**
+ * The reason a bulk send ends `blocked` when its stored revision holds a link
+ * that cannot open in an email. It has its own code, because its words differ
+ * from the refusals the Owner gets while present (ADR-0071).
+ */
+export const bulkSendLinkCannotOpenReason = "bulk_send_link_cannot_open";
+
+/**
+ * What the Owner reads for a bulk send that ended `blocked` by the link check.
+ * One send operation is allowed per campaign, so this campaign cannot be sent
+ * again (#440).
+ */
+export const bulkSendLinkCannotOpenSentence =
+  "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
+
+/**
+ * Refuse a stored revision that still holds a link that starts with `/`.
+ * Approval, scheduling and a send now refuse it while the Owner is present;
+ * the bulk send ends the operation as `blocked` instead (ADR-0071).
+ */
+function requireLinksThatOpen(revision: CampaignRevision) {
+  if (campaignRevisionHasLinkThatCannotOpen(revision)) {
+    throw new CampaignBulkDeliveryError(campaignLinkCannotOpenReason);
+  }
 }
 
 function artifactBytes(artifact: CampaignBulkSendArtifact) {
@@ -950,10 +1085,10 @@ export function createCampaignBulkDeliveryApplication({
   validateOwnerAuthority(ownerActorId: string): Promise<boolean>;
   resolveAudience(
     revision: CampaignRevision,
-  ): Promise<ReadonlyArray<CampaignBulkAudienceRecipient>>;
+  ): Promise<ReadonlyArray<CampaignBulkAudienceCandidate>>;
   resolveAudienceByIds(
     subscriberIds: ReadonlyArray<string>,
-  ): Promise<ReadonlyArray<CampaignBulkAudienceRecipient>>;
+  ): Promise<ReadonlyArray<CampaignBulkAudienceCandidate>>;
   /**
    * Apply a provider-reported negative subscriber state. Required, because a
    * wiring that omitted it would silently drop every unsubscribe and bounce
@@ -1092,6 +1227,7 @@ export function createCampaignBulkDeliveryApplication({
     ) {
       throw new CampaignBulkDeliveryError("bulk_test_stale");
     }
+    requireLinksThatOpen(source.revision);
     const now = clock().toISOString();
     const exactAuthorizationFingerprint = await authorizationFingerprint(
       source.evidence,
@@ -1148,6 +1284,7 @@ export function createCampaignBulkDeliveryApplication({
     }
     const source = await loadSource(campaignId, authorization.testExecutionId);
     await requireExactAuthorizationSource(authorization, source, true);
+    requireLinksThatOpen(source.revision);
     return { owner, source, authorization };
   }
 
@@ -1446,27 +1583,70 @@ export function createCampaignBulkDeliveryApplication({
     ) {
       const authorization = activeAuthorization;
       let operation = claimedOperation;
+      // The last check before anything is published or sent. A campaign
+      // scheduled before #304 can hold a link that cannot open in an email.
+      // Nothing goes to Git or the provider. The send ends as `blocked`, which
+      // the dashboard shows as a failed send with the Owner's reason
+      // (ADR-0071).
+      if (campaignRevisionHasLinkThatCannotOpen(source.revision)) {
+        if (
+          operation.state === "preparing" &&
+          operation.providerSendProof === null
+        ) {
+          return store.recordPreparationRefusal({
+            operation,
+            reason: bulkSendLinkCannotOpenReason,
+            now: clock().toISOString(),
+          });
+        }
+        // An attempt that has opened is never ended here, because a request
+        // may exist. It is refused and sends nothing.
+        throw new CampaignBulkDeliveryError(campaignLinkCannotOpenReason);
+      }
       // An audience snapshot is immutable once a provider attempt has opened,
       // because only then can a request exist that a replacement would
       // contradict. Until then a negative subscriber state that appears after
       // the previous resolution must be able to remove that recipient, so
       // preparation re-resolves rather than dead-ending on the stale snapshot.
       if (operation.providerSendProof === null) {
-        const recipients = sortedRecipients(
+        const candidates = sortedRecipients(
           await resolveAudience(source.revision),
         );
-        if (recipients.length === 0) {
+        if (candidates.length === 0) {
           throw new CampaignBulkDeliveryError("bulk_audience_empty");
         }
-        if (recipients.length > maximumAudienceRecipients) {
+        if (candidates.length > maximumAudienceRecipients) {
           throw new CampaignBulkDeliveryError("bulk_audience_capacity_exceeded");
         }
         const revalidated = sortedRecipients(
-          await resolveAudienceByIds(recipients.map(({ subscriberId }) => subscriberId)),
+          await resolveAudienceByIds(candidates.map(({ subscriberId }) => subscriberId)),
         );
-        if (!sameRecipients(recipients, revalidated)) {
+        if (!sameRecipients(candidates, revalidated)) {
           throw new CampaignBulkDeliveryError("bulk_suppression_changed");
         }
+        const rendered = await renderCampaignRevision(
+          source.revision,
+          candidates.length,
+        );
+        const renderedLanguages = rendered.languages.map(
+          ({ language }) => language,
+        );
+        // Each recipient gets the email in their own language when the
+        // campaign has one, else the default-language email. Only that
+        // resolved language is kept; the stored preference is not copied.
+        const recipients: ReadonlyArray<CampaignBulkAudienceRecipient> =
+          candidates.map((candidate) =>
+            Object.freeze({
+              subscriberId: candidate.subscriberId,
+              identityKey: candidate.identityKey,
+              address: candidate.address,
+              language: recipientCampaignLanguage(
+                candidate.preferredLanguage,
+                rendered.defaultLanguage,
+                renderedLanguages,
+              ),
+            }),
+          );
         const snapshotFingerprint = await hmacSha256CanonicalJson(
           fingerprintKey,
           {
@@ -1486,10 +1666,6 @@ export function createCampaignBulkDeliveryApplication({
           recipientCount: recipients.length,
           resolvedAt: clock().toISOString(),
         });
-        const rendered = await renderCampaignRevision(
-          source.revision,
-          recipients.length,
-        );
         if (
           rendered.campaignFingerprint !== authorization.campaignFingerprint ||
           rendered.html.fingerprint !== authorization.testHtmlFingerprint ||
@@ -1499,7 +1675,20 @@ export function createCampaignBulkDeliveryApplication({
           throw new CampaignBulkDeliveryError("bulk_test_evidence_invalid");
         }
         const artifact: CampaignBulkSendArtifact = Object.freeze({
-          version: "foundry.campaign-bulk-send-artifact.v2",
+          version: "foundry.campaign-bulk-send-artifact.v3",
+          defaultLanguage: rendered.defaultLanguage,
+          languages: Object.freeze(
+            rendered.languages.slice(1).map((email) =>
+              Object.freeze({
+                language: email.language,
+                subject: email.subject,
+                htmlContent: email.html.bytes,
+                textContent: email.text.bytes,
+                htmlFingerprint: email.html.fingerprint,
+                textFingerprint: email.text.fingerprint,
+              }),
+            ),
+          ),
           operationId,
           stableSendKey: operation.stableSendKey,
           siteId,

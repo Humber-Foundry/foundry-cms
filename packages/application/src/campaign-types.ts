@@ -118,8 +118,71 @@ export type CampaignProvenance =
       postRevisionNumber: number;
     }>;
 
+/**
+ * A campaign field that holds text a reader reads, so it has a value per
+ * language (spec #291 section 5.6, decision 9). The header image address and
+ * the share image are shared by every language. The call-to-action address
+ * is shared too, except that a campaign derived from a post links each
+ * language to the post in that language (ADR-0071).
+ */
+export type CampaignTranslatableField =
+  | "subject"
+  | "previewText"
+  | "headerImage.alt"
+  | "callToAction.label"
+  | "callToAction.href"
+  | "emailContent";
+
+/**
+ * The text of one campaign field in one non-default language. It is the
+ * same `{ value, basis? }` shape a post translation has: `basis` is a copy of
+ * the default-language value when the translation was written.
+ */
+export type CampaignTranslation = Readonly<{
+  value: string | RichTextDocument;
+  basis?: string | RichTextDocument;
+}>;
+
+/** Keyed by language, then by field. */
+export type CampaignTranslations = Readonly<
+  Record<
+    string,
+    Readonly<Partial<Record<CampaignTranslatableField, CampaignTranslation>>>
+  >
+>;
+
+/**
+ * The languages one campaign revision is written for. It is copied from the
+ * published Site Definition when the revision is written, so a revision
+ * renders the same way later. A revision written before #304 has none, and
+ * reads as one language, `en`.
+ */
+export type CampaignLanguages = Readonly<{
+  default: string;
+  available: ReadonlyArray<string>;
+}>;
+
+/**
+ * The fixed words of the email footer in one language, from the product
+ * string catalogue (ADR-0060). They are copied into the revision, so the
+ * bytes of a revision never change when the catalogue changes.
+ */
+export type CampaignEmailStrings = Readonly<{
+  unsubscribe: string;
+}>;
+
+/** The catalogue words a campaign reads when it is written. */
+export type CampaignStrings = CampaignEmailStrings &
+  Readonly<{
+    /** The call-to-action label of a campaign derived from a post. */
+    readMore: string;
+  }>;
+
 export type CampaignRevision = Readonly<
   CampaignAuthoringInput & {
+    languages?: CampaignLanguages;
+    translations?: CampaignTranslations;
+    emailStrings?: Readonly<Record<string, CampaignEmailStrings>>;
     id: CampaignRevisionId;
     siteId: SiteId;
     campaignId: CampaignId;
@@ -143,14 +206,52 @@ export type CampaignArtifact = Readonly<{
   rendererVersion: string;
 }>;
 
+/** The email of one language: its inbox lines and its artifact pair. */
+export type RenderedCampaignLanguage = Readonly<{
+  language: string;
+  subject: string;
+  previewText: string;
+  html: CampaignArtifact;
+  text: CampaignArtifact;
+}>;
+
+/**
+ * The artifacts of one revision: one pair per language (ADR-0071).
+ *
+ * `html` and `text` are the default-language pair. `languages` lists the
+ * default language first, then each other language that is complete, in
+ * the order of the revision's languages. A language that is not complete
+ * has no email of its own: its readers get the default-language email, and
+ * it is listed in `incompleteLanguages`.
+ */
 export type RenderedCampaign = Readonly<{
   campaignId: CampaignId;
   campaignRevisionId: CampaignRevisionId;
   revisionNumber: number;
   html: CampaignArtifact;
   text: CampaignArtifact;
+  defaultLanguage: string;
+  languages: ReadonlyArray<RenderedCampaignLanguage>;
+  incompleteLanguages: ReadonlyArray<string>;
   campaignFingerprint: string;
   eligibleSubscriberCount: number;
+  /**
+   * How many eligible people get each language's email (ADR-0071). Only the
+   * Owner's send review shows it. Set by the render query; absent elsewhere.
+   */
+  eligibleSubscriberCountByLanguage?: Readonly<Record<string, number>>;
+}>;
+
+/**
+ * The eligible audience as counts: the total, and how many people hold each
+ * stored language. `null` is a person with no stored language. It names no
+ * one.
+ */
+export type CampaignAudienceCount = Readonly<{
+  eligibleSubscriberCount: number;
+  eligibleByPreferredLanguage?: ReadonlyArray<
+    Readonly<{ preferredLanguage: string | null; count: number }>
+  >;
 }>;
 
 export type CampaignAuditEvent = Readonly<{
@@ -291,10 +392,15 @@ export interface CampaignStore {
 
 export type CampaignApplication = Readonly<{
   commands: Readonly<{
+    /**
+     * `language`, when given, must be the default language: a new campaign
+     * needs its default text first (`campaign_language_not_default`).
+     */
     createStandalone(input: {
       actor: CampaignActor;
       requestId: string;
       input: CampaignEditableInput;
+      language?: string;
     }): Promise<
       Readonly<{
         campaign: Campaign;
@@ -313,12 +419,19 @@ export type CampaignApplication = Readonly<{
         replayed: boolean;
       }>
     >;
+    /**
+     * Without `language`, or with the default language, the edit writes the
+     * default text and keeps every translation. With another language, it
+     * writes that language's text as translations; the fields every
+     * language shares must stay as they are (`campaign_shared_field_changed`).
+     */
     edit(input: {
       actor: CampaignActor;
       requestId: string;
       campaignId: CampaignId;
       expectedVersion: number;
       input: CampaignEditableInput;
+      language?: string;
     }): Promise<
       Readonly<{
         campaign: Campaign;
@@ -409,7 +522,17 @@ export type CampaignApplicationDependencies = Readonly<{
   ): Promise<BlogPost | null>;
   resolveAudience(
     definition: CampaignAudienceDefinition,
-  ): Promise<Readonly<{ eligibleSubscriberCount: number }>>;
+  ): Promise<CampaignAudienceCount>;
+  /**
+   * The published Site Definition. Its languages decide the languages a new
+   * revision is written for, and a derived campaign reads its blog addresses.
+   */
+  readPublishedSite(): Promise<SiteDefinition>;
+  /**
+   * The fixed words of a campaign email in one language, from the product
+   * string catalogue (ADR-0060).
+   */
+  campaignStrings(language: string): CampaignStrings;
   /**
    * The sender details and compliance footer this installation has set, or the
    * typed value that says they are absent. While they are absent, creating and

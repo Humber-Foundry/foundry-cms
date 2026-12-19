@@ -4,6 +4,10 @@ import type {
 } from "./campaign-bulk-delivery";
 import { campaignSenderDetailsNotConfiguredReason } from "./campaign-channel-state";
 import {
+  campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
+} from "./campaign-renderer";
+import {
   CampaignScheduleProposalError,
   isCampaignScheduleProposalError,
   mcpCampaignOperationScopes,
@@ -13,9 +17,15 @@ import {
   type McpCampaignOperationAuthority,
 } from "./campaign-schedule-proposals";
 import {
+  campaignLanguageView,
+  campaignMissingFields,
+  campaignRevisionLanguages,
+} from "./campaign-languages";
+import {
   CampaignConflictError,
   isCampaignIdempotencyError,
   CampaignNotFoundError,
+  CampaignValidationError,
   isCampaignValidationError,
   type Campaign,
   type CampaignCallToAction,
@@ -49,6 +59,8 @@ export type McpCampaignRuntime = Readonly<{
     principal: McpConnectionPrincipal;
     requestId: string;
     editable: CampaignEditableInput;
+    /** The language the text is in. A new campaign takes the default only. */
+    language?: string;
   }): Promise<McpCampaignRevisionOutcome>;
   edit(input: {
     principal: McpConnectionPrincipal;
@@ -56,6 +68,8 @@ export type McpCampaignRuntime = Readonly<{
     campaignId: CampaignId;
     expectedVersion: number;
     editable: CampaignEditableInput;
+    /** The language the text is in. Absent means the default language. */
+    language?: string;
   }): Promise<McpCampaignRevisionOutcome>;
   getCampaign(input: {
     principal: McpConnectionPrincipal;
@@ -161,6 +175,21 @@ const campaignSenderDetailsNotConfiguredMessage =
   "The site owner must set the sender details in the dashboard before this can be used.";
 
 /**
+ * The named reasons a campaign refusal carries, each with the plain sentence
+ * an agent passes on (ADR-0071).
+ */
+const campaignNamedRefusals: Readonly<Record<string, string>> = {
+  campaign_language_not_default:
+    "A new campaign is written in the site's default language first.",
+  campaign_language_unknown: "This campaign is not written in that language.",
+  campaign_shared_field_changed:
+    "The images and the link address are the same in every language. Change them in the default language.",
+  [campaignLinkCannotOpenReason]: campaignLinkCannotOpenSentence,
+  campaign_link_needs_site_address:
+    "A link that starts with / needs the site's address, and it is not available here. Write the full address, starting with https://.",
+};
+
+/**
  * Maps a domain rejection onto the stable MCP error contract. Campaign
  * commands report every rejection through a small set of typed errors, so the
  * agent sees the same code for the same policy decision no matter which
@@ -217,6 +246,12 @@ function campaignError(
         );
   }
   if (isCampaignValidationError(error)) {
+    const named = campaignNamedRefusals[(error as Error).message];
+    if (named !== undefined) {
+      return new McpReadError("VALIDATION_FAILED", named, {
+        reason: (error as Error).message,
+      });
+    }
     return new McpReadError(
       "VALIDATION_FAILED",
       "The campaign command is not valid in the current state.",
@@ -318,8 +353,26 @@ function revisionResult(outcome: McpCampaignRevisionOutcome) {
  * compliance footer, or an eligible-recipient count, so a draft read cannot
  * become an indirect route to audience membership.
  */
-function campaignDocument(campaign: Campaign, revision: CampaignRevision) {
+function campaignDocument(
+  campaign: Campaign,
+  stored: CampaignRevision,
+  requested: string | undefined,
+) {
+  const languages = campaignRevisionLanguages(stored);
+  const language = requested ?? languages.default;
+  if (!languages.available.includes(language)) {
+    throw new CampaignValidationError("campaign_language_unknown");
+  }
+  // The text as that language reads it: each translation, and the default
+  // text where there is none yet (ADR-0071).
+  const revision = campaignLanguageView(stored, language);
   return {
+    language,
+    languages: {
+      default: languages.default,
+      available: [...languages.available],
+    },
+    missingFields: [...campaignMissingFields(stored, language)],
     campaignId: campaign.id,
     version: campaign.version,
     lifecycleState: campaign.lifecycleState,
@@ -357,6 +410,7 @@ export function createMcpCampaignApplication({
         shareImage?: CampaignEditableInput["shareImage"];
         callToAction: CampaignCallToAction;
         emailContent: CampaignEditableInput["emailContent"];
+        language?: string;
       }>,
       context: McpExecutionContext,
     ) {
@@ -381,6 +435,9 @@ export function createMcpCampaignApplication({
                   callToAction: input.callToAction,
                   emailContent: input.emailContent,
                 },
+                ...(input.language === undefined
+                  ? {}
+                  : { language: input.language }),
               }),
             );
             return revisionResult(outcome);
@@ -402,6 +459,7 @@ export function createMcpCampaignApplication({
         shareImage?: CampaignEditableInput["shareImage"];
         callToAction: CampaignCallToAction;
         emailContent: CampaignEditableInput["emailContent"];
+        language?: string;
       }>,
       context: McpExecutionContext,
     ) {
@@ -428,6 +486,9 @@ export function createMcpCampaignApplication({
                   callToAction: input.callToAction,
                   emailContent: input.emailContent,
                 },
+                ...(input.language === undefined
+                  ? {}
+                  : { language: input.language }),
               }),
             );
             return revisionResult(outcome);
@@ -439,7 +500,7 @@ export function createMcpCampaignApplication({
     },
     getCampaign(
       principal: McpConnectionPrincipal,
-      input: Readonly<{ campaignId: CampaignId }>,
+      input: Readonly<{ campaignId: CampaignId; language?: string }>,
       context: McpExecutionContext,
     ) {
       return base.executeScoped({
@@ -454,7 +515,7 @@ export function createMcpCampaignApplication({
             const { campaign, revision } = await execution.run(() =>
               runtime.getCampaign({ principal, campaignId: input.campaignId }),
             );
-            return campaignDocument(campaign, revision);
+            return campaignDocument(campaign, revision, input.language);
           } catch (error) {
             throw campaignError(error, mcpCampaignDraftScope);
           }
@@ -550,6 +611,12 @@ export function createMcpCampaignApplication({
                       attempt: sendOperation.attempt,
                       // A count of people, never a person.
                       recipientCount: sendOperation.recipientCount,
+                      // Exact counts per language, for the Owner (ADR-0071).
+                      recipientCountByLanguage:
+                        sendOperation.recipientCountByLanguage,
+                      // The Owner's words for a send that was stopped, as
+                      // the dashboard shows them. Never a raw code.
+                      reason: sendOperation.ownerReason,
                       updatedAt: sendOperation.updatedAt,
                     },
               scheduleRequest:

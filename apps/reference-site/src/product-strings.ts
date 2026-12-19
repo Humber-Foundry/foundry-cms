@@ -114,6 +114,15 @@ const en = {
     doneTitle: "You are unsubscribed",
     doneBody: "No further action is required.",
   },
+  /**
+   * `@humber-foundry/application` `campaign-renderer.ts`: the fixed words of
+   * a newsletter campaign email. A campaign revision stores the words of each
+   * of its languages when it is written (ADR-0071).
+   */
+  campaignEmail: {
+    unsubscribe: "Unsubscribe",
+    readMore: "Read more",
+  },
   /** `src/brevo-newsletter-confirmation-sender.ts`: the confirmation email. */
   newsletterConfirmationEmail: {
     subject: "Please confirm your newsletter signup",
@@ -229,6 +238,10 @@ const fr: ProductStrings = {
     button: "Me désabonner",
     doneTitle: "Votre désabonnement est confirmé",
     doneBody: "Vous n’avez rien d’autre à faire.",
+  },
+  campaignEmail: {
+    unsubscribe: "Se désabonner",
+    readMore: "Lire la suite",
   },
   newsletterConfirmationEmail: {
     subject: "Veuillez confirmer votre inscription à l’infolettre",

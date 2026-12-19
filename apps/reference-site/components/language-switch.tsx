@@ -11,12 +11,15 @@ export function LanguageSwitch({
   languages,
   current,
   onSwitch,
+  verb = "Edit",
 }: {
   /** The site languages, in the site's order. */
   languages: ReadonlyArray<string>;
   /** The language shown now. */
   current: string;
   onSwitch(tag: string): void;
+  /** The word before the language name in each button's title. */
+  verb?: "Edit" | "Show";
 }) {
   if (languages.length < 2) return null;
   return (
@@ -31,7 +34,7 @@ export function LanguageSwitch({
           type="button"
           aria-pressed={tag === current}
           aria-label={languageName(tag)}
-          title={`Edit in ${languageName(tag)}`}
+          title={`${verb} in ${languageName(tag)}`}
           onClick={() => onSwitch(tag)}
         >
           {tag.toUpperCase()}

@@ -1,5 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/**
+ * The link check of ADR-0071, real by default. A case may turn it off to start
+ * a test as a release without the check did, then turn it back on.
+ */
+const linkCheck = vi.hoisted(() => ({ on: true }));
+vi.mock("./campaign-renderer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./campaign-renderer")>();
+  return {
+    ...actual,
+    campaignRevisionHasLinkThatCannotOpen: (
+      ...input: Parameters<typeof actual.campaignRevisionHasLinkThatCannotOpen>
+    ) => linkCheck.on && actual.campaignRevisionHasLinkThatCannotOpen(...input),
+  };
+});
+
+import {
+  referenceSiteDefinition,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 import {
   createRichTextDocumentFromPlainText,
   createSiteId,
@@ -12,7 +31,9 @@ import {
   createCampaignApplication,
   createCampaignTestDeliveryApplication,
   createInMemoryCampaignTestDeliveryStore,
+  campaignTestRecipientLimit,
   type CampaignEditableInput,
+  type CampaignRevision,
   type NewsletterDeliveryAdapter,
   type NewsletterProviderOwnershipEvidence,
 } from "./campaign";
@@ -70,6 +91,20 @@ const campaignChannel = {
 const channelConfiguration =
   configuredCampaignChannel(campaignChannel);
 const testProviderMessageId = "<foundry-test-message@brevo.test>";
+/** The published site a fixture writes campaigns for. A case may change it. */
+let publishedSite: SiteDefinition = referenceSiteDefinition;
+/**
+ * How a fixture's store hands back revision 1. A case may set it to read a
+ * revision as an older release stored it.
+ */
+let storedRevisionOne: (revision: CampaignRevision) => CampaignRevision = (
+  revision,
+) => revision;
+/**
+ * The site address the fixture's campaign application has. MCP has none, so a
+ * case may set it to "" to save as MCP does.
+ */
+let siteOrigin = "https://example.test";
 
 function testProviderReceipt() {
   return {
@@ -104,13 +139,22 @@ function createFixture(
   let sequence = 0;
   let campaignSequence = 0;
   const deliveryStore = createInMemoryCampaignTestDeliveryStore();
-  const campaignStore = createInMemoryCampaignStore({
+  const inMemoryCampaignStore = createInMemoryCampaignStore({
     cancelOpenTestDeliveries: (input) =>
       deliveryStore.cancelForCampaignEdit(input),
     persistTestReceiptConfirmation: async (confirmation) => {
       await deliveryStore.persistReceiptConfirmation(confirmation);
     },
   });
+  const campaignStore: typeof inMemoryCampaignStore = {
+    ...inMemoryCampaignStore,
+    async findRevision(query) {
+      const revision = await inMemoryCampaignStore.findRevision(query);
+      return revision === null || query.revisionNumber !== 1
+        ? revision
+        : storedRevisionOne(revision);
+    },
+  };
   const rejectedCommands: unknown[] = [];
   const campaignApplication = createCampaignApplication({
     siteId,
@@ -119,8 +163,10 @@ function createFixture(
     identifyActor: () => authorizedMembership.id,
     findPostRevision: async () => null,
     resolveAudience: async () => ({ eligibleSubscriberCount: 3 }),
+    readPublishedSite: async () => publishedSite,
+    campaignStrings: () => ({ unsubscribe: "Unsubscribe", readMore: "Read more" }),
     channelConfiguration,
-    siteCanonicalOrigin: "https://example.test",
+    siteCanonicalOrigin: siteOrigin,
     rendererVersion: "1111111111111111111111111111111111111111",
     schemaVersion: "1.8.0",
     clock: () => new Date("2026-07-29T19:00:00.000Z"),
@@ -1869,5 +1915,581 @@ describe("campaign test delivery without the sender details", () => {
     ).rejects.toThrow("campaign_sender_details_not_configured");
     expect(adapter.prepareTest).not.toHaveBeenCalled();
     expect(adapter.sendTest).not.toHaveBeenCalled();
+  });
+});
+
+describe("a test of a campaign in more than one language (ADR-0071)", () => {
+  beforeEach(() => {
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+    };
+  });
+  afterEach(() => {
+    publishedSite = referenceSiteDefinition;
+  });
+
+  async function createBilingualCampaign(
+    campaignApplication: ReturnType<typeof createCampaignApplication>,
+  ) {
+    const created = await createCampaign(campaignApplication);
+    return campaignApplication.commands.edit({
+      actor,
+      requestId: "campaign-french-text",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      language: "fr",
+      input: {
+        ...input,
+        subject: "Une campagne de test exacte",
+        previewText: "Relisez cet envoi exact.",
+        callToAction: { ...input.callToAction, label: "Lire la suite" },
+        emailContent: createRichTextDocumentFromPlainText("Corps exact."),
+      },
+    });
+  }
+
+  it("sends every language to each test recipient and reserves one message per language", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const edited = await createBilingualCampaign(campaignApplication);
+
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "bilingual-test-2x2",
+      campaignId: edited.campaign.id,
+      testRecipientIds: ["owner-primary", "owner-second"],
+    });
+
+    expect(result.state).toBe("accepted");
+    expect(deliveryStore.listBudgetReservations()).toEqual([4]);
+    const sent = vi.mocked(adapter.sendTest).mock.calls[0]![0];
+    expect(sent.renderedCampaign.languages.map(({ language }) => language))
+      .toEqual(["en", "fr"]);
+    expect(sent.recipients).toHaveLength(2);
+  });
+
+  it("refuses a test of 2 languages to 3 people whole, sending and reserving nothing", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const edited = await createBilingualCampaign(campaignApplication);
+
+    await expect(
+      application.commands.requestTest({
+        actor,
+        requestId: "bilingual-test-2x3",
+        campaignId: edited.campaign.id,
+        testRecipientIds: ["owner-primary", "owner-second", "owner-third"],
+      }),
+    ).rejects.toThrow("test_recipient_language_limit");
+    expect(deliveryStore.listBudgetReservations()).toEqual([]);
+    expect(adapter.prepareTest).not.toHaveBeenCalled();
+    expect(adapter.sendTest).not.toHaveBeenCalled();
+    expect(deliveryStore.list()).toEqual([]);
+  });
+
+  it("keeps a campaign in one language exactly as before: 5 test recipients, 5 reserved", async () => {
+    publishedSite = referenceSiteDefinition;
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const recipients = ["one", "two", "three", "four", "five"].map(
+      (name) => `owner-${name}`,
+    );
+
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "one-language-test-5",
+      campaignId: created.campaign.id,
+      testRecipientIds: recipients,
+    });
+
+    expect(result.state).toBe("accepted");
+    expect(deliveryStore.listBudgetReservations()).toEqual([5]);
+  });
+});
+
+describe("how many people one test can go to", () => {
+  it("is 5 divided by the number of languages, rounded down", () => {
+    expect(campaignTestRecipientLimit(1)).toBe(5);
+    expect(campaignTestRecipientLimit(2)).toBe(2);
+    expect(campaignTestRecipientLimit(3)).toBe(1);
+    expect(campaignTestRecipientLimit(5)).toBe(1);
+  });
+});
+
+describe("a stored revision with a link that cannot open in an email (ADR-0071)", () => {
+  afterEach(() => {
+    publishedSite = referenceSiteDefinition;
+    storedRevisionOne = (revision) => revision;
+    siteOrigin = "https://example.test";
+  });
+
+  beforeEach(() => {
+    // Revision 1 reads as a revision saved before #304 can hold it: a
+    // call-to-action address and a body link that start with `/`.
+    storedRevisionOne = (revision) => ({
+      ...revision,
+      callToAction: { label: "Read the update", href: "/en/update" },
+      emailContent: {
+        version: "1.0.0",
+        type: "document",
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              {
+                type: "text",
+                text: "the notice",
+                marks: [{ type: "link", href: "/en/notice" }],
+              },
+            ],
+          },
+        ],
+      } as CampaignRevision["emailContent"],
+    });
+  });
+
+  it("still reconciles a test that started before the check, and sends nothing new", async () => {
+    const adapter = capableAdapter({
+      sendTest: vi.fn().mockResolvedValue({
+        outcome: "ambiguous",
+        providerCampaignId: "brevo-campaign-17",
+        foundrySendProof: "9".repeat(64),
+        code: "provider_rate_limited",
+      }),
+      reconcileTest: vi.fn().mockResolvedValue({
+        outcome: "accepted",
+        providerCampaignId: "brevo-campaign-17",
+        providerMessageId: testProviderMessageId,
+        foundrySendProof: "9".repeat(64),
+        providerReceipt: testProviderReceipt(),
+      }),
+    });
+    const { application, campaignApplication } = createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const request = {
+      actor,
+      requestId: "site-path-link-in-flight",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    };
+    linkCheck.on = false;
+    try {
+      const started = await application.commands.requestTest(request);
+      expect(started.state).toBe("ambiguous");
+    } finally {
+      linkCheck.on = true;
+    }
+
+    const reconciled = await application.commands.requestTest(request);
+
+    expect(reconciled.state).toBe("accepted");
+    expect(adapter.sendTest).toHaveBeenCalledTimes(1);
+    expect(adapter.reconcileTest).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a new provider request for a started test the provider never got", async () => {
+    // The first preparation ends with no provider campaign and no send
+    // proof, so nothing reached the provider and a retry would start anew.
+    const adapter = capableAdapter({
+      prepareTest: vi
+        .fn()
+        .mockResolvedValueOnce({ outcome: "ambiguous" })
+        .mockResolvedValue({
+          outcome: "prepared",
+          providerCampaignId: "brevo-campaign-17",
+          foundrySendProof: "9".repeat(64),
+        }),
+    });
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const request = {
+      actor,
+      requestId: "site-path-link-not-sent",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    };
+    linkCheck.on = false;
+    try {
+      const started = await application.commands.requestTest(request);
+      expect(started).toMatchObject({
+        state: "ambiguous",
+        providerCampaignId: null,
+        foundrySendProof: null,
+      });
+    } finally {
+      linkCheck.on = true;
+    }
+    const reservations = deliveryStore.listBudgetReservations();
+
+    await expect(application.commands.requestTest(request)).rejects.toThrow(
+      "campaign_link_cannot_open",
+    );
+    expect(adapter.prepareTest).toHaveBeenCalledTimes(1);
+    expect(adapter.sendTest).not.toHaveBeenCalled();
+    expect(deliveryStore.listBudgetReservations()).toEqual(reservations);
+  });
+
+  it("refuses the test with the Owner's words, storing, reserving and sending nothing", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, deliveryStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+
+    await expect(
+      application.commands.requestTest({
+        actor,
+        requestId: "site-path-link-test-1",
+        campaignId: created.campaign.id,
+        testRecipientIds: ["owner-primary"],
+      }),
+    ).rejects.toThrow("campaign_link_cannot_open");
+    expect(deliveryStore.list()).toEqual([]);
+    expect(deliveryStore.listBudgetReservations()).toEqual([]);
+    expect(adapter.prepareTest).not.toHaveBeenCalled();
+    expect(adapter.sendTest).not.toHaveBeenCalled();
+  });
+
+  it("lets the next test through once the campaign is saved with the site address", async () => {
+    const adapter = capableAdapter();
+    const { application, campaignApplication, campaignStore } =
+      createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+    const stored = await campaignStore.findRevision({
+      siteId,
+      campaignId: created.campaign.id,
+      revisionNumber: 1,
+    });
+
+    // The dashboard form sends the stored text back as it is.
+    const saved = await campaignApplication.commands.edit({
+      actor,
+      requestId: "site-path-link-save",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      input: {
+        ...input,
+        callToAction: stored!.callToAction,
+        emailContent: stored!.emailContent,
+      },
+    });
+
+    expect(saved.revision.callToAction.href).toBe(
+      "https://example.test/en/update",
+    );
+    expect(JSON.stringify(saved.revision.emailContent)).toContain(
+      '"href":"https://example.test/en/notice"',
+    );
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "site-path-link-test-2",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    });
+    expect(result.state).toBe("accepted");
+  });
+
+  it("lets a save in another language fix the default link, not refuse it as a shared change", async () => {
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+    };
+    const adapter = capableAdapter();
+    const { application, campaignApplication } = createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+
+    // The French form shows the shared address as stored.
+    const saved = await campaignApplication.commands.edit({
+      actor,
+      requestId: "site-path-link-save-fr",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      language: "fr",
+      input: {
+        ...input,
+        subject: "Une campagne de test exacte",
+        previewText: "Relisez cet envoi exact.",
+        callToAction: { label: "Lire la suite", href: "/en/update" },
+        emailContent: createRichTextDocumentFromPlainText("Corps exact."),
+      },
+    });
+
+    expect(saved.revision.callToAction.href).toBe(
+      "https://example.test/en/update",
+    );
+    expect(JSON.stringify(saved.revision.emailContent)).toContain(
+      '"href":"https://example.test/en/notice"',
+    );
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "site-path-link-test-fr",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary", "owner-second"],
+    });
+    expect(result.state).toBe("accepted");
+  });
+
+  it("lets an MCP save with no site address replace each stored link with a full address", async () => {
+    siteOrigin = "";
+    const adapter = capableAdapter();
+    const { application, campaignApplication } = createFixture(adapter);
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit({
+      actor,
+      requestId: "site-path-link-save-mcp",
+      campaignId: created.campaign.id,
+      expectedVersion: 1,
+      input: {
+        ...input,
+        callToAction: {
+          label: "Read the update",
+          href: "https://example.test/en/update",
+        },
+        emailContent: createRichTextDocumentFromPlainText("Exact body."),
+      },
+    });
+
+    expect(saved.revision.callToAction.href).toBe(
+      "https://example.test/en/update",
+    );
+    const result = await application.commands.requestTest({
+      actor,
+      requestId: "site-path-link-test-mcp",
+      campaignId: created.campaign.id,
+      testRecipientIds: ["owner-primary"],
+    });
+    expect(result.state).toBe("accepted");
+  });
+
+  it("still refuses an MCP save with no site address that keeps a stored link", async () => {
+    siteOrigin = "";
+    const { campaignApplication, campaignStore } = createFixture(
+      capableAdapter(),
+    );
+    const created = await createCampaign(campaignApplication);
+    const stored = await campaignStore.findRevision({
+      siteId,
+      campaignId: created.campaign.id,
+      revisionNumber: 1,
+    });
+
+    // The call to action is replaced; the body keeps its "/en/notice" link.
+    await expect(
+      campaignApplication.commands.edit({
+        actor,
+        requestId: "site-path-link-keep-mcp",
+        campaignId: created.campaign.id,
+        expectedVersion: 1,
+        input: {
+          ...input,
+          callToAction: {
+            label: "Read the update",
+            href: "https://example.test/en/update",
+          },
+          emailContent: stored!.emailContent,
+        },
+      }),
+    ).rejects.toThrow("campaign_link_needs_site_address");
+  });
+
+  it("keeps the edited language's basis equal to the default text as saved", async () => {
+    siteIn("en", "fr");
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    // The stored default text holds "/en/update" and "/en/notice".
+    const saved = await campaignApplication.commands.edit({
+      ...frenchEdit(created.campaign.id),
+      input: {
+        ...frenchEdit(created.campaign.id).input,
+        callToAction: { label: "Lire la suite", href: "/en/update" },
+      },
+    });
+
+    expect(saved.revision.translations?.fr?.emailContent?.basis).toEqual(
+      saved.revision.emailContent,
+    );
+  });
+
+  /** A body with one link, as a stored translation can hold it. */
+  function bodyWithLink(text: string, href: string) {
+    return {
+      version: "1.0.0",
+      type: "document",
+      children: [
+        {
+          type: "paragraph",
+          children: [{ type: "text", text, marks: [{ type: "link", href }] }],
+        },
+      ],
+    } as CampaignRevision["emailContent"];
+  }
+
+  /**
+   * Revision 1 with full addresses in the default text and the given body
+   * for each other language, as a stored revision can hold it.
+   */
+  function storeTranslatedBodies(bodies: Readonly<Record<string, string>>) {
+    storedRevisionOne = (revision) => ({
+      ...revision,
+      translations: Object.fromEntries(
+        Object.entries(bodies).map(([language, href]) => [
+          language,
+          {
+            subject: { value: `Sujet ${language}`, basis: revision.subject },
+            previewText: {
+              value: `Aperçu ${language}`,
+              basis: revision.previewText,
+            },
+            "callToAction.label": {
+              value: `Lire ${language}`,
+              basis: revision.callToAction.label,
+            },
+            emailContent: {
+              value: bodyWithLink("la note", href),
+              basis: revision.emailContent,
+            },
+          },
+        ]),
+      ),
+    });
+  }
+
+  function siteIn(...available: string[]) {
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available, addressMode: "prefixed" },
+      },
+    };
+  }
+
+  /** A French edit with a full address in its body. */
+  function frenchEdit(campaignId: CampaignRevision["campaignId"]) {
+    return {
+      actor,
+      requestId: "site-path-link-fr-body",
+      campaignId,
+      expectedVersion: 1,
+      language: "fr",
+      input: {
+        ...input,
+        subject: "Une campagne de test exacte",
+        previewText: "Relisez cet envoi exact.",
+        callToAction: { label: "Lire la suite", href: input.callToAction.href },
+        emailContent: bodyWithLink(
+          "la note",
+          "https://example.test/fr/notice",
+        ),
+      },
+    };
+  }
+
+  it("lets an MCP save in another language replace that language's stored link", async () => {
+    siteOrigin = "";
+    siteIn("en", "fr");
+    storeTranslatedBodies({ fr: "/fr/notice" });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit(
+      frenchEdit(created.campaign.id),
+    );
+
+    expect(
+      JSON.stringify(saved.revision.translations?.fr?.emailContent?.value),
+    ).toContain('"href":"https://example.test/fr/notice"');
+  });
+
+  it("refuses an MCP save in another language while a language it keeps has a stored link", async () => {
+    siteOrigin = "";
+    siteIn("en", "fr", "de");
+    storeTranslatedBodies({
+      fr: "https://example.test/fr/notice",
+      de: "/de/notice",
+    });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    await expect(
+      campaignApplication.commands.edit(frenchEdit(created.campaign.id)),
+    ).rejects.toThrow("campaign_link_needs_site_address");
+  });
+
+  it("makes a stored link absolute in a language the save keeps, when the site has an address", async () => {
+    siteIn("en", "fr", "de");
+    storeTranslatedBodies({
+      fr: "https://example.test/fr/notice",
+      de: "/de/notice",
+    });
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    const saved = await campaignApplication.commands.edit(
+      frenchEdit(created.campaign.id),
+    );
+
+    expect(
+      JSON.stringify(saved.revision.translations?.de?.emailContent?.value),
+    ).toContain('"href":"https://example.test/de/notice"');
+  });
+
+  it("refuses an MCP save in another language while the default text keeps a stored link", async () => {
+    siteOrigin = "";
+    publishedSite = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: {
+          default: "en",
+          available: ["en", "fr"],
+          addressMode: "prefixed",
+        },
+      },
+    };
+    const { campaignApplication } = createFixture(capableAdapter());
+    const created = await createCampaign(campaignApplication);
+
+    // A language edit cannot change the default text, so it cannot fix it.
+    await expect(
+      campaignApplication.commands.edit({
+        actor,
+        requestId: "site-path-link-fr-mcp",
+        campaignId: created.campaign.id,
+        expectedVersion: 1,
+        language: "fr",
+        input: {
+          ...input,
+          subject: "Une campagne de test exacte",
+          previewText: "Relisez cet envoi exact.",
+          callToAction: {
+            label: "Lire la suite",
+            href: "https://example.test/en/update",
+          },
+          emailContent: createRichTextDocumentFromPlainText("Corps exact."),
+        },
+      }),
+    ).rejects.toThrow("campaign_link_needs_site_address");
   });
 });
