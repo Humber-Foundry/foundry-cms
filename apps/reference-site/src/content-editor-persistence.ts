@@ -179,7 +179,11 @@ export type ContentEditorPersistenceEvent =
   | Readonly<{ type: "hydrated" }>
   | Readonly<{ type: "snapshot" }>
   | Readonly<{ type: "attempt"; attempt: SaveAttempt }>
-  | Readonly<{ type: "acknowledged" }>;
+  /**
+   * The server answered the attempt with this key. An answer for an attempt
+   * that is no longer the current one is late and changes nothing (#456).
+   */
+  | Readonly<{ type: "acknowledged"; idempotencyKey: string }>;
 
 export function contentEditorPersistenceTransition(
   state: ContentEditorPersistenceState,
@@ -196,7 +200,9 @@ export function contentEditorPersistenceTransition(
     case "attempt":
       return { phase: "attempt", attempt: event.attempt };
     case "acknowledged":
-      return { phase: "ready", attempt: null };
+      return state.attempt?.idempotencyKey === event.idempotencyKey
+        ? { phase: "ready", attempt: null }
+        : state;
   }
 }
 
@@ -441,10 +447,11 @@ export function useContentEditorPersistence({
      * take the lock either) land before it and be overwritten.
      */
     acknowledge(
+      idempotencyKey: string,
       revision: number,
       remaining: ReadonlyArray<StaleRecoveryEdit>,
     ): Promise<void> {
-      transition({ type: "acknowledged" });
+      transition({ type: "acknowledged", idempotencyKey });
       writesWithoutLock.current += 1;
       return controller.acknowledge(revision, remaining);
     },
@@ -459,6 +466,62 @@ export function useContentEditorPersistence({
         controller.snapshot(baseRevision, snapshotEdits),
       ),
   };
+}
+
+/** How long autosave waits after a change before it starts a save. */
+export const contentEditorAutosaveDelayMs = 250;
+/** How long autosave waits before it tries again when a save cannot start. */
+export const contentEditorAutosaveRetryMs = 500;
+
+/**
+ * What autosave needs to know, from the editor's state (#456).
+ *
+ * - It runs only while the status is "dirty" and there is something to
+ *   send: an edit, or a kept attempt to send again. A newer revision with
+ *   nothing to send never starts a save.
+ * - Its fingerprint is the revision the edits are on and the edits. The
+ *   same edits on a newer revision are new work: they have not been sent
+ *   on that revision. While a kept attempt waits to be sent again, the
+ *   revision is the attempt's own base, because that is what is sent. A refused save on the same revision, with the same
+ *   edits, is not sent again until there is a new edit or a newer revision.
+ */
+export function contentEditorAutosaveInput({
+  status,
+  baseRevision,
+  edits,
+  attemptKept,
+  canSave,
+}: {
+  status: "saved" | "dirty" | "saving" | "conflict" | "stale";
+  baseRevision: number;
+  edits: ReadonlyArray<StaleRecoveryEdit>;
+  attemptKept: boolean;
+  /** Every other condition the editor puts on a save. */
+  canSave: boolean;
+}): Readonly<{ enabled: boolean; fingerprint: string }> {
+  return {
+    enabled: canSave && status === "dirty" && (edits.length > 0 || attemptKept),
+    fingerprint: JSON.stringify([baseRevision, edits]),
+  };
+}
+
+/**
+ * The revision a save attempt was built on, read from its request body.
+ * `undefined` when the body does not name one. A restored attempt can be
+ * older than the revision the editor has (#456).
+ */
+export function attemptBaseRevision(
+  attempt: Readonly<{ body: string }>,
+): number | undefined {
+  try {
+    const body = JSON.parse(attempt.body) as { baseRevision?: unknown } | null;
+    return typeof body?.baseRevision === "number" &&
+      Number.isSafeInteger(body.baseRevision)
+      ? body.baseRevision
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function useContentEditorAutosave({
@@ -500,9 +563,9 @@ export function useContentEditorAutosave({
         lastSavedFingerprint.current = fingerprint;
         return;
       }
-      timer = window.setTimeout(save, 500);
+      timer = window.setTimeout(save, contentEditorAutosaveRetryMs);
     };
-    timer = window.setTimeout(save, 250);
+    timer = window.setTimeout(save, contentEditorAutosaveDelayMs);
     window.addEventListener("blur", save);
     return () => {
       window.clearTimeout(timer);
