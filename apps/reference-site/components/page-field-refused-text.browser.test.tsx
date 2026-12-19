@@ -116,9 +116,16 @@ function shownInDraft(definition: SiteDefinition, path: string, language: Langua
   )?.value;
 }
 
+/**
+ * The selector of a page field's input or text area. `:is()` keeps both
+ * inside the field: a plain list ("input, textarea") would match any text
+ * area on the page.
+ */
+const textControl = ":is(input, textarea)";
+
 /** The input or text area of a page field. */
 function control(host: HTMLElement, path: string): HTMLInputElement | HTMLTextAreaElement {
-  const found = inField<HTMLInputElement | HTMLTextAreaElement>(host, path, "input, textarea");
+  const found = inField<HTMLInputElement | HTMLTextAreaElement>(host, path, textControl);
   if (found === null) throw new Error(`no control for ${path}`);
   return found;
 }
@@ -207,7 +214,7 @@ describe.each([
     const route = fakeRevisionsRoute(start);
     const editor = mount(workspaceId, start, language, pageId);
     await enterEditMode(editor.host);
-    await waitFor(() => inField(editor.host, path, "input, textarea") !== null, `the field ${path}`);
+    await waitFor(() => inField(editor.host, path, textControl) !== null, `the field ${path}`);
     const field = control(editor.host, path);
     await userEvent.click(field);
     field.setSelectionRange(field.value.length, field.value.length);
@@ -458,7 +465,7 @@ describe("a required text made blank, in French and in English (#485)", () => {
       const route = fakeRevisionsRoute(start);
       const editor = mount(workspaceId, start, "fr", secondPageId);
       await enterEditMode(editor.host);
-      await waitFor(() => inField(editor.host, path, "input, textarea") !== null, `the field ${path}`);
+      await waitFor(() => inField(editor.host, path, textControl) !== null, `the field ${path}`);
       const field = control(editor.host, path);
       await userEvent.click(field);
       expect(field.value).toBe(french);
