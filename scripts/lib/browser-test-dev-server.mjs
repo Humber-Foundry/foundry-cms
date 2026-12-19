@@ -10,6 +10,11 @@
  *
  * `scripts/browser-test-dev-cache.test.mjs` fails when a script in the
  * scanned folders starts a dev server in any other way.
+ *
+ * The server runs in its own process group. So when a signal stops the
+ * script, the server does not get the signal, and the script's `finally`
+ * block does not run. The helper stops the server's process group on SIGINT
+ * or SIGTERM, and then the script exits with 130 or 143 (#483).
  */
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
@@ -24,16 +29,9 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..");
  *   process environment for this server.
  */
 export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
-  return spawn(
+  const server = spawn(
     "npm",
-    [
-      "run",
-      "dev",
-      "--workspace",
-      "@humber-foundry/reference-site",
-      "--",
-      ...devArguments,
-    ],
+    ["run", "dev", "--workspace", "@humber-foundry/reference-site", "--", ...devArguments],
     {
       cwd: repositoryRoot,
       detached: true,
@@ -45,4 +43,76 @@ export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  stopDevServerOnSignal(server);
+  return server;
+}
+
+// The exit codes after a signal, as the shell gives them.
+const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
+// How long the handler waits for a process group to stop after SIGTERM,
+// before it sends SIGKILL.
+const stopWaitMs = 10_000;
+
+/** The dev servers that run now. Each one is a process group leader. */
+const runningServers = new Set();
+
+/**
+ * Stop each running dev server's process group when this process gets
+ * SIGINT or SIGTERM, then exit with 130 or 143. There is one handler for each
+ * signal while at least one server runs, and none when no server runs. A
+ * second signal of the same kind stops this process at once.
+ *
+ * The browser scripts also stop their server in a `finally` block. A second
+ * stop does no harm.
+ *
+ * @param {import("node:child_process").ChildProcess} server A process that
+ *   was started with `detached: true`, so its PID is its process group.
+ */
+export function stopDevServerOnSignal(server) {
+  // A PID of 1 or less is not a process group that this code may stop:
+  // kill(-1) sends the signal to every process of this user.
+  if (!Number.isInteger(server.pid) || server.pid <= 1) return;
+  if (runningServers.size === 0) {
+    process.once("SIGINT", stopServersAndExit);
+    process.once("SIGTERM", stopServersAndExit);
+  }
+  runningServers.add(server);
+  server.once("exit", () => {
+    runningServers.delete(server);
+    if (runningServers.size === 0) {
+      process.removeListener("SIGINT", stopServersAndExit);
+      process.removeListener("SIGTERM", stopServersAndExit);
+    }
+  });
+}
+
+async function stopServersAndExit(signal) {
+  const groups = [...runningServers].map((server) => server.pid);
+  for (const group of groups) signalGroup(group, "SIGTERM");
+  const deadline = Date.now() + stopWaitMs;
+  while (groups.some(groupIsRunning) && Date.now() < deadline) {
+    await new Promise((wait) => setTimeout(wait, 50));
+  }
+  for (const group of groups.filter(groupIsRunning)) signalGroup(group, "SIGKILL");
+  process.exit(signalExitCodes[signal] ?? 1);
+}
+
+function signalGroup(group, signal) {
+  try {
+    process.kill(-group, signal);
+  } catch (error) {
+    // ESRCH: the group has already stopped.
+    if (error?.code !== "ESRCH") throw error;
+  }
+}
+
+function groupIsRunning(group) {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    if (error?.code === "ESRCH") return false;
+    // EPERM: a process in the group runs as another user, so it runs.
+    return true;
+  }
 }

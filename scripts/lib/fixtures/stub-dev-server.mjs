@@ -1,0 +1,29 @@
+/**
+ * A stand-in for `npm run dev` in the #483 signal tests. It starts no dev
+ * server.
+ *
+ * Like npm, it starts a child in the same process group: the child holds a
+ * port, as `next dev` does. The parent writes "<port>" on one line when the
+ * child listens. A stop of the parent alone leaves the child running. A stop
+ * of the whole process group stops both.
+ */
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+
+if (process.argv[2] === "listener") {
+  const server = createServer();
+  server.listen(0, "127.0.0.1", () => {
+    process.stdout.write(`${server.address().port}\n`);
+  });
+} else {
+  const listener = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("./stub-dev-server.mjs", import.meta.url)), "listener"],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  listener.stdout.pipe(process.stdout);
+  setInterval(() => {}, 1000);
+}
