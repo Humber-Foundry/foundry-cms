@@ -301,6 +301,8 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
   "canvas text during a conflict, in 'English' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
   "canvas text during a conflict, in 'French' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
+  "canvas text during a conflict, in 'English' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
+  "canvas text during a conflict, in 'French' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
 };
 const saveCountsRecorded = true;
 
@@ -3001,6 +3003,59 @@ describe.each([
   // never a copy. This fails if the editor stops calling that export. It
   // proves only that: the reducer's own call stays inside its module and
   // does not go through the wrapped export (see the vi.mock above).
+  // No flush is in this case: the fault is on main too (#462). The canvas
+  // last reported the page with the Owner's saved text. Another tab's save
+  // is drawn on the canvas, and before the stable Puck onChange that redraw
+  // was not reported. So the canvas dropped the Owner's text typed again as
+  // no change, and the Owner saw a text that was not saved.
+  it("saves the Owner's saved text typed again over another tab's save", async () => {
+    const workspaceId = `workspace_conflict_typed_again_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const owners = `${canvasText(editor.host, title)!.textContent!}!`;
+      typeWithoutLeaving(editor.host, title, owners, 0).blur();
+      // Browser timers run late here (#466), so each wait is by real time,
+      // and the assert after it says what failed.
+      const saveStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== owners &&
+        performance.now() - saveStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(owners);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      expect(route.saves()).toBe(1);
+
+      const elsewhere = withFieldText(route.stored(), title, language, "Headline from another tab");
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      await waitFor(
+        () => canvasText(editor.host, title)?.textContent === "Headline from another tab",
+        "the other tab's headline on the canvas",
+      );
+      expect(editorStatus(editor.host)).toBe("saved");
+
+      typeWithoutLeaving(editor.host, title, owners, 0).blur();
+      const againStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== owners &&
+        performance.now() - againStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(owners);
+      expect(canvasText(editor.host, title)?.textContent).toBe(owners);
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      await autosaveIntervals(1);
+      expect(route.saves()).toBe(2);
+      expect(
+        route.bodies()[1]!.edits.filter((edit) => edit.path === title).map((edit) => edit.value),
+      ).toEqual([owners]);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
   it("checks another tab's save with the reducer's own conflict function", async () => {
     const workspaceId = `workspace_conflict_same_check_${language}`;
     const { route, editor } = await openEditor(workspaceId, startSite(language));

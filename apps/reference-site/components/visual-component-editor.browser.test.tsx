@@ -517,6 +517,58 @@ describe("visual component editor browser acceptance", () => {
     );
   });
 
+  // Puck gets one onChange function for the editor's life (#462). It must
+  // still call the accept of the latest render: here the first render is
+  // locked and reports to an old handler, and the second is open and reports
+  // to a new one. A stale accept would take no change, or report to the old
+  // handler.
+  it("sends a canvas change made after a new render to the new render's handler", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    mounted.push(root);
+    const first = vi.fn();
+    let latest: SiteDefinition | null = null;
+    const render = (disabled: boolean, onChange: (definition: SiteDefinition) => void) =>
+      flushSync(() => {
+        root.render(
+          createElement(VisualComponentEditor, {
+            definition: referenceSiteDefinition,
+            page: homePage(referenceSiteDefinition),
+            disabled,
+            iframeEnabled: false,
+            onChange,
+          }),
+        );
+      });
+
+    render(true, first);
+    render(false, (definition) => {
+      latest = definition;
+    });
+    let editable: HTMLElement | null = null;
+    for (let index = 0; index < 30 && editable === null; index += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      editable = host.querySelector<HTMLElement>(
+        ".site-canvas .contact [contenteditable=true]",
+      );
+    }
+    expect(editable).not.toBeNull();
+    editable!.focus();
+    await userEvent.keyboard("{End} After a new render.");
+    const started = performance.now();
+    while (latest === null && performance.now() - started < 5000) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+
+    expect(first).not.toHaveBeenCalled();
+    expect(
+      JSON.stringify(
+        homePage(latest!).sections.find((section) => section.type === "callToAction")?.body,
+      ),
+    ).toContain("After a new render.");
+  });
+
   it("keeps protected props out of the editable field controls", () => {
     const config = createVisualComponentConfig(
       () => new Set(["section_contact"]),
