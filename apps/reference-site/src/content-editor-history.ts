@@ -862,6 +862,12 @@ export type ContentEditorState = Readonly<{
    * without a rebuild, so the owner keeps the caret and the selection.
    */
   mergeVersion: number;
+  /**
+   * Goes up by one each time the owner's edit in the page field list beside
+   * the canvas changes the working draft (#490). The canvas then takes the
+   * new draft in place, without a rebuild, so the field keeps the caret.
+   */
+  fieldEditVersion: number;
   status: "saved" | "dirty" | "saving" | "conflict" | "stale";
   errors: Readonly<Record<string, string>>;
   /**
@@ -946,7 +952,13 @@ function statusAfterChange(
 }
 
 export type ContentEditorAction =
-  | (SiteDefinitionEdit & Readonly<{ type: "edit" }>)
+  /**
+   * One field edit. `drawInPlace` is set by the page field list beside the
+   * canvas, where the owner types: the canvas then takes the new draft in
+   * place and the field keeps the caret (#490). Without it, the canvas is
+   * built again, as for any change made from outside it.
+   */
+  | (SiteDefinitionEdit & Readonly<{ type: "edit"; drawInPlace?: boolean }>)
   /**
    * Several field edits as one undoable step. Choosing a preset look changes
    * every design token at once, and the owner expects one Undo to put the
@@ -1047,6 +1059,7 @@ export function createContentEditorState({
     future: [],
     projectionVersion: 0,
     mergeVersion: 0,
+    fieldEditVersion: 0,
     status: stale ? "stale" : "saved",
     errors: {},
   };
@@ -1090,7 +1103,9 @@ export function contentEditorReducer(
         past: withUndoStep(state.past, state.workingDefinition),
         future: [],
         historyNotice: undefined,
-        projectionVersion: state.projectionVersion + 1,
+        ...(action.drawInPlace === true
+          ? { fieldEditVersion: state.fieldEditVersion + 1 }
+          : { projectionVersion: state.projectionVersion + 1 }),
         status: statusAfterChange(state, "dirty"),
         errors: { ...state.errors, [action.path]: "" },
       };

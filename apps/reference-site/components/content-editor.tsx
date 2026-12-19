@@ -1741,7 +1741,13 @@ export function ContentEditor({
     pendingPublicationAttempt.current = null;
   }
 
-  function edit(edit: SiteDefinitionEdit): boolean {
+  /**
+   * One field edit. `drawInPlace` is for an edit the owner types in the page
+   * field list beside the canvas: the canvas takes the new draft in place, so
+   * the field keeps the caret (#490). Other edits, such as recovery and "Use
+   * my value", build the canvas again.
+   */
+  function edit(edit: SiteDefinitionEdit, drawInPlace = false): boolean {
     if (!editsAreAccepted()) {
       return false;
     }
@@ -1757,7 +1763,7 @@ export function ContentEditor({
       return false;
     }
     discardEvidenceForChangedDraft();
-    dispatch({ type: "edit", ...edit });
+    dispatch({ type: "edit", ...edit, ...(drawInPlace ? { drawInPlace } : {}) });
     return true;
   }
 
@@ -1771,6 +1777,7 @@ export function ContentEditor({
       inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
         ? fieldEdit
         : { ...fieldEdit, language },
+      true,
     );
   }
 
@@ -3083,11 +3090,13 @@ export function ContentEditor({
         <div className="editor-stage">
           <VisualComponentEditor
             // Keyed by projection only: the canvas rebuilds when the
-            // definition is changed from outside it (undo, redo, field edits,
-            // recovery). Saves advance persistedRevision without touching
-            // what the canvas shows, so a save — including the automatic
-            // ones — must not remount the editor and destroy the owner's
-            // selection mid-edit.
+            // definition is changed from outside it (undo, redo, recovery).
+            // An edit the owner types in the page field list beside it is
+            // drawn in place instead, so that field keeps the caret (#490).
+            // Saves advance persistedRevision without touching what the
+            // canvas shows, so a save — including the automatic ones — must
+            // not remount the editor and destroy the owner's selection
+            // mid-edit.
             key={`projection:${selectedPage.id}:${state.projectionVersion}`}
             // The canvas draws the view of the language the owner edits in.
             // A language switch is not in the key: the canvas draws the new
@@ -3113,6 +3122,7 @@ export function ContentEditor({
             // Another tab's merged text is drawn in place, not by a rebuild,
             // so the owner keeps the caret and the selection (#427).
             mergeVersion={state.mergeVersion}
+            fieldEditVersion={state.fieldEditVersion}
             conflictPaths={canvasConflictPaths}
             typing={canvasTyping}
             disabled={editorLocked}
