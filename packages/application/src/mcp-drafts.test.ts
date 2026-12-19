@@ -163,6 +163,9 @@ function fixture(
   // already, exactly as the dashboard's own Photos page arranges.
   const occurrenceRevisions = new Map<string, number>();
   const occurrenceReceipts = new Map<string, number>();
+  // Every placement that reached the media side, in order. A refusal the
+  // draft can know in advance must leave this empty (#446).
+  const placements: string[] = [];
   const uploads: Array<
     Readonly<{ fileName: string; byteLength: number; idempotencyKey: string }>
   > = [];
@@ -335,6 +338,7 @@ function fixture(
         assetId,
         idempotencyKey,
       }) {
+        placements.push(`${workspaceId}:${occurrenceId}:${idempotencyKey}`);
         const asset = mediaLibrary.get(assetId);
         if (asset === undefined) {
           throw new McpMediaValidationError(
@@ -429,6 +433,9 @@ function fixture(
       activePrincipal = next;
     },
     mediaLibrary,
+    occurrenceReceipts,
+    occurrenceRevisions,
+    placements,
     uploads,
     workspaces,
   };
@@ -3184,6 +3191,86 @@ describe("MCP photo tools", () => {
         occurrenceId: `occurrence_${page.pageId}_hero`,
       }),
     );
+  });
+
+  describe("a placement the draft would refuse writes nothing to the media side (#446)", () => {
+    function expectNoMediaWrite(fixtureValue: ReturnType<typeof fixture>) {
+      expect(fixtureValue.placements).toStrictEqual([]);
+      expect([...fixtureValue.occurrenceRevisions]).toStrictEqual([]);
+      expect([...fixtureValue.occurrenceReceipts]).toStrictEqual([]);
+    }
+
+    it("refuses a stale expected revision with STALE_REVISION before the photo is placed", async () => {
+      // The agent read revision 0. The draft then moved on to revision 1.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-stale",
+      );
+      await fixtureValue.application.createPage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "media-place-stale-page",
+          title: "Workshop",
+          slug: "workshop",
+          startingLayout: "introduction",
+        },
+        context,
+      );
+
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-stale-0001",
+            pageId: homePage(referenceSiteDefinition).id,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
+      expectNoMediaWrite(fixtureValue);
+    });
+
+    it("refuses a stale expected revision for a page the agent did not see, before the photo is placed", async () => {
+      // The page exists now, but not in the revision the agent read.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-unseen",
+      );
+      const page = resultOf<{ pageId: string }>(
+        await fixtureValue.application.createPage(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-unseen-page",
+            title: "Workshop",
+            slug: "workshop",
+            startingLayout: "introduction",
+          },
+          context,
+        ),
+      );
+
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-unseen-0001",
+            pageId: page.pageId,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
+      expectNoMediaWrite(fixtureValue);
+    });
   });
 
   it("refuses a photo this site does not hold and a page this draft does not hold", async () => {
