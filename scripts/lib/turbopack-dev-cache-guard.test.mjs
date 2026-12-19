@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -58,6 +59,16 @@ describe("the Turbopack dev cache guard", () => {
     writeFileSync(join(cacheFolder, "abc123", "00000001.sst"), "data");
 
     expect([...listCacheFiles(`${cacheFolder}/`).keys()]).toEqual(["abc123/00000001.sst"]);
+  });
+
+  it("refuses a cache folder that is itself a symbolic link, and names it", () => {
+    const realCache = join(folder, "real-cache");
+    mkdirSync(realCache);
+    writeFileSync(join(realCache, "LOG"), "log");
+    mkdirSync(join(cacheFolder, ".."), { recursive: true });
+    symlinkSync(realCache, cacheFolder);
+
+    expect(() => listCacheFiles(cacheFolder)).toThrow(`${cacheFolder} is a symbolic link`);
   });
 
   describe("with an older cache folder already present", () => {
@@ -135,6 +146,24 @@ describe("the Turbopack dev cache guard", () => {
       } finally {
         chmodSync(join(outside, "closed"), 0o755);
       }
+    });
+
+    it("refuses a folder that is replaced by a symbolic link after its parent was read", () => {
+      // The test lstat replaces the real folder abc123 with a link to a copy
+      // of it, after the cache folder was read and before abc123 is read.
+      const listed = join(cacheFolder, "abc123");
+      let replaced = false;
+      const lstat = (path) => {
+        if (path === listed && !replaced) {
+          replaced = true;
+          renameSync(listed, join(folder, "abc123-moved"));
+          symlinkSync(join(folder, "abc123-moved"), listed);
+        }
+        return lstatSync(path);
+      };
+
+      expect(() => listCacheFiles(cacheFolder, { lstat })).toThrow(`${listed} is a symbolic link`);
+      expect(replaced).toBe(true);
     });
 
     it("names a new file but not a removed file", () => {

@@ -27,17 +27,30 @@ import { join, relative, sep } from "node:path";
 // Playwright and Wrangler, so this module does not import it.
 const interruptedExitCodes = { SIGINT: 130, SIGTERM: 143 };
 
+function symbolicLinkError(path) {
+  return new Error(
+    `${path} is a symbolic link. The Turbopack dev cache guard cannot see a write through a link. Remove the link.`,
+  );
+}
+
 /**
  * List the files under a folder, with the state of each.
  * When the folder does not exist, the list is empty. A file that is removed
  * while the list is made is not in the list.
  *
- * @throws {Error} When the folder holds a symbolic link. The message names it.
+ * Before it reads a folder, the cache folder too, this function checks the
+ * folder with lstat and refuses a link. A link put in place of a folder
+ * between that check and the read of the same folder is not found. Only a
+ * deliberate race can do that, and a dev server does not.
+ *
+ * @throws {Error} When the folder is or holds a symbolic link. The message
+ *   names it.
  * @param {string} folder
+ * @param {{ lstat?: typeof lstatSync }} [options] `lstat` is for tests only.
  * @returns {Map<string, CacheFileState>} Keys are paths
  *   relative to the folder, with "/" between the parts.
  */
-export function listCacheFiles(folder) {
+export function listCacheFiles(folder, { lstat = lstatSync } = {}) {
   const files = new Map();
   // Node reads through links to folders when it reads a folder tree with
   // `recursive: true`. So this code reads one folder at a time, and it stops
@@ -47,6 +60,7 @@ export function listCacheFiles(folder) {
     const current = folders.pop();
     let entries;
     try {
+      if (lstat(current).isSymbolicLink()) throw symbolicLinkError(current);
       entries = readdirSync(current, { withFileTypes: true });
     } catch (error) {
       // The cache folder, or a folder in it, does not exist (now).
@@ -55,18 +69,14 @@ export function listCacheFiles(folder) {
     }
     for (const entry of entries) {
       const path = join(current, entry.name);
-      if (entry.isSymbolicLink()) {
-        throw new Error(
-          `${path} is a symbolic link. The Turbopack dev cache guard cannot see a write through a link. Remove the link.`,
-        );
-      }
+      if (entry.isSymbolicLink()) throw symbolicLinkError(path);
       if (entry.isDirectory()) {
         folders.push(path);
         continue;
       }
       let state;
       try {
-        state = lstatSync(path);
+        state = lstat(path);
       } catch (error) {
         if (error?.code === "ENOENT") continue;
         throw error;
