@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   killChecked,
   readLines,
+  readPortLine,
   runnerGroup,
   wholeNumber,
 } from "./fixtures/test-process-tools.mjs";
@@ -26,8 +27,10 @@ const groupLineLimitMs = 2_000;
 
 /**
  * Tracks the scripts that tests start and their stub process groups, so that a
- * failed test leaves nothing running. Every signal goes through killChecked()
- * with the given kill function.
+ * failed test leaves nothing running. A signal to a stub group, and each
+ * probe, goes through killChecked() with the given kill function. A signal to
+ * a script uses the script's own kill(), which sends nothing after Node has
+ * seen the script exit.
  *
  * - A group is read only from a complete "group <pgid>" line, once.
  * - A group that a probe saw gone leaves the set at once: its ID can be given
@@ -160,14 +163,7 @@ function createTracker(kill) {
     for (const group of [...groups]) stopGroup(group);
     for (const record of records) {
       record.closed = true;
-      const { script } = record;
-      if (script.exitCode === null && script.signalCode === null) {
-        try {
-          send(script.pid, "SIGKILL");
-        } catch (error) {
-          if (error.code !== "ESRCH") console.error(error);
-        }
-      }
+      record.script.kill("SIGKILL");
     }
     records.clear();
   }
@@ -240,6 +236,8 @@ describe("killChecked and the tracker, with a stub kill", () => {
     return { calls, kill };
   }
 
+  // A fake ChildProcess. Like Node's, its kill() sends nothing once the exit
+  // was seen. `sent` holds the signals that it sent.
   function fakeScript() {
     const script = new EventEmitter();
     script.stdout = new EventEmitter();
@@ -247,6 +245,12 @@ describe("killChecked and the tracker, with a stub kill", () => {
     script.pid = fakePid;
     script.exitCode = null;
     script.signalCode = null;
+    script.sent = [];
+    script.kill = (signal) => {
+      if (script.exitCode !== null || script.signalCode !== null) return false;
+      script.sent.push(signal);
+      return true;
+    };
     return script;
   }
 
@@ -308,10 +312,8 @@ describe("killChecked and the tracker, with a stub kill", () => {
     expect(await startedInTime()).toBe(group);
     expect([...tracker.groups]).toEqual([group]);
     tracker.cleanUp();
-    expect(calls).toEqual([
-      [-group, "SIGKILL"],
-      [fakePid, "SIGKILL"],
-    ]);
+    expect(calls).toEqual([[-group, "SIGKILL"]]);
+    expect(script.sent).toEqual(["SIGKILL"]);
   });
 
   it.each(["group 1\n", "group 0\n", "group 01x\n", "group -5\n", "group \n"])(
@@ -327,7 +329,8 @@ describe("killChecked and the tracker, with a stub kill", () => {
       await expect(startedInTime()).rejects.toThrow("bad group line");
       expect([...tracker.groups]).toEqual([]);
       tracker.cleanUp();
-      expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+      expect(calls).toEqual([]);
+      expect(script.sent).toEqual(["SIGKILL"]);
     },
   );
 
@@ -357,13 +360,11 @@ describe("killChecked and the tracker, with a stub kill", () => {
     tracker.track(script);
 
     tracker.cleanUp();
-    expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+    expect(calls).toEqual([]);
+    expect(script.sent).toEqual(["SIGKILL"]);
     script.stdout.emit("data", Buffer.from(`group ${group}\n`));
 
-    expect(calls).toEqual([
-      [fakePid, "SIGKILL"],
-      [-group, "SIGKILL"],
-    ]);
+    expect(calls).toEqual([[-group, "SIGKILL"]]);
     expect([...tracker.groups]).toEqual([]);
   });
 
@@ -372,7 +373,8 @@ describe("killChecked and the tracker, with a stub kill", () => {
     try {
       const { calls, kill } = stubKill();
       const tracker = createTracker(kill);
-      const { startedInTime } = tracker.track(fakeScript());
+      const script = fakeScript();
+      const { startedInTime } = tracker.track(script);
 
       const waiting = expect(startedInTime()).rejects.toThrow(
         `no group line within ${groupLineLimitMs} ms`,
@@ -380,10 +382,69 @@ describe("killChecked and the tracker, with a stub kill", () => {
       await vi.advanceTimersByTimeAsync(groupLineLimitMs);
       await waiting;
       tracker.cleanUp();
-      expect(calls).toEqual([[fakePid, "SIGKILL"]]);
+      expect(calls).toEqual([]);
+      expect(script.sent).toEqual(["SIGKILL"]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sends no signal to a script that has exited", () => {
+    const { calls, kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    tracker.track(script);
+
+    script.exitCode = 1;
+    tracker.cleanUp();
+
+    expect(script.sent).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("fails on a ready line whose group is not the group line's group", async () => {
+    const { kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    const { ready } = tracker.track(script);
+
+    script.stdout.emit("data", Buffer.from(`group ${group}\nready 51234 ${group + 2}\n`));
+
+    await expect(ready).rejects.toThrow("bad ready line");
+    tracker.cleanUp();
+  });
+
+  it.each([0, 65_536])("fails on a ready line with the port %i", async (port) => {
+    const { kill } = stubKill();
+    const tracker = createTracker(kill);
+    const script = fakeScript();
+    const { ready } = tracker.track(script);
+
+    script.stdout.emit("data", Buffer.from(`group ${group}\nready ${port} ${group}\n`));
+
+    await expect(ready).rejects.toThrow("bad ready line");
+    tracker.cleanUp();
+  });
+});
+
+describe("readPortLine, with a fake stream", () => {
+  it("reads a port line split over two chunks as one complete line", async () => {
+    const stream = new EventEmitter();
+    const port = readPortLine(stream);
+
+    stream.emit("data", Buffer.from("51"));
+    stream.emit("data", Buffer.from("234\n"));
+
+    expect(await port).toBe(51234);
+  });
+
+  it.each(["0\n", "65536\n", "51234x\n", "\n"])("fails on the port line %j", async (line) => {
+    const stream = new EventEmitter();
+    const port = readPortLine(stream);
+
+    stream.emit("data", Buffer.from(line));
+
+    await expect(port).rejects.toThrow("The stub wrote no port");
   });
 });
 
@@ -399,7 +460,7 @@ describe("a browser test script with a dev server from the helper", () => {
       expect(groupIsRunning(group)).toBe(true);
       expect(await portIsFree(port)).toBe(false);
 
-      killChecked(script.pid, signal);
+      script.kill(signal);
       const result = await exited;
 
       expect(result, result.output).toMatchObject({ code: exitCode, signal: null });
@@ -417,14 +478,14 @@ describe("a browser test script with a dev server from the helper", () => {
       const { script, ready, exited, group } = await startScriptAndGroup("wait-ignore-term");
       const { port } = await ready;
 
-      killChecked(script.pid, first);
+      script.kill(first);
       // The stop has started when the group leader is gone. Its child ignores
       // SIGTERM, so the group still runs and the stop waits.
       expect(await processStops(group)).toBe(true);
       expect(groupIsRunning(group)).toBe(true);
       expect(await portIsFree(port)).toBe(false);
 
-      killChecked(script.pid, second);
+      script.kill(second);
       const result = await exited;
 
       expect(result, result.output).toMatchObject({ code: exitCode, signal: null });
@@ -443,7 +504,7 @@ describe("a browser test script with a dev server from the helper", () => {
     expect(groupIsRunning(group)).toBe(true);
     expect(await portIsFree(port)).toBe(false);
 
-    killChecked(script.pid, "SIGTERM");
+    script.kill("SIGTERM");
     const result = await exited;
 
     expect(result, result.output).toMatchObject({ code: 143, signal: null });

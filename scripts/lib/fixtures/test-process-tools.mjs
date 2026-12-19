@@ -1,11 +1,14 @@
 /**
  * Tools for the #483 signal tests and their fixtures.
  *
- * killChecked() is the one function that sends a signal in these files. It
- * refuses every target that could reach a process that the tests did not
- * start: anything that is not a safe integer with an absolute value above 1
- * (kill(-1) reaches every process of the user), the runner's own PID, and the
- * runner's own process group.
+ * killChecked() sends each signal to a raw PID or process group that was read
+ * from a fixture's output: the stub's group, and the probes. It refuses every
+ * target that could reach a process that the tests did not start: anything
+ * that is not a safe integer with an absolute value above 1 (kill(-1) reaches
+ * every process of the user), the runner's own PID, and the runner's own
+ * process group. A signal to a child process that the caller spawned itself
+ * uses that ChildProcess's own kill(), which sends nothing after Node has seen
+ * the child exit, so a reused PID is never reached.
  *
  * readLines() gives out only complete lines, each ended by "\n". A PID read
  * from a part of a line can be wrong: "group 1" is the start of "group 12345".
@@ -48,6 +51,22 @@ export function readLines(onLine) {
       end = rest.indexOf("\n");
     }
   };
+}
+
+/**
+ * Resolves with the port on the first complete line of `stream`. Fails if that
+ * line is not a port from 1 to 65535.
+ */
+export function readPortLine(stream) {
+  return new Promise((done, fail) => {
+    const onData = readLines((line) => {
+      stream.off("data", onData);
+      const value = wholeNumber(line, 1, 65_535);
+      if (value === null) fail(new Error(`The stub wrote no port: ${JSON.stringify(line)}`));
+      else done(value);
+    });
+    stream.on("data", onData);
+  });
 }
 
 /** The number in `text` if it is a whole decimal number from min to max, or null. */

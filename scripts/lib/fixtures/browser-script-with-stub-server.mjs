@@ -22,7 +22,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { stopDevServerOnSignal } from "../browser-test-dev-server.mjs";
-import { killChecked, readLines, wholeNumber } from "./test-process-tools.mjs";
+import { killChecked, readPortLine } from "./test-process-tools.mjs";
 
 const mode = process.argv[2];
 
@@ -42,24 +42,13 @@ function stopServer(child) {
   try {
     killChecked(-child.pid, "SIGTERM");
   } catch {
-    try {
-      killChecked(child.pid, "SIGTERM");
-    } catch {
-      // ESRCH: the server is gone.
-    }
+    // Sends nothing if Node has seen the server exit.
+    child.kill("SIGTERM");
   }
 }
 
 // The stub writes its port on one line. Only a complete line is read.
-const port = await new Promise((done, fail) => {
-  const onData = readLines((line) => {
-    server.stdout.off("data", onData);
-    const value = wholeNumber(line, 1, 65_535);
-    if (value === null) fail(new Error(`The stub wrote no port: ${JSON.stringify(line)}`));
-    else done(value);
-  });
-  server.stdout.on("data", onData);
-});
+const port = await readPortLine(server.stdout);
 process.stdout.write(`ready ${port} ${server.pid}\n`);
 
 try {
