@@ -190,6 +190,8 @@ describe.each([
   (_name, createStores) => {
     let stores: Stores;
     let draftDefinition: SiteDefinition;
+    /** Set to lose the response of the next draft write, once. */
+    let loseNextDraftWrite = false;
 
     function mediaApplication(actor: ContentActorId = actorId) {
       return createMediaAssetApplication({
@@ -201,10 +203,24 @@ describe.each([
       });
     }
 
+    function contentStore(): ContentRevisionStore {
+      const store = stores.content();
+      return {
+        ...store,
+        async persist(command) {
+          if (loseNextDraftWrite) {
+            loseNextDraftWrite = false;
+            throw new Error("injected_lost_draft_write");
+          }
+          return store.persist(command);
+        },
+      };
+    }
+
     function contentApplication(actor: ContentActorId = actorId) {
       return createContentRevisionApplication({
         siteDefinition: draftDefinition,
-        store: stores.content(),
+        store: contentStore(),
         workspaceId,
         actorId: actor,
         rendererVersion: "renderer-test-commit",
@@ -275,6 +291,7 @@ describe.each([
     }
 
     beforeEach(() => {
+      loseNextDraftWrite = false;
       stores = createStores();
       harness.media = (actor) => mediaApplication(createContentActorId(actor));
       harness.content = (_workspace, actor) =>
@@ -408,6 +425,47 @@ describe.each([
       expect(await mediaStoreState(homeHero)).toStrictEqual(before);
       await expectNoReceipt("crop-on-repeated-id-0001");
       expect((await contentApplication().queries.getCurrent()).revision).toBe(0);
+    });
+    it("still recovers a replace whose draft write was lost, through the replay receipt", async () => {
+      // The editor's recovery path: the photo store took the replace, the
+      // draft write was lost, and the editor asks again for the same
+      // replace with requireReplay. The route binds the stored receipt and
+      // writes no second photo row.
+      await openDraft(withAbout);
+      const request = {
+        operation: "replace",
+        occurrenceId: homeHero,
+        assetId,
+        baseRevision: 0,
+        contentBaseRevision: 0,
+      };
+      loseNextDraftWrite = true;
+
+      await expect(
+        send("replace-lost-draft-write-0001", request),
+      ).rejects.toThrow("injected_lost_draft_write");
+      const afterLoss = await mediaStoreState(homeHero);
+      expect(afterLoss.head?.revision).toBe(1);
+
+      const recovered = await send("replace-lost-draft-write-0001", {
+        ...request,
+        requireReplay: true,
+      });
+
+      expect(recovered.status).toBe(201);
+      await expect(recovered.json()).resolves.toMatchObject({
+        mutationReplay: true,
+        occurrence: { occurrenceId: homeHero, revision: 1 },
+        contentRevision: { revision: 1 },
+      });
+      expect(await mediaStoreState(homeHero)).toStrictEqual(afterLoss);
+      expect(afterLoss.audit).toHaveLength(1);
+      expect(
+        homePage((await contentApplication().queries.getCurrent()).definition)
+          .media,
+      ).toContainEqual(
+        expect.objectContaining({ occurrenceId: homeHero, revision: 1 }),
+      );
     });
   },
 );

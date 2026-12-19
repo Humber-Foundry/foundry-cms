@@ -36,6 +36,7 @@ import {
   type TranslationSaveChanges,
   foundationPageComponentRegistry,
   findPageByCompositionSlotId,
+  findPageByMediaOccurrenceId,
   homePage,
   isSiteDefinitionWithPageComponents,
   pageCompositionSlotId,
@@ -492,6 +493,19 @@ export type SaveContentMediaOccurrenceCommand = Readonly<{
   occurrence: SiteMediaOccurrence;
   idempotencyKey: string;
   joinedAudit?: JoinedMcpMutationAudit;
+}>;
+
+/**
+ * What a photo save will be checked against before any photo store write:
+ * the save command without its retry key and without the photo revision,
+ * which the photo store gives only when it writes (#446).
+ */
+export type CheckContentMediaOccurrenceCommand = Readonly<{
+  actorId: ContentActorId;
+  workspaceId: ContentWorkspaceId;
+  schemaVersion: SiteDefinition["schemaVersion"];
+  baseRevision: number;
+  occurrenceId: SiteMediaOccurrence["occurrenceId"];
 }>;
 
 export function isValidContentMutationIdempotencyKey(
@@ -1832,10 +1846,80 @@ export function createContentRevisionApplication({
     throw new ContentRevisionValidationError(fields);
   }
 
+  /**
+   * Every check that can refuse a photo save and can run before the photo
+   * store is written. A photo change runs it before its photo store write,
+   * and saveMediaOccurrence runs the same function, so the two cannot come
+   * to disagree. The checks that need the photo store's own write (the base
+   * is still current, the photo head is at the new revision) stay in the
+   * store's persist (#446).
+   */
+  async function checkMediaOccurrenceSave(
+    command: CheckContentMediaOccurrenceCommand,
+  ): Promise<ContentRevision> {
+    if (command.actorId !== actorId) {
+      throw new ContentWorkspaceAccessError();
+    }
+    if (command.workspaceId !== workspaceId) {
+      throw new ContentRevisionValidationError({
+        workspaceId: "This workspace is not available.",
+      });
+    }
+    await store.requireAccess(actorId);
+    if (command.schemaVersion !== siteDefinition.schemaVersion) {
+      throw new ContentRevisionValidationError({
+        schemaVersion:
+          `Use Site Definition schema ${siteDefinition.schemaVersion}.`,
+      });
+    }
+    const base = await store.getRevision(command.baseRevision);
+    if (base === null) {
+      const current = await store.getCurrent();
+      throw new ContentRevisionConflictError(current.revision);
+    }
+    if (
+      !isContentRevisionRenderableBy(base, {
+        schemaVersion: siteDefinition.schemaVersion,
+        rendererVersion,
+        productionBase: await resolveProductionBase(),
+      })
+    ) {
+      throw new ContentRevisionStaleError();
+    }
+    // The same refusal as persistDefinitionMutationWithReplay gives
+    // (ADR-0072, #445).
+    try {
+      requireUniqueSectionIds(base.definition);
+    } catch (error) {
+      throw fieldPathConflictAsValidationError(error);
+    }
+    // The occurrence id names the page the photo goes on. A draft that
+    // holds no such page cannot take the photo, so it is refused here
+    // rather than written onto some other page. See ADR-0026.
+    if (
+      findPageByMediaOccurrenceId(base.definition, command.occurrenceId) ===
+        undefined
+    ) {
+      throw new ContentRevisionValidationError({
+        occurrenceId: "This draft has no page for that photo slot.",
+      });
+    }
+    return base;
+  }
+
   return Object.freeze({
     workspaceId,
     rendererVersion,
     queries: Object.freeze({
+      /**
+       * Refuses a photo save that would be refused, with the same error,
+       * and writes nothing. Run it before the photo store write (#446).
+       */
+      async checkMediaOccurrenceSave(
+        command: CheckContentMediaOccurrenceCommand,
+      ): Promise<void> {
+        await checkMediaOccurrenceSave(command);
+      },
       async getCurrent() {
         await store.requireAccess(actorId);
         return store.getCurrent();
@@ -2334,36 +2418,13 @@ export function createContentRevisionApplication({
           }
           return replay;
         }
-        if (command.schemaVersion !== siteDefinition.schemaVersion) {
-          throw new ContentRevisionValidationError({
-            schemaVersion:
-              `Use Site Definition schema ${siteDefinition.schemaVersion}.`,
-          });
-        }
-        const base = await store.getRevision(command.baseRevision);
-        if (base === null) {
-          const current = await store.getCurrent();
-          throw new ContentRevisionConflictError(current.revision);
-        }
-        if (
-          !isContentRevisionRenderableBy(base, {
-            schemaVersion: siteDefinition.schemaVersion,
-            rendererVersion,
-            productionBase: currentProductionBase,
-          })
-        ) {
-          throw new ContentRevisionStaleError();
-        }
-        // The occurrence id names the page the photo goes on. A draft that
-        // holds no such page cannot take the photo, so it is refused here
-        // rather than written onto some other page. See ADR-0026.
-        // The same refusal as persistDefinitionMutationWithReplay gives
-        // (ADR-0072, #445).
-        try {
-          requireUniqueSectionIds(base.definition);
-        } catch (error) {
-          throw fieldPathConflictAsValidationError(error);
-        }
+        const base = await checkMediaOccurrenceSave({
+          actorId: command.actorId,
+          workspaceId: command.workspaceId,
+          schemaVersion: command.schemaVersion,
+          baseRevision: command.baseRevision,
+          occurrenceId: command.occurrence.occurrenceId,
+        });
         let definition;
         try {
           definition = bindSiteMediaOccurrence(
