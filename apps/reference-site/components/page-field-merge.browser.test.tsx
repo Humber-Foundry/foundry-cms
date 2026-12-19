@@ -338,6 +338,19 @@ function mount(workspaceId: string, definition: SiteDefinition, language: Langua
         ),
       );
     },
+    /**
+     * Passes in a newer revision head without forcing it on screen at once.
+     * Called inside a browser event, React handles it together with the
+     * other updates of that event.
+     */
+    receiveInSameEvent(next: SiteDefinition, revision: number) {
+      root.render(
+        createElement(ContentEditor, {
+          ...props,
+          revisionHead: revisionOf(workspaceId, next, revision) as never,
+        }),
+      );
+    },
   };
 }
 
@@ -741,6 +754,109 @@ describe("a page field beside the canvas with an edit the draft refuses (#441)",
 
     expect(await savesOfPathSince(editor.host, route, "en", 0, keywords)).toBe(0);
     expect(fieldText(route.stored(), keywords, "en")).toBe(twelve);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("a page field that stores a tidied copy of the text sent (#441)", () => {
+  // The SEO keywords and a page's name store a tidied copy of the text the
+  // field sends: the keywords are split and joined again with ", ", and a
+  // name is trimmed. The owner's own edit is known by the text the draft
+  // stored, so a tidied copy is never taken for another tab's change. The
+  // field shows the stored text at once, as before #441.
+  const keywords = "page_home.seo.keywords";
+  const title = "page_home.title";
+  const twoKeywords = "keyword 1, keyword 2";
+
+  async function openWithFocus(workspaceId: string, path: string, start: SiteDefinition) {
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "en");
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, path, "input") !== null, `the ${path} field`);
+    const control = inField<HTMLInputElement>(editor.host, path, "input")!;
+    await userEvent.click(control);
+    expect(hasCaret(control)).toBe(true);
+    return { route, editor, control };
+  }
+
+  it("shows no message when the keywords the owner enters are stored tidied, and shows the stored keywords", async () => {
+    const workspaceId = "workspace_page_field_merge_tidied_keywords";
+    const { route, editor, control } = await openWithFocus(
+      workspaceId,
+      keywords,
+      withDefaultValue(startSite("en"), keywords, twoKeywords),
+    );
+
+    // The whole text in one input, as a paste gives it. The draft stores
+    // "keyword 1, keyword 2,x" as "keyword 1, keyword 2, x".
+    await userEvent.fill(control, `${twoKeywords},x`);
+    await waitFor(
+      () => fieldText(route.stored(), keywords, "en") === `${twoKeywords}, x`,
+      "the tidied keywords to be saved",
+    );
+
+    expect(hasCaret(control)).toBe(true);
+    expect(control.value).toBe(`${twoKeywords}, x`);
+    expect(notices(editor.host)).toHaveLength(0);
+    expect(announcements(editor.host)).toHaveLength(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Only a keystroke that leaves the draft's field unchanged can meet a
+  // clean merge of the same field in the same browser event. A keystroke
+  // that changes the field, against another tab's change to that field, is
+  // a conflict, and the #462 lock handles it. A "," at the end of the
+  // keywords is accepted and stored as the same keywords. This test guards
+  // against a rule that takes the first value after the owner's own edit as
+  // the owner's own: that rule would hide the other tab's change here.
+  it("shows the message when another tab's change to the keywords comes in the same event as a keystroke that leaves them unchanged", async () => {
+    const workspaceId = "workspace_page_field_merge_tidied_same_event";
+    const { route, editor, control } = await openWithFocus(
+      workspaceId,
+      keywords,
+      withDefaultValue(startSite("en"), keywords, twoKeywords),
+    );
+    control.setSelectionRange(control.value.length, control.value.length);
+    const mark = route.bodies().length;
+    const otherTab = `${twoKeywords}, other tab`;
+    control.addEventListener(
+      "input",
+      () => {
+        const elsewhere = withDefaultValue(route.stored(), keywords, otherTab);
+        editor.receiveInSameEvent(elsewhere, route.saveElsewhere(elsewhere));
+      },
+      { capture: true, once: true },
+    );
+
+    await userEvent.keyboard(",");
+    await waitFor(() => notices(editor.host).length === 1, "the message on the keywords");
+    expect(control.value).toBe(twoKeywords);
+    expect(hasCaret(control)).toBe(true);
+    expect(fieldText(route.stored(), keywords, "en")).toBe(otherTab);
+
+    // The draft holds the other tab's keywords: leaving shows them, and the
+    // owner's "," made no save.
+    control.blur();
+    await waitFor(() => control.value === otherTab, "the other tab's keywords in the field");
+    expect(await savesOfPathSince(editor.host, route, "en", mark, keywords)).toBe(0);
+    expect(fieldText(route.stored(), keywords, "en")).toBe(otherTab);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows no message when the page name the owner types is stored trimmed", async () => {
+    const workspaceId = "workspace_page_field_merge_tidied_title";
+    const { route, editor, control } = await openWithFocus(workspaceId, title, startSite("en"));
+
+    // ControlOrMeta is Meta on macOS and Control elsewhere. The space alone
+    // is stored as an empty name, then "A" as "A".
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta} A");
+    await waitFor(() => fieldText(route.stored(), title, "en") === "A", "the page name to be saved");
+
+    expect(hasCaret(control)).toBe(true);
+    expect(control.value).toBe("A");
+    expect(notices(editor.host)).toHaveLength(0);
+    expect(announcements(editor.host)).toHaveLength(0);
     await clearContentEditorOutbox(workspaceId);
   });
 });

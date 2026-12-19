@@ -1742,37 +1742,59 @@ export function ContentEditor({
     pendingPublicationAttempt.current = null;
   }
 
-  function edit(edit: SiteDefinitionEdit): boolean {
+  /**
+   * Sends one field edit to the draft. Returns the new draft, or `null` when
+   * the edit is refused. The new draft is the one the reducer stores: the
+   * reducer's edit step calls the same `updateEditableSiteField` with the
+   * same arguments.
+   */
+  function edit(edit: SiteDefinitionEdit): SiteDefinition | null {
     if (!editsAreAccepted()) {
-      return false;
+      return null;
     }
     // The same check the reducer makes. With the registry, "Use my value"
     // can put back the text of a registered section (#343).
-    if (
-      updateEditableSiteField(
-        state.workingDefinition,
-        edit,
-        installedPageComponentRegistry,
-      ) === null
-    ) {
-      return false;
+    const edited = updateEditableSiteField(
+      state.workingDefinition,
+      edit,
+      installedPageComponentRegistry,
+    );
+    if (edited === null) {
+      return null;
     }
     discardEvidenceForChangedDraft();
     dispatch({ type: "edit", ...edit });
-    return true;
+    return edited;
   }
 
   /**
    * An edit from the field list. In another language, a text field writes
    * its translation; a shared field, such as a link, writes the field for
    * every language (spec #291 section 4.6).
+   *
+   * Returns the text the draft stores for the field, as the field list
+   * shows it, or `null` when the edit is refused. A field's write step can
+   * store a tidied copy of the text sent (#441). The text is read from the
+   * new draft the same way the field list reads it (`viewFields`).
    */
-  function editInView(fieldEdit: SiteDefinitionEdit): boolean {
-    return edit(
+  function editInView(fieldEdit: SiteDefinitionEdit): string | null {
+    const edited = edit(
       inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
         ? fieldEdit
         : { ...fieldEdit, language },
     );
+    if (edited === null) {
+      return null;
+    }
+    const view = editorLanguageView(
+      edited,
+      language,
+      installedPageComponentRegistry,
+    ).definition;
+    const stored = listEditableSiteFields(view).find(
+      (field) => field.path === fieldEdit.path,
+    )?.value;
+    return typeof stored === "string" ? stored : null;
   }
 
   /**
@@ -2208,7 +2230,7 @@ export function ContentEditor({
         discardEvidenceForChangedDraft();
         dispatchRecoveredEdit(conflict, recovered);
       } else {
-        if (!edit(conflict)) {
+        if (edit(conflict) === null) {
           setMessage(
             "That recovered value no longer fits the current Site Definition. It remains preserved until you keep the latest value.",
           );
@@ -3195,7 +3217,11 @@ function EditorFieldGroups({
   workingFields: ReadonlyArray<EditableSiteField>;
   errors: Readonly<Record<string, string>>;
   editorLocked: boolean;
-  edit(edit: SiteDefinitionEdit): boolean;
+  /**
+   * Sends one field edit. Returns the text the draft stores for the field,
+   * or `null` when the edit is refused.
+   */
+  edit(edit: SiteDefinitionEdit): string | null;
   updateRichTextValidation(source: string, invalid: boolean): void;
   /** Fields with no translation in the language shown. */
   missingPaths?: ReadonlySet<string>;

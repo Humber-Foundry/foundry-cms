@@ -33,6 +33,12 @@ import {
  * not use this. A choice from a list is not text, so it does not use this
  * either.
  *
+ * A field's write step can store a tidied copy of the text sent: the SEO
+ * keywords, a page's name and web address, the site address. So the owner's
+ * own edit is known by the text the draft stored for it, which `onChange`
+ * returns, never by the text sent. The field then shows that stored text at
+ * once, as before #441. This component holds no tidy rule of its own.
+ *
  * The message goes after the field's label, not inside it: a button inside
  * a label changes the name of the field it labels (#300). The holder takes
  * no space of its own (`display: contents`).
@@ -45,8 +51,12 @@ export function PageFieldChangedElsewhere({
 }: {
   value: string;
   locked: boolean;
-  /** Sends the text to the draft. False when the draft refuses it. */
-  onChange(value: string): boolean;
+  /**
+   * Sends the text to the draft. Returns the text the draft stores for the
+   * field, which can be a tidied copy of the text sent, or `null` when the
+   * draft refuses it.
+   */
+  onChange(value: string): string | null;
   children(field: Readonly<{ value: string; onChange(value: string): void }>): ReactNode;
 }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -59,9 +69,10 @@ export function PageFieldChangedElsewhere({
   shownRef.current = shown;
   const latestValue = useRef(value);
   latestValue.current = value;
-  // The text this field sent last. When it comes back as `value`, it is the
-  // owner's own edit, not a change from another tab.
-  const sent = useRef<string | null>(null);
+  // The text the draft stored for this field's last accepted edit. When it
+  // comes back as `value`, it is the owner's own edit, not a change from
+  // another tab.
+  const stored = useRef<string | null>(null);
   // The other tab's text, which the button loads.
   const otherTabValue = useRef(value);
   const [changedElsewhere, setChangedElsewhere] = useState(false);
@@ -84,11 +95,11 @@ export function PageFieldChangedElsewhere({
       setChangedElsewhere(false);
       return;
     }
-    if (value === sent.current) {
+    if (value === stored.current) {
       return;
     }
-    // A value this field did not send replaces the one it sent last.
-    sent.current = null;
+    // A value from another tab replaces the owner's last stored edit.
+    stored.current = null;
     if (value === shownRef.current) {
       // The other tab's text is the text the field shows: nothing to say.
       setChangedElsewhere(false);
@@ -120,20 +131,22 @@ export function PageFieldChangedElsewhere({
   }, [caretRequest]);
 
   /**
-   * Sends the text. A text the draft refuses is not shown, as before: the
-   * field keeps the text the draft holds.
+   * Sends the text. The field shows the text the draft stored for it, as
+   * before #441. A text the draft refuses is not shown: the field keeps the
+   * text the draft holds.
    */
   const change = (next: string): boolean => {
-    if (!onChange(next)) return false;
-    sent.current = next;
-    setShown(next);
+    const storedText = onChange(next);
+    if (storedText === null) return false;
+    stored.current = storedText;
+    setShown(storedText);
     return true;
   };
 
   /** The owner left the field and its button. */
   const leave = () => {
     setChangedElsewhere(false);
-    sent.current = null;
+    stored.current = null;
     setShown(latestValue.current);
   };
 
