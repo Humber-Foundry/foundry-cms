@@ -303,6 +303,8 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "canvas text during a conflict, in 'French' (#462) > keeps typing that puts back the stored text when another tab's save comes before autosave": 2,
   "canvas text during a conflict, in 'English' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
   "canvas text during a conflict, in 'French' (#462) > saves the Owner's saved text typed again over another tab's save": 2,
+  "canvas text during a conflict, in 'English' (#462) > saves canvas text and the rich-text body typed after a publish attempt": 2,
+  "canvas text during a conflict, in 'French' (#462) > saves canvas text and the rich-text body typed after a publish attempt": 2,
 };
 const saveCountsRecorded = true;
 
@@ -2992,6 +2994,123 @@ describe.each([
         await new Promise((resolve) => window.setTimeout(resolve, 20));
       }
       expect(fieldText(route.stored(), title, language)).toBe("Headline from another tab");
+      expect(route.saves()).toBe(2);
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // A publish attempt locks the editor and then unlocks it, with no change
+  // to the page. Puck may not draw the sections again when the lock ends,
+  // so a section can keep the lock it was drawn with (#462).
+  it("saves canvas text and the rich-text body typed after a publish attempt", async () => {
+    const workspaceId = `workspace_after_publish_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      await waitFor(() => canvasBody(editor.host) !== null, "the contact body");
+      const routeFetch = globalThis.fetch;
+      let approvals = 0;
+      let answerApproval: () => void = () => undefined;
+      const approvalAnswered = new Promise<void>((resolve) => {
+        answerApproval = resolve;
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const body =
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : {};
+          if (url.endsWith("/api/foundry-cms/revisions") && body.operation === "open_preview") {
+            return Response.json({ previewUrl: "/preview/after-publish" });
+          }
+          if (url.endsWith("/api/foundry-cms/publications") && body.operation === "approve") {
+            approvals += 1;
+            // The answer waits, so the test sees the lock. A refused
+            // approval then ends the publish attempt.
+            await approvalAnswered;
+            return Response.json({ error: "approval_failed" }, { status: 500 });
+          }
+          return routeFetch(input, init);
+        }),
+      );
+      vi.stubGlobal(
+        "open",
+        vi.fn().mockReturnValue({ opener: null, location: { href: "" }, close: vi.fn() }),
+      );
+
+      const buttons = () => [...editor.host.querySelectorAll<HTMLButtonElement>("button")];
+      await userEvent.click(buttons().find((button) => button.textContent === "Preview ↗")!);
+      await waitFor(
+        () => editor.host.textContent?.includes("Previewed. Ready to publish.") === true,
+        "the preview",
+      );
+      await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+      const publish = buttons().find((button) => button.textContent === "Publish now")!;
+      await waitFor(() => !publish.disabled, "Publish now to turn on");
+      await userEvent.click(publish);
+      await waitFor(() => approvals === 1, "the publish attempt");
+      // The editor is locked while the attempt runs, and the canvas is drawn
+      // locked.
+      await waitFor(() => !canType(canvasText(editor.host, title)), "the locked canvas text");
+      expect(canType(canvasBody(editor.host))).toBe(false);
+      answerApproval();
+      await waitFor(
+        () => buttons().find((button) => button.textContent === "Publish now")?.disabled === false,
+        "the publish attempt to end",
+      );
+      expect(route.saves()).toBe(0);
+      // The Owner closes the publish menu.
+      await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+      await waitFor(
+        () => editor.host.querySelector<HTMLDetailsElement>(".publish-menu")?.open === false,
+        "the publish menu to close",
+      );
+
+      // The canvas text, with real clicks and keys.
+      const stored = canvasText(editor.host, title)!.textContent!;
+      // A click gives the frame the keyboard focus. The caret goes to the
+      // end of the text, and the key is a real key.
+      await userEvent.click(canvasText(editor.host, title)!);
+      typeWithoutLeaving(editor.host, title, undefined, stored.length);
+      await userEvent.keyboard("!");
+      observe("after a key", editor.host, canvasText(editor.host, title));
+      canvasText(editor.host, title)!.blur();
+      // Browser timers run late here (#466), so each wait is by real time,
+      // and the assert after it says what failed.
+      const textStarted = performance.now();
+      while (
+        fieldText(route.stored(), title, language) !== `${stored}!` &&
+        performance.now() - textStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldText(route.stored(), title, language)).toBe(`${stored}!`);
+      expect(route.saves()).toBe(1);
+
+      // The rich-text body.
+      const body = canvasBody(editor.host)!;
+      const storedBody = fieldBody(route.stored(), language)!;
+      expect(canType(body)).toBe(true);
+      body.focus();
+      await userEvent.keyboard("!");
+      observe("rich text, after a key", editor.host, body);
+      // The key goes where focus puts the caret. The stored body must be the
+      // body as the Owner sees it, with the key in it.
+      const shownBody = body.textContent!;
+      expect(shownBody).not.toBe(storedBody);
+      expect(shownBody.replace("!", "")).toBe(storedBody);
+      body.blur();
+      const bodyStarted = performance.now();
+      while (
+        fieldBody(route.stored(), language) !== shownBody &&
+        performance.now() - bodyStarted < 5000
+      ) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      expect(fieldBody(route.stored(), language)).toBe(shownBody);
+      await autosaveIntervals(1);
       expect(route.saves()).toBe(2);
     } finally {
       await clearContentEditorOutbox(workspaceId);
