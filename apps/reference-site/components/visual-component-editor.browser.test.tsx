@@ -518,10 +518,9 @@ describe("visual component editor browser acceptance", () => {
   });
 
   // Puck gets one onChange function for the editor's life (#462). It must
-  // still call the accept of the latest render: here the first render is
-  // locked and reports to an old handler, and the second is open and reports
-  // to a new one. A stale accept would take no change, or report to the old
-  // handler.
+  // still call the accept of the latest render: a change made after a new
+  // render with a new handler goes to the new handler. A stale accept would
+  // report it to the old one.
   it("sends a canvas change made after a new render to the new render's handler", async () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -529,23 +528,20 @@ describe("visual component editor browser acceptance", () => {
     mounted.push(root);
     const first = vi.fn();
     let latest: SiteDefinition | null = null;
-    const render = (disabled: boolean, onChange: (definition: SiteDefinition) => void) =>
+    const render = (onChange: (definition: SiteDefinition) => void) =>
       flushSync(() => {
         root.render(
           createElement(VisualComponentEditor, {
             definition: referenceSiteDefinition,
             page: homePage(referenceSiteDefinition),
-            disabled,
+            disabled: false,
             iframeEnabled: false,
             onChange,
           }),
         );
       });
 
-    render(true, first);
-    render(false, (definition) => {
-      latest = definition;
-    });
+    render(first);
     let editable: HTMLElement | null = null;
     for (let index = 0; index < 30 && editable === null; index += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 20));
@@ -554,14 +550,24 @@ describe("visual component editor browser acceptance", () => {
       );
     }
     expect(editable).not.toBeNull();
+    render((definition) => {
+      latest = definition;
+    });
     editable!.focus();
     await userEvent.keyboard("{End} After a new render.");
+    // Browser timers run late here (#466), so the wait is by real time, and
+    // the asserts after it say what failed.
     const started = performance.now();
-    while (latest === null && performance.now() - started < 5000) {
+    while (
+      latest === null &&
+      first.mock.calls.length === 0 &&
+      performance.now() - started < 5000
+    ) {
       await new Promise((resolve) => window.setTimeout(resolve, 20));
     }
 
     expect(first).not.toHaveBeenCalled();
+    expect(latest).not.toBeNull();
     expect(
       JSON.stringify(
         homePage(latest!).sections.find((section) => section.type === "callToAction")?.body,
