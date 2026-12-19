@@ -8,7 +8,7 @@ import {
   RepeatedSectionIdError,
   repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
-  requireUniqueSectionIds,
+  requireUniqueSectionIdsIfReadable,
   duplicatePageInDefinition,
   findPageById,
   mintedPageId,
@@ -665,6 +665,20 @@ function fieldPathConflictAsValidationError(error: unknown): unknown {
 }
 
 /**
+ * Refuses a write on a stored draft whose section ids cannot be read, before
+ * the write reads anything else in the draft. Such a draft has the wrong
+ * shape, for example the pre-1.7.0 `home` shape with no `pages` list. It is
+ * refused as stale, as publish refuses it (#459, #481), and nothing is
+ * written. A section id used more than once is still refused with the
+ * sentence that names it (ADR-0072).
+ */
+function requireReadableStoredDraft(definition: SiteDefinition): void {
+  if (!requireUniqueSectionIdsIfReadable(definition)) {
+    throw new ContentRevisionStaleError();
+  }
+}
+
+/**
  * The posts a save's edits write to. A stored draft that holds one section id
  * twice on one page gives a field path twice, and the paths cannot be read.
  * The repeated section id is the cause, so the save is refused with the
@@ -1240,8 +1254,9 @@ export function createContentRevisionApplication({
       // until it is repaired (ADR-0072, #445). A write could otherwise remove
       // a copy and other content with it, or take content from the wrong
       // copy. This and saveMediaOccurrence are the only two places that write
-      // a revision; a scan test keeps it so.
-      requireUniqueSectionIds(base.definition);
+      // a revision; a scan test keeps it so. A draft with the wrong shape is
+      // refused as stale (#481).
+      requireReadableStoredDraft(base.definition);
       definition = await input.mutate(
         base.definition,
         observedBlogAggregates,
@@ -1687,6 +1702,9 @@ export function createContentRevisionApplication({
     const requestedBase = await store.getRevision(command.baseRevision);
     const fieldDefinition =
       requestedBase?.definition ?? (await store.getCurrent()).definition;
+    // The reads below find the posts the edits change, and they assume the
+    // current shape. A draft with the wrong shape is refused first (#481).
+    requireReadableStoredDraft(fieldDefinition);
     // A clear of a post's stored translation is an edit of that post, as a
     // field edit is, so the save runs as an edit of each such post (#389).
     const blogPostIds = [
@@ -1886,10 +1904,10 @@ export function createContentRevisionApplication({
     ) {
       throw new ContentRevisionStaleError();
     }
-    // The same refusal as persistDefinitionMutationWithReplay gives
-    // (ADR-0072, #445).
+    // The same refusals as persistDefinitionMutationWithReplay gives
+    // (ADR-0072, #445, #481).
     try {
-      requireUniqueSectionIds(base.definition);
+      requireReadableStoredDraft(base.definition);
     } catch (error) {
       throw fieldPathConflictAsValidationError(error);
     }

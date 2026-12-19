@@ -54,6 +54,31 @@ export function requireUniqueSectionIds(definition: SiteDefinition): void {
 }
 
 /**
+ * The same check as `requireUniqueSectionIds`, for a stored draft that can
+ * have the wrong shape. A draft stored in the pre-1.7.0 `home` shape, for
+ * example, has no `pages` list, so its section ids cannot be read.
+ *
+ * It throws `RepeatedSectionIdError` when a section id is used more than
+ * once, so the Owner still reads which id and which pages to fix (ADR-0072).
+ * It returns false, and does not throw, for any other fault. Such a fault is
+ * a shape fault, and each caller refuses it in its own words: publish
+ * refuses it later through the site definition check (isDefinition) as
+ * `revision_stale` (#459). A write refuses it at once as a stale draft
+ * (#481). It returns true when every section id is used once.
+ */
+export function requireUniqueSectionIdsIfReadable(
+  definition: SiteDefinition,
+): boolean {
+  try {
+    requireUniqueSectionIds(definition);
+    return true;
+  } catch (error) {
+    if (error instanceof RepeatedSectionIdError) throw error;
+    return false;
+  }
+}
+
+/**
  * The error a module load throws when the installed site definition fails the
  * site definition check. When a section id is used more than once, the
  * message names the id, every page that holds it with its page id, and asks
