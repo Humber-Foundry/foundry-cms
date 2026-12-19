@@ -11,7 +11,11 @@ import {
   referenceSiteDefinition,
   RepeatedSectionIdError,
   requireUniqueSiteFieldPaths,
+  reservedPageSlugs,
   serializeSiteDefinitionRichTextForPublication,
+  setTranslation,
+  siteFieldEditRefusal,
+  updateEditableSiteField,
   type SiteDefinition,
   type SitePage,
 } from "./index";
@@ -299,5 +303,148 @@ describe("editing a field on a page below the home page", () => {
     ]);
 
     expect(result.ok).toBe(false);
+  });
+});
+
+/**
+ * Why one field edit is refused, as the editor's field list reads it (#485).
+ * The sentence comes from the package, so the editor holds no rule of its
+ * own. `siteFieldEditRefusal` refuses exactly the edits that
+ * `updateEditableSiteField` refuses.
+ */
+describe("the reason a field edit is refused (#485)", () => {
+  const blank = "Enter at least one visible character.";
+  const slugShape = "Use lowercase letters, numbers and single hyphens, like about-us.";
+  const shareImageFirst = "Add the share image address first.";
+  const generic = "This text cannot be stored in this field.";
+
+  /** The reference site with a second page and a third page at /team. */
+  function threePages(): SiteDefinition {
+    const site = withSecondPage();
+    return {
+      ...site,
+      pages: [
+        ...site.pages,
+        { ...structuredClone(site.pages[1]!), id: "page_team", slug: "team", title: "Team", sections: [] },
+      ],
+    };
+  }
+
+  /** The same site in English and French, with French text for the second page's name. */
+  function inFrench(): SiteDefinition {
+    const site = threePages();
+    return setTranslation(
+      {
+        ...site,
+        site: {
+          ...site.site,
+          languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+        },
+      },
+      "fr",
+      "page_about.title",
+      "À propos",
+    );
+  }
+
+  const siteId = referenceSiteDefinition.site.id;
+  const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`);
+  type Row = Readonly<{ name: string; path: string; value: string; reason: string | null }>;
+
+  const englishRows: ReadonlyArray<Row> = [
+    { name: "an English page name", path: "page_about.title", value: "About us", reason: null },
+    // The draft takes an English blank text; the save refuses it (#487).
+    { name: "a blank English page name", path: "page_about.title", value: "", reason: null },
+    { name: "a page name with a space at its end (a tidy)", path: "page_about.title", value: "About ", reason: null },
+    {
+      name: "a blank web address",
+      path: "page_about.slug",
+      value: "",
+      reason: "Only the home page can sit at the top of the site. Give this page a web address.",
+    },
+    { name: "a web address with a hyphen at its end", path: "page_about.slug", value: "about-", reason: slugShape },
+    { name: "a web address with a capital letter", path: "page_about.slug", value: "About", reason: slugShape },
+    { name: "a web address of 121 characters", path: "page_about.slug", value: "a".repeat(121), reason: "Use at most 120 characters." },
+    {
+      name: "a reserved web address",
+      path: "page_about.slug",
+      value: reservedPageSlugs[0]!,
+      reason: `The site already uses /${reservedPageSlugs[0]!} for something else. Choose another web address.`,
+    },
+    { name: "a web address another page uses", path: "page_about.slug", value: "team", reason: "Another page already sits at /team." },
+    {
+      name: "a web address on the home page",
+      path: "page_home.slug",
+      value: "x",
+      reason: "The home page always sits at the top of the site, so its web address cannot change.",
+    },
+    { name: "a web address with a space before it (a tidy)", path: "page_about.slug", value: " about-us", reason: null },
+    {
+      name: "a 13th keyword",
+      path: "page_about.seo.keywords",
+      value: [...twelve, "keyword 13"].join(", "),
+      reason: "Use at most 12 keywords, separated by commas.",
+    },
+    { name: "12 keywords", path: "page_about.seo.keywords", value: twelve.join(", "), reason: null },
+    // Only separators that tidy to empty are a tidy, not a refusal.
+    { name: "keywords of only a comma", path: "page_about.seo.keywords", value: ",", reason: null },
+    { name: "keywords of only commas and spaces", path: "page_about.seo.keywords", value: ", ,", reason: null },
+    { name: "keywords of a comma and a letter", path: "page_about.seo.keywords", value: ",x", reason: null },
+    { name: "a site address of only a slash", path: `${siteId}.canonicalOrigin`, value: "/", reason: null },
+    { name: "a site address with a slash at its end", path: `${siteId}.canonicalOrigin`, value: "https://example.com/", reason: null },
+    // A share image description with no share image address is stored as no
+    // share image: an empty text. A typed letter or number is then refused.
+    { name: "a share image description with no address", path: "page_about.seo.shareImage.alt", value: "Boat", reason: shareImageFirst },
+    { name: "an accented letter as a share image description with no address", path: "page_about.seo.shareImage.alt", value: "é", reason: shareImageFirst },
+    { name: "a digit as a share image description with no address", path: "page_about.seo.shareImage.alt", value: "7", reason: shareImageFirst },
+    { name: "a comma as a share image description with no address", path: "page_about.seo.shareImage.alt", value: ",", reason: null },
+    { name: "a field that does not exist", path: "page_about.nothing", value: "x", reason: generic },
+  ];
+
+  const frenchRows: ReadonlyArray<Row> = [
+    { name: "a French page name", path: "page_about.title", value: "Qui sommes-nous", reason: null },
+    { name: "a blank French page name", path: "page_about.title", value: "", reason: blank },
+    { name: "a French page name of only spaces", path: "page_about.title", value: "  ", reason: blank },
+    { name: "a blank French footer", path: `${siteId}.footer`, value: "", reason: blank },
+    { name: "a French web address", path: "page_about.slug", value: "a-propos", reason: null },
+    { name: "a French web address with a hyphen at its end", path: "page_about.slug", value: "a-propos-", reason: slugShape },
+    {
+      name: "a 13th French keyword",
+      path: "page_about.seo.keywords",
+      value: [...twelve, "mot 13"].join(", "),
+      reason: "Use at most 12 keywords, separated by commas.",
+    },
+    { name: "French keywords of only a comma", path: "page_about.seo.keywords", value: ",", reason: null },
+    { name: "a French share image description with no address", path: "page_about.seo.shareImage.alt", value: "Bateau", reason: shareImageFirst },
+    { name: "a French accented letter as a share image description with no address", path: "page_about.seo.shareImage.alt", value: "é", reason: shareImageFirst },
+  ];
+
+  describe.each([
+    { language: "English", rows: englishRows, site: threePages, edit: (row: Row) => ({ path: row.path, value: row.value }) },
+    {
+      language: "French",
+      rows: frenchRows,
+      site: inFrench,
+      edit: (row: Row) => ({ path: row.path, value: row.value, language: "fr" }),
+    },
+  ])("in $language", ({ rows, site, edit }) => {
+    it.each(rows)("gives the reason for $name", (row) => {
+      expect(siteFieldEditRefusal(site(), edit(row))).toBe(row.reason);
+    });
+
+    it.each(rows)("refuses $name exactly when updateEditableSiteField does", (row) => {
+      expect(updateEditableSiteField(site(), edit(row)) === null).toBe(row.reason !== null);
+    });
+  });
+
+  it("accepts a share image description once the share image has an address", () => {
+    const withAddress = updateEditableSiteField(threePages(), {
+      path: "page_about.seo.shareImage.url",
+      value: "https://example.com/boat.jpg",
+    });
+    expect(withAddress).not.toBeNull();
+    expect(
+      siteFieldEditRefusal(withAddress!, { path: "page_about.seo.shareImage.alt", value: "Boat" }),
+    ).toBeNull();
   });
 });
