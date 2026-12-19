@@ -1,13 +1,19 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlayPortal } from "@puckeditor/core";
 
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
+  FieldAnnouncer,
   focusStaysIn,
 } from "./changed-elsewhere-notice";
+import {
+  canvasRefusedAfterLeavingMessage,
+  canvasRefusedWhileTypingMessage,
+  type RefusedText,
+} from "../src/refused-text-messages";
 
 /**
  * Where the canvas text with the caret puts its flush (#462). The editor
@@ -36,6 +42,16 @@ function valueFromText(text: string): string {
 }
 
 /**
+ * The value of a text read with `innerText`: the text the Owner sees,
+ * without the last line break. A single-line text stores no line breaks, so
+ * a pasted line break becomes a space.
+ */
+function valueFromInnerText(text: string, multiline: boolean): string {
+  const shown = valueFromText(text);
+  return multiline ? shown : shown.replaceAll("\n", " ");
+}
+
+/**
  * A piece of the page's own text, editable where it stands.
  *
  * The section's real markup renders this span in place of the plain string, so
@@ -61,6 +77,20 @@ function valueFromText(text: string): string {
  * a conflict starts is put into the draft first, as leaving the text puts it
  * there: the editor calls the flush this text puts in `typing`. A message on
  * the text then stays for as long as the lock lasts, without its button.
+ *
+ * A text the section's check refuses, such as an empty text, is never put
+ * back with no message (#488):
+ *
+ * - While the Owner types it, a message at the text says why, the text has
+ *   `aria-invalid`, and a polite status region reads the message once for
+ *   each new sentence. Nothing is sent, as for any typing.
+ * - When the Owner leaves the text, or the editor locks, the text shows the
+ *   draft's text. A message then says what was not saved, until the
+ *   Owner's next keystroke in the text.
+ * - Escape drops the typing, so the text shows the draft's text with no
+ *   message.
+ * - A refused text is never sent: it never goes into the draft, a save or
+ *   the recovery record.
  */
 export function InlineText({
   path,
@@ -75,6 +105,7 @@ export function InlineText({
   locked = false,
   conflictedElsewhere = false,
   typing,
+  refusal,
 }: {
   /** Dot path of the field inside the section's props, e.g. "principles.2.text". */
   path: string;
@@ -116,6 +147,11 @@ export function InlineText({
   conflictedElsewhere?: boolean;
   /** Where the text with the caret puts its flush, for the editor to call. */
   typing?: CanvasTypingFlush;
+  /**
+   * Why the section's check refuses `next`, as a sentence the Owner reads,
+   * or `null` when it accepts it. It sends nothing (#488).
+   */
+  refusal?(next: string): string | null;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const messageRef = useRef<HTMLSpanElement>(null);
@@ -142,6 +178,14 @@ export function InlineText({
   // The text that the flush for a lock put into the draft, until the
   // editor gives it back as the value (#462).
   const flushed = useRef<string | null>(null);
+  // The refused text the text shows while the Owner is in it (#488).
+  const [refused, setRefused] = useState<RefusedText | null>(null);
+  const refusedRef = useRef(refused);
+  refusedRef.current = refused;
+  // The refused text the Owner left, quoted until the next keystroke.
+  const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
+  // The id of the message about a refused text, for `aria-describedby`.
+  const refusalMessageId = useId();
 
   /**
    * Shows or clears the message. A keystroke counts only for the message
@@ -228,9 +272,9 @@ export function InlineText({
 
   /**
    * Shows the editor's value in the text and sets it as the last committed
-   * value, so a visit that ends now sends nothing.
+   * value, so a visit that ends now sends nothing. The messages stay.
    */
-  const showLatest = () => {
+  const showDraftText = () => {
     const element = ref.current;
     const latest = latestValue.current;
     if (element !== null && element.textContent !== textForValue(latest)) {
@@ -239,8 +283,21 @@ export function InlineText({
     lastCommitted.current = latest;
     changed.current = false;
     flushed.current = null;
-    setMessage(false);
   };
+
+  /**
+   * Shows the editor's value in the text, as `showDraftText` does, and
+   * clears every message on the text.
+   */
+  const showLatest = () => {
+    showDraftText();
+    setMessage(false);
+    setRefused(null);
+    setNotSaved(null);
+  };
+
+  /** Why the section's check refuses `next`, or `null` (#488). */
+  const refusalOf = (next: string): string | null => refusal?.(next) ?? null;
 
   /**
    * Puts unsent typing into the draft before the editor locks, the same
@@ -261,6 +318,9 @@ export function InlineText({
     const ownerTextWins =
       next !== lastCommitted.current || typedAfterMessage.current;
     if (!ownerTextWins || next === latestValue.current) return;
+    // A refused text is never sent. The lock then shows the draft's text
+    // and says what was not saved (#488).
+    if (refusalOf(next) !== null) return;
     if (onCommit(next)) flushed.current = next;
   };
   const flushRef = useRef(flushForLock);
@@ -282,6 +342,23 @@ export function InlineText({
       if (typing !== undefined && typing.current === flush) typing.current = null;
     };
   }, [typing]);
+
+  // A lock counts as leaving for a refused text: a refused text never stays
+  // in a text the Owner cannot change (#488, as #485 does for a page
+  // field). The text shows the draft's text, and the message says what was
+  // not saved. This runs before the effect below, so a conflict's message
+  // still shows.
+  useLayoutEffect(() => {
+    const left = refusedRef.current;
+    if (!locked || left === null) return;
+    const text = readValue();
+    // Another tab's message stays for as long as the lock lasts (#462).
+    showDraftText();
+    setRefused(null);
+    setNotSaved({ text, reason: refusalOf(text) ?? left.reason });
+    // readValue, showDraftText and refusalOf read refs and elements only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locked]);
 
   // A conflict that lists this field shows the message on the text with the
   // caret, as another tab's change does (#462, the orchestrator's ruling).
@@ -372,11 +449,26 @@ export function InlineText({
       }
     }
     // The text shows with white-space: pre-wrap, so innerText keeps every
-    // space and line break. The value is what the owner sees (#357). A
-    // single-line text stores no line breaks. A pasted line break becomes a
-    // space.
-    const shown = valueFromText(text);
-    return multiline ? shown : shown.replaceAll("\n", " ");
+    // space and line break. The value is what the owner sees (#357).
+    return valueFromInnerText(text, multiline);
+  };
+
+  /**
+   * Checks the text after each change the Owner makes, and says why the
+   * section's check refuses it (#488). It reads `innerText` and does not
+   * turn off `text-transform`, as `readValue` does: a transform changes
+   * letters only, never whether a text is blank, and this read must not
+   * change the element while the Owner types. A commit reads the exact text
+   * with `readValue` and checks it again.
+   */
+  const checkTyping = () => {
+    const element = ref.current;
+    if (element === null) return;
+    const next = valueFromInnerText(element.innerText, multiline);
+    const reason = refusalOf(next);
+    setRefused(reason === null ? null : { text: next, reason });
+    // The next keystroke ends the message about a text that was not saved.
+    setNotSaved(null);
   };
 
   const commit = () => {
@@ -390,6 +482,14 @@ export function InlineText({
         next !== lastCommitted.current || typedAfterMessage.current;
       if (ownerTextWins && next !== latestValue.current) {
         changed.current = false;
+        // A refused text is never sent. The text shows the draft's text,
+        // and the message says what was not saved (#488).
+        const reason = refusalOf(next);
+        if (reason !== null) {
+          showLatest();
+          setNotSaved({ text: next, reason });
+          return;
+        }
         if (onCommit(next)) {
           lastCommitted.current = next;
           setMessage(false);
@@ -397,11 +497,21 @@ export function InlineText({
         }
       }
     }
-    // Nothing to send, or the schema refused the value (for example,
-    // emptied text): the page keeps showing what it will actually publish,
-    // which can be another tab's text.
-    showLatest();
+    // Nothing to send, or the editor took no edit (it is locked, or the
+    // section is gone): the page keeps showing what it will actually
+    // publish, which can be another tab's text. A message about a text that
+    // was not saved stays until the Owner's next keystroke (#488).
+    showDraftText();
+    setMessage(false);
+    setRefused(null);
   };
+
+  const refusalMessage =
+    refused !== null
+      ? canvasRefusedWhileTypingMessage(refused.reason)
+      : notSaved !== null
+        ? canvasRefusedAfterLeavingMessage(notSaved)
+        : undefined;
 
   const text = (
     <span
@@ -434,6 +544,8 @@ export function InlineText({
           .join(" ")
       }
       aria-multiline={multiline}
+      aria-invalid={refusalMessage !== undefined}
+      aria-describedby={refusalMessage === undefined ? undefined : refusalMessageId}
       tabIndex={0}
       suppressContentEditableWarning
       spellCheck
@@ -450,6 +562,7 @@ export function InlineText({
         changed.current = true;
         // The message element is there only while the message shows.
         if (messageRef.current !== null) typedAfterMessage.current = true;
+        checkTyping();
       }}
       onBlur={(event) => leave(event.relatedTarget)}
       onClick={(event) => {
@@ -487,6 +600,7 @@ export function InlineText({
   return (
     <>
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
+      <FieldAnnouncer text={refusalMessage ?? ""} />
       {text}
       {/* The mark is outside the editable text, so typing never touches it.
         * The text's own name already says it, so screen readers skip this. */}
@@ -497,6 +611,20 @@ export function InlineText({
       )}
       {outOfDateMark === undefined ? null : (
         <OutOfDateMark label={outOfDateMark} labelledElsewhere />
+      )}
+      {/* After the marks, so each mark stays next to its text. The text
+        * names this message in aria-describedby, and the status region above
+        * reads it, so it is hidden from screen readers here: inside a
+        * heading, it would change the heading's name (#488). */}
+      {refusalMessage === undefined ? null : (
+        <span
+          id={refusalMessageId}
+          className="canvas-text-refused"
+          data-refused-text=""
+          aria-hidden="true"
+        >
+          {refusalMessage}
+        </span>
       )}
       {/* After the marks, so each mark stays next to its text. */}
       {message}

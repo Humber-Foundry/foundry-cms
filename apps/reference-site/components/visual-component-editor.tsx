@@ -42,6 +42,7 @@ import {
 } from "../src/editor-language";
 import { pageCompositionFailureMessage } from "../src/page-composition-failure-message";
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
+import { canvasTextRefusal } from "../src/canvas-text-refusal";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
 import {
@@ -398,14 +399,8 @@ function EditableTypedSection({
     selected.index === selector.index &&
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
-  // The schema decides what is allowed. A refused value — emptied text, a
-  // malformed destination — reverts in the editor rather than entering the
-  // canvas and breaking the section's render.
-  const commitField = (path: string, next: string): boolean => {
-    // A locked editor takes no change from the canvas (#462).
-    if (disabled) return false;
-    const liveSelector = getSelectorForId(section.id);
-    if (liveSelector === undefined) return false;
+  /** The section's props and the section with one text changed. */
+  const withText = (path: string, next: string) => {
     const nextProps = setAtPath(
       puckProps,
       path.split("."),
@@ -419,6 +414,26 @@ function EditableTypedSection({
       nextProps,
       page?.id ?? "",
     );
+    return { nextProps, nextSection };
+  };
+
+  /** Why the schema refuses a text, for the text to say (#488). */
+  const checkText = (path: string, next: string): string | null =>
+    canvasTextRefusal(
+      installedPageComponentRegistry.validate(withText(path, next).nextSection),
+      `${section.id}.${path}`,
+    );
+
+  // The schema decides what is allowed. A refused value — emptied text, a
+  // malformed destination — is not taken: the text says why and shows the
+  // draft's text again (#488), rather than the value entering the canvas and
+  // breaking the section's render.
+  const commitField = (path: string, next: string): boolean => {
+    // A locked editor takes no change from the canvas (#462).
+    if (disabled) return false;
+    const liveSelector = getSelectorForId(section.id);
+    if (liveSelector === undefined) return false;
+    const { nextProps, nextSection } = withText(path, next);
     if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
     dispatch({
       type: "replace",
@@ -455,6 +470,7 @@ function EditableTypedSection({
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
+        refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
           onFocusText();
@@ -530,10 +546,21 @@ function EditableRegisteredSection({
     selected.index === selector.index &&
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
+  /** Why the schema refuses a text, for the text to say (#488). */
+  const checkText = (path: string, next: string): string | null =>
+    canvasTextRefusal(
+      installedPageComponentRegistry.validate({
+        ...section,
+        props: setAtPath(section.props, path.split("."), next),
+      }),
+      `${section.id}.props.${path}`,
+    );
+
   // One commit path for everything edited on the page itself. The schema
   // decides what is allowed; a refused value — emptied text, a malformed
-  // destination — reverts in the editor instead of entering the canvas and
-  // breaking the section's render.
+  // destination — is not taken. A text then says why and shows the draft's
+  // text again (#488), instead of the value entering the canvas and breaking
+  // the section's render.
   const commitField = (path: string, next: string): boolean => {
     // A locked editor takes no change from the canvas (#462).
     if (disabled) return false;
@@ -595,6 +622,7 @@ function EditableRegisteredSection({
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
+        refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
           onFocusText();
@@ -695,6 +723,13 @@ function RenderedCallToActionSection({
     selected.index === selector.index &&
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
+  /** Why the schema refuses a text, for the text to say (#488). */
+  const checkText = (path: string, next: string): string | null =>
+    canvasTextRefusal(
+      installedPageComponentRegistry.validate(setAtPath(section, path.split("."), next)),
+      `${section.id}.${path}`,
+    );
+
   // The eyebrow and title sit beside the rich-text body as plain text, so they
   // edit on the page like every other section's words. The body keeps its own
   // rich-text island below.
@@ -744,6 +779,7 @@ function RenderedCallToActionSection({
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
         onCommit={(next) => commitField(path, next)}
+        refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
           onFocusText();
