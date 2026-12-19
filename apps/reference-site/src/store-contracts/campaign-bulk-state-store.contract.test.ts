@@ -6,6 +6,7 @@ import {
   createInMemoryCampaignBulkStateStore,
   type CampaignBulkAudienceSnapshot,
   type CampaignBulkAuthorization,
+  type CampaignBulkSchedule,
   type CampaignBulkSendArtifact,
   type CampaignBulkSendOperation,
   type CampaignBulkStateStore,
@@ -275,6 +276,24 @@ async function claimedOperation(store: CampaignBulkStateStore) {
   return claimed!;
 }
 
+function dueSchedule(id: string, executeAtUtc: string): CampaignBulkSchedule {
+  return {
+    id,
+    siteId,
+    campaignId,
+    authorizationId: authorization.id,
+    localDateTime: executeAtUtc.slice(0, 19),
+    ianaTimeZone: "UTC",
+    utcOffsetChoice: "+00:00",
+    executeAtUtc,
+    timeZoneDatabaseVersion: "2026a",
+    activatedBy: "membership-owner",
+    state: "active",
+    createdAt: "2026-08-01T00:05:00.000Z",
+    updatedAt: "2026-08-01T00:05:00.000Z",
+  };
+}
+
 describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
   it("keeps each recipient's language and the v3 artifact exactly as saved", async () => {
     const store = create();
@@ -426,5 +445,54 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
     ).rejects.toThrow("bulk_execution_lease_lost");
     const read = await store.findOperation({ siteId, operationId });
     expect(read).toMatchObject({ state: "attempting" });
+  });
+
+  // #440: a send that ended blocked before any provider request no longer
+  // holds the campaign's one send. When it is claimed again it holds it once
+  // more, and a schedule that comes due then must not make a second send.
+  it("blocks a due schedule while another send of the campaign can still run", async () => {
+    const store = create();
+    const blocked = await store.recordPreparationRefusal({
+      operation: await claimedOperation(store),
+      reason: "bulk_send_link_cannot_open",
+      now: "2026-08-01T00:04:02.000Z",
+    });
+    expect(blocked.state).toBe("blocked");
+    const scheduleId = "80000000-0000-4000-8000-000000000440";
+    await store.activateSchedule({
+      requestId: "bulk-schedule-440",
+      inputHash: "5".repeat(64),
+      schedule: dueSchedule(scheduleId, "2026-08-01T00:10:00.000Z"),
+    });
+    const reclaimed = await store.claimOperation({
+      siteId,
+      operationId,
+      expectedCampaignRevisionId: revisionId,
+      expectedOwnerActorId: "membership-owner",
+      heldLeaseToken: null,
+      now: "2026-08-01T00:06:00.000Z",
+      leaseToken: "lease-440",
+      leaseExpiresAt: "2026-08-01T00:07:00.000Z",
+    });
+    expect(reclaimed?.state).toBe("preparing");
+
+    await expect(
+      store.claimDueSchedule({
+        now: "2026-08-01T00:10:30.000Z",
+        latenessCutoff: "2026-08-01T00:00:00.000Z",
+        leaseToken: "lease-claim-440",
+        leaseExpiresAt: "2026-08-01T00:15:30.000Z",
+        createOperationId: () => "60000000-0000-4000-8000-000000000440",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      store.findOperation({
+        siteId,
+        operationId: "60000000-0000-4000-8000-000000000440",
+      }),
+    ).resolves.toBeNull();
+    const state = await store.findCampaignBulkState({ siteId, campaignId });
+    expect(state.schedule).toBeNull();
+    expect(state.operation?.id).toBe(operationId);
   });
 });
