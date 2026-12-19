@@ -10,6 +10,7 @@ import {
   referenceSiteDefinition,
   RepeatedSectionIdError,
   requireUniqueSectionIds,
+  requireUniqueSectionIdsIfReadable,
   repeatedSectionIdSentence,
   type SiteDefinition,
 } from "./index";
@@ -169,5 +170,57 @@ describe("a section id used more than once on a site (#434)", () => {
     expect(
       isRepeatedSectionIdSentence("Review the highlighted fields."),
     ).toBe(false);
+  });
+});
+
+describe("the section id check of a draft that may have the wrong shape (#481)", () => {
+  /**
+   * The reference site in the shape it had before 1.7.0: one `home` object
+   * and no `pages` list.
+   */
+  function olderShape(): SiteDefinition {
+    const { pages: _pages, ...rest } = structuredClone(referenceSiteDefinition);
+    const {
+      slug: _slug,
+      title: _title,
+      ...homeObject
+    } = homePage(referenceSiteDefinition);
+    return { ...rest, home: homeObject } as unknown as SiteDefinition;
+  }
+
+  it("is true for a site where every section id is used once", () => {
+    expect(requireUniqueSectionIdsIfReadable(withPages)).toBe(true);
+  });
+
+  it("is false, and does not throw, for a draft in the pre-1.7.0 home shape", () => {
+    expect(requireUniqueSectionIdsIfReadable(olderShape())).toBe(false);
+  });
+
+  it("is false for a page with no sections list", () => {
+    const { sections: _sections, ...page } = homePage(referenceSiteDefinition);
+    expect(
+      requireUniqueSectionIdsIfReadable({
+        ...referenceSiteDefinition,
+        pages: [page],
+      } as unknown as SiteDefinition),
+    ).toBe(false);
+  });
+
+  it("still throws the error that names a repeated section id (ADR-0072)", () => {
+    const definition = sharing(withPages, aboutId, workId);
+    const error = (() => {
+      try {
+        requireUniqueSectionIdsIfReadable(definition);
+      } catch (caught) {
+        return caught;
+      }
+      return undefined;
+    })();
+
+    expect(error).toBeInstanceOf(RepeatedSectionIdError);
+    expect((error as RepeatedSectionIdError).sectionId).toBe("shared");
+    expect((error as RepeatedSectionIdError).sentence).toBe(
+      repeatedSectionIdSentence(definition),
+    );
   });
 });

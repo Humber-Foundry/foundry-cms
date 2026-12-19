@@ -40,6 +40,7 @@ import {
   McpReadError,
   mcpContentDraftScope,
   mcpDesignDraftScope,
+  mcpDraftBaseOutdatedReason,
   mcpInitialScope,
   mcpMediaListMaxPageSize,
   mcpMediaUploadMaxByteLength,
@@ -158,6 +159,9 @@ function fixture(
       previewId: string | null;
     }>
   >();
+  // The replay count of each success receipt, keyed as `successes`. As D1
+  // (replay_count), each replay of a success adds one.
+  const replayCounts = new Map<string, number>();
   const recordSuccess = (
     audit: JoinedMcpMutationAudit,
     result: JoinedMcpMutationResult,
@@ -300,6 +304,7 @@ function fixture(
               "The idempotency key was already used for different input.",
             );
           }
+          replayCounts.set(key, (replayCounts.get(key) ?? 0) + 1);
           audit.push(`${event.operation}:allowed`);
           return {
             state: "succeeded" as const,
@@ -519,6 +524,7 @@ function fixture(
     audit,
     auditEvents,
     failureEvents,
+    replayCounts,
     driftDeployment() {
       deploymentCurrent = false;
     },
@@ -5345,5 +5351,296 @@ describe("MCP refusals in plain words", () => {
       message: "The workspace revision changed.",
       latestRevision: 1,
     });
+  });
+});
+
+describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", () => {
+  // A stored draft in the old `home` shape, with the current schema, renderer
+  // and production base, has no `pages` list. Each tool below read the pages
+  // of such a draft before the draft write's own shape check, and failed with
+  // a TypeError (TEMPORARILY_UNAVAILABLE). Each must give the existing stale
+  // answer instead, and write nothing: no revision, no photo, no preview.
+  const twoLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+    },
+  };
+
+  /** The definition in the shape it was stored in before 1.7.0. */
+  function olderShape(definition: SiteDefinition): SiteDefinition {
+    const { pages: _pages, ...rest } = structuredClone(definition);
+    const { slug: _slug, title: _title, ...home } = homePage(definition);
+    return { ...rest, home } as unknown as SiteDefinition;
+  }
+
+  /**
+   * A fixture whose draft holds the old shape as its revision 0. The
+   * workspace is opened as usual, then its stored revisions are replaced by a
+   * store that holds only the old-shape draft.
+   */
+  async function oldShapeDraft(
+    key: string,
+    scopes: ReadonlyArray<string> = [mcpInitialScope, mcpContentDraftScope],
+    siteDefinition: SiteDefinition = referenceSiteDefinition,
+  ) {
+    const fixtureValue = fixture(scopes, { siteDefinition });
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: `open-${key}` },
+        context,
+      ),
+    );
+    const actorId = createContentActorId("mcp-agent-55");
+    const application = createContentRevisionApplication({
+      siteDefinition,
+      initialDefinition: olderShape(siteDefinition),
+      store: createInMemoryContentRevisionStore(),
+      workspaceId,
+      actorId,
+      rendererVersion,
+      productionBase,
+      now: () => now,
+    });
+    await application.commands.create({
+      actorId,
+      workspaceId,
+      idempotencyKey: `create-${key}-old-shape`,
+    });
+    fixtureValue.workspaces.set(workspaceId, application);
+    return { fixtureValue, principalValue, workspaceId, application };
+  }
+
+  async function expectStaleAndNothingWritten(
+    opened: Awaited<ReturnType<typeof oldShapeDraft>>,
+    attempt: Promise<unknown>,
+  ) {
+    await expect(attempt).rejects.toMatchObject({
+      code: "STALE_REVISION",
+      reason: mcpDraftBaseOutdatedReason,
+    });
+    expect((await opened.application.queries.getCurrent()).revision).toBe(0);
+    expect(opened.fixtureValue.placements).toEqual([]);
+    expect(opened.fixtureValue.previewScopesEvaluated).toEqual([]);
+  }
+
+  it("refuses foundry.content.patch as stale", async () => {
+    const opened = await oldShapeDraft("old-shape-content-patch");
+
+    await expectStaleAndNothingWritten(
+      opened,
+      opened.fixtureValue.application.patchContent(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-content-patch-1",
+          operations: [
+            { op: "set", field: "section_hero.title", value: "New words" },
+          ],
+        },
+        context,
+      ),
+    );
+  });
+
+  it("refuses foundry.design.patch as stale", async () => {
+    const opened = await oldShapeDraft("old-shape-design-patch", [
+      mcpInitialScope,
+      mcpDesignDraftScope,
+    ]);
+
+    await expectStaleAndNothingWritten(
+      opened,
+      opened.fixtureValue.application.patchDesign(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-design-patch-1",
+          operations: [{ op: "set_token", token: "colour.accent", value: "clay" }],
+        },
+        context,
+      ),
+    );
+  });
+
+  it("refuses foundry.blog.create in another language as stale", async () => {
+    const opened = await oldShapeDraft(
+      "old-shape-blog-create",
+      undefined,
+      twoLanguages,
+    );
+
+    await expectStaleAndNothingWritten(
+      opened,
+      opened.fixtureValue.application.createBlogPost(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-blog-create-1",
+          language: "fr",
+          post: {
+            slug: "journee-portes-ouvertes",
+            title: "Journée portes ouvertes",
+            excerpt: "Ce qui vous attend.",
+            seo: {
+              title: "Journée portes ouvertes",
+              description: "Ce qui vous attend.",
+              keywords: [],
+              shareImage: null,
+            },
+            mainImage: null,
+            body: createRichTextDocumentFromPlainText("Ouverture à dix heures."),
+          },
+        },
+        context,
+      ),
+    );
+  });
+
+  it("refuses foundry.blog.update in another language as stale", async () => {
+    const opened = await oldShapeDraft(
+      "old-shape-blog-update",
+      undefined,
+      twoLanguages,
+    );
+
+    await expectStaleAndNothingWritten(
+      opened,
+      opened.fixtureValue.application.updateBlogPost(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-blog-update-1",
+          postId: "0b7f3c1e-5d2a-4c8b-9e6f-1a2b3c4d5e6f",
+          language: "fr",
+          post: {
+            slug: "journee-portes-ouvertes",
+            title: "Journée portes ouvertes",
+            excerpt: "Ce qui vous attend.",
+            seo: {
+              title: "Journée portes ouvertes",
+              description: "Ce qui vous attend.",
+              keywords: [],
+              shareImage: null,
+            },
+            mainImage: null,
+            body: createRichTextDocumentFromPlainText("Ouverture à dix heures."),
+          },
+        },
+        context,
+      ),
+    );
+  });
+
+  it("refuses foundry.media.place as stale before the photo store is written", async () => {
+    const opened = await oldShapeDraft("old-shape-media-place");
+    const place = () =>
+      opened.fixtureValue.application.placeMedia(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-media-place-1",
+          pageId: "page_home",
+          slot: "hero",
+          assetId: "asset_open_day",
+        },
+        context,
+      );
+
+    await expectStaleAndNothingWritten(opened, place());
+    expect(opened.fixtureValue.mediaCalls).not.toContain("placeMediaOccurrence");
+    // A retry with the same key replays the recorded refusal. It does not
+    // read the pages of the draft again.
+    await expectStaleAndNothingWritten(opened, place());
+    expect(opened.fixtureValue.mediaCalls).not.toContain("placeMediaOccurrence");
+  });
+
+  it("answers the replay of an earlier foundry.media.place from its own revision when the draft now has the old shape", async () => {
+    // A replay of a placement that succeeded must give back that success. A
+    // stale answer would tell the agent to place the photo again with a new
+    // key. The replay names the placed photo from the revision the placement
+    // saved, which has the current shape, and not from the current draft.
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-old-shape-replay" },
+        context,
+      ),
+    );
+    const request = {
+      workspaceId,
+      expectedRevision: 0,
+      idempotencyKey: "old-shape-media-replay-1",
+      pageId: homePage(referenceSiteDefinition).id,
+      slot: "hero",
+      assetId: "asset_open_day",
+    } as const;
+    const placed = resultOf<Record<string, unknown>>(
+      await fixtureValue.application.placeMedia(principalValue, request, context),
+    );
+    const placements = [...fixtureValue.placements];
+    const audit = [...fixtureValue.audit];
+    const auditEvents = [...fixtureValue.auditEvents];
+    const failureEvents = [...fixtureValue.failureEvents];
+    // The revision the replay names is still stored. Only the current draft
+    // is read in the old shape.
+    const placedDraft = fixtureValue.workspaces.get(workspaceId)!;
+    const placedCurrent = await placedDraft.queries.getCurrent();
+    fixtureValue.workspaces.set(workspaceId, {
+      ...placedDraft,
+      queries: {
+        ...placedDraft.queries,
+        async getCurrent() {
+          return {
+            ...placedCurrent,
+            definition: olderShape(placedCurrent.definition),
+          };
+        },
+      },
+    });
+
+    const replayed = resultOf<Record<string, unknown>>(
+      await fixtureValue.application.placeMedia(principalValue, request, context),
+    );
+
+    expect(replayed).toMatchObject({
+      replayed: true,
+      revision: placed.revision,
+      occurrenceId: placed.occurrenceId,
+    });
+    expect(fixtureValue.placements).toEqual(placements);
+    // The replay writes only what every replay of a success writes: one more
+    // on the receipt's replay count, and one "allowed" audit row.
+    expect([...fixtureValue.replayCounts.values()]).toEqual([1]);
+    expect(fixtureValue.audit).toEqual([...audit, "foundry.media.place:allowed"]);
+    expect(fixtureValue.auditEvents).toEqual(auditEvents);
+    expect(fixtureValue.failureEvents).toEqual(failureEvents);
+  });
+
+  it("refuses foundry.preview.prepare as stale and prepares no preview", async () => {
+    const opened = await oldShapeDraft("old-shape-preview");
+
+    await expectStaleAndNothingWritten(
+      opened,
+      opened.fixtureValue.application.preparePreview(
+        opened.principalValue,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "old-shape-preview-1",
+        },
+        context,
+      ),
+    );
   });
 });
