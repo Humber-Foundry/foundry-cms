@@ -628,7 +628,15 @@ describe.each([
       await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
 
       await userEvent.click(undoButton(editor.host));
-      await waitFor(() => shownText(control) === kind.other, "the other tab's text after one Undo");
+      // Undo builds the canvas and its side panel again (#490), so the field
+      // is found again after it. The field found again does not have the
+      // caret.
+      const fieldAfterUndo = () => kind.control(editor.host);
+      await waitFor(
+        () => fieldAfterUndo() !== null && shownText(fieldAfterUndo()!) === kind.other,
+        "the other tab's text after one Undo",
+      );
+      expect(hasCaret(fieldAfterUndo()!)).toBe(false);
       await waitFor(
         () => kind.read(route.stored(), language) === kind.other,
         "the other tab's text to be saved after one Undo",
