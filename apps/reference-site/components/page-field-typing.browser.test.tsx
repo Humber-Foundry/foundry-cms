@@ -405,17 +405,41 @@ function canvasHeroTitle(host: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Puts the caret at the end of a control's text. An input or a text area
- * takes the End key. In the rich-text body the keyboard moves it: select all,
- * then a right arrow to the end.
+ * Puts the caret at the end of a control's text, the same way for every
+ * control: select all, then a right arrow, which leaves the caret at the
+ * end. (The End key is not used: on macOS it did not move the caret to the
+ * end in these runs.)
  */
 async function caretAtEnd(control: HTMLElement): Promise<void> {
   await userEvent.click(control);
-  if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    await userEvent.keyboard("{End}");
-    return;
-  }
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{ArrowRight}");
+  await waitFor(() => caretIsAtEnd(control), "the caret at the end of the field, before the first key");
+}
+
+/**
+ * Whether the control has the caret at the end of its text. An input or a
+ * text area says where its caret is. An email input gives no caret offset,
+ * so for it only the focus is checked; the whole text stored after typing
+ * shows where the keys went. In the rich-text body the selection is
+ * collapsed at the end of its last text.
+ */
+function caretIsAtEnd(control: HTMLElement): boolean {
+  if (!hasCaret(control)) return false;
+  if (control instanceof HTMLInputElement && control.type === "email") return true;
+  if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
+    const end = control.value.length;
+    return control.selectionStart === end && control.selectionEnd === end;
+  }
+  const selection = control.ownerDocument.getSelection();
+  if (selection === null || !selection.isCollapsed || selection.anchorNode === null) return false;
+  const walker = control.ownerDocument.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+  let last: Node | null = null;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) last = node;
+  return (
+    last !== null &&
+    selection.anchorNode === last &&
+    selection.anchorOffset === (last.textContent ?? "").length
+  );
 }
 
 /**
@@ -444,7 +468,6 @@ async function openWithCaretAtEnd(workspaceId: string, kind: FieldKind, language
   const control = kind.control(host)!;
   expect(shownText(control)).toBe(kind.start[language]);
   await caretAtEnd(control);
-  await waitFor(() => hasCaret(control), `the caret in the ${kind.name}`);
   return { route, host, control };
 }
 

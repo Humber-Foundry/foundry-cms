@@ -145,8 +145,20 @@ async function main() {
     const input = page.locator(fieldSelector);
     await input.waitFor({ state: "visible" });
     const start = await input.inputValue();
+    // Select all, then a right arrow, leaves the caret at the end. (The End
+    // key is not used: on macOS it did not move the caret to the end.)
     await input.click();
-    await input.press("End");
+    await input.press("ControlOrMeta+a");
+    await input.press("ArrowRight");
+    const caret = await input.evaluate((element) => ({
+      start: element.selectionStart,
+      end: element.selectionEnd,
+      length: element.value.length,
+      focused: document.activeElement === element,
+    }));
+    if (!caret.focused || caret.start !== caret.length || caret.end !== caret.length) {
+      throw new Error(`page_field_typing_caret_not_at_end:${JSON.stringify(caret)}`);
+    }
     // Mark this input, so a rebuilt side panel shows as a new input.
     await page.evaluate((selector) => {
       document.querySelector(selector).dataset.typingCheck = "original";
