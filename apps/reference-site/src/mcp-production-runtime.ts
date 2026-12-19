@@ -405,6 +405,11 @@ export function createMcpWorkerApplications(
  * The MCP applications the production runtime serves, built from the
  * Worker's own environment. The HTTP runtime below wraps exactly these, so a
  * test can call a tool through the same wiring without the OAuth front door.
+ *
+ * For this runtime and its tests only. It is not for installations. These
+ * applications trust the connection a caller names; the HTTP runtime is what
+ * checks the access token that proves the caller holds that connection. An
+ * installation serves MCP through createProductionMcpRuntime.
  */
 export function createMcpProductionApplications(
   environment: McpProductionEnvironment,
