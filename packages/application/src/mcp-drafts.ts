@@ -36,6 +36,7 @@ import {
 
 import {
   ContentPageOperationError,
+  ContentRevisionConflictError,
   isContentRevisionConflictError,
   ContentRevisionStaleError,
   ContentRevisionValidationError,
@@ -2464,6 +2465,21 @@ export function createMcpDraftApplication({
             );
           }
           const occurrenceId = pageMediaOccurrenceId(page, input.slot);
+          // Every refusal the draft save can know in advance runs before the
+          // photo is placed, because the placement writes the photo store
+          // and nothing undoes it (#446). A stale expected revision is
+          // refused here as STALE_REVISION.
+          if (current.revision !== command.baseRevision) {
+            throw new ContentRevisionConflictError(current.revision);
+          }
+          await application.queries.checkMediaOccurrenceSave({
+            actorId: command.actorId,
+            workspaceId: command.workspaceId,
+            schemaVersion: command.schemaVersion,
+            baseRevision: command.baseRevision,
+            occurrenceId:
+              occurrenceId as SiteMediaOccurrence["occurrenceId"],
+          });
           let placed: McpPlacedMediaOccurrence;
           try {
             placed = await runtime.placeMediaOccurrence({

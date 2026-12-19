@@ -237,6 +237,8 @@ function fixture(
   // Every placement that reached the media side, in order. A refusal the
   // draft can know in advance must leave this empty (#446).
   const placements: string[] = [];
+  // Every call that reached any media method of the runtime, by name.
+  const mediaCalls: string[] = [];
   const uploads: Array<
     Readonly<{ fileName: string; byteLength: number; idempotencyKey: string }>
   > = [];
@@ -390,12 +392,15 @@ function fixture(
         };
       },
       async mediaLibraryHoldsAsset({ assetId }) {
+        mediaCalls.push("mediaLibraryHoldsAsset");
         return mediaLibrary.has(assetId);
       },
       async listMediaAssets() {
+        mediaCalls.push("listMediaAssets");
         return [...mediaLibrary.values()];
       },
       async uploadMediaAsset({ fileName, source, idempotencyKey }) {
+        mediaCalls.push("uploadMediaAsset");
         uploads.push({
           fileName,
           byteLength: source.byteLength,
@@ -431,6 +436,7 @@ function fixture(
         idempotencyKey,
       }) {
         placements.push(`${workspaceId}:${occurrenceId}:${idempotencyKey}`);
+        mediaCalls.push("placeMediaOccurrence");
         const asset = mediaLibrary.get(assetId);
         if (asset === undefined) {
           throw new McpMediaValidationError(
@@ -525,6 +531,7 @@ function fixture(
       activePrincipal = next;
     },
     mediaLibrary,
+    mediaCalls,
     occurrenceReceipts,
     occurrenceRevisions,
     placements,
@@ -3286,7 +3293,12 @@ describe("MCP photo tools", () => {
   });
 
   describe("a placement the draft would refuse writes nothing to the media side (#446)", () => {
-    function expectNoMediaWrite(fixtureValue: ReturnType<typeof fixture>) {
+    function expectNoMediaWrite(
+      fixtureValue: ReturnType<typeof fixture>,
+      mediaCallsBefore: ReadonlyArray<string>,
+    ) {
+      // No media method of the runtime was called by the refused place.
+      expect(fixtureValue.mediaCalls).toStrictEqual(mediaCallsBefore);
       expect(fixtureValue.placements).toStrictEqual([]);
       expect([...fixtureValue.occurrenceRevisions]).toStrictEqual([]);
       expect([...fixtureValue.occurrenceReceipts]).toStrictEqual([]);
@@ -3310,6 +3322,7 @@ describe("MCP photo tools", () => {
         context,
       );
 
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
       await expect(
         fixtureValue.application.placeMedia(
           fixtureValue.activePrincipal,
@@ -3324,7 +3337,7 @@ describe("MCP photo tools", () => {
           context,
         ),
       ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
-      expectNoMediaWrite(fixtureValue);
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
     });
 
     it("refuses a stale expected revision for a page the agent did not see, before the photo is placed", async () => {
@@ -3347,6 +3360,7 @@ describe("MCP photo tools", () => {
         ),
       );
 
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
       await expect(
         fixtureValue.application.placeMedia(
           fixtureValue.activePrincipal,
@@ -3361,7 +3375,7 @@ describe("MCP photo tools", () => {
           context,
         ),
       ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
-      expectNoMediaWrite(fixtureValue);
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
     });
   });
 
