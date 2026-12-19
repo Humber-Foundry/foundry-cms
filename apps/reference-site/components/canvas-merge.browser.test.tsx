@@ -297,6 +297,8 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing when another tab's save conflicts with another committed edit, and locks the text": 1,
   "canvas text during a conflict, in 'French' (#462) > shows both fields as changed elsewhere when another tab also changed the text with the Owner's unsent typing": 1,
   "canvas text during a conflict, in 'French' (#462) > checks another tab's save with the reducer's own conflict function": 1,
+  "canvas text during a conflict, in 'English' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
+  "canvas text during a conflict, in 'French' (#462) > keeps the Owner's typing from before a stale refusal in the draft, and locks the text": 1,
 };
 const saveCountsRecorded = true;
 
@@ -2467,16 +2469,17 @@ describe.each([
 
   /**
    * The Owner changes the eyebrow and leaves it. The save is sent and
-   * refused with 409 revision_conflict, unless `held`: then its answer waits
-   * for `route.releaseAnswers()`.
+   * refused with a 409: revision_conflict, or revision_stale when `refusal`
+   * says so. When `held`, its answer waits for `route.releaseAnswers()`.
    */
   async function ownersEyebrowSave(
     route: ReturnType<typeof fakeRevisionsRoute>,
     host: HTMLElement,
     held: boolean,
+    refusal: "conflict" | "stale" = "conflict",
   ): Promise<void> {
     if (held) route.holdAnswers();
-    route.refuseNext("conflict");
+    route.refuseNext(refusal);
     typeWithoutLeaving(host, eyebrow, ownersEyebrow, 0).blur();
     if (held) {
       await waitFor(() => route.heldAnswers() === 1, "the owner's save to arrive");
@@ -2759,8 +2762,9 @@ describe.each([
   async function eyebrowSentAndHeadlineTyped(
     route: ReturnType<typeof fakeRevisionsRoute>,
     host: HTMLElement,
+    refusal: "conflict" | "stale" = "conflict",
   ): Promise<string> {
-    await ownersEyebrowSave(route, host, true);
+    await ownersEyebrowSave(route, host, true, refusal);
     const original = canvasText(host, title)!.textContent!;
     await userEvent.click(canvasText(host, title)!);
     typeWithoutLeaving(host, title, undefined, original.length);
@@ -2869,6 +2873,40 @@ describe.each([
       expect(clashOn(title)).toContain(`Your unsaved value: ${typed}`);
       expect(clashOn(eyebrow)).toContain("Latest: Eyebrow from another tab");
       expect(clashOn(eyebrow)).toContain(`Your unsaved value: ${ownersEyebrow}`);
+    } finally {
+      route.releaseAnswers();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The orchestrator's ruling on #462: a save refused as stale (409
+  // revision_stale) locks the editor too. Typing not sent yet goes into the
+  // draft first, on the same path as a conflict, and then the lock applies.
+  it("keeps the Owner's typing from before a stale refusal in the draft, and locks the text", async () => {
+    const workspaceId = `workspace_stale_canvas_typing_${language}`;
+    const { route, editor } = await openEditor(workspaceId, startSite(language));
+    try {
+      const typed = await eyebrowSentAndHeadlineTyped(route, editor.host, "stale");
+
+      // The stale refusal comes while the caret is still in the headline.
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "stale", "the stale status");
+      await settle();
+      const savesWhenStale = route.saves();
+
+      // A key after the lock changes nothing.
+      await userEvent.keyboard("?");
+      await settleSaves();
+      const target = canvasText(editor.host, title);
+      observe("stale, after a key", editor.host, target);
+
+      expect(target!.textContent).toBe(typed);
+      expect(route.saves()).toBe(savesWhenStale);
+      expect(editorStatus(editor.host)).toBe("stale");
+      const edits = await recordedEdits(workspaceId, "stale");
+      expect(edits.some((edit) => edit.path === eyebrow && edit.value === ownersEyebrow)).toBe(true);
+      expect(edits.some((edit) => edit.path === title && edit.value === typed)).toBe(true);
+      expect(canType(target)).toBe(false);
     } finally {
       route.releaseAnswers();
       await clearContentEditorOutbox(workspaceId);
