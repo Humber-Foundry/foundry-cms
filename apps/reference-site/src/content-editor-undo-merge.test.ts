@@ -963,3 +963,132 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     });
   });
 });
+
+/**
+ * #431: another tab's save and this tab's unsaved change to the same
+ * section's hidden languages are merged language by language. For each
+ * language, this tab's state wins when this tab changed that language from
+ * the confirmed draft (or from the draft a running save was sent from);
+ * otherwise the other tab's state is kept. Undo and Redo steps are merged by
+ * the same rule. Each test reads the draft, and after Undo and Redo.
+ */
+describe("hidden languages merged language by language (#431)", () => {
+  const languages = {
+    default: "en",
+    available: ["en", "fr", "es"],
+    addressMode: "single",
+  } as const;
+  const threeLanguages: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: { ...referenceSiteDefinition.site, languages },
+  };
+  const homeId = homePage(threeLanguages).id;
+
+  function hide(
+    definition: SiteDefinition,
+    language: string,
+    hidden = true,
+    sectionId = "section_hero",
+    pageId = homeId,
+  ): SiteDefinition {
+    return setSectionHiddenIn(definition, pageId, sectionId, language, hidden);
+  }
+
+  function heroHiddenIn(definition: SiteDefinition): ReadonlyArray<string> {
+    return (
+      homePage(definition).sections.find(({ id }) => id === "section_hero")?.hiddenIn ?? []
+    );
+  }
+
+  function compose(state: ContentEditorState, definition: SiteDefinition) {
+    return contentEditorReducer(state, { type: "compose", definition });
+  }
+
+  it("keeps the other tab's Spanish hide with this tab's unsaved French hide (the ticket's example)", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const hiddenFrench = compose(start, hide(threeLanguages, "fr"));
+
+    const merged = contentEditorReducer(hiddenFrench, {
+      type: "externalRevision",
+      definition: hide(threeLanguages, "es"),
+      revision: 2,
+    });
+    expect(merged.status).not.toBe("conflict");
+    expect(heroHiddenIn(merged.workingDefinition)).toEqual(["fr", "es"]);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+
+    // Undo takes back this tab's French hide only; Redo puts it back.
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(heroHiddenIn(undone.workingDefinition)).toEqual(["es"]);
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    expect(heroHiddenIn(redone.workingDefinition)).toEqual(["fr", "es"]);
+  });
+
+  it("keeps one French hide when both tabs hid the section in French (the tabs agree)", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const hiddenFrench = compose(start, hide(threeLanguages, "fr"));
+
+    const merged = contentEditorReducer(hiddenFrench, {
+      type: "externalRevision",
+      definition: hide(threeLanguages, "fr"),
+      revision: 2,
+    });
+    expect(heroHiddenIn(merged.workingDefinition)).toEqual(["fr"]);
+
+    // The other tab saved the same hide, so Undo has nothing to take back.
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(heroHiddenIn(undone.workingDefinition)).toEqual(["fr"]);
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    expect(heroHiddenIn(redone.workingDefinition)).toEqual(["fr"]);
+  });
+
+  it("keeps this tab's French state and the other tab's Spanish hide when both changed French differently", () => {
+    // This tab hid French and sent the save, then showed French again. The
+    // other tab's save (made before it saw this tab's save) hides French and
+    // Spanish. French: this tab changed it from the sent draft, so this
+    // tab's "shown" wins. Spanish: only the other tab changed it.
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const saving = contentEditorReducer(compose(start, hide(threeLanguages, "fr")), {
+      type: "saving",
+    });
+    const sent = saving.workingDefinition;
+    const shownAgain = compose(saving, hide(sent, "fr", false));
+    expect(heroHiddenIn(shownAgain.workingDefinition)).toEqual([]);
+
+    const merged = contentEditorReducer(shownAgain, {
+      type: "externalRevision",
+      definition: hide(hide(threeLanguages, "fr"), "es"),
+      revision: 2,
+      sent,
+    });
+    expect(merged.status).not.toBe("conflict");
+    expect(heroHiddenIn(merged.workingDefinition)).toEqual(["es"]);
+
+    // Undo goes back to the sent hide in French; the Spanish hide stays.
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(heroHiddenIn(undone.workingDefinition)).toEqual(["fr", "es"]);
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    expect(heroHiddenIn(redone.workingDefinition)).toEqual(["es"]);
+  });
+
+  it("keeps the other tab's Spanish hide through Undo and Redo when this tab already saved its French hide", () => {
+    const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
+    const hidden = hide(threeLanguages, "fr");
+    const saved = autosave(compose(start, hidden), 2);
+
+    const merged = contentEditorReducer(saved, {
+      type: "externalRevision",
+      definition: hide(hidden, "es"),
+      revision: 3,
+    });
+    expect(heroHiddenIn(merged.workingDefinition)).toEqual(["fr", "es"]);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(heroHiddenIn(undone.workingDefinition)).toEqual(["es"]);
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    expect(heroHiddenIn(redone.workingDefinition)).toEqual(["fr", "es"]);
+  });
+});
