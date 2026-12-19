@@ -401,9 +401,13 @@ export function createMcpWorkerApplications(
   };
 }
 
-export function createProductionMcpRuntime(
+/**
+ * The MCP applications the production runtime serves, built from the
+ * Worker's own environment. The HTTP runtime below wraps exactly these, so a
+ * test can call a tool through the same wiring without the OAuth front door.
+ */
+export function createMcpProductionApplications(
   environment: McpProductionEnvironment,
-  context?: Readonly<{ waitUntil(promise: Promise<unknown>): void }>,
 ) {
   const canonicalOrigin = requireSetting(
     environment.FOUNDRY_CANONICAL_ORIGIN,
@@ -667,6 +671,38 @@ export function createProductionMcpRuntime(
       reportingTimeZone: siteTimeZoneFrom(environment),
     }),
   });
+  return {
+    canonicalOrigin,
+    signingSecret,
+    store,
+    cursors,
+    readApplication,
+    draftApplication,
+    publicationApplication,
+    blogApplication,
+    campaignApplication,
+    analyticsApplication,
+    humanStore,
+  };
+}
+
+export function createProductionMcpRuntime(
+  environment: McpProductionEnvironment,
+  context?: Readonly<{ waitUntil(promise: Promise<unknown>): void }>,
+) {
+  const {
+    canonicalOrigin,
+    signingSecret,
+    store,
+    cursors,
+    readApplication,
+    draftApplication,
+    publicationApplication,
+    blogApplication,
+    campaignApplication,
+    analyticsApplication,
+    humanStore,
+  } = createMcpProductionApplications(environment);
   return createMcpHttpRuntime({
     resourceUri: `${canonicalOrigin}${resourcePath}`,
     authorizationIssuer: canonicalOrigin,
