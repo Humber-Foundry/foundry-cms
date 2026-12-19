@@ -309,6 +309,8 @@ async function claimedOperation(store: CampaignBulkStateStore) {
     operationId,
     expectedCampaignRevisionId: revisionId,
     expectedOwnerActorId: "membership-owner",
+    expectedState: "preparing",
+    expectedAttempt: 0,
     heldLeaseToken: null,
     now: "2026-08-01T00:04:01.000Z",
     leaseToken: "lease-304",
@@ -439,12 +441,16 @@ async function ambiguousOperation(store: CampaignBulkStateStore) {
   });
 }
 
-function claimAgain(store: CampaignBulkStateStore, now: string) {
+/** Reads the operation, then claims it from that read, as an executor does. */
+async function claimAgain(store: CampaignBulkStateStore, now: string) {
+  const read = await store.findOperation({ siteId, operationId });
   return store.claimOperation({
     siteId,
     operationId,
     expectedCampaignRevisionId: revisionId,
     expectedOwnerActorId: "membership-owner",
+    expectedState: read!.state,
+    expectedAttempt: read!.attempt,
     heldLeaseToken: null,
     now,
     leaseToken: "lease-again",
@@ -662,9 +668,9 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
         leaseExpiresAt: "2026-08-01T01:05:00.000Z",
       }),
     ).resolves.toBeNull();
-    await expect(
-      store.findOperation({ siteId, operationId }),
-    ).resolves.toEqual(uncertain);
+    await expect(store.findOperation({ siteId, operationId })).resolves.toEqual(
+      uncertain,
+    );
 
     // A caller that read the operation as it is now can claim it.
     const claimed = await store.claimOperation({
@@ -708,6 +714,8 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       operationId,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
+      expectedState: "blocked",
+      expectedAttempt: blocked.attempt,
       heldLeaseToken: null,
       now: "2026-08-01T00:06:00.000Z",
       leaseToken: "lease-440",

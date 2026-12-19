@@ -779,6 +779,8 @@ export function createD1CampaignBulkStateStore(
       operationId,
       expectedCampaignRevisionId,
       expectedOwnerActorId,
+      expectedState,
+      expectedAttempt,
       now,
       heldLeaseToken,
       leaseToken,
@@ -794,6 +796,10 @@ export function createD1CampaignBulkStateStore(
            lease_expires_at = ?2, updated_at = ?3
          WHERE site_id = ?4 AND id = ?5
            AND campaign_revision_id = ?6
+           -- Only the state and attempt the caller read. An executor that
+           -- read the row before another executor moved it on takes nothing
+           -- (#478).
+           AND state = ?9 AND attempt = ?10
            AND state IN (
              'preparing', 'attempting', 'ambiguous', 'failed', 'blocked'
            )
@@ -848,6 +854,8 @@ export function createD1CampaignBulkStateStore(
           expectedCampaignRevisionId,
           expectedOwnerActorId,
           heldLeaseToken,
+          expectedState,
+          expectedAttempt,
         )
         .run();
       return changes(result) === 1

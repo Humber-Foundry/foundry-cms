@@ -407,6 +407,8 @@ export function createInMemoryCampaignBulkStateStore({
       operationId,
       expectedCampaignRevisionId,
       expectedOwnerActorId,
+      expectedState,
+      expectedAttempt,
       now,
       heldLeaseToken,
       leaseToken,
@@ -414,6 +416,14 @@ export function createInMemoryCampaignBulkStateStore({
     }) {
       const operation = operations.get(operationId);
       if (operation === undefined) return null;
+      // Only the state and attempt the caller read. An executor that read the
+      // operation before another executor moved it on takes nothing (#478).
+      if (
+        operation.state !== expectedState ||
+        operation.attempt !== expectedAttempt
+      ) {
+        return null;
+      }
       const authority = authorizations.get(operation.authorizationId);
       if (
         authority === undefined ||

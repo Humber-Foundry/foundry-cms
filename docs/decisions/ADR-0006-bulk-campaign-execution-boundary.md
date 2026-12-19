@@ -6,7 +6,9 @@
   (one email per complete language, 2026-12-15)
 - **Amended:** 2026-12-18 by issue
   [#440](https://github.com/Humber-Foundry/foundry-cms/issues/440) (a
-  blocked send that never reached the provider can be replaced)
+  blocked send that never reached the provider can be replaced) and issue
+  [#478](https://github.com/Humber-Foundry/foundry-cms/issues/478) (a claim
+  names the state and attempt the caller read)
 - **Amends:** [ADR-0002](ADR-0002-default-newsletter-delivery-adapter.md) for
   bulk delivery only. Test delivery, ownership boundary, event ingestion and
   export remain exactly as ADR-0002 states them.
@@ -84,6 +86,17 @@ Owner's retry mints a fresh one and therefore has to wait for an expired lease.
 
 An attempt that ends before any provider request hands its lease back, so a
 refused preparation does not make the Owner wait out an expiry for nothing.
+
+A claim also names the state and attempt number the caller read. The claim
+takes nothing when the operation has moved on since that read. Without this,
+an executor could read the operation, wait, and claim it after another
+executor had sent it and recorded an uncertain answer, because by then that
+lease has ended. It would then make a second provider request for the same
+send (issue [#478](https://github.com/Humber-Foundry/foundry-cms/issues/478)).
+The provider request needs the token that only a claim gives, so no request
+follows a claim made from an old read. A caller whose claim takes nothing
+reports the operation as it is now, and does not try to claim it again in the
+same call.
 
 ### Only an attempted message is evidence a recipient was reached
 
@@ -255,9 +268,9 @@ operation ID as `"Idempotency-Key"` in the JSON body's `headers` field of
 request header. Brevo's documentation, read on 2026-12-18:
 
 - [Send a transactional email](https://developers.brevo.com/reference/sendtransacemail)
-  gives one example for the `headers` body field: `{"sender.ip":"1.2.3.4",
-  "X-Mailin-custom":"some_custom_value", "IdempotencyKey":"abc-123"}`. It
-  describes the field as "Custom email headers (non-standard headers) to
+  gives one example for the `headers` body field:
+  `{"sender.ip":"1.2.3.4", "X-Mailin-custom":"some_custom_value", "IdempotencyKey":"abc-123"}`.
+  It describes the field as "Custom email headers (non-standard headers) to
   include in the email." It also says: "Header names must use
   Title-Case-Format (words separated by hyphens with the first letter of
   each word capitalized). Headers not in this format are automatically

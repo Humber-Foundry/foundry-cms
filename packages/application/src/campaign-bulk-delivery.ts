@@ -484,6 +484,13 @@ export type CampaignBulkStateStore = Readonly<{
     operationId: string;
     expectedCampaignRevisionId: CampaignRevisionId;
     expectedOwnerActorId: string;
+    /**
+     * The state and attempt the caller read. The claim takes nothing when the
+     * operation has moved on since, so an executor that read it before another
+     * executor sent it cannot send it a second time (#478).
+     */
+    expectedState: CampaignBulkSendOperation["state"];
+    expectedAttempt: number;
     now: string;
     /**
      * The lease this caller already holds, or null. A live lease is only
@@ -1739,6 +1746,8 @@ export function createCampaignBulkDeliveryApplication({
       heldLeaseToken,
       expectedCampaignRevisionId: existing.campaignRevisionId,
       expectedOwnerActorId: authorization.ownerActorId,
+      expectedState: existing.state,
+      expectedAttempt: existing.attempt,
       now: now.toISOString(),
       leaseToken,
       leaseExpiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
