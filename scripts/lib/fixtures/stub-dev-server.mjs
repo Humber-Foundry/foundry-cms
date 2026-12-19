@@ -6,6 +6,9 @@
  * port, as `next dev` does. The parent writes "<port>" on one line when the
  * child listens. A stop of the parent alone leaves the child running. A stop
  * of the whole process group stops both.
+ *
+ * With the argument "leader-exits", the parent exits by itself after the
+ * child listens, and the child runs on in the group.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -24,6 +27,10 @@ if (process.argv[2] === "listener") {
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
-  listener.stdout.pipe(process.stdout);
-  setInterval(() => {}, 1000);
+  if (process.argv[2] === "leader-exits") {
+    listener.stdout.once("data", (chunk) => process.stdout.write(chunk, () => process.exit(0)));
+  } else {
+    listener.stdout.pipe(process.stdout);
+    setInterval(() => {}, 1000);
+  }
 }

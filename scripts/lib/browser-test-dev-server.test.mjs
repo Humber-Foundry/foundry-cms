@@ -21,10 +21,10 @@ describe("startBrowserTestDevServer", () => {
   });
 
   it("starts npm run dev for the reference site with the scripts' spawn options", () => {
-    const server = startBrowserTestDevServer(["--hostname", "127.0.0.1", "--port", "4123"], {
-      FOUNDRY_PRIVATE_PREVIEW_ORIGIN: "http://127.0.0.1:4123",
-      NEXT_TELEMETRY_DISABLED: "1",
-    });
+    const server = startBrowserTestDevServer(
+      ["--hostname", "127.0.0.1", "--port", "4123"],
+      { FOUNDRY_PRIVATE_PREVIEW_ORIGIN: "http://127.0.0.1:4123", NEXT_TELEMETRY_DISABLED: "1" },
+    );
 
     expect(server).toEqual({ pid: 1 });
     expect(spawnMock).toHaveBeenCalledTimes(1);

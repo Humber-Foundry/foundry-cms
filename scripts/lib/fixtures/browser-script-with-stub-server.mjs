@@ -8,8 +8,11 @@
  *
  * The first argument is the mode:
  * - "wait": waits until a signal stops it.
+ * - "leader-exits": the stub's parent exits by itself and its child runs on.
+ *   The script writes "leader gone" and waits until a signal stops it.
  * - "pass": stops the server, writes "handlers <SIGINT> <SIGTERM>" with the
- *   number of each signal handler after the server stopped, and exits 0.
+ *   number of each signal handler after the server's group stopped, and
+ *   exits 0.
  * - "fail": fails with exit code 4 after the server stops.
  */
 import { spawn } from "node:child_process";
@@ -21,7 +24,7 @@ const mode = process.argv[2];
 
 const server = spawn(
   process.execPath,
-  [fileURLToPath(new URL("./stub-dev-server.mjs", import.meta.url))],
+  [fileURLToPath(new URL("./stub-dev-server.mjs", import.meta.url)), mode],
   {
     detached: true,
     stdio: ["ignore", "pipe", "inherit"],
@@ -44,7 +47,13 @@ const port = await new Promise((done) => {
 process.stdout.write(`ready ${port} ${server.pid}\n`);
 
 try {
-  if (mode === "wait") await new Promise(() => setInterval(() => {}, 1000));
+  if (mode === "leader-exits") {
+    await new Promise((done) => server.once("exit", done));
+    process.stdout.write("leader gone\n");
+  }
+  if (mode === "wait" || mode === "leader-exits") {
+    await new Promise(() => setInterval(() => {}, 1000));
+  }
   if (mode === "fail") process.exitCode = 4;
 } finally {
   stopServer(server);
@@ -53,6 +62,11 @@ try {
 }
 
 await new Promise((done) => server.once("exit", done));
+// The helper removes its handlers when the whole group has stopped. It checks
+// every 100 ms, so this waits up to 2 s.
+for (let attempt = 0; attempt < 100 && process.listenerCount("SIGTERM") > 0; attempt += 1) {
+  await new Promise((wait) => setTimeout(wait, 20));
+}
 process.stdout.write(
   `handlers ${process.listenerCount("SIGINT")} ${process.listenerCount("SIGTERM")}\n`,
 );

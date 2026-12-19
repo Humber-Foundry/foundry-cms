@@ -26,9 +26,16 @@ afterEach(() => {
   startedGroups.clear();
 });
 
+const outputs = new WeakMap();
+
+function scriptOutput(script) {
+  return outputs.get(script)();
+}
+
 function startScript(mode) {
   const script = spawn(process.execPath, [fixture, mode], { stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
+  outputs.set(script, () => output);
   script.stdout.on("data", (chunk) => {
     output += chunk;
   });
@@ -100,6 +107,25 @@ describe("a browser test script with a dev server from the helper", () => {
       expect(await portIsFree(port)).toBe(true);
     },
   );
+
+  it("stops the group on SIGTERM when npm, the group leader, has exited and its child runs on", async () => {
+    const { script, ready, exited } = startScript("leader-exits");
+    const { port, group } = await ready;
+    await new Promise((done) => {
+      const check = () =>
+        /^leader gone$/m.test(scriptOutput(script)) ? done() : setTimeout(check, 20);
+      check();
+    });
+    expect(groupIsRunning(group)).toBe(true);
+    expect(await portIsFree(port)).toBe(false);
+
+    script.kill("SIGTERM");
+    const result = await exited;
+
+    expect(result, result.output).toMatchObject({ code: 143, signal: null });
+    expect(groupIsRunning(group)).toBe(false);
+    expect(await portIsFree(port)).toBe(true);
+  });
 
   it("stops the server in its finally block on a pass, and then holds no signal handler", async () => {
     const { ready, exited } = startScript("pass");

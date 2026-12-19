@@ -31,7 +31,14 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..");
 export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
   const server = spawn(
     "npm",
-    ["run", "dev", "--workspace", "@humber-foundry/reference-site", "--", ...devArguments],
+    [
+      "run",
+      "dev",
+      "--workspace",
+      "@humber-foundry/reference-site",
+      "--",
+      ...devArguments,
+    ],
     {
       cwd: repositoryRoot,
       detached: true,
@@ -77,7 +84,14 @@ export function stopDevServerOnSignal(server) {
     process.once("SIGTERM", stopServersAndExit);
   }
   runningServers.add(server);
-  server.once("exit", () => {
+  // npm is the group leader. When npm exits, a `next dev` process in its
+  // group can still run. So the server stays in the set until its whole
+  // group has stopped. The timer does not keep this process running.
+  server.once("exit", function forgetWhenGroupStops() {
+    if (groupIsRunning(server.pid)) {
+      setTimeout(forgetWhenGroupStops, 100).unref();
+      return;
+    }
     runningServers.delete(server);
     if (runningServers.size === 0) {
       process.removeListener("SIGINT", stopServersAndExit);
@@ -94,15 +108,18 @@ async function stopServersAndExit(signal) {
     await new Promise((wait) => setTimeout(wait, 50));
   }
   for (const group of groups.filter(groupIsRunning)) signalGroup(group, "SIGKILL");
-  process.exit(signalExitCodes[signal] ?? 1);
+  process.exit(signalExitCodes[signal]);
 }
 
+// This function does not throw, so one group that cannot be stopped does
+// not keep the others running or change the exit code.
 function signalGroup(group, signal) {
   try {
     process.kill(-group, signal);
   } catch (error) {
     // ESRCH: the group has already stopped.
-    if (error?.code !== "ESRCH") throw error;
+    if (error?.code === "ESRCH") return;
+    console.error(`Could not send ${signal} to dev server process group ${group}: ${error}`);
   }
 }
 
