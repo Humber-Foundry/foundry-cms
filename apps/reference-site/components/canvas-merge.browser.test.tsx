@@ -2224,11 +2224,16 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     try {
       route.releaseAnswers();
       await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      // Only the editor's message lines are read, not the whole page text,
+      // so each try is short and a missing message ends this wait.
       await waitFor(
         () =>
-          editor.host.textContent?.includes(
-            "Saved, but this browser could not clear its local recovery copy.",
-          ) === true,
+          Array.from(editor.host.querySelectorAll(".editor-message")).some(
+            (message) =>
+              message.textContent?.includes(
+                "Saved, but this browser could not clear its local recovery copy.",
+              ) === true,
+          ),
         "the message that the recovery copy was not cleared",
       );
     } finally {
