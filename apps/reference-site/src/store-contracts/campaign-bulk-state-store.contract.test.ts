@@ -623,6 +623,69 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
     expect(read).toMatchObject({ state: "attempting" });
   });
 
+  // #478: an executor reads the operation, then claims it. A claim made from
+  // a read that another executor has since moved on must take nothing, or a
+  // second provider request can follow.
+  it("refuses a claim when the operation changed since the caller read it", async () => {
+    const store = create();
+    const uncertain = await ambiguousOperation(store);
+    expect(uncertain.attempt).toBe(1);
+
+    // This caller read the operation after the first claim, before the
+    // provider attempt opened.
+    await expect(
+      store.claimOperation({
+        siteId,
+        operationId,
+        expectedCampaignRevisionId: revisionId,
+        expectedOwnerActorId: "membership-owner",
+        expectedState: "preparing",
+        expectedAttempt: 1,
+        heldLeaseToken: null,
+        now: "2026-08-01T01:00:00.000Z",
+        leaseToken: "lease-stale",
+        leaseExpiresAt: "2026-08-01T01:05:00.000Z",
+      }),
+    ).resolves.toBeNull();
+    // This caller read it before the first claim.
+    await expect(
+      store.claimOperation({
+        siteId,
+        operationId,
+        expectedCampaignRevisionId: revisionId,
+        expectedOwnerActorId: "membership-owner",
+        expectedState: "ambiguous",
+        expectedAttempt: 0,
+        heldLeaseToken: null,
+        now: "2026-08-01T01:00:00.000Z",
+        leaseToken: "lease-stale",
+        leaseExpiresAt: "2026-08-01T01:05:00.000Z",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toEqual(uncertain);
+
+    // A caller that read the operation as it is now can claim it.
+    const claimed = await store.claimOperation({
+      siteId,
+      operationId,
+      expectedCampaignRevisionId: revisionId,
+      expectedOwnerActorId: "membership-owner",
+      expectedState: "ambiguous",
+      expectedAttempt: 1,
+      heldLeaseToken: null,
+      now: "2026-08-01T01:00:00.000Z",
+      leaseToken: "lease-current",
+      leaseExpiresAt: "2026-08-01T01:05:00.000Z",
+    });
+    expect(claimed).toMatchObject({
+      state: "ambiguous",
+      attempt: 2,
+      leaseToken: "lease-current",
+    });
+  });
+
   // #440: a send that ended blocked before any provider request no longer
   // holds the campaign's one send. When it is claimed again it holds it once
   // more, and a schedule that comes due then must not make a second send.

@@ -2463,17 +2463,38 @@ describe("a blocked send can be sent again (#440)", () => {
   function harness(siteLinkBeforeSave = false) {
     const provider = countingProvider();
     const view = { saved: false, siteLink: siteLinkBeforeSave };
+    // When `pauseNext` is set, the next read of the campaign waits until
+    // `resume` is called. An executor reads the campaign after it reads the
+    // operation and before it claims it.
+    const pause = {
+      pauseNext: false,
+      paused: Promise.resolve(),
+      resume: () => {},
+    };
+    let markPaused: () => void = () => {};
+    pause.paused = new Promise<void>((resolve) => {
+      markPaused = resolve;
+    });
     const parts = fixture({
       adapter: provider.adapter,
-      loadSource: (executionId) =>
-        view.saved
+      loadSource: async (executionId) => {
+        if (pause.pauseNext) {
+          pause.pauseNext = false;
+          markPaused();
+          await new Promise<void>((resolve) => {
+            pause.resume = resolve;
+          });
+        }
+        return view.saved
           ? sourceAfterSave(executionId)
-          : sourceBeforeSave(view.siteLink),
+          : sourceBeforeSave(view.siteLink);
+      },
     });
     return {
       ...parts,
       provider,
       view,
+      pause,
       save() {
         parts.changeRevision();
         view.saved = true;
@@ -2771,6 +2792,37 @@ describe("a blocked send can be sent again (#440)", () => {
     expect(provider.sendsFor(first.id)).toBe(1);
   });
 
+  it("makes no second provider request for a replacement when a paused executor claims after another one sent it", async () => {
+    const { application, provider, first, pause } = await savedAfterNotSent();
+    const approved = await approveSaved(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-saved-0001",
+      campaignId,
+      authorizationId: approved.authorization.id,
+    });
+    provider.control.uncertainSends = true;
+
+    // Executor A reads the replacement in `preparing`, then waits.
+    pause.pauseNext = true;
+    const executorA = application.scheduler.execute(requested.operation.id);
+    await pause.paused;
+    // Executor B claims it, reads the old tag again, sends, and records an
+    // uncertain answer.
+    const executorB = await application.scheduler.execute(
+      requested.operation.id,
+    );
+    expect(executorB.state).toBe("ambiguous");
+    expect(provider.sendsFor(requested.operation.id)).toBe(1);
+
+    // Executor A goes on from what it read before.
+    pause.resume();
+    await executorA.catch(() => null);
+
+    expect(provider.sendsFor(requested.operation.id)).toBe(1);
+    expect(provider.sendsFor(first.id)).toBe(1);
+  });
+
   it("still sends the same operation again when the provider never got it and nothing stops it", async () => {
     const { application, provider, advanceTo } = harness();
     provider.control.uncertainSends = true;
@@ -2795,5 +2847,72 @@ describe("a blocked send can be sent again (#440)", () => {
       providerAbsenceConfirmedAt: null,
     });
     expect(provider.sendsFor(opened.id)).toBe(2);
+  });
+});
+
+describe("two executors of one send (#478)", () => {
+  it("makes no second provider request when a paused executor claims after another one sent", async () => {
+    let sends = 0;
+    let pauseNextLoad = false;
+    let resumePaused: () => void = () => {};
+    let pausedLoadStarted: () => void = () => {};
+    const pausedAtLoad = new Promise<void>((resolve) => {
+      pausedLoadStarted = resolve;
+    });
+    const { application } = fixture({
+      // The source is read after an executor reads the operation and before
+      // it claims it. Executor A waits there.
+      loadSource: async () => {
+        if (pauseNextLoad) {
+          pauseNextLoad = false;
+          pausedLoadStarted();
+          await new Promise<void>((resolve) => {
+            resumePaused = resolve;
+          });
+        }
+        return source();
+      },
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-52",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-52",
+            code: "provider_result_ambiguous",
+          };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-race-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+
+    // Executor A reads the operation in `preparing`, then waits.
+    pauseNextLoad = true;
+    const executorA = application.scheduler.execute(requested.operation.id);
+    await pausedAtLoad;
+    // Executor B claims it, sends, and records an uncertain answer.
+    const executorB = await application.scheduler.execute(
+      requested.operation.id,
+    );
+    expect(executorB.state).toBe("ambiguous");
+    expect(sends).toBe(1);
+
+    // Executor A goes on from what it read before.
+    resumePaused();
+    await executorA.catch(() => null);
+
+    expect(sends).toBe(1);
   });
 });
