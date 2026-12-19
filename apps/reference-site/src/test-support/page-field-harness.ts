@@ -1,0 +1,345 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { expect, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+
+import {
+  applySiteDefinitionEdits,
+  findTranslation,
+  homePage,
+  isSiteDefinitionWithPageComponents,
+  listEditableSiteFields,
+  setTranslation,
+  updateEditableSiteField,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+} from "@humber-foundry/site-definition";
+
+import { ContentEditor } from "../../components/content-editor";
+import { installedPageComponentRegistry } from "../../foundry/page-components";
+import { listEditorPages } from "../editor-page-selection";
+import { waitForSavesInFlight } from "./wait-for-saves-in-flight";
+
+/**
+ * The parts that the browser tests of the page field list beside the canvas
+ * share (#441, #485): a fake save route, the editor mounted in one content
+ * language, and a save count by field path.
+ *
+ * The save route is a small fake. It applies a save body with the same
+ * site-definition function the real save command uses. Another tab's save
+ * reaches the editor as a newer revision head, the way the dashboard passes
+ * it in.
+ */
+
+const registry = installedPageComponentRegistry;
+
+export type Language = "en" | "fr";
+
+/** A text field's text in one language. */
+export function fieldText(
+  definition: SiteDefinition,
+  path: string,
+  language: Language,
+): string | undefined {
+  if (language === "fr") {
+    const value = findTranslation(definition, "fr", path, registry)?.value;
+    return typeof value === "string" ? value : undefined;
+  }
+  return listEditableSiteFields(definition, registry).find(
+    (candidate) => candidate.path === path,
+  )?.value;
+}
+
+/** The draft with a text field's text changed in one language. */
+export function withFieldText(
+  definition: SiteDefinition,
+  path: string,
+  language: Language,
+  value: string,
+): SiteDefinition {
+  if (language === "fr") {
+    return setTranslation(definition, "fr", path, value, registry);
+  }
+  return withDefaultValue(definition, path, value);
+}
+
+/** The draft with a field's default value changed. */
+export function withDefaultValue(
+  definition: SiteDefinition,
+  path: string,
+  value: string,
+): SiteDefinition {
+  const changed = updateEditableSiteField(definition, { path, value }, registry);
+  if (changed === null) throw new Error(`cannot change ${path}`);
+  return changed;
+}
+
+/** The site with a second language, French, in the single address mode. */
+export function withFrench(definition: SiteDefinition): SiteDefinition {
+  return {
+    ...definition,
+    site: {
+      ...definition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+  };
+}
+
+function revisionOf(workspaceId: string, definition: SiteDefinition, revision: number) {
+  return {
+    workspaceId,
+    revision,
+    definition,
+    inputs: {
+      contentHash: `page-field-hash-${revision}`,
+      schemaVersion: "1.8.0",
+      rendererVersion: "renderer-page-field",
+      productionBase: "published-page-field",
+    },
+    createdAt: "2026-12-19T00:00:00.000Z",
+    createdBy: "membership-page-field",
+  };
+}
+
+/** A fake save route. It keeps one stored draft and applies each save's field edits. */
+export function fakeRevisionsRoute(initial: SiteDefinition) {
+  let stored = initial;
+  let revision = 2;
+  // The body of every save that reached the route, in order.
+  const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
+  // How many saves the route refused with field errors (422).
+  let fieldRefusals = 0;
+  let refuseNextWithConflict = false;
+  // While a hold is on, a save reaches the route, but its answer waits
+  // until the hold is released.
+  let hold: Promise<void> | null = null;
+  let releaseHold: (() => void) | null = null;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/foundry-cms/publications")) {
+        return Response.json({ publication: null });
+      }
+      if (
+        url.endsWith("/api/foundry-cms/revisions") &&
+        init?.method === "POST" &&
+        typeof init.body === "string"
+      ) {
+        const body = JSON.parse(init.body) as {
+          workspaceId: string;
+          operation?: string;
+          edits: ReadonlyArray<SiteDefinitionEdit>;
+        };
+        if (body.operation !== undefined) {
+          return new Promise<Response>(() => undefined);
+        }
+        bodies.push(body.edits);
+        if (hold !== null) await hold;
+        if (refuseNextWithConflict) {
+          refuseNextWithConflict = false;
+          return Response.json({ error: "revision_conflict" }, { status: 409 });
+        }
+        const edited = applySiteDefinitionEdits(
+          stored,
+          body.edits,
+          (value): value is SiteDefinition =>
+            isSiteDefinitionWithPageComponents(value, registry),
+          registry,
+        );
+        if (!edited.ok) {
+          fieldRefusals += 1;
+          return Response.json({ fields: edited.errors }, { status: 422 });
+        }
+        stored = edited.definition;
+        revision += 1;
+        return Response.json({
+          ...revisionOf(body.workspaceId, stored, revision),
+          previewUrl: "/preview/page-field",
+        });
+      }
+      return new Promise<Response>(() => undefined);
+    }),
+  );
+  return {
+    stored: () => stored,
+    /** The edits of every save that reached the route, in order. */
+    bodies: () => bodies,
+    /** How many saves the route refused with field errors (422). */
+    fieldRefusals: () => fieldRefusals,
+    /** Another tab saves: the stored draft moves on by one revision. */
+    saveElsewhere(next: SiteDefinition): number {
+      stored = next;
+      revision += 1;
+      return revision;
+    },
+    /** Refuses the next save with 409 revision_conflict. */
+    refuseNextWithConflict(): void {
+      refuseNextWithConflict = true;
+    },
+    /** Keeps back the answer of every save until `release`. */
+    holdAnswers(): void {
+      hold = new Promise<void>((resolve) => {
+        releaseHold = resolve;
+      });
+    },
+    release(): void {
+      releaseHold?.();
+      hold = null;
+      releaseHold = null;
+    },
+  };
+}
+
+export type FakeRevisionsRoute = ReturnType<typeof fakeRevisionsRoute>;
+
+const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }> = [];
+
+/**
+ * Mounts the editor in one language, on `pageId` (the home page when it is
+ * not given). `receive` passes in a newer revision head, as the dashboard
+ * does when another tab saves.
+ */
+export function mount(
+  workspaceId: string,
+  definition: SiteDefinition,
+  language: Language,
+  pageId: string = homePage(definition).id,
+) {
+  const host = document.createElement("div");
+  host.className = "dashboard";
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = {
+    csrfToken: "csrf-page-field-test",
+    initialRevision: revisionOf(workspaceId, definition, 2) as never,
+    initialPreviewUrl: "/preview/page-field",
+    activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
+    heading: "Pages",
+    fieldGroups: ["Page", "Navigation", "Footer", "SEO"] as const,
+    showComposition: true,
+    selectedPageId: pageId,
+    pages: listEditorPages(definition),
+    initialStale: false,
+    ...(language === "fr" ? { selectedLanguage: "fr" } : {}),
+  };
+  flushSync(() => root.render(createElement(ContentEditor, props)));
+  mounted.push({ host, root });
+  return {
+    host,
+    receive(next: SiteDefinition, revision: number) {
+      flushSync(() =>
+        root.render(
+          createElement(ContentEditor, {
+            ...props,
+            revisionHead: revisionOf(workspaceId, next, revision) as never,
+          }),
+        ),
+      );
+    },
+    /**
+     * Passes in a newer revision head without forcing it on screen at once,
+     * so a test can pass it in from inside a browser event. The editor
+     * merges the revision in a later step (an effect after the head is on
+     * screen), not in the same step as that event.
+     */
+    receiveInSameEvent(next: SiteDefinition, revision: number) {
+      root.render(
+        createElement(ContentEditor, {
+          ...props,
+          revisionHead: revisionOf(workspaceId, next, revision) as never,
+        }),
+      );
+    },
+  };
+}
+
+export type MountedEditor = ReturnType<typeof mount>;
+
+/** Unmounts every editor this file mounted. Call it in `afterEach`. */
+export async function unmountAll(): Promise<void> {
+  while (mounted.length > 0) {
+    const entry = mounted.pop()!;
+    flushSync(() => entry.root.unmount());
+    entry.host.remove();
+  }
+  await waitForSavesInFlight();
+}
+
+export async function waitFor(check: () => boolean, what: string): Promise<void> {
+  for (let index = 0; index < 250; index += 1) {
+    if (check()) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+export function inField<T extends HTMLElement>(
+  host: HTMLElement,
+  path: string,
+  selector: string,
+): T | null {
+  return host.querySelector<T>(`.editor-side-page [data-field-path="${path}"] ${selector}`);
+}
+
+export function editorStatus(host: HTMLElement): string | null {
+  return host.querySelector("[data-status]")?.getAttribute("data-status") ?? null;
+}
+
+/** Whether the control has the caret. */
+export function hasCaret(control: HTMLElement): boolean {
+  const active = control.ownerDocument.activeElement;
+  return active !== null && (active === control || control.contains(active));
+}
+
+/**
+ * Another page field, for a merge the test can see and for the save count.
+ * No case changes it, except where a step says so.
+ */
+export const otherNavLabel = "nav_approach.label";
+
+export function otherNavLabelInput(host: HTMLElement): HTMLInputElement {
+  const input = inField<HTMLInputElement>(host, otherNavLabel, "input");
+  if (input === null) throw new Error("no second navigation label field");
+  return input;
+}
+
+/**
+ * Counts the saves of `path` since `mark` (an index into the route's save
+ * bodies). Autosave sends every unsaved change of the draft in one save, so
+ * a count is only sure when no save can still come. So this first makes one
+ * save that the test can see: it types "?" in the second navigation label
+ * and waits until the route stores it. Any change to `path` that was not
+ * sent yet goes in that same save, and is counted.
+ */
+export async function savesOfPathSince(
+  host: HTMLElement,
+  route: FakeRevisionsRoute,
+  language: Language,
+  mark: number,
+  path: string,
+): Promise<number> {
+  const input = otherNavLabelInput(host);
+  await userEvent.click(input);
+  input.setSelectionRange(input.value.length, input.value.length);
+  await userEvent.keyboard("?");
+  const typed = input.value;
+  expect(typed.endsWith("?")).toBe(true);
+  await waitFor(
+    () => fieldText(route.stored(), otherNavLabel, language) === typed,
+    "the control save of the second navigation label",
+  );
+  return route
+    .bodies()
+    .slice(mark)
+    .filter((edits) => edits.some((edit) => edit.path === path)).length;
+}
+
+export async function enterEditMode(host: HTMLElement): Promise<void> {
+  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+    (button) => button.textContent === "Edit",
+  );
+  expect(edit).toBeDefined();
+  await userEvent.click(edit!);
+}

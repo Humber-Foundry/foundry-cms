@@ -1,0 +1,530 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import {
+  editorLanguageView,
+  homePage,
+  listEditableSiteFields,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
+
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  editorStatus,
+  enterEditMode,
+  fakeRevisionsRoute,
+  fieldText,
+  hasCaret,
+  inField,
+  mount,
+  savesOfPathSince,
+  unmountAll,
+  waitFor,
+  withDefaultValue,
+  withFieldText,
+  withFrench,
+  type FakeRevisionsRoute,
+  type Language,
+  type MountedEditor,
+} from "../src/test-support/page-field-harness";
+import { secondPageId, withSecondPage } from "../src/test-support/two-page-site-definition";
+
+/**
+ * Issue #485 in a real browser: a page field beside the canvas never undoes
+ * a keystroke.
+ *
+ * - While the field has the caret, it shows what the Owner typed.
+ * - A text the draft refuses is not saved. The field says why at once, in
+ *   its error slot, with `aria-invalid`, and a polite status region reads
+ *   it once.
+ * - A tidied text (a trimmed name, tidied keywords) is saved tidied, and
+ *   shows no message. After the Owner leaves, the field shows the stored
+ *   text.
+ * - When the Owner leaves with a refused text, or the editor locks, the
+ *   field shows the draft's text, and a message quotes the text that was
+ *   not saved.
+ *
+ * Each case runs in English and in French page content. The dashboard's
+ * own text is English (spec #291, decision 10), so every message is English.
+ */
+
+const notSavedYet = "Not saved yet. If you leave this field now, it shows your draft's text again.";
+const blankText = "Enter at least one visible character.";
+const blankAddress =
+  "Only the home page can sit at the top of the site. Give this page a web address.";
+const addressShape = "Use lowercase letters, numbers and single hyphens, like about-us.";
+const homeAddress =
+  "The home page always sits at the top of the site, so its web address cannot change.";
+const tooManyKeywords = "Use at most 12 keywords, separated by commas.";
+const shareImageFirst = "Add the share image address first.";
+
+/** P1: the reason, then what happens on leaving. */
+function whileTyping(reason: string): string {
+  return `${reason} ${notSavedYet}`;
+}
+
+/** P2: the text that was not saved, then the reason. */
+function afterLeaving(typed: string, reason: string): string {
+  return typed === ""
+    ? `Not saved: an empty field. ${reason}`
+    : `Not saved: “${typed}”. ${reason}`;
+}
+
+const title = `${secondPageId}.title`;
+const slug = `${secondPageId}.slug`;
+const keywords = `${secondPageId}.seo.keywords`;
+const shareImageAlt = `${secondPageId}.seo.shareImage.alt`;
+const navLabel = "nav_work.label";
+const footer = "site_foundry_reference.footer";
+const siteAddress = "site_foundry_reference.canonicalOrigin";
+const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`).join(", ");
+
+/** Each content language's start texts. */
+const texts = {
+  en: { title: "About", slug: "about", newSlug: "about-us", name: "About us" },
+  fr: { title: "À propos", slug: "a-propos", newSlug: "a-propos-de-nous", name: "À propos de nous" },
+} as const;
+
+/**
+ * The site with a second page, "About". In French, the site is in English
+ * and French, and the second page's name and web address, a navigation
+ * label and the footer have French text.
+ */
+function startSite(language: Language): SiteDefinition {
+  let site = withDefaultValue(withSecondPage(), keywords, twelve);
+  if (language === "fr") {
+    site = withFrench(site);
+    site = withFieldText(site, title, "fr", texts.fr.title);
+    site = withFieldText(site, slug, "fr", texts.fr.slug);
+    site = withFieldText(site, navLabel, "fr", "Nos projets");
+    site = withFieldText(site, footer, "fr", "Fait avec soin");
+    site = withFieldText(site, keywords, "fr", twelve);
+  }
+  return site;
+}
+
+/**
+ * The text the field list shows for `path` in a draft, in one language. A
+ * translation is stored as typed, and the field list shows it tidied by the
+ * field's write step, so this reads the language view, as the editor does.
+ */
+function shownInDraft(definition: SiteDefinition, path: string, language: Language): string | undefined {
+  const view = editorLanguageView(definition, language, installedPageComponentRegistry).definition;
+  return listEditableSiteFields(view, installedPageComponentRegistry).find(
+    (field) => field.path === path,
+  )?.value;
+}
+
+/** The input or text area of a page field. */
+function control(host: HTMLElement, path: string): HTMLInputElement | HTMLTextAreaElement {
+  const found = inField<HTMLInputElement | HTMLTextAreaElement>(host, path, "input, textarea");
+  if (found === null) throw new Error(`no control for ${path}`);
+  return found;
+}
+
+/** The text in a field's error slot. */
+function errorText(path: string): string {
+  return document.getElementById(`${path}-error`)?.textContent ?? "";
+}
+
+/** The polite status regions in the page field list that say `text`. */
+function announcements(host: HTMLElement, text: string): HTMLElement[] {
+  return [
+    ...host.querySelectorAll<HTMLElement>('.editor-side-page [role="status"][aria-live="polite"]'),
+  ].filter((element) => element.textContent === text);
+}
+
+/** Checks that the field shows `message` and that one status region reads it. */
+async function expectMessage(
+  host: HTMLElement,
+  path: string,
+  message: string,
+): Promise<void> {
+  await waitFor(() => errorText(path) === message, `"${message}" at ${path}`);
+  expect(control(host, path).getAttribute("aria-invalid")).toBe("true");
+  expect(announcements(host, message)).toHaveLength(1);
+}
+
+/** Checks that the field shows no message of its own. */
+function expectNoMessage(host: HTMLElement, path: string): void {
+  expect(errorText(path)).toBe("");
+  expect(control(host, path).getAttribute("aria-invalid")).toBe("false");
+}
+
+/** The values of every save of `path`, in order. */
+function savedValues(route: FakeRevisionsRoute, path: string): string[] {
+  return route
+    .bodies()
+    .flatMap((edits) => edits.filter((edit) => edit.path === path).map((edit) => edit.value));
+}
+
+/** Types `text` one key at a time, 50 ms apart, as a person types. */
+async function typeKeyByKey(text: string, afterEachKey?: (sofar: string) => void) {
+  let sofar = "";
+  for (const key of text) {
+    await userEvent.keyboard(key);
+    sofar += key;
+    afterEachKey?.(sofar);
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+}
+
+/** Selects all the text of the field that has the caret. */
+async function selectAll(): Promise<void> {
+  // ControlOrMeta is Meta on macOS and Control elsewhere.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+}
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
+
+afterEach(async () => {
+  try {
+    await unmountAll();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a page field with a text the draft refuses or tidies, in $name (#485)", ({ language }) => {
+  const text = texts[language];
+
+  /** Opens the editor on the second page with the caret at the end of `path`. */
+  async function openAt(
+    name: string,
+    path: string,
+    start: SiteDefinition = startSite(language),
+    pageId: string = secondPageId,
+  ): Promise<{ route: FakeRevisionsRoute; editor: MountedEditor; field: HTMLInputElement | HTMLTextAreaElement; workspaceId: string }> {
+    const workspaceId = `workspace_page_field_refused_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language, pageId);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, path, "input, textarea") !== null, `the field ${path}`);
+    const field = control(editor.host, path);
+    await userEvent.click(field);
+    field.setSelectionRange(field.value.length, field.value.length);
+    expect(hasCaret(field)).toBe(true);
+    return { route, editor, field, workspaceId };
+  }
+
+  it("lets the Owner empty the web address and type a new one key by key, and says why the empty and unfinished texts are not saved", async () => {
+    const { route, editor, field, workspaceId } = await openAt("address_retype", slug);
+    expect(field.value).toBe(text.slug);
+
+    await selectAll();
+    await userEvent.keyboard("{Backspace}");
+    expect(field.value).toBe("");
+    await expectMessage(editor.host, slug, whileTyping(blankAddress));
+
+    const seen: string[] = [];
+    const messages: string[] = [];
+    await typeKeyByKey(text.newSlug, (sofar) => {
+      seen.push(field.value === sofar ? "ok" : `shown "${field.value}" after "${sofar}"`);
+      if (sofar.endsWith("-")) messages.push(errorText(slug));
+    });
+    expect(seen.every((entry) => entry === "ok")).toBe(true);
+    // At each hyphen the text is not a web address yet.
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.every((message) => message === whileTyping(addressShape))).toBe(true);
+    expectNoMessage(editor.host, slug);
+    expect(hasCaret(field)).toBe(true);
+
+    await waitFor(() => fieldText(route.stored(), slug, language) === text.newSlug, "the new web address to be saved");
+    // No save carried a refused text, and the route refused no save.
+    expect(savedValues(route, slug).every((value) => value !== "" && !value.endsWith("-"))).toBe(true);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's web address and quotes the text not saved when the Owner leaves with a hyphen at the end, and makes zero saves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("address_leave", slug);
+    const mark = route.bodies().length;
+
+    await userEvent.keyboard("-");
+    expect(field.value).toBe(`${text.slug}-`);
+    await expectMessage(editor.host, slug, whileTyping(addressShape));
+
+    field.blur();
+    await waitFor(() => field.value === text.slug, "the draft's web address in the field");
+    await expectMessage(editor.host, slug, afterLeaving(`${text.slug}-`, addressShape));
+    expect(await savesOfPathSince(editor.host, route, language, mark, slug)).toBe(0);
+    expect(fieldText(route.stored(), slug, language)).toBe(text.slug);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says why the home page's web address cannot change, and makes zero saves", async () => {
+    const start = startSite(language);
+    const home = homePage(start).id;
+    const homeSlug = `${home}.slug`;
+    const { route, editor, field, workspaceId } = await openAt("home_address", homeSlug, start, home);
+    const mark = route.bodies().length;
+
+    await userEvent.keyboard("x");
+    expect(field.value).toBe("x");
+    await expectMessage(editor.host, homeSlug, whileTyping(homeAddress));
+
+    field.blur();
+    await waitFor(() => field.value === "", "the home page's empty web address in the field");
+    await expectMessage(editor.host, homeSlug, afterLeaving("x", homeAddress));
+    expect(await savesOfPathSince(editor.host, route, language, mark, homeSlug)).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a comma typed into empty keywords with no message, and saves the next keyword", async () => {
+    const start = withFieldText(startSite(language), keywords, language, "");
+    const { route, editor, field, workspaceId } = await openAt("keywords_comma", keywords, start);
+
+    const messages: string[] = [];
+    await typeKeyByKey(",x", (sofar) => {
+      expect(field.value).toBe(sofar);
+      messages.push(errorText(keywords));
+    });
+    expect(messages).toEqual(["", ""]);
+    expectNoMessage(editor.host, keywords);
+    await waitFor(() => shownInDraft(route.stored(), keywords, language) === "x", "the keyword to be saved");
+
+    field.blur();
+    await waitFor(() => field.value === "x", "the stored keyword in the field");
+    expectNoMessage(editor.host, keywords);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says why a 13th keyword is not saved, shows the 12 keywords after the Owner leaves, and makes zero saves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("keywords_thirteen", keywords);
+    expect(field.value).toBe(twelve);
+    const mark = route.bodies().length;
+
+    await typeKeyByKey(", k");
+    expect(field.value).toBe(`${twelve}, k`);
+    await expectMessage(editor.host, keywords, whileTyping(tooManyKeywords));
+
+    field.blur();
+    await waitFor(() => field.value === twelve, "the 12 keywords in the field");
+    await expectMessage(editor.host, keywords, afterLeaving(`${twelve}, k`, tooManyKeywords));
+    expect(await savesOfPathSince(editor.host, route, language, mark, keywords)).toBe(0);
+    expect(shownInDraft(route.stored(), keywords, language)).toBe(twelve);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the space when the Owner types a page name of two words key by key, and stores and shows both words after the Owner leaves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("page_name_words", title);
+    await selectAll();
+
+    const seen: string[] = [];
+    await typeKeyByKey(text.name, (sofar) => {
+      seen.push(field.value === sofar ? "ok" : `shown "${field.value}" after "${sofar}"`);
+    });
+    expect(seen.every((entry) => entry === "ok")).toBe(true);
+    expectNoMessage(editor.host, title);
+    await waitFor(() => shownInDraft(route.stored(), title, language) === text.name, "the page name to be saved");
+
+    field.blur();
+    await waitFor(() => field.value === text.name, "the stored page name in the field");
+    expect(shownInDraft(route.stored(), title, language)).toBe(text.name);
+    expectNoMessage(editor.host, title);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a slash at the end of the site address while the Owner types, and shows the stored address after the Owner leaves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("site_address", siteAddress);
+    await selectAll();
+
+    await typeKeyByKey("https://a.ca/", (sofar) => {
+      expect(field.value).toBe(sofar);
+    });
+    expectNoMessage(editor.host, siteAddress);
+    await waitFor(() => fieldText(route.stored(), siteAddress, "en") === "https://a.ca", "the site address to be saved");
+
+    field.blur();
+    await waitFor(() => field.value === "https://a.ca", "the stored site address in the field");
+    expectNoMessage(editor.host, siteAddress);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a slash alone in the site address with no message, and stores an empty address", async () => {
+    const start = withDefaultValue(startSite(language), siteAddress, "https://example.com");
+    const { route, editor, field, workspaceId } = await openAt("site_address_slash", siteAddress, start);
+    await selectAll();
+
+    await userEvent.keyboard("/");
+    expect(field.value).toBe("/");
+    expectNoMessage(editor.host, siteAddress);
+    await waitFor(() => fieldText(route.stored(), siteAddress, "en") === "", "the empty site address to be saved");
+
+    field.blur();
+    await waitFor(() => field.value === "", "the empty site address in the field");
+    expectNoMessage(editor.host, siteAddress);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says to add the share image address first when the Owner types a share image description, and makes zero saves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("share_image_alt", shareImageAlt);
+    expect(field.value).toBe("");
+    const mark = route.bodies().length;
+
+    await typeKeyByKey("Boat", (sofar) => {
+      expect(field.value).toBe(sofar);
+    });
+    await expectMessage(editor.host, shareImageAlt, whileTyping(shareImageFirst));
+
+    field.blur();
+    await waitFor(() => field.value === "", "the empty share image description in the field");
+    await expectMessage(editor.host, shareImageAlt, afterLeaving("Boat", shareImageFirst));
+    expect(await savesOfPathSince(editor.host, route, language, mark, shareImageAlt)).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the other tab's message and the refused text together, and the button loads the other tab's web address", async () => {
+    const { route, editor, field, workspaceId } = await openAt("address_merge_load", slug);
+    const mark = route.bodies().length;
+    await userEvent.keyboard("-");
+    await expectMessage(editor.host, slug, whileTyping(addressShape));
+
+    const elsewhere = withFieldText(route.stored(), slug, language, "elsewhere");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    const button = await waitForOtherTabButton(editor.host);
+    expect(field.value).toBe(`${text.slug}-`);
+    expect(errorText(slug)).toBe(whileTyping(addressShape));
+
+    await userEvent.click(button);
+    await waitFor(() => field.value === "elsewhere", "the other tab's web address in the field");
+    await waitFor(() => hasCaret(field), "the caret back in the field");
+    expectNoMessage(editor.host, slug);
+    expect(await savesOfPathSince(editor.host, route, language, mark, slug)).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the other tab's web address and quotes the refused text when the Owner leaves after the other tab's message, and makes zero saves", async () => {
+    const { route, editor, field, workspaceId } = await openAt("address_merge_leave", slug);
+    const mark = route.bodies().length;
+    await userEvent.keyboard("-");
+    await expectMessage(editor.host, slug, whileTyping(addressShape));
+
+    const elsewhere = withFieldText(route.stored(), slug, language, "elsewhere");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitForOtherTabButton(editor.host);
+
+    field.blur();
+    await waitFor(() => field.value === "elsewhere", "the other tab's web address in the field");
+    await expectMessage(editor.host, slug, afterLeaving(`${text.slug}-`, addressShape));
+    expect(await savesOfPathSince(editor.host, route, language, mark, slug)).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's web address and quotes the refused text when a conflict locks the editor, and sends no save with the refused text", async () => {
+    const { route, editor, field, workspaceId } = await openAt("address_conflict", slug);
+    route.holdAnswers();
+    route.refuseNextWithConflict();
+
+    // An accepted key starts a save. Its answer, a conflict, waits.
+    const bodiesBefore = route.bodies().length;
+    await userEvent.keyboard("x");
+    await waitFor(() => route.bodies().length > bodiesBefore, "the save of the accepted key");
+    await userEvent.keyboard("-");
+    await expectMessage(editor.host, slug, whileTyping(addressShape));
+
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+    await waitFor(() => field.disabled, "the locked web address field");
+    await waitFor(() => field.value === `${text.slug}x`, "the draft's web address in the field");
+    await expectMessage(editor.host, slug, afterLeaving(`${text.slug}x-`, addressShape));
+    expect(savedValues(route, slug)).not.toContain(`${text.slug}x-`);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("a required text made blank, in French and in English (#485)", () => {
+  const fields = [
+    { name: "the page name", path: title, french: texts.fr.title, retype: "Qui sommes-nous" },
+    { name: "a navigation label", path: navLabel, french: "Nos projets", retype: "Projets" },
+    { name: "the footer", path: footer, french: "Fait avec soin", retype: "Fait main" },
+  ];
+
+  describe.each(fields)("in $name", ({ name, path, french, retype }) => {
+    const id = name.replace(/\W/g, "_");
+
+    async function openInFrench(suffix: string) {
+      const workspaceId = `workspace_page_field_refused_blank_${suffix}_${id}`;
+      await clearContentEditorOutbox(workspaceId);
+      const start = startSite("fr");
+      const route = fakeRevisionsRoute(start);
+      const editor = mount(workspaceId, start, "fr", secondPageId);
+      await enterEditMode(editor.host);
+      await waitFor(() => inField(editor.host, path, "input, textarea") !== null, `the field ${path}`);
+      const field = control(editor.host, path);
+      await userEvent.click(field);
+      expect(field.value).toBe(french);
+      return { route, editor, field, workspaceId };
+    }
+
+    it("lets the Owner empty the French text and type a new one, and says why the empty text is not saved", async () => {
+      const { route, editor, field, workspaceId } = await openInFrench("retype");
+      await selectAll();
+      await userEvent.keyboard("{Backspace}");
+      expect(field.value).toBe("");
+      await expectMessage(editor.host, path, whileTyping(blankText));
+
+      await typeKeyByKey(retype, (sofar) => {
+        expect(field.value).toBe(sofar);
+      });
+      expectNoMessage(editor.host, path);
+      await waitFor(() => fieldText(route.stored(), path, "fr") === retype, "the new French text to be saved");
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("shows the French text again and says an empty field was not saved when the Owner leaves it empty, and makes zero saves", async () => {
+      const { route, editor, field, workspaceId } = await openInFrench("leave");
+      const mark = route.bodies().length;
+      await selectAll();
+      await userEvent.keyboard("{Backspace}");
+      await expectMessage(editor.host, path, whileTyping(blankText));
+
+      field.blur();
+      await waitFor(() => field.value === french, "the French text in the field");
+      await expectMessage(editor.host, path, afterLeaving("", blankText));
+      expect(await savesOfPathSince(editor.host, route, "fr", mark, path)).toBe(0);
+      expect(fieldText(route.stored(), path, "fr")).toBe(french);
+      await clearContentEditorOutbox(workspaceId);
+    });
+  });
+
+  it("still lets the draft take a blank English page name, and the save says why it is refused (#487 is the ticket that changes this)", async () => {
+    const workspaceId = "workspace_page_field_refused_blank_english";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite("en");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "en", secondPageId);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, title, "input") !== null, "the page name field");
+    const field = control(editor.host, title);
+    await userEvent.click(field);
+    await selectAll();
+    await userEvent.keyboard("{Backspace}");
+
+    await waitFor(() => route.fieldRefusals() > 0, "the save to be refused");
+    await waitFor(() => errorText(title) === blankText, "the save's reason at the page name");
+    expect(field.value).toBe("");
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** Waits for the "Another tab changed this text." message and returns its button. */
+async function waitForOtherTabButton(host: HTMLElement): Promise<HTMLButtonElement> {
+  let button: HTMLButtonElement | undefined;
+  await waitFor(() => {
+    button = [...host.querySelectorAll<HTMLButtonElement>(".editor-side-page [data-changed-elsewhere] button")].find(
+      (candidate) => candidate.textContent?.trim() === "Use the other tab's text",
+    );
+    return button !== undefined;
+  }, "the other tab's message");
+  return button!;
+}

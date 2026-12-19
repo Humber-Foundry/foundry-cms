@@ -1,28 +1,34 @@
-import { createElement } from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
-  applySiteDefinitionEdits,
   createRichTextDocumentFromPlainText,
   findTranslation,
   homePage,
-  isSiteDefinitionWithPageComponents,
-  listEditableSiteFields,
   setTranslation,
-  updateEditableSiteField,
   type SiteDefinition,
-  type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
-import { ContentEditor } from "./content-editor";
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
-import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
-import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
+import {
+  editorStatus,
+  enterEditMode,
+  fieldText,
+  fakeRevisionsRoute,
+  hasCaret,
+  inField,
+  mount,
+  otherNavLabel,
+  otherNavLabelInput,
+  savesOfPathSince,
+  unmountAll,
+  waitFor,
+  withDefaultValue,
+  withFieldText,
+  type Language,
+} from "../src/test-support/page-field-harness";
 
 /**
  * Issue #441 in a real browser: the page fields beside the canvas get the
@@ -37,9 +43,9 @@ import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flig
  * language, so in French the site link edits the shared value.
  *
  * Another tab's save reaches the editor as a newer revision head, the way
- * the dashboard passes it in. The save route is a small fake in this file.
- * It applies a save body with the same site-definition function the real
- * save command uses.
+ * the dashboard passes it in. The save route is a small fake
+ * (`page-field-harness.ts`). It applies a save body with the same
+ * site-definition function the real save command uses.
  */
 
 const registry = installedPageComponentRegistry;
@@ -48,47 +54,6 @@ const registry = installedPageComponentRegistry;
 // message shows in English in both content languages.
 const changedElsewhere = "Another tab changed this text.";
 const useOtherTabText = "Use the other tab's text";
-
-type Language = "en" | "fr";
-
-/** A text field's text in one language. */
-function fieldText(
-  definition: SiteDefinition,
-  path: string,
-  language: Language,
-): string | undefined {
-  if (language === "fr") {
-    const value = findTranslation(definition, "fr", path, registry)?.value;
-    return typeof value === "string" ? value : undefined;
-  }
-  return listEditableSiteFields(definition, registry).find(
-    (candidate) => candidate.path === path,
-  )?.value;
-}
-
-/** The draft with a text field's text changed in one language. */
-function withFieldText(
-  definition: SiteDefinition,
-  path: string,
-  language: Language,
-  value: string,
-): SiteDefinition {
-  if (language === "fr") {
-    return setTranslation(definition, "fr", path, value, registry);
-  }
-  return withDefaultValue(definition, path, value);
-}
-
-/** The draft with a field's default value changed. */
-function withDefaultValue(
-  definition: SiteDefinition,
-  path: string,
-  value: string,
-): SiteDefinition {
-  const changed = updateEditableSiteField(definition, { path, value }, registry);
-  if (changed === null) throw new Error(`cannot change ${path}`);
-  return changed;
-}
 
 const contact = "section_contact";
 
@@ -155,10 +120,6 @@ type FieldKind = Readonly<{
   other: string;
 }>;
 
-function inField<T extends HTMLElement>(host: HTMLElement, path: string, selector: string): T | null {
-  return host.querySelector<T>(`.editor-side-page [data-field-path="${path}"] ${selector}`);
-}
-
 const kinds: ReadonlyArray<FieldKind> = [
   {
     name: "a plain text field",
@@ -224,145 +185,6 @@ function startSite(language: Language): SiteDefinition {
   return site;
 }
 
-function revisionOf(workspaceId: string, definition: SiteDefinition, revision: number) {
-  return {
-    workspaceId,
-    revision,
-    definition,
-    inputs: {
-      contentHash: `page-field-merge-hash-${revision}`,
-      schemaVersion: "1.8.0",
-      rendererVersion: "renderer-page-field-merge",
-      productionBase: "published-page-field-merge",
-    },
-    createdAt: "2026-12-19T00:00:00.000Z",
-    createdBy: "membership-page-field-merge",
-  };
-}
-
-/** A fake save route. It keeps one stored draft and applies each save's field edits. */
-function fakeRevisionsRoute(initial: SiteDefinition) {
-  let stored = initial;
-  let revision = 2;
-  // The body of every save that reached the route, in order.
-  const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes("/api/foundry-cms/publications")) {
-        return Response.json({ publication: null });
-      }
-      if (
-        url.endsWith("/api/foundry-cms/revisions") &&
-        init?.method === "POST" &&
-        typeof init.body === "string"
-      ) {
-        const body = JSON.parse(init.body) as {
-          workspaceId: string;
-          operation?: string;
-          edits: ReadonlyArray<SiteDefinitionEdit>;
-        };
-        if (body.operation !== undefined) {
-          return new Promise<Response>(() => undefined);
-        }
-        bodies.push(body.edits);
-        const edited = applySiteDefinitionEdits(
-          stored,
-          body.edits,
-          (value): value is SiteDefinition =>
-            isSiteDefinitionWithPageComponents(value, registry),
-          registry,
-        );
-        if (!edited.ok) {
-          return Response.json({ fields: edited.errors }, { status: 422 });
-        }
-        stored = edited.definition;
-        revision += 1;
-        return Response.json({
-          ...revisionOf(body.workspaceId, stored, revision),
-          previewUrl: "/preview/page-field-merge",
-        });
-      }
-      return new Promise<Response>(() => undefined);
-    }),
-  );
-  return {
-    stored: () => stored,
-    /** The edits of every save that reached the route, in order. */
-    bodies: () => bodies,
-    /** Another tab saves: the stored draft moves on by one revision. */
-    saveElsewhere(next: SiteDefinition): number {
-      stored = next;
-      revision += 1;
-      return revision;
-    },
-  };
-}
-
-const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }> = [];
-
-/**
- * Mounts the editor in one language. `receive` passes in a newer revision
- * head, as the dashboard does when another tab saves.
- */
-function mount(workspaceId: string, definition: SiteDefinition, language: Language) {
-  const host = document.createElement("div");
-  host.className = "dashboard";
-  document.body.append(host);
-  const root = createRoot(host);
-  const props = {
-    csrfToken: "csrf-page-field-merge-test",
-    initialRevision: revisionOf(workspaceId, definition, 2) as never,
-    initialPreviewUrl: "/preview/page-field-merge",
-    activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
-    heading: "Pages",
-    fieldGroups: ["Page", "Navigation", "Footer", "SEO"] as const,
-    showComposition: true,
-    selectedPageId: homePage(definition).id,
-    pages: listEditorPages(definition),
-    initialStale: false,
-    ...(language === "fr" ? { selectedLanguage: "fr" } : {}),
-  };
-  flushSync(() => root.render(createElement(ContentEditor, props)));
-  mounted.push({ host, root });
-  return {
-    host,
-    receive(next: SiteDefinition, revision: number) {
-      flushSync(() =>
-        root.render(
-          createElement(ContentEditor, {
-            ...props,
-            revisionHead: revisionOf(workspaceId, next, revision) as never,
-          }),
-        ),
-      );
-    },
-    /**
-     * Passes in a newer revision head without forcing it on screen at once,
-     * so a test can pass it in from inside a browser event. The editor
-     * merges the revision in a later step (an effect after the head is on
-     * screen), not in the same step as that event.
-     */
-    receiveInSameEvent(next: SiteDefinition, revision: number) {
-      root.render(
-        createElement(ContentEditor, {
-          ...props,
-          revisionHead: revisionOf(workspaceId, next, revision) as never,
-        }),
-      );
-    },
-  };
-}
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let index = 0; index < 250; index += 1) {
-    if (check()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
 function undoButton(host: HTMLElement): HTMLButtonElement {
   const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (candidate) => candidate.textContent?.trim() === "Undo",
@@ -371,21 +193,11 @@ function undoButton(host: HTMLElement): HTMLButtonElement {
   return button;
 }
 
-function editorStatus(host: HTMLElement): string | null {
-  return host.querySelector("[data-status]")?.getAttribute("data-status") ?? null;
-}
-
 /** The text a control shows. */
 function shownText(control: HTMLElement): string {
   return control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement
     ? control.value
     : (control.textContent ?? "");
-}
-
-/** Whether the control has the caret. */
-function hasCaret(control: HTMLElement): boolean {
-  const active = control.ownerDocument.activeElement;
-  return active !== null && (active === control || control.contains(active));
 }
 
 /**
@@ -456,69 +268,13 @@ function announcements(host: HTMLElement): HTMLElement[] {
   ].filter((element) => element.textContent === changedElsewhere);
 }
 
-/**
- * Another page field, for a merge the test can see and for the save count.
- * No case below changes it, except where a step says so.
- */
-const otherNavLabel = "nav_approach.label";
-
-function otherNavLabelInput(host: HTMLElement): HTMLInputElement {
-  const input = inField<HTMLInputElement>(host, otherNavLabel, "input");
-  if (input === null) throw new Error("no second navigation label field");
-  return input;
-}
-
-/**
- * Counts the saves of `path` since `mark` (an index into the route's save
- * bodies). Autosave sends every unsaved change of the draft in one save, so
- * a count is only sure when no save can still come. So this first makes one
- * save that the test can see: it types "?" in the second navigation label
- * and waits until the route stores it. Any change to `path` that was not
- * sent yet goes in that same save, and is counted.
- */
-async function savesOfPathSince(
-  host: HTMLElement,
-  route: ReturnType<typeof fakeRevisionsRoute>,
-  language: Language,
-  mark: number,
-  path: string,
-): Promise<number> {
-  const input = otherNavLabelInput(host);
-  await userEvent.click(input);
-  input.setSelectionRange(input.value.length, input.value.length);
-  await userEvent.keyboard("?");
-  const typed = input.value;
-  expect(typed.endsWith("?")).toBe(true);
-  await waitFor(
-    () => fieldText(route.stored(), otherNavLabel, language) === typed,
-    "the control save of the second navigation label",
-  );
-  return route
-    .bodies()
-    .slice(mark)
-    .filter((edits) => edits.some((edit) => edit.path === path)).length;
-}
-
-async function enterEditMode(host: HTMLElement): Promise<void> {
-  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
-    (button) => button.textContent === "Edit",
-  );
-  expect(edit).toBeDefined();
-  await userEvent.click(edit!);
-}
-
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
 
 afterEach(async () => {
   try {
-    while (mounted.length > 0) {
-      const entry = mounted.pop()!;
-      flushSync(() => entry.root.unmount());
-      entry.host.remove();
-    }
-    await waitForSavesInFlight();
+    await unmountAll();
   } finally {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -737,42 +493,13 @@ describe.each([
   });
 });
 
-describe("a page field beside the canvas with an edit the draft refuses (#441)", () => {
-  // The rule today: a text the draft refuses is not shown. The field keeps
-  // the text the draft holds, and no message says why. #441 keeps this rule
-  // on purpose. #485 is the ticket that changes it; this test then changes
-  // with it.
-  const keywords = "page_home.seo.keywords";
-  const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`).join(", ");
-
-  it("keeps the SEO keywords the draft holds when the Owner enters a 13th keyword, and makes zero saves", async () => {
-    const workspaceId = "workspace_page_field_merge_refused_keywords";
-    await clearContentEditorOutbox(workspaceId);
-    const start = withDefaultValue(startSite("en"), keywords, twelve);
-    const route = fakeRevisionsRoute(start);
-    const editor = mount(workspaceId, start, "en");
-    await enterEditMode(editor.host);
-    await waitFor(() => inField(editor.host, keywords, "input") !== null, "the SEO keywords field");
-    const control = inField<HTMLInputElement>(editor.host, keywords, "input")!;
-    expect(control.value).toBe(twelve);
-
-    // The whole text in one input, as a paste gives it. The draft refuses
-    // a 13th keyword ("Use at most 12 keywords, separated by commas.").
-    await userEvent.fill(control, `${twelve}, thirteen`);
-    await waitFor(() => control.value === twelve, "the keywords the draft holds in the field");
-
-    expect(await savesOfPathSince(editor.host, route, "en", 0, keywords)).toBe(0);
-    expect(fieldText(route.stored(), keywords, "en")).toBe(twelve);
-    await clearContentEditorOutbox(workspaceId);
-  });
-});
-
 describe("a page field that stores a tidied copy of the text sent (#441)", () => {
   // The SEO keywords and a page's name store a tidied copy of the text the
   // field sends: the keywords are split and joined again with ", ", and a
   // name is trimmed. The owner's own edit is known by the text the draft
-  // stored, so a tidied copy is never taken for another tab's change. The
-  // field shows the stored text at once, as before #441.
+  // stored, so a tidied copy is never taken for another tab's change. While
+  // the field has the caret, it shows the text the owner typed; after the
+  // owner leaves, it shows the stored text (#485, rule 1).
   const keywords = "page_home.seo.keywords";
   const title = "page_home.title";
   const twoKeywords = "keyword 1, keyword 2";
@@ -789,7 +516,7 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
     return { route, editor, control };
   }
 
-  it("shows no message when the keywords the owner enters are stored tidied, and shows the stored keywords", async () => {
+  it("shows no message when the keywords the owner enters are stored tidied, and shows the stored keywords after the owner leaves", async () => {
     const workspaceId = "workspace_page_field_merge_tidied_keywords";
     const { route, editor, control } = await openWithFocus(
       workspaceId,
@@ -806,9 +533,13 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
     );
 
     expect(hasCaret(control)).toBe(true);
-    expect(control.value).toBe(`${twoKeywords}, x`);
+    expect(control.value).toBe(`${twoKeywords},x`);
     expect(notices(editor.host)).toHaveLength(0);
     expect(announcements(editor.host)).toHaveLength(0);
+
+    control.blur();
+    await waitFor(() => control.value === `${twoKeywords}, x`, "the stored keywords in the field");
+    expect(notices(editor.host)).toHaveLength(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -843,7 +574,8 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
 
     await userEvent.keyboard(",");
     await waitFor(() => notices(editor.host).length === 1, "the message on the keywords");
-    expect(control.value).toBe(twoKeywords);
+    // The field shows what the owner typed (#485, rule 1).
+    expect(control.value).toBe(`${twoKeywords},`);
     expect(hasCaret(control)).toBe(true);
     expect(fieldText(route.stored(), keywords, "en")).toBe(otherTab);
 
@@ -866,9 +598,13 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
     await waitFor(() => fieldText(route.stored(), title, "en") === "A", "the page name to be saved");
 
     expect(hasCaret(control)).toBe(true);
-    expect(control.value).toBe("A");
+    // The field shows what the owner typed (#485, rule 1).
+    expect(control.value).toBe(" A");
     expect(notices(editor.host)).toHaveLength(0);
     expect(announcements(editor.host)).toHaveLength(0);
+
+    control.blur();
+    await waitFor(() => control.value === "A", "the stored page name in the field");
     await clearContentEditorOutbox(workspaceId);
   });
 });
