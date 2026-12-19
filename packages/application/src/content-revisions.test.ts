@@ -2654,3 +2654,196 @@ describe("saving a draft in another site language (#299)", () => {
     ).rejects.toBeInstanceOf(ContentRevisionValidationError);
   });
 });
+
+describe("the photo save check runs before the photo store write (#446)", () => {
+  // A photo change writes the photo store, then saves the draft. Every
+  // refusal the draft save can know in advance is in one function. The
+  // read-only query runs it before the photo store write, and
+  // saveMediaOccurrence runs it too. Each case below must give the same
+  // refusal from both, so the two cannot come to check different things.
+  const home = homePage(referenceSiteDefinition);
+  const callToAction = home.sections.find(
+    ({ type }) => type === "callToAction",
+  )!;
+  const repeatsASectionId = {
+    ...referenceSiteDefinition,
+    pages: [
+      { ...home, sections: [...home.sections, structuredClone(callToAction)] },
+    ],
+  } as typeof referenceSiteDefinition;
+  const occurrence = {
+    occurrenceId: "occurrence_home_hero",
+    revision: 1,
+    asset: {
+      assetId: "asset_hero",
+      width: 1600,
+      height: 900,
+      contentType: "image/png",
+    },
+    crop: null,
+  } as const;
+
+  type Case = Readonly<{
+    /** The application the check and the save run on. */
+    application: ReturnType<typeof createContentRevisionApplication>;
+    /** The draft's own store, read back by its owner. */
+    store: ReturnType<typeof createInMemoryContentRevisionStore>;
+    target: Readonly<{
+      actorId: ReturnType<typeof createContentActorId>;
+      workspaceId: ReturnType<typeof createContentWorkspaceId>;
+      schemaVersion: string;
+      baseRevision: number;
+      occurrenceId: string;
+    }>;
+  }>;
+
+  async function opened(
+    definition: typeof referenceSiteDefinition = referenceSiteDefinition,
+    store = createInMemoryContentRevisionStore(),
+  ) {
+    const application = createContentRevisionApplication({
+      siteDefinition: definition,
+      store,
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-check-0001");
+    return { application, store };
+  }
+
+  const target = {
+    actorId: editorActorId,
+    ...commandInputs,
+    baseRevision: 0,
+    occurrenceId: occurrence.occurrenceId,
+  };
+
+  const cases: ReadonlyArray<
+    readonly [string, () => Promise<Case>]
+  > = [
+    [
+      "another actor than the application's",
+      async () => ({
+        ...(await opened()),
+        target: { ...target, actorId: outsiderActorId },
+      }),
+    ],
+    [
+      "another workspace",
+      async () => ({
+        ...(await opened()),
+        target: {
+          ...target,
+          workspaceId: createContentWorkspaceId("workspace_other"),
+        },
+      }),
+    ],
+    [
+      "an actor with no access to the workspace",
+      async () => {
+        const { store } = await opened();
+        return {
+          store,
+          application: createContentRevisionApplication({
+            siteDefinition: referenceSiteDefinition,
+            store,
+            ...applicationInputs,
+            actorId: outsiderActorId,
+          }),
+          target: { ...target, actorId: outsiderActorId },
+        };
+      },
+    ],
+    [
+      "another schema version",
+      async () => ({
+        ...(await opened()),
+        target: { ...target, schemaVersion: "1.0.0" },
+      }),
+    ],
+    [
+      "a base revision the draft does not hold",
+      async () => ({
+        ...(await opened()),
+        target: { ...target, baseRevision: 7 },
+      }),
+    ],
+    [
+      "a base revision this release cannot render",
+      async () => {
+        const { store } = await opened();
+        return {
+          store,
+          application: createContentRevisionApplication({
+            siteDefinition: referenceSiteDefinition,
+            store,
+            ...applicationInputs,
+            rendererVersion: "renderer-commit-b",
+          }),
+          target,
+        };
+      },
+    ],
+    [
+      "a draft that repeats a section id",
+      async () => ({
+        ...(await opened(repeatsASectionId)),
+        target,
+      }),
+    ],
+    [
+      "a photo slot whose page the draft does not hold",
+      async () => ({
+        ...(await opened()),
+        target: { ...target, occurrenceId: "occurrence_page_gone_hero" },
+      }),
+    ],
+  ];
+
+  it.each(cases)(
+    "refuses %s with the same error from the check and from the save, and writes nothing",
+    async (_name, build) => {
+      const { application, store, target: checked } = await build();
+      const checkError = await application.queries
+        .checkMediaOccurrenceSave(checked as never)
+        .then(() => new Error("expected_a_refusal"), (caught: unknown) => caught);
+      const saveError = await application.commands
+        .saveMediaOccurrence({
+          actorId: checked.actorId,
+          workspaceId: checked.workspaceId,
+          schemaVersion: checked.schemaVersion as never,
+          baseRevision: checked.baseRevision,
+          occurrence: {
+            ...occurrence,
+            occurrenceId: checked.occurrenceId as never,
+          },
+          idempotencyKey: "save-media-check-0001",
+        })
+        .then(() => new Error("expected_a_refusal"), (caught: unknown) => caught);
+
+      expect(checkError).not.toEqual(new Error("expected_a_refusal"));
+      expect((checkError as Error).constructor).toBe(
+        (saveError as Error).constructor,
+      );
+      expect(checkError).toEqual(saveError);
+      expect((await store.getCurrent()).revision).toBe(0);
+    },
+  );
+
+  it("passes a photo save the draft would take, and writes nothing", async () => {
+    const { application } = await opened();
+
+    await expect(
+      application.queries.checkMediaOccurrenceSave(target as never),
+    ).resolves.toBeUndefined();
+    expect((await application.queries.getCurrent()).revision).toBe(0);
+    await expect(
+      application.commands.saveMediaOccurrence({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 0,
+        occurrence,
+        idempotencyKey: "save-media-check-0002",
+      }),
+    ).resolves.toMatchObject({ revision: 1 });
+  });
+});

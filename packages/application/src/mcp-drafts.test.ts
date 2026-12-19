@@ -51,6 +51,8 @@ import {
   type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
+  type JoinedMcpMutationAudit,
+  type JoinedMcpMutationResult,
   type McpConnectionPrincipal,
   type McpReadAuditEvent,
 } from "./index";
@@ -103,7 +105,7 @@ function fixture(
   ) => {
     let store = workspaceStores.get(workspaceId);
     if (store === undefined) {
-      store = createInMemoryContentRevisionStore();
+      store = storeWithReceipts();
       workspaceStores.set(workspaceId, store);
     }
     const application = createContentRevisionApplication({
@@ -140,6 +142,75 @@ function fixture(
       error: McpMutationFailure;
     }>
   >();
+  // The MCP success receipts. D1 writes one inside the draft write that
+  // carries the joined audit (d1-content-revision-store.ts,
+  // prepareMcpMutationReceiptInsert at :85, written by persist at :773 and
+  // by recordJoinedMcpAudit at :1210). A repeated write of the same input
+  // keeps the first receipt.
+  const successes = new Map<
+    string,
+    Readonly<{
+      inputHash: string;
+      resultHash: string;
+      workspaceId: ContentWorkspaceId;
+      revision: number;
+      contentHash: string;
+      previewId: string | null;
+    }>
+  >();
+  const recordSuccess = (
+    audit: JoinedMcpMutationAudit,
+    result: JoinedMcpMutationResult,
+  ) => {
+    const key =
+      `${audit.siteId}:${audit.actorId}:${audit.operation}:` +
+      `${audit.idempotencyKey}`;
+    if (successes.has(key)) return;
+    successes.set(key, {
+      inputHash: audit.inputHash,
+      resultHash: result.resultHash,
+      workspaceId: result.workspaceId,
+      revision: result.revision,
+      contentHash: result.contentHash,
+      previewId: result.previewId ?? null,
+    });
+  };
+  /** The in-memory draft store, writing the success receipt D1 writes. */
+  const storeWithReceipts = (): ReturnType<
+    typeof createInMemoryContentRevisionStore
+  > => {
+    const base = createInMemoryContentRevisionStore();
+    return {
+      ...base,
+      async initialize(initialRevision, ownerActorId, joinedAudit) {
+        const created = await base.initialize(initialRevision, ownerActorId);
+        if (created && joinedAudit !== undefined) {
+          recordSuccess(joinedAudit, {
+            resultHash: initialRevision.inputs.contentHash,
+            workspaceId: initialRevision.workspaceId,
+            revision: initialRevision.revision,
+            contentHash: initialRevision.inputs.contentHash,
+          });
+        }
+        return created;
+      },
+      async persist(command) {
+        const persisted = await base.persist(command);
+        if (command.joinedAudit !== undefined) {
+          recordSuccess(command.joinedAudit, {
+            resultHash: persisted.revision.inputs.contentHash,
+            workspaceId: persisted.revision.workspaceId,
+            revision: persisted.revision.revision,
+            contentHash: persisted.revision.inputs.contentHash,
+          });
+        }
+        return persisted;
+      },
+      async recordJoinedMcpAudit(audit, result) {
+        recordSuccess(audit, result);
+      },
+    };
+  };
   let deploymentCurrent = true;
   // The photos this site's media library already holds. An agent may name
   // one of these in a blog post, place one on a page, and no other picture.
@@ -163,6 +234,11 @@ function fixture(
   // already, exactly as the dashboard's own Photos page arranges.
   const occurrenceRevisions = new Map<string, number>();
   const occurrenceReceipts = new Map<string, number>();
+  // Every placement that reached the media side, in order. A refusal the
+  // draft can know in advance must leave this empty (#446).
+  const placements: string[] = [];
+  // Every call that reached any media method of the runtime, by name.
+  const mediaCalls: string[] = [];
   const uploads: Array<
     Readonly<{ fileName: string; byteLength: number; idempotencyKey: string }>
   > = [];
@@ -213,6 +289,27 @@ function fixture(
         const key =
           `${replayPrincipal.siteId}:${replayPrincipal.actorId}:` +
           `${event.operation}:${event.idempotencyKey}`;
+        // As D1 (d1-mcp-preview-store.ts replayMutation at :236): a success
+        // replays with its stored result, a different input under the same
+        // key is refused, and a failure replays as before.
+        const success = successes.get(key);
+        if (success !== undefined) {
+          if (success.inputHash !== event.inputHash) {
+            throw new McpReadError(
+              "IDEMPOTENCY_KEY_REUSED",
+              "The idempotency key was already used for different input.",
+            );
+          }
+          audit.push(`${event.operation}:allowed`);
+          return {
+            state: "succeeded" as const,
+            workspaceId: success.workspaceId,
+            revision: success.revision,
+            contentHash: success.contentHash,
+            resultHash: success.resultHash,
+            previewId: success.previewId,
+          };
+        }
         const failure = failures.get(key);
         if (failure === undefined) return null;
         if (failure.inputHash !== event.inputHash) {
@@ -295,12 +392,15 @@ function fixture(
         };
       },
       async mediaLibraryHoldsAsset({ assetId }) {
+        mediaCalls.push("mediaLibraryHoldsAsset");
         return mediaLibrary.has(assetId);
       },
       async listMediaAssets() {
+        mediaCalls.push("listMediaAssets");
         return [...mediaLibrary.values()];
       },
       async uploadMediaAsset({ fileName, source, idempotencyKey }) {
+        mediaCalls.push("uploadMediaAsset");
         uploads.push({
           fileName,
           byteLength: source.byteLength,
@@ -335,6 +435,8 @@ function fixture(
         assetId,
         idempotencyKey,
       }) {
+        placements.push(`${workspaceId}:${occurrenceId}:${idempotencyKey}`);
+        mediaCalls.push("placeMediaOccurrence");
         const asset = mediaLibrary.get(assetId);
         if (asset === undefined) {
           throw new McpMediaValidationError(
@@ -429,6 +531,10 @@ function fixture(
       activePrincipal = next;
     },
     mediaLibrary,
+    mediaCalls,
+    occurrenceReceipts,
+    occurrenceRevisions,
+    placements,
     uploads,
     workspaces,
   };
@@ -3184,6 +3290,153 @@ describe("MCP photo tools", () => {
         occurrenceId: `occurrence_${page.pageId}_hero`,
       }),
     );
+  });
+
+  describe("a placement the draft would refuse writes nothing to the media side (#446)", () => {
+    function expectNoMediaWrite(
+      fixtureValue: ReturnType<typeof fixture>,
+      mediaCallsBefore: ReadonlyArray<string>,
+    ) {
+      // No media method of the runtime was called by the refused place.
+      expect(fixtureValue.mediaCalls).toStrictEqual(mediaCallsBefore);
+      expect(fixtureValue.placements).toStrictEqual([]);
+      expect([...fixtureValue.occurrenceRevisions]).toStrictEqual([]);
+      expect([...fixtureValue.occurrenceReceipts]).toStrictEqual([]);
+    }
+
+    it("refuses a stale expected revision with STALE_REVISION before the photo is placed", async () => {
+      // The agent read revision 0. The draft then moved on to revision 1.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-stale",
+      );
+      await fixtureValue.application.createPage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "media-place-stale-page",
+          title: "Workshop",
+          slug: "workshop",
+          startingLayout: "introduction",
+        },
+        context,
+      );
+
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-stale-0001",
+            pageId: homePage(referenceSiteDefinition).id,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
+    });
+
+    it("refuses a stale expected revision for a page the agent did not see, before the photo is placed", async () => {
+      // The page exists now, but not in the revision the agent read.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-unseen",
+      );
+      const page = resultOf<{ pageId: string }>(
+        await fixtureValue.application.createPage(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-unseen-page",
+            title: "Workshop",
+            slug: "workshop",
+            startingLayout: "introduction",
+          },
+          context,
+        ),
+      );
+
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-unseen-0001",
+            pageId: page.pageId,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 1 });
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
+    });
+
+    it("refuses a stale expected revision for a page another caller deleted, as STALE_REVISION", async () => {
+      // The agent read revision 1, which holds the page. Another caller
+      // then deleted the page at revision 2. The agent's request is stale,
+      // so it is refused as stale, not as a page the draft does not hold.
+      const { fixtureValue, workspaceId } = await openedDraft(
+        "open-media-place-deleted",
+      );
+      const page = resultOf<{ pageId: string }>(
+        await fixtureValue.application.createPage(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 0,
+            idempotencyKey: "media-place-deleted-page",
+            title: "Workshop",
+            slug: "workshop",
+            startingLayout: "introduction",
+          },
+          context,
+        ),
+      );
+      await fixtureValue.application.deletePage(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "media-place-deleted-delete",
+          pageId: page.pageId,
+        },
+        context,
+      );
+
+      const mediaCallsBefore = [...fixtureValue.mediaCalls];
+      await expect(
+        fixtureValue.application.placeMedia(
+          fixtureValue.activePrincipal,
+          {
+            workspaceId,
+            expectedRevision: 1,
+            idempotencyKey: "media-place-deleted-0001",
+            pageId: page.pageId,
+            slot: "hero",
+            assetId: "asset_open_day",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "STALE_REVISION", latestRevision: 2 });
+      expectNoMediaWrite(fixtureValue, mediaCallsBefore);
+      expect(
+        fixtureValue.audit.filter(
+          (row) => row === "foundry.media.place:denied",
+        ),
+      ).toHaveLength(1);
+      expect(
+        fixtureValue.audit.filter((row) =>
+          row.startsWith("foundry.media.place:"),
+        ),
+      ).toStrictEqual(["foundry.media.place:denied"]);
+    });
   });
 
   it("refuses a photo this site does not hold and a page this draft does not hold", async () => {
