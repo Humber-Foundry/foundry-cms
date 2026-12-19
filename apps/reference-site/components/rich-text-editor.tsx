@@ -19,6 +19,11 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { MediaPicker } from "./media-picker";
+import {
+  ChangedElsewhereAnnouncer,
+  ChangedElsewhereNotice,
+  focusStaysIn,
+} from "./changed-elsewhere-notice";
 import type { EditorMediaContext } from "./change-photo-field";
 import {
   serializeSupportedTipTapDocument,
@@ -66,6 +71,12 @@ export function RichTextEditor({
 } & RichTextEditorAccessibleName) {
   const [validationMessage, setValidationMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  // True from the moment another tab's text reached the editor while the
+  // owner was in the text, until the owner leaves the text (#427).
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  // The other tab's text, which the message's button puts back.
+  const otherTabValue = useRef(value);
+  const noticeRef = useRef<HTMLSpanElement>(null);
   const validationMessageId = `${id}-validation`;
   const editorDescribedBy =
     validationMessage === ""
@@ -174,19 +185,113 @@ export function RichTextEditor({
     validationMessage,
   ]);
 
+  /** Shows the value from outside in the editor. */
+  function showValue() {
+    if (editor === null) {
+      return;
+    }
+    const current = serializeSupportedTipTapDocument(editor.getJSON());
+    if (current !== null && current === latestValue.current) {
+      return;
+    }
+    editor.commands.setContent(
+      toTipTapDocument(parseSerializedRichTextDocument(latestValue.current)),
+      { emitUpdate: false },
+    );
+    setValidationMessage("");
+    reportLocalValidation(false);
+  }
+
+  /**
+   * Whether the owner is still in the text: the caret is in it, or an
+   * owner who uses the keyboard moved the focus to the message's button.
+   */
+  function ownerIsHere(): boolean {
+    if (editor === null) {
+      return false;
+    }
+    return (
+      editor.isFocused ||
+      focusStaysIn(editor.view.dom.ownerDocument.activeElement, noticeRef.current)
+    );
+  }
+
+  /**
+   * The owner left the text and its button. The message goes, and the text
+   * shows what the editor holds: the other tab's text when the owner typed
+   * nothing, or the owner's own text, which each keystroke already sent.
+   */
+  function leave() {
+    setChangedElsewhere(false);
+    showValue();
+  }
+
+  /**
+   * The message's button puts the other tab's text back. When the owner
+   * typed after it came, that is one new edit, so one Undo brings the
+   * owner's typing back. The caret goes back to the end of the text.
+   */
+  function loadOtherTabText() {
+    if (editor === null) {
+      return;
+    }
+    setChangedElsewhere(false);
+    if (latestValue.current === otherTabValue.current) {
+      showValue();
+    } else {
+      editor.commands.setContent(
+        toTipTapDocument(
+          parseSerializedRichTextDocument(otherTabValue.current),
+        ),
+        { emitUpdate: true },
+      );
+    }
+    editor.commands.focus("end");
+  }
+
+  // A value from outside (undo, a recovered save, another tab's save) is
+  // drawn at once, except while the owner is in the text: the text under
+  // the caret is not rewritten. A message then says another tab changed
+  // it, with a button that puts the other tab's text back (#427). The
+  // message stays until the owner leaves the text, also after a keystroke
+  // sent the owner's text: each keystroke is sent at once, so without that
+  // the message could go at the first key, before the owner reads it.
   useLayoutEffect(() => {
     if (editor === null) {
       return;
     }
     const current = serializeSupportedTipTapDocument(editor.getJSON());
-    if (current === null || current !== value) {
-      editor.commands.setContent(toTipTapDocument(document), {
-        emitUpdate: false,
-      });
-      setValidationMessage("");
-      reportLocalValidation(false);
+    if (current !== null && current === value) {
+      return;
     }
+    // A text that cannot be sent (unsupported content) is not rewritten
+    // while the owner is in it either: the owner's work in it is not lost.
+    if (ownerIsHere()) {
+      otherTabValue.current = value;
+      setChangedElsewhere(true);
+      return;
+    }
+    setChangedElsewhere(false);
+    showValue();
+    // showValue and ownerIsHere read the latest values through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [document, editor, value]);
+
+  useEffect(() => {
+    if (editor === null || !changedElsewhere) {
+      return;
+    }
+    const onBlur = ({ event }: { event: FocusEvent }) => {
+      if (focusStaysIn(event.relatedTarget, noticeRef.current)) return;
+      leave();
+    };
+    editor.on("blur", onBlur);
+    return () => {
+      editor.off("blur", onBlur);
+    };
+    // leave reads the latest values through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changedElsewhere, editor]);
 
   function setLink() {
     if (editor === null) {
@@ -303,7 +408,19 @@ export function RichTextEditor({
           </button>
         )}
       </div>
+      {/* Before the body, so a screen reader reads the warning first. */}
+      <ChangedElsewhereAnnouncer shown={changedElsewhere} />
       <EditorContent editor={editor} />
+      {changedElsewhere ? (
+        <ChangedElsewhereNotice
+          ref={noticeRef}
+          onUseOtherTabText={loadOtherTabText}
+          onButtonBlur={(event) => {
+            if (focusStaysIn(event.relatedTarget, editor?.view.dom)) return;
+            leave();
+          }}
+        />
+      ) : null}
       {validationMessage === "" ? null : (
         <small id={validationMessageId} role="alert">{validationMessage}</small>
       )}

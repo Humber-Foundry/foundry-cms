@@ -7,6 +7,7 @@ import {
 } from "@humber-foundry/application";
 import type { SiteDefinition } from "@humber-foundry/site-definition";
 import {
+  installedSiteDefinitionError,
   isSiteDefinitionWithPageComponents,
   type PageComponentRegistry,
 } from "@humber-foundry/site-definition";
@@ -24,7 +25,7 @@ export function createSiteInstallation(
   pageComponents: PageComponentRegistry = installedPageComponentRegistry,
 ) {
   if (!isSiteDefinitionWithPageComponents(definition, pageComponents)) {
-    throw new TypeError("installed_site_definition_invalid");
+    throw installedSiteDefinitionError(definition);
   }
   return Object.freeze({
     definition,

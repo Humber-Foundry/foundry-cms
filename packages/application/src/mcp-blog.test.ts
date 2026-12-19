@@ -29,6 +29,7 @@ const workspaceId = createContentWorkspaceId("workspace_blog_mcp");
 
 const context = {
   throwIfExpired() {},
+  interruption: () => null,
   run: <Result>(operation: () => Promise<Result>) => operation(),
   finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
 };

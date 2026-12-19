@@ -87,7 +87,8 @@ function withCardGrids(): SiteDefinition {
       slug: "about",
       title: "About",
       seo: structuredClone(home.seo),
-      sections: [cardGridComponent.createDefault("section_cards")],
+      // A section id is unique across the whole site (ADR-0072).
+      sections: [cardGridComponent.createDefault("about_cards")],
     }),
   };
 }
@@ -95,7 +96,8 @@ function withCardGrids(): SiteDefinition {
 function cardGrid(definition: SiteDefinition, pageId: string): RegisteredPageSection {
   const page = definition.pages.find(({ id }) => id === pageId)!;
   return page.sections.find(
-    (section): section is RegisteredPageSection => section.id === "section_cards",
+    (section): section is RegisteredPageSection =>
+      section.type === "registered" && section.component === "cardGrid",
   )!;
 }
 
@@ -146,9 +148,9 @@ describe("field paths for the text of an installation-registered section", () =>
       .filter(({ pageId }) => pageId === "page_about")
       .map(({ path }) => path);
 
-    expect(paths).toContain("page_about.section_cards.props.title");
+    expect(paths).toContain("page_about.about_cards.props.title");
     expect(paths).toContain(
-      "page_about.section_cards.props.cards.section_cards_item_2.body",
+      "page_about.about_cards.props.cards.about_cards_item_2.body",
     );
   });
 
@@ -371,7 +373,7 @@ describe("writing the text of an installation-registered section by path", () =>
   it("updates one registered field for the editor's live preview", () => {
     const updated = updateEditableSiteField(
       withCardGrids(),
-      { path: "page_about.section_cards.props.cards.section_cards_item_1.title", value: "About card" },
+      { path: "page_about.about_cards.props.cards.about_cards_item_1.title", value: "About card" },
       registry,
     );
 
@@ -934,8 +936,8 @@ describe("published rich-text files of a registered section", () => {
           markdown: "A long story\\.\n",
         },
         {
-          fieldPath: "page_about.section_cards.props.story",
-          filePath: "content/rich-text/page_about/section_cards/props/story.md",
+          fieldPath: "page_about.about_cards.props.story",
+          filePath: "content/rich-text/page_about/about_cards/props/story.md",
           markdown: "A long story\\.\n",
         },
       ]),

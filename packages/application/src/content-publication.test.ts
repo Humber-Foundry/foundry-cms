@@ -40,6 +40,7 @@ import {
   ContentPublicationReleaseCheckFailedError,
   ContentPublicationValidationError,
   createContentApprovalFingerprint,
+  createContentApprovalId,
   createContentPublicationApplication,
   createContentPublicationId,
   createInMemoryContentPublicationStore,
@@ -107,6 +108,42 @@ function withLegacyHomeShape(definition: SiteDefinition): any {
   const { slug: _slug, title: _title, ...home } = homePage(copy);
   return { ...rest, home };
 }
+
+
+/**
+ * The reference site with a second page whose one section has the id of the
+ * home page's hero. A draft written by hand, or an installation written under
+ * ADR-0017, can hold this. ADR-0072 refuses it.
+ */
+function siteRepeatingASectionId(): typeof referenceSiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  return {
+    ...referenceSiteDefinition,
+    pages: [
+      home,
+      {
+        id: "page_about",
+        slug: "about",
+        title: "About",
+        seo: structuredClone(home.seo),
+        sections: [structuredClone(home.sections[0]!)],
+      },
+    ],
+  } as typeof referenceSiteDefinition;
+}
+
+async function sha256Hex(text: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+const repeatedSectionIdText =
+  'Section id section_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
 
 describe("content publication application", () => {
   let revisionApplication: Awaited<ReturnType<typeof revisionFixture>>;
@@ -190,9 +227,32 @@ describe("content publication application", () => {
     ).rejects.toEqual(new ContentApprovalInvalidError("revision_stale"));
   });
 
-  it("refuses to approve a revision that gives one field path twice, and names the path", async () => {
-    // No language view of such a revision can be made, so it is never
-    // published (ADR-0056 section 9).
+  it("refuses to approve a revision that repeats a section id across pages, and names the id and the pages (#434)", async () => {
+    const error = await createContentApprovalFingerprint(
+      {
+        ...revisionApplication.saved,
+        definition: siteRepeatingASectionId(),
+      },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
+      "site_section_id_repeated",
+    );
+    expect((error as ContentPublicationValidationError).path).toBe(
+      "section_hero",
+    );
+    expect((error as ContentPublicationValidationError).sentence).toBe(
+      repeatedSectionIdText,
+    );
+  });
+
+  it("refuses to approve a revision that holds one section id twice on one page, and names the id and the page (#434)", async () => {
+    // One section id twice on one page gives one field path twice, so no
+    // language view of it can be made (ADR-0056 section 9). The repeated
+    // section id is refused first, so the Owner reads which id to fix
+    // (ADR-0072).
     const home = homePage(revisionApplication.saved.definition);
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
@@ -211,10 +271,52 @@ describe("content publication application", () => {
 
     expect(error).toBeInstanceOf(ContentPublicationValidationError);
     expect((error as ContentPublicationValidationError).code).toBe(
+      "site_section_id_repeated",
+    );
+    expect((error as ContentPublicationValidationError).path).toBe(
+      callToAction.id,
+    );
+    expect((error as ContentPublicationValidationError).sentence).toBe(
+      `Section id ${callToAction.id} is on the home page twice. Remove one of these sections, then save again.`,
+    );
+  });
+
+  it("refuses to approve a revision that gives one field path twice through two list items with one id, and names the path", async () => {
+    // Two service rows with one item id give one field path twice, with no
+    // repeated section id. No language view of such a revision can be made,
+    // so it is never published (ADR-0056 section 9).
+    const home = homePage(revisionApplication.saved.definition);
+    const services = home.sections.find(({ type }) => type === "services")!;
+    if (services.type !== "services") throw new Error("services_missing");
+    const [first, second] = services.items;
+    const repeatedRow = {
+      ...services,
+      items: [first!, { ...second!, id: first!.id }, ...services.items.slice(2)],
+    };
+    const definition = {
+      ...revisionApplication.saved.definition,
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.id === services.id ? repeatedRow : section,
+          ),
+        },
+      ],
+    };
+
+    const error = await createContentApprovalFingerprint(
+      { ...revisionApplication.saved, definition },
+      "channel-a",
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentPublicationValidationError);
+    expect((error as ContentPublicationValidationError).code).toBe(
       "site_field_path_duplicate",
     );
+    // A list item's fields are named after its item id.
     expect((error as ContentPublicationValidationError).path).toMatch(
-      new RegExp(`^${callToAction.id}\\.`, "u"),
+      new RegExp(`^${first!.id}\\.`, "u"),
     );
   });
 
@@ -1550,6 +1652,7 @@ describe("content publication application", () => {
     });
     const context = {
       throwIfExpired() {},
+      interruption: () => null,
       run: <Result>(operation: () => Promise<Result>) => operation(),
       finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
     };
@@ -1662,6 +1765,7 @@ describe("content publication application", () => {
     });
     const context = {
       throwIfExpired() {},
+      interruption: () => null,
       run: <Result>(operation: () => Promise<Result>) => operation(),
       finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
     };
@@ -1994,7 +2098,15 @@ describe("content publication application", () => {
     ).toThrow("site_definition_blog_missing");
   });
 
-  it("reconciles and explicitly retries an ambiguous legacy v1 publication after rollout", async () => {
+  /**
+   * A publication whose commit outcome was not known when the rollout came,
+   * with its approval in the older format (canonical-json.v1). With
+   * `legacyDraft`, the stored draft is in its 1.1.0 shape. Otherwise the
+   * draft is the current revision, so the Owner can approve it again.
+   */
+  async function ambiguousOlderFormatPublication(input: {
+    legacyDraft: boolean;
+  }) {
     const backingStore = createInMemoryContentPublicationStore();
     let approvalOverride: Awaited<
       ReturnType<typeof backingStore.findApproval>
@@ -2048,26 +2160,22 @@ describe("content publication application", () => {
       requestedBy: membershipId,
       idempotencyKey: "publish-ambiguous-before-v2-rollout",
     });
-    const legacyDefinition = withLegacyHomeShape(
-      revisionApplication.saved.definition,
-    );
-    legacyDefinition.definitionVersion = "1.1.0";
-    legacyDefinition.schemaVersion = "1.1.0";
-    delete legacyDefinition.home.media;
-    legacyDefinition.home.sections.find(
-      (section: any) => section.type === "callToAction",
-    ).body = "Ambiguous legacy CTA copy.";
+    let legacyDefinition: any = revisionApplication.saved.definition;
+    let schemaVersion = revisionApplication.saved.inputs.schemaVersion;
+    if (input.legacyDraft) {
+      legacyDefinition = withLegacyHomeShape(
+        revisionApplication.saved.definition,
+      );
+      legacyDefinition.definitionVersion = "1.1.0";
+      legacyDefinition.schemaVersion = "1.1.0";
+      delete legacyDefinition.home.media;
+      legacyDefinition.home.sections.find(
+        (section: any) => section.type === "callToAction",
+      ).body = "Ambiguous legacy CTA copy.";
+      schemaVersion = "1.1.0";
+    }
     const legacyBytes = serializePublishedSiteDefinition(legacyDefinition);
-    const legacyArtifactHash = [
-      ...new Uint8Array(
-        await crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(legacyBytes),
-        ),
-      ),
-    ]
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
+    const legacyArtifactHash = await sha256Hex(legacyBytes);
     const legacyContentHash =
       await hashPublishedSiteDefinition(legacyDefinition);
     approvalOverride = {
@@ -2075,24 +2183,26 @@ describe("content publication application", () => {
       fingerprint: {
         ...approval.fingerprint,
         contentHash: legacyContentHash,
-        schemaVersion: "1.1.0",
+        schemaVersion,
         artifactHash: legacyArtifactHash,
         serializationVersion:
           "foundry.site-definition.canonical-json.v1",
       },
     };
-    revisionOverride = {
-      ...revisionApplication.saved,
-      definition: legacyDefinition,
-      inputs: {
-        ...revisionApplication.saved.inputs,
-        contentHash: legacyContentHash,
-        schemaVersion: "1.1.0",
-      },
-    } as any;
-    await expect(
-      repository.isCurrent(revisionOverride!),
-    ).resolves.toBe(false);
+    if (input.legacyDraft) {
+      revisionOverride = {
+        ...revisionApplication.saved,
+        definition: legacyDefinition,
+        inputs: {
+          ...revisionApplication.saved.inputs,
+          contentHash: legacyContentHash,
+          schemaVersion: "1.1.0",
+        },
+      } as any;
+      await expect(
+        repository.isCurrent(revisionOverride!),
+      ).resolves.toBe(false);
+    }
     vi.mocked(
       publisher.getChannelConfigurationHash,
     ).mockImplementation(async (serializationVersion) =>
@@ -2105,6 +2215,18 @@ describe("content publication application", () => {
       state: "not-found",
     });
     currentTime = "2026-07-27T10:16:00.000Z";
+    return {
+      app,
+      store: backingStore,
+      publication,
+      legacyBytes,
+      legacyArtifactHash,
+    };
+  }
+
+  it("reconciles an ambiguous older-format publication after rollout, and refuses to retry it as stale (#447)", async () => {
+    const { app, publication, legacyBytes, legacyArtifactHash } =
+      await ambiguousOlderFormatPublication({ legacyDraft: true });
 
     await expect(app.commands.refresh(publication.id)).resolves.toEqual(
       expect.objectContaining({
@@ -2116,32 +2238,13 @@ describe("content publication application", () => {
       state: "committed",
       commitSha: "c".repeat(40),
     });
+    // Before #447 this retry made a new commit from the 1.1.0 draft with
+    // only the older format's own hash checks.
     await expect(
       app.commands.retryDeployment(publication.id, membershipId),
-    ).resolves.toEqual(
-      expect.objectContaining({
-        status: "committed",
-        commitSha: "c".repeat(40),
-      }),
-    );
-    expect(publisher.reconcileCommit).toHaveBeenCalledTimes(2);
-    for (const [input] of vi.mocked(publisher.reconcileCommit).mock.calls) {
-      expect(input).toEqual(
-        expect.objectContaining({
-          serializationVersion:
-            "foundry.site-definition.canonical-json.v1",
-          artifactHash: legacyArtifactHash,
-          artifacts: [
-            {
-              path: "packages/site-definition/src/published-site.json",
-              bytes: legacyBytes,
-            },
-          ],
-        }),
-      );
-    }
-    expect(createCommit).toHaveBeenCalledTimes(2);
-    expect(createCommit.mock.calls[1]![0]).toEqual(
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(publisher.reconcileCommit).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(publisher.reconcileCommit).mock.calls[0]![0]).toEqual(
       expect.objectContaining({
         serializationVersion:
           "foundry.site-definition.canonical-json.v1",
@@ -2154,6 +2257,305 @@ describe("content publication application", () => {
         ],
       }),
     );
+    expect(createCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no lease after an older-format retry is refused, so a fresh approval of the same revision publishes (#447)", async () => {
+    const { app, store, publication } =
+      await ambiguousOlderFormatPublication({ legacyDraft: false });
+    await expect(app.commands.refresh(publication.id)).resolves.toEqual(
+      expect.objectContaining({
+        status: "failed",
+        detail: "git_commit_not_found",
+      }),
+    );
+    createCommit.mockResolvedValue({
+      state: "committed",
+      commitSha: "c".repeat(40),
+    });
+    await expect(
+      app.commands.retryDeployment(publication.id, membershipId),
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(createCommit).toHaveBeenCalledTimes(1);
+    await expect(store.findPublication(publication.id)).resolves.toEqual(
+      expect.objectContaining({
+        status: "failed",
+        leaseToken: null,
+        leaseExpiresAt: null,
+      }),
+    );
+
+    const fresh = await app.commands.approve({
+      workspaceId,
+      revision: 1,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+    await expect(
+      app.commands.publish({
+        workspaceId,
+        approvalId: fresh.id,
+        requestedBy: membershipId,
+        idempotencyKey: "publish-again-after-older-format",
+      }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        status: "committed",
+        commitSha: "c".repeat(40),
+      }),
+    );
+    expect(createCommit).toHaveBeenCalledTimes(2);
+    expect(createCommit.mock.calls[1]![0]).toEqual(
+      expect.objectContaining({
+        serializationVersion: fresh.fingerprint.serializationVersion,
+      }),
+    );
+    expect(fresh.fingerprint.serializationVersion).not.toBe(
+      "foundry.site-definition.canonical-json.v1",
+    );
+  });
+
+  /**
+   * One approval of revision 1, then a change to what the store holds for
+   * that revision. The approval is either in the current format, or in the
+   * older format (`foundry.site-definition.canonical-json.v1`) with hashes
+   * that match the changed revision under that format's own rule. Only code
+   * from before the v2 rollout could make an older-format approval (#447).
+   */
+  async function approvalOfChangedRevision(input: {
+    format: "current" | "older";
+    definition?: any;
+    schemaVersion?: string;
+    rendererCanRender?: boolean;
+  }) {
+    const store = createInMemoryContentPublicationStore();
+    const claimPublication = vi.spyOn(store, "claimPublication");
+    let changed = false;
+    const definition =
+      input.definition ?? revisionApplication.saved.definition;
+    const schemaVersion =
+      input.schemaVersion ?? revisionApplication.saved.inputs.schemaVersion;
+    const changedRevision = {
+      ...revisionApplication.saved,
+      definition,
+      inputs: { ...revisionApplication.saved.inputs, schemaVersion },
+    } as typeof revisionApplication.saved;
+    const getRevision = vi.fn<ContentPublicationRevisionRepository["getRevision"]>(
+      async (targetWorkspaceId, revision) =>
+        changed
+          ? changedRevision
+          : repository.getRevision(targetWorkspaceId, revision),
+    );
+    const app = createContentPublicationApplication({
+      publishedSiteLanguages: referenceSiteDefinition.site.languages,
+      store,
+      revisions: {
+        getRevision,
+        getCurrent: async (targetWorkspaceId) =>
+          changed ? changedRevision : repository.getCurrent(targetWorkspaceId),
+        isCurrent: async (revision) =>
+          changed && input.rendererCanRender === false
+            ? false
+            : repository.isCurrent(revision),
+        listContributors: repository.listContributors,
+      },
+      publisher,
+      now: () => "2026-07-27T10:05:00.000Z",
+    });
+    const approval = await app.commands.approve({
+      workspaceId,
+      revision: 1,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+    changed = true;
+    getRevision.mockClear();
+    if (input.format === "current") {
+      if (input.schemaVersion === undefined) {
+        return { app, approval, getRevision, store, claimPublication };
+      }
+      const olderSchema = {
+        ...approval,
+        // A new value, or the store keeps the first approval as a duplicate.
+        fingerprint: {
+          ...approval.fingerprint,
+          value: "d".repeat(64),
+          schemaVersion,
+        },
+      } as typeof approval;
+      await store.saveApproval(olderSchema);
+      return {
+        app,
+        approval: olderSchema,
+        getRevision,
+        store,
+        claimPublication,
+      };
+    }
+    const bytes = serializePublishedSiteDefinition(definition);
+    const olderFormat = {
+      ...approval,
+      id: createContentApprovalId(`approval_${"7".repeat(32)}`),
+      fingerprint: {
+        ...approval.fingerprint,
+        value: "e".repeat(64),
+        contentHash: await hashPublishedSiteDefinition(definition),
+        artifactHash: await sha256Hex(bytes),
+        schemaVersion,
+        serializationVersion: "foundry.site-definition.canonical-json.v1",
+      },
+    } as typeof approval;
+    await store.saveApproval(olderFormat);
+    return {
+      app,
+      approval: olderFormat,
+      getRevision,
+      store,
+      claimPublication,
+    };
+  }
+
+  function publishApproval(
+    app: ReturnType<typeof createContentPublicationApplication>,
+    approval: { id: ReturnType<typeof createContentApprovalId> },
+  ) {
+    return app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-changed-revision",
+    });
+  }
+
+  /**
+   * The refusal came before the claim: no publication was claimed, and no
+   * publication row, whole or partial, holds a lease for the attempt.
+   */
+  async function expectNoPublicationClaimed(
+    attempt: Awaited<ReturnType<typeof approvalOfChangedRevision>>,
+  ) {
+    expect(attempt.claimPublication).not.toHaveBeenCalled();
+    await expect(
+      attempt.store.findPublicationByIdempotency({
+        workspaceId,
+        idempotencyKey: "publish-changed-revision",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      attempt.store.findLatestPublication(workspaceId),
+    ).resolves.toBeNull();
+    await expect(attempt.store.findActivePublication()).resolves.toBeNull();
+  }
+
+  function duplicateFieldPathDefinition() {
+    const home = homePage(revisionApplication.saved.definition);
+    const services = home.sections.find(({ type }) => type === "services")!;
+    if (services.type !== "services") throw new Error("services_missing");
+    const [first, second] = services.items;
+    return {
+      ...revisionApplication.saved.definition,
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.id === services.id
+              ? {
+                  ...services,
+                  items: [
+                    first!,
+                    { ...second!, id: first!.id },
+                    ...services.items.slice(2),
+                  ],
+                }
+              : section,
+          ),
+        },
+      ],
+    };
+  }
+
+  function olderSchemaDefinition() {
+    const definition = withLegacyHomeShape(
+      revisionApplication.saved.definition,
+    );
+    definition.definitionVersion = "1.1.0";
+    definition.schemaVersion = "1.1.0";
+    delete definition.home.media;
+    return definition;
+  }
+
+  it.each([
+    {
+      check: "a field path given twice",
+      change: () => ({ definition: duplicateFieldPathDefinition() }),
+      currentCode: "site_field_path_duplicate",
+    },
+    {
+      check: "the site definition check (a section id used twice, ADR-0072)",
+      change: () => ({ definition: siteRepeatingASectionId() }),
+      currentCode: "site_section_id_repeated",
+    },
+    {
+      check: "the current renderer can still render the revision",
+      change: () => ({ rendererCanRender: false }),
+      currentCode: "revision_stale",
+    },
+    {
+      check: "the approval was made under an older schema",
+      change: () => ({
+        definition: olderSchemaDefinition(),
+        schemaVersion: "1.1.0",
+      }),
+      currentCode: "approval_stale",
+    },
+  ])(
+    "refuses an older-format approval where the current format refuses: $check (#447)",
+    async ({ change, currentCode }) => {
+      const current = await approvalOfChangedRevision({
+        format: "current",
+        ...change(),
+      });
+      await expect(
+        publishApproval(current.app, current.approval),
+      ).rejects.toMatchObject({ code: currentCode });
+
+      const older = await approvalOfChangedRevision({
+        format: "older",
+        ...change(),
+      });
+      await expect(
+        publishApproval(older.app, older.approval),
+      ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+      expect(createCommit).not.toHaveBeenCalled();
+      await expectNoPublicationClaimed(older);
+    },
+  );
+
+  it("refuses an older-format approval as stale even when every current check accepts its revision (#447)", async () => {
+    const older = await approvalOfChangedRevision({ format: "older" });
+
+    await expect(
+      publishApproval(older.app, older.approval),
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(createCommit).not.toHaveBeenCalled();
+    await expectNoPublicationClaimed(older);
+  });
+
+  it("refuses an older-format approval made before a schema upgrade before it reads the draft (#447)", async () => {
+    // The draft stays the current revision in its 1.1.0 shape. Before #447
+    // the older format checked only its own hashes, so it could commit.
+    const older = await approvalOfChangedRevision({
+      format: "older",
+      definition: olderSchemaDefinition(),
+      schemaVersion: "1.1.0",
+    });
+
+    await expect(
+      publishApproval(older.app, older.approval),
+    ).rejects.toEqual(new ContentApprovalInvalidError("approval_stale"));
+    expect(older.getRevision).not.toHaveBeenCalled();
+    expect(createCommit).not.toHaveBeenCalled();
+    await expectNoPublicationClaimed(older);
   });
 
   it("revalidates and retries a retained v2 approval with its original path after v3 rollout", async () => {

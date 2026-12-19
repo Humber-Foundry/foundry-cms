@@ -800,6 +800,12 @@ export type ContentEditorState = Readonly<{
   past: ReadonlyArray<SiteDefinition>;
   future: ReadonlyArray<SiteDefinition>;
   projectionVersion: number;
+  /**
+   * Goes up by one each time another tab's save merges and changes the
+   * working draft (#427). The canvas then takes the merged text in place,
+   * without a rebuild, so the owner keeps the caret and the selection.
+   */
+  mergeVersion: number;
   status: "saved" | "dirty" | "saving" | "conflict" | "stale";
   errors: Readonly<Record<string, string>>;
   /**
@@ -827,6 +833,55 @@ export function contentEditorStatusLocked(
  * status stays `saving`, so no second save starts beside it; the `saved` step
  * then says whether the draft still holds a change.
  */
+/**
+ * The newest revision the editor has taken. The content editor keeps it in a
+ * ref and moves it in the same step as it dispatches a newer revision, not
+ * in a later effect. A save answer that comes before the next render is
+ * then still checked against that newer revision (#456).
+ */
+export type LatestPersistedRevision = { current: number };
+
+/** Moves the latest revision on. It never moves back. */
+export function takeLatestRevision(
+  latest: LatestPersistedRevision,
+  revision: number,
+): void {
+  if (revision > latest.current) latest.current = revision;
+}
+
+/**
+ * Whether a save answer is current (#456). A success is current when it is
+ * for the latest revision or a newer one. A failure is current only when
+ * its save was sent from the latest revision. An answer that is not current
+ * is late: the editor shows nothing of it and only ends "saving".
+ */
+export function saveAnswerIsCurrent(
+  latest: number,
+  answer: Readonly<{ revision: number }> | Readonly<{ sentFrom: number }>,
+): boolean {
+  return "revision" in answer
+    ? answer.revision >= latest
+    : answer.sentFrom === latest;
+}
+
+/**
+ * What a late save answer does (#456). The answer is for a revision older
+ * than the one the editor has, or for a save sent from an older one. It
+ * changes no revision, no draft, no conflict and no error. Only a "saving"
+ * status ends, as an answer would end it: the newer revision merged without
+ * a conflict, so a change still on screen is sent again on it. "conflict"
+ * and "stale" are never changed.
+ */
+function endSaving(state: ContentEditorState): ContentEditorState {
+  if (state.status !== "saving") return state;
+  return {
+    ...state,
+    status: definitionsAreEqual(state.workingDefinition, state.persistedDefinition)
+      ? "saved"
+      : "dirty",
+  };
+}
+
 function statusAfterChange(
   state: ContentEditorState,
   changed: "saved" | "dirty",
@@ -880,11 +935,21 @@ export type ContentEditorAction =
        */
       sent?: SiteDefinition;
     }>
+  /**
+   * A late save answer (#456): it only ends "saving". It changes no
+   * revision, no draft, no conflict and no error.
+   */
+  | Readonly<{ type: "lateAnswer" }>
   | Readonly<{
       type: "failed";
       errors: Readonly<Record<string, string>>;
       conflict?: "conflict" | "stale";
       acknowledgedRevision?: number;
+      /**
+       * The revision the save was sent from. A failure of a save sent from
+       * another revision than the one the editor has is late (#456).
+       */
+      baseRevision?: number;
     }>;
 
 /**
@@ -925,6 +990,7 @@ export function createContentEditorState({
     past: [],
     future: [],
     projectionVersion: 0,
+    mergeVersion: 0,
     status: stale ? "stale" : "saved",
     errors: {},
   };
@@ -1074,6 +1140,12 @@ export function contentEditorReducer(
     case "saving":
       return { ...state, status: "saving", errors: {} };
     case "saved":
+      // An answer for an older revision is late. An answer for the revision
+      // the editor already has is for the same save. Neither changes the
+      // revision, the drafts, the conflict or the errors (#456).
+      if (action.revision <= state.persistedRevision) {
+        return endSaving(state);
+      }
       if (
         !definitionsAreEqual(
           state.workingDefinition,
@@ -1158,6 +1230,9 @@ export function contentEditorReducer(
             ? (state.conflictBaseDefinition ?? state.persistedDefinition)
             : undefined,
         workingDefinition,
+        mergeVersion: definitionsAreEqual(workingDefinition, state.workingDefinition)
+          ? state.mergeVersion
+          : state.mergeVersion + 1,
         past: history.past,
         future: history.future,
         historyNotice: history.notice,
@@ -1189,7 +1264,15 @@ export function contentEditorReducer(
           ),
         },
       };
+    case "lateAnswer":
+      return endSaving(state);
     case "failed":
+      if (
+        action.baseRevision !== undefined &&
+        action.baseRevision !== state.persistedRevision
+      ) {
+        return endSaving(state);
+      }
       return {
         ...state,
         persistedRevision:

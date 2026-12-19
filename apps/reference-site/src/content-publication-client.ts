@@ -22,6 +22,25 @@ export function ownerOnlyRefusal(body: unknown): string | null {
   return null;
 }
 
+/**
+ * The sentence the publication routes send when the draft uses one section id
+ * more than once (#434), or `null` for any other answer. It names the id and
+ * every page that holds it (ADR-0072).
+ */
+export function repeatedSectionIdRefusal(body: unknown): string | null {
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "error" in body &&
+    body.error === "site_section_id_repeated" &&
+    "message" in body &&
+    typeof body.message === "string"
+  ) {
+    return body.message;
+  }
+  return null;
+}
+
 /** A plain sentence for the owner, and the technical detail behind it. */
 export type OwnerMessageWithDetail = Readonly<{
   message: string;

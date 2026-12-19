@@ -95,7 +95,7 @@ function scriptRunByNodeArguments(words) {
  * words. Single and double quotes are respected, a `#` that starts a word
  * starts a comment, and a backslash before a new line joins the lines.
  */
-function shellCommands(text) {
+export function shellCommands(text) {
   const commands = [];
   let parts = [];
   let words = [];

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attemptBaseRevision,
+  contentEditorAutosaveInput,
   createContentEditorTabLease,
   createContentEditorWorkspaceCoordinator,
   contentEditorPersistenceTransition,
   outboxAttemptMatchesWorkspace,
   withContentEditorWorkspaceCoordination,
+  type ContentEditorPersistenceEvent,
   type ContentEditorPersistenceState,
   type ContentEditorLeaseChannel,
 } from "./content-editor-persistence";
@@ -33,6 +36,7 @@ describe("content editor persistence lifecycle", () => {
     });
     const acknowledged = contentEditorPersistenceTransition(saving, {
       type: "acknowledged",
+      idempotencyKey: attempt.idempotencyKey,
     });
 
     expect([ready.phase, snapshotted.phase, saving, acknowledged]).toEqual([
@@ -41,6 +45,37 @@ describe("content editor persistence lifecycle", () => {
       { phase: "attempt", attempt },
       { phase: "ready", attempt: null },
     ]);
+  });
+
+  // #456: a save answer that comes after its attempt was dropped, or after
+  // another attempt began, is late. It must not end the current state.
+  it("is not moved to acknowledged by a late save answer", () => {
+    const late = {
+      type: "acknowledged",
+      idempotencyKey: attempt.idempotencyKey,
+    } as ContentEditorPersistenceEvent;
+    const saving = contentEditorPersistenceTransition(loading, {
+      type: "attempt",
+      attempt,
+    });
+    // A newer revision arrived: the editor dropped the attempt.
+    const dropped = contentEditorPersistenceTransition(saving, {
+      type: "snapshot",
+    });
+    expect(contentEditorPersistenceTransition(dropped, late)).toBe(dropped);
+
+    // A newer attempt began after the one that answers late.
+    const newer = contentEditorPersistenceTransition(dropped, {
+      type: "attempt",
+      attempt: { ...attempt, idempotencyKey: "persistence-transition-0002" },
+    });
+    expect(contentEditorPersistenceTransition(newer, late)).toBe(newer);
+
+    // The answer for the current attempt still acknowledges it.
+    expect(contentEditorPersistenceTransition(saving, late)).toEqual({
+      phase: "ready",
+      attempt: null,
+    });
   });
 
   it("keeps a recovered stable attempt when hydration finishes", () => {
@@ -204,5 +239,68 @@ describe("content editor persistence lifecycle", () => {
     second.release();
     await expect(first.isScopeLive("tab_second")).resolves.toBe(false);
     first.release();
+  });
+});
+
+describe("what autosave is given (#456)", () => {
+  const ownersEdit = {
+    path: "site.name",
+    value: "Owner's name",
+    baseValue: "Start name",
+  } as const;
+  const input = (
+    overrides: Partial<Parameters<typeof contentEditorAutosaveInput>[0]>,
+  ) =>
+    contentEditorAutosaveInput({
+      status: "dirty",
+      baseRevision: 4,
+      edits: [ownersEdit],
+      attemptKept: false,
+      canSave: true,
+      ...overrides,
+    });
+
+  it("starts no save after a successful save on a newer revision", () => {
+    // The save ended: the status is "saved", and nothing is left to send.
+    expect(input({ status: "saved", baseRevision: 5, edits: [] }).enabled).toBe(
+      false,
+    );
+  });
+
+  it("starts no save when another tab's revision arrives and the owner made no edit", () => {
+    expect(input({ baseRevision: 5, edits: [] }).enabled).toBe(false);
+  });
+
+  it("sends a kept attempt again with no other edit, as before (#326)", () => {
+    expect(input({ edits: [], attemptKept: true }).enabled).toBe(true);
+  });
+
+  it("treats the same edits on a newer revision as new work", () => {
+    expect(input({ baseRevision: 5 }).fingerprint).not.toBe(
+      input({ baseRevision: 4 }).fingerprint,
+    );
+  });
+
+  it("gives a refused save's revision and edits the same fingerprint, so they are not sent again", () => {
+    expect(input({}).fingerprint).toBe(input({}).fingerprint);
+  });
+
+  it("starts no save in a conflict, while stale, while saving, or when the editor cannot save", () => {
+    for (const status of ["conflict", "stale", "saving"] as const) {
+      expect(input({ status }).enabled).toBe(false);
+    }
+    expect(input({ canSave: false }).enabled).toBe(false);
+  });
+});
+
+describe("the revision a save attempt was built on (#456)", () => {
+  it("is read from the attempt's own request body", () => {
+    expect(attemptBaseRevision(attempt)).toBe(6);
+  });
+
+  it("is unknown when the body names no revision, or is not JSON", () => {
+    expect(attemptBaseRevision({ body: "{}" })).toBeUndefined();
+    expect(attemptBaseRevision({ body: '{"baseRevision":"6"}' })).toBeUndefined();
+    expect(attemptBaseRevision({ body: "not json" })).toBeUndefined();
   });
 });

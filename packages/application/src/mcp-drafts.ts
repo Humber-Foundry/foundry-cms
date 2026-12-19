@@ -61,6 +61,7 @@ import {
   type McpCursorBinding,
   type McpCursorCodec,
   type McpExecutionContext,
+  type McpInvocationAuditChoice,
   type McpReadAuditEvent,
 } from "./mcp-read";
 
@@ -264,7 +265,6 @@ type McpDraftApplicationBase = Readonly<{
     requiredScopes: ReadonlyArray<string>;
     successfulScopesEvaluated?: () => ReadonlyArray<string>;
     context: McpExecutionContext;
-    joinedAudit?: boolean;
     recordJoinedFailure?: (
       audit: McpReadAuditEvent,
       error: McpReadError,
@@ -273,7 +273,7 @@ type McpDraftApplicationBase = Readonly<{
       context: McpExecutionContext,
       audit: McpReadAuditEvent,
     ): Promise<Result>;
-  }): Promise<unknown>;
+  } & McpInvocationAuditChoice): Promise<unknown>;
 }>;
 
 export function createMcpContentActorId(
@@ -1703,6 +1703,7 @@ export function createMcpDraftApplication({
         requiredScopes: [draftScope],
         successfulScopesEvaluated: () => successfulScopesEvaluated,
         context,
+        changesStoredData: false,
         async run(execution) {
           const application = await execution.run(() =>
             load(principal, workspaceId),
@@ -1751,6 +1752,7 @@ export function createMcpDraftApplication({
         auditInput: input,
         requiredScopes: [mcpContentDraftScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           const application = await execution.run(() =>
             load(principal, input.workspaceId),
@@ -1796,6 +1798,7 @@ export function createMcpDraftApplication({
         requiredScopes: [draftScope],
         successfulScopesEvaluated: () => successfulScopesEvaluated,
         context,
+        changesStoredData: false,
         async run(execution) {
           const application = await execution.run(() =>
             load(principal, workspaceId),
@@ -2320,6 +2323,7 @@ export function createMcpDraftApplication({
         auditInput: input,
         requiredScopes: [mcpContentDraftScope],
         context,
+        changesStoredData: false,
         async run(execution) {
           if (
             !Number.isInteger(input.limit) ||
@@ -2412,6 +2416,7 @@ export function createMcpDraftApplication({
         },
         requiredScopes: [mcpContentDraftScope],
         context,
+        changesStoredData: true,
         async run(execution) {
           try {
             const source = decodeMediaUploadBytes(input.bytesBase64);

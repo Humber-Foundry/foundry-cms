@@ -28,8 +28,7 @@ the page itself reads it with `homePage`. See ADR-0016.
 **Field path** — The name of one editable field, such as
 `section_contact.body`. A published rich-text file, a stored draft edit and the
 MCP `content.patch` field list are all named after it. A field of a page below
-the home page starts with that page's id, so two pages may hold sections with
-the same id. A home page field has no prefix, so an installation that upgrades
+the home page starts with that page's id. A home page field has no prefix, so an installation that upgrades
 publishes the same files it published before. See ADR-0017. The text of an
 installation-registered section is at `<sectionId>.props.<key>`, and the text
 of one list item at `<sectionId>.props.<key>.<itemId>.<field>` (ADR-0059).
@@ -136,6 +135,12 @@ size the editor draws as a sample.
 every value into the draft. A preset is never stored: which preset a design
 matches is derived by comparing the design with each preset, so a preset name
 can never disagree with the site.
+
+**Section id** — The id of one section, such as `section_contact` or
+`page_1a2b…_hero`. Field paths, translations and anchor links find a section
+by it. It is used once on the whole site, never twice on one page or on two
+pages. A section the product makes gets an id that starts with its page id.
+An Owner cannot rename it. See ADR-0072.
 
 **Section style** — Which registered arrangement one band of the page uses,
 such as a stacked list or three cards. It belongs to that section, not to the

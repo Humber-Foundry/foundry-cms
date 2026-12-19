@@ -725,6 +725,7 @@ describe("MCP draft tool registry", () => {
         { malformed: true },
         {
           throwIfExpired() {},
+          interruption: () => null,
           run: (operation) => operation(),
           finishDurably: (operation) => operation(),
         },
@@ -753,6 +754,7 @@ describe("MCP draft tool registry", () => {
           },
           {
             throwIfExpired() {},
+            interruption: () => null,
             run: (operation) => operation(),
             finishDurably: (operation) => operation(),
           },
@@ -1793,6 +1795,7 @@ describe("MCP language inputs", () => {
       input,
       {
         throwIfExpired() {},
+        interruption: () => null,
         run: (operation) => operation(),
         finishDurably: (operation) => operation(),
       },

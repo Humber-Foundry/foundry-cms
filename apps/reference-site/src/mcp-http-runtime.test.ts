@@ -3162,50 +3162,149 @@ describe("production MCP HTTP runtime", () => {
   });
 
   it("hands an in-flight audit to deferred Worker work before timing out", async () => {
+    // The test controls every request deadline with fake timers. The
+    // deadline fires only after the audit has started, so machine load
+    // cannot change which step the deadline interrupts.
+    const requestTimeoutMs = 10;
+    let auditStarted: (() => void) | undefined;
+    const auditHasStarted = new Promise<void>((resolve) => {
+      auditStarted = resolve;
+    });
     let releaseAudit: (() => void) | undefined;
     const stalledAudit = new Promise<void>((resolve) => {
       releaseAudit = resolve;
     });
     const state = fixture({
-      requestTimeoutMs: 10,
-      beforeRecordInvocation: async () => stalledAudit,
-    });
-    const { accessToken } = await authorizeAndExchange(state.runtime);
-    await initializeMcpSession(state.runtime, accessToken);
-    let responseSettled = false;
-    const pendingResponse = state.runtime
-      .fetch(
-        rpcRequest(accessToken, {
-          jsonrpc: "2.0",
-          id: "audit-deadline",
-          method: "resources/read",
-          params: { uri: "foundry://site" },
-        }),
-      )
-      .then((response) => {
-        responseSettled = true;
-        return response;
-      });
-
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(responseSettled).toBe(true);
-    expect(state.audit).toEqual([]);
-    const response = await pendingResponse;
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({
-      jsonrpc: "2.0",
-      id: "audit-deadline",
-      error: {
-        code: -32001,
-        message: "Request deadline exceeded",
-        data: { code: "TEMPORARILY_UNAVAILABLE" },
+      requestTimeoutMs,
+      beforeRecordInvocation: async () => {
+        auditStarted?.();
+        await stalledAudit;
       },
     });
-    expect(state.deferredWork).toHaveLength(1);
+    // Fake timers start before session setup, so no request deadline can
+    // fire until the test moves the clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { accessToken } = await authorizeAndExchange(state.runtime);
+      await initializeMcpSession(state.runtime, accessToken);
+
+      let responseSettled = false;
+      const pendingResponse = state.runtime
+        .fetch(
+          rpcRequest(accessToken, {
+            jsonrpc: "2.0",
+            id: "audit-deadline",
+            method: "resources/read",
+            params: { uri: "foundry://site" },
+          }),
+        )
+        .then((response) => {
+          responseSettled = true;
+          return response;
+        });
+
+      await auditHasStarted;
+      expect(responseSettled).toBe(false);
+      expect(state.deferredWork).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+      const response = await pendingResponse;
+      expect(state.audit).toEqual([]);
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        jsonrpc: "2.0",
+        id: "audit-deadline",
+        error: {
+          code: -32001,
+          message: "Request deadline exceeded",
+          data: { code: "TEMPORARILY_UNAVAILABLE" },
+        },
+      });
+      expect(state.deferredWork).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     releaseAudit?.();
     await Promise.all(state.deferredWork);
     expect(state.audit).toHaveLength(1);
+  });
+
+  it("does not audit a read that the deadline cuts off before run() returns", async () => {
+    // A read changes no stored data. Here the deadline cuts the read off in
+    // its last step, so run() never returns a result and no read result
+    // leaves the server. The client gets only the deadline error. The audit
+    // never starts, and no audit is handed to deferred Worker work. A read
+    // whose run() does return is audited, even after the deadline (#452);
+    // mcp-write-interruption-audit.test.ts covers that case.
+    const requestTimeoutMs = 10;
+    let readReachedLastStep: (() => void) | undefined;
+    const readIsInLastStep = new Promise<void>((resolve) => {
+      readReachedLastStep = resolve;
+    });
+    let releaseRead: (() => void) | undefined;
+    const stalledRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let liveReleaseReads = 0;
+    let liveReleaseReadsFinished = 0;
+    let auditsStarted = 0;
+    const state = fixture({
+      requestTimeoutMs,
+      beforeGetLiveRelease: async () => {
+        liveReleaseReads += 1;
+        readReachedLastStep?.();
+        await stalledRead;
+        liveReleaseReadsFinished += 1;
+      },
+      beforeRecordInvocation: async () => {
+        auditsStarted += 1;
+      },
+    });
+    // Fake timers start before session setup, so no request deadline can
+    // fire until the test moves the clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { accessToken } = await authorizeAndExchange(state.runtime);
+      await initializeMcpSession(state.runtime, accessToken);
+
+      const pendingResponse = state.runtime.fetch(
+        rpcRequest(accessToken, {
+          jsonrpc: "2.0",
+          id: "read-deadline",
+          method: "resources/read",
+          params: { uri: "foundry://site" },
+        }),
+      );
+
+      await readIsInLastStep;
+      expect(liveReleaseReads).toBe(1);
+      expect(auditsStarted).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(requestTimeoutMs);
+      const response = await pendingResponse;
+      expect(response.status).toBe(503);
+      await expect(response.json()).resolves.toEqual({
+        jsonrpc: "2.0",
+        id: "read-deadline",
+        error: {
+          code: -32001,
+          message: "Request deadline exceeded",
+          data: { code: "TEMPORARILY_UNAVAILABLE" },
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The cut-off read step finishes later. Its result is discarded, so it
+    // still does not start an audit or hand work to the Worker.
+    releaseRead?.();
+    await vi.waitFor(() => expect(liveReleaseReadsFinished).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(auditsStarted).toBe(0);
+    expect(state.audit).toEqual([]);
+    expect(state.deferredWork).toEqual([]);
   });
 
   it("correlates malformed resource URIs and unexpected post-parse failures", async () => {

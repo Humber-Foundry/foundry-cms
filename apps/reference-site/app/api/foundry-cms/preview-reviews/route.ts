@@ -115,10 +115,14 @@ function domainErrorResponse(error: unknown): Response | null {
     );
   }
   if (error instanceof ContentPublicationValidationError) {
+    // A repeated section id carries a sentence for the Owner that names the
+    // id and its pages (ADR-0072).
     return Response.json(
-      error.path === undefined
-        ? { error: error.code }
-        : { error: error.code, path: error.path },
+      {
+        error: error.code,
+        ...(error.path === undefined ? {} : { path: error.path }),
+        ...(error.sentence === undefined ? {} : { message: error.sentence }),
+      },
       { status: 422 },
     );
   }

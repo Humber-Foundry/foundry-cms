@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 
 import {
+  applySiteDefinitionEdits,
   createDefaultPageSection,
   findPageById,
   homePage,
+  listEditableSiteFields,
   referenceSiteDefinition,
   serializeRichTextDocument,
   toPageComposition,
   type SiteDefinition,
+  type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -603,7 +606,9 @@ describe("visual component editor browser acceptance", () => {
           !homePage(referenceSiteDefinition).sections.some(
             ({ id }) => id === section.id,
           ) &&
-          /^section_proof_[a-z0-9_]+$/u.test(section.id),
+          // A new section's id starts with its page id, so no other page
+          // can hold it (#434).
+          /^page_home_proof_[0-9a-f]{32}$/u.test(section.id),
       ),
     ).toBe(true);
   });
@@ -648,7 +653,7 @@ describe("visual component editor browser acceptance", () => {
           ({ id }) => id === section.id,
         ),
     );
-    expect(added?.id).toMatch(/^section_image_copy_story_[a-z0-9_]+$/u);
+    expect(added?.id).toMatch(/^page_home_image_copy_story_[0-9a-f]{32}$/u);
 
     // Select the new section and edit its Title from the side panel.
     await page.getByRole("heading", {
@@ -677,6 +682,15 @@ describe("visual component editor browser acceptance", () => {
           section.component === "imageCopyStory",
       ),
     ).toHaveLength(2);
+    // Puck makes the copy's id; the save gives it the page id in front, and
+    // keeps no id another page could hold (#434).
+    const copies = homePage(latest).sections.filter(
+      (section) =>
+        section.type === "registered" &&
+        section.component === "imageCopyStory",
+    );
+    expect(copies.every(({ id }) => id.startsWith("page_home_"))).toBe(true);
+    expect(new Set(copies.map(({ id }) => id)).size).toBe(2);
 
     // Reordering the selected section changes the page order.
     const beforeOrder = homePage(latest).sections.map(({ id }) => id).join(",");
@@ -2344,6 +2358,84 @@ describe("editing a text with spaces the page does not show (#357)", () => {
     return false;
   }
 
+  /**
+   * Answers each save the way the save route does: it applies the save's
+   * edits to the draft it holds and returns the next revision. It keeps
+   * every value a save sent for `field`, in order. The answer to the first
+   * save waits until the test calls `releaseFirstSave`, so the test can read
+   * the state while that save is in flight. The other requests get no
+   * answer, as in `mountInlineTextEditor` (#448).
+   */
+  function answerSaves(workspaceId: string, field: string) {
+    let draft: SiteDefinition = referenceSiteDefinition;
+    let revision = 4;
+    const received: unknown[] = [];
+    let saves = 0;
+    let releaseFirstSave = () => undefined as void;
+    const firstSaveReleased = new Promise<void>((resolve) => {
+      releaseFirstSave = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (
+          String(input).includes("/api/foundry-cms/publications?") &&
+          init?.method === undefined
+        ) {
+          return Response.json({ publication: null });
+        }
+        if (!isSave([input, init])) {
+          return new Promise<Response>(() => undefined);
+        }
+        const { edits } = JSON.parse(init!.body as string) as {
+          edits: SiteDefinitionEdit[];
+        };
+        for (const edit of edits) {
+          if (edit.path === field) received.push(edit.value);
+        }
+        saves += 1;
+        if (saves === 1) await firstSaveReleased;
+        const edited = applySiteDefinitionEdits(draft, edits);
+        if (!edited.ok) {
+          return Response.json({ fields: edited.errors }, { status: 422 });
+        }
+        draft = edited.definition;
+        revision += 1;
+        return Response.json({
+          workspaceId,
+          revision,
+          definition: draft,
+          inputs: {
+            contentHash: `browser-content-hash-${revision}`,
+            schemaVersion: "1.2.0",
+            rendererVersion: "renderer-browser",
+            productionBase: "published-browser",
+          },
+          createdAt: "2026-07-27T00:00:00.000Z",
+          createdBy: "membership-browser",
+          previewUrl: "/preview/browser",
+        });
+      }),
+    );
+    return {
+      received,
+      releaseFirstSave,
+      /** The text the server's draft holds for `field` now. */
+      text: () =>
+        listEditableSiteFields(draft).find(({ path }) => path === field)
+          ?.value,
+    };
+  }
+
+  /** Waits up to two seconds for `check`, and fails with `what` if not. */
+  async function waitUntil(check: () => boolean, what: string): Promise<void> {
+    for (let index = 0; index < 100; index += 1) {
+      if (check()) return;
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  }
+
   /** Puts the caret at `offset` in the text's only text node. */
   function placeCaret(target: HTMLElement, offset: number): void {
     selectText(target, offset, offset);
@@ -2646,7 +2738,9 @@ describe("editing a text with spaces the page does not show (#357)", () => {
 
     it(`stores an undo the owner makes from the keyboard (${modeName})`, async () => {
       const workspaceId = `workspace_browser_input_undo_${modeName}`;
+      const field = "section_services.title";
       const { host } = await mountInlineTextEditor(workspaceId, mountedRoots);
+      const server = answerSaves(workspaceId, field);
       const target = await textInMode(
         host,
         '#section_services [data-inline-edit="title"]',
@@ -2656,9 +2750,17 @@ describe("editing a text with spaces the page does not show (#357)", () => {
       placeCaret(target, stored.length);
       await userEvent.keyboard("!");
       target.blur();
-      expect(await outboxValue(workspaceId, "section_services.title")).toBe(
-        `${stored}!`,
+
+      // The "!" save reaches the server before the undo. So the test takes
+      // the same path every run, whatever the autosave wait (#448). The
+      // server holds its answer until both checks are done, so the outbox
+      // still holds the edit while the test reads it.
+      await waitUntil(
+        () => server.received.at(-1) === `${stored}!`,
+        "the server to receive the typed text",
       );
+      expect(await outboxValue(workspaceId, field)).toBe(`${stored}!`);
+      server.releaseFirstSave();
 
       // The undo is the only input of the second visit.
       target.focus();
@@ -2668,10 +2770,19 @@ describe("editing a text with spaces the page does not show (#357)", () => {
       target.blur();
       expect(target.contentEditable).toBe(mode);
 
-      // The text is back to its stored value, so the editor drops the edit.
-      expect(
-        await outboxHasNoEdit(workspaceId, "section_services.title"),
-      ).toBe(true);
+      // The text is back to its stored value. A save of it follows the "!"
+      // save, and when no save is in flight, the server holds the stored
+      // text and the outbox holds no edit for the field.
+      await waitUntil(
+        () =>
+          server.received.at(-1) === stored &&
+          host.querySelector("[data-status]")?.getAttribute("data-status") ===
+            "saved",
+        "the stored text to be saved",
+      );
+      expect(server.received).toEqual([`${stored}!`, stored]);
+      expect(server.text()).toBe(stored);
+      expect(await outboxHasNoEdit(workspaceId, field)).toBe(true);
       await clearContentEditorOutbox(workspaceId);
     });
 

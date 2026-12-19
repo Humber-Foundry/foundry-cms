@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyPageComposition,
   applySiteDefinitionEdits,
   addPageToDefinition,
-  DuplicateEditableSiteFieldPathError,
+  createDefaultPageSection,
+  RepeatedSectionIdError,
   duplicatePageInDefinition,
   findPageById,
   findPageStartingLayout,
@@ -63,10 +65,12 @@ function refusal(run: () => unknown): PageLifecycleError {
   throw new Error("expected_a_refusal");
 }
 
-describe("a definition that gives one field path twice", () => {
-  it("is refused by a page operation with an error that names the path", () => {
-    // No language view of it can be made (ADR-0056 section 9). The error
-    // names the path, so a save can tell the owner what to fix.
+describe("a definition that holds one section id twice on one page", () => {
+  it("is refused by a page operation with an error that names the id and the page (#434)", () => {
+    // One section id twice on one page gives one field path twice, so no
+    // language view of it can be made (ADR-0056 section 9). The repeated
+    // section id is refused first, so the owner reads which id to fix
+    // (ADR-0072).
     const home = homePage(referenceSiteDefinition);
     const callToAction = home.sections.find(
       ({ type }) => type === "callToAction",
@@ -78,12 +82,12 @@ describe("a definition that gives one field path twice", () => {
       ],
     } as SiteDefinition;
 
-    expect(() => create(twice)).toThrow(DuplicateEditableSiteFieldPathError);
+    expect(() => create(twice)).toThrow(RepeatedSectionIdError);
     try {
       create(twice);
     } catch (error) {
-      expect((error as DuplicateEditableSiteFieldPathError).path).toMatch(
-        new RegExp(`^${callToAction.id}\\.`, "u"),
+      expect((error as RepeatedSectionIdError).sentence).toBe(
+        `Section id ${callToAction.id} is on the home page twice. Remove one of these sections, then save again.`,
       );
     }
   });
@@ -883,5 +887,127 @@ describe("setPageLanguages", () => {
     expect(() => setPageLanguages(definition, "page_missing_page_x", ["en"])).toThrow(
       expect.objectContaining({ code: "page_not_found" }),
     );
+  });
+});
+
+describe("a page operation and a section id another page already holds (#434)", () => {
+  /**
+   * The reference site with extra home sections whose hand-written ids are
+   * the ids a page operation would otherwise make for another page.
+   */
+  function homeHolding(
+    definition: SiteDefinition,
+    ...holds: ReadonlyArray<readonly [type: string, id: string]>
+  ): SiteDefinition {
+    const home = homePage(definition);
+    let sections = [...home.sections];
+    for (const [type, id] of holds) {
+      sections = [
+        ...sections,
+        createDefaultPageSection(type, id, {
+          definition,
+          page: { ...home, sections },
+        }),
+      ];
+    }
+    return {
+      ...definition,
+      pages: definition.pages.map((page) =>
+        page.id === home.id ? { ...page, sections } : page,
+      ),
+    };
+  }
+
+  it("page create skips an id another page holds", () => {
+    const definition = create(
+      homeHolding(referenceSiteDefinition, ["proof", `${firstPageId}_hero`]),
+      { startingLayout: "introduction" },
+    );
+    expect(
+      findPageById(definition, firstPageId)!.sections.map(({ id }) => id),
+    ).toStrictEqual([`${firstPageId}_hero_2`, `${firstPageId}_call_to_action`]);
+  });
+
+  it("page duplicate skips an id another page holds", () => {
+    const definition = duplicatePageInDefinition(
+      homeHolding(
+        create(referenceSiteDefinition, { startingLayout: "introduction" }),
+        ["proof", `${secondPageId}_hero`],
+      ),
+      {
+        sourcePageId: firstPageId,
+        pageId: secondPageId,
+        title: "About us copy",
+        slug: "about-us-copy",
+      },
+    );
+    expect(
+      findPageById(definition, secondPageId)!.sections.map(({ id }) => id),
+    ).toStrictEqual([`${secondPageId}_hero_2`, `${secondPageId}_call_to_action`]);
+  });
+
+  it("a section add skips an id another page holds", () => {
+    const definition = homeHolding(
+      create(referenceSiteDefinition, { startingLayout: "what_you_offer" }),
+      ["proof", `${firstPageId}_proof`],
+    );
+    const result = planPageSectionRestructure(
+      definition,
+      findPageById(definition, firstPageId)!,
+      [{ op: "add", sectionType: "proof", position: 3 }],
+    );
+    expect(result.sections[3]!.id).toBe(`${firstPageId}_proof_2`);
+  });
+
+  it("a section duplicate skips an id another page holds", () => {
+    const definition = homeHolding(
+      create(referenceSiteDefinition, { startingLayout: "what_you_offer" }),
+      ["services", `${firstPageId}_services_2`],
+    );
+    const result = planPageSectionRestructure(
+      definition,
+      findPageById(definition, firstPageId)!,
+      [{ op: "duplicate", sectionId: `${firstPageId}_services` }],
+    );
+    expect(result.sections[2]!.id).toBe(`${firstPageId}_services_3`);
+  });
+});
+
+describe("what a page operation makes passes the site definition check (#434)", () => {
+  it("page create", () => {
+    const definition = create(referenceSiteDefinition, {
+      startingLayout: "what_you_offer",
+    });
+    expect(isBaseSiteDefinition(definition)).toBe(true);
+  });
+
+  it("page duplicate", () => {
+    const definition = duplicatePageInDefinition(
+      create(referenceSiteDefinition, { startingLayout: "what_you_offer" }),
+      {
+        sourcePageId: firstPageId,
+        pageId: secondPageId,
+        title: "About us copy",
+        slug: "about-us-copy",
+      },
+    );
+    expect(isBaseSiteDefinition(definition)).toBe(true);
+  });
+
+  it("a section add and a section duplicate, as MCP restructure applies them", () => {
+    const definition = create(referenceSiteDefinition, {
+      startingLayout: "what_you_offer",
+    });
+    const page = findPageById(definition, firstPageId)!;
+    const plan = planPageSectionRestructure(definition, page, [
+      { op: "add", sectionType: "proof", position: 3 },
+      { op: "duplicate", sectionId: `${firstPageId}_services` },
+    ]);
+    const applied = applyPageComposition(definition, page, {
+      slotId: `slot_${firstPageId}_sections`,
+      components: plan.sections,
+    });
+    expect(applied.ok).toBe(true);
+    expect(applied.ok && isBaseSiteDefinition(applied.definition)).toBe(true);
   });
 });

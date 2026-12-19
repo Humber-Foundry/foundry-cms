@@ -1,5 +1,6 @@
 import {
   DuplicateEditableSiteFieldPathError,
+  RepeatedSectionIdError,
   foundationPageComponentRegistry,
   isSectionShownInLanguage,
   isShownInLanguage,
@@ -563,18 +564,29 @@ export class ContentPublicationValidationError extends Error {
     | "restore_artifact_unavailable"
     | "restore_artifact_mismatch"
     | "restore_not_configured"
-    | "site_field_path_duplicate";
-  /** The field path, for `site_field_path_duplicate`. */
+    | "site_field_path_duplicate"
+    | "site_section_id_repeated";
+  /**
+   * The field path, for `site_field_path_duplicate`. The section id, for
+   * `site_section_id_repeated`.
+   */
   readonly path?: string;
+  /**
+   * The sentence for the Owner, for `site_section_id_repeated`. It names the
+   * id and every page that holds it (ADR-0072).
+   */
+  readonly sentence?: string;
 
   constructor(
     code: ContentPublicationValidationError["code"],
     path?: string,
+    sentence?: string,
   ) {
     super(code);
     this.name = "ContentPublicationValidationError";
     this.code = code;
     if (path !== undefined) this.path = path;
+    if (sentence !== undefined) this.sentence = sentence;
   }
 }
 
@@ -592,6 +604,13 @@ function requireUniqueFieldPathsToPublish(
   try {
     requireUniqueSiteFieldPaths(definition, pageComponents);
   } catch (error) {
+    if (error instanceof RepeatedSectionIdError) {
+      throw new ContentPublicationValidationError(
+        "site_section_id_repeated",
+        error.sectionId,
+        error.sentence,
+      );
+    }
     if (!(error instanceof DuplicateEditableSiteFieldPathError)) throw error;
     throw new ContentPublicationValidationError(
       "site_field_path_duplicate",
@@ -1425,7 +1444,7 @@ export function createContentPublicationApplication({
     };
   }
 
-  async function requireBoundRevision(
+  async function requireExactRevision(
     workspaceId: ContentWorkspaceId,
     revisionNumber: number,
   ) {
@@ -1440,17 +1459,6 @@ export function createContentPublicationApplication({
     ) {
       throw new ContentApprovalInvalidError("revision_not_current");
     }
-    return selected;
-  }
-
-  async function requireExactRevision(
-    workspaceId: ContentWorkspaceId,
-    revisionNumber: number,
-  ) {
-    const selected = await requireBoundRevision(
-      workspaceId,
-      revisionNumber,
-    );
     requireUniqueFieldPathsToPublish(selected.definition, pageComponents);
     if (!isDefinition(selected.definition)) {
       throw new ContentApprovalInvalidError("revision_stale");
@@ -1504,65 +1512,37 @@ export function createContentPublicationApplication({
     // fingerprints, so the person approves again after a fresh preview
     // (spec #291 decision 12, ADR-0054). Saying so here, before the stored
     // draft is read, gives that one reason, whatever shape the draft is in.
-    // A legacy approval keeps its own rule below.
+    // An approval in the older format (canonical-json.v1) is refused the
+    // same way. That format cannot run the checks the current format runs,
+    // and only code from before the v2 rollout made it, so the person
+    // approves again (#447, ADR-0073).
     if (
-      approval.fingerprint.serializationVersion !==
-        legacyContentSerializationVersion &&
+      approval.fingerprint.serializationVersion ===
+        legacyContentSerializationVersion ||
       approval.fingerprint.schemaVersion !== currentSchemaVersion
     ) {
       throw new ContentApprovalInvalidError("approval_stale");
     }
-    const revision =
-      approval.fingerprint.serializationVersion ===
-      "foundry.site-definition.canonical-json.v1"
-        ? await requireBoundRevision(
-            approval.workspaceId,
-            approval.revision,
-          )
-        : await requireExactRevision(
-            approval.workspaceId,
-            approval.revision,
-          );
-    if (
-      approval.fingerprint.serializationVersion ===
-      "foundry.site-definition.canonical-json.v1"
-    ) {
-      const serializedDefinition = serializePublishedSiteDefinition(
-        revision.definition,
-      );
-      if (
-        !(await approvalChannelConfigurationMatches(approval)) ||
-        approval.fingerprint.contentHash !==
-          (await hashPublishedSiteDefinition(revision.definition)) ||
-        approval.fingerprint.artifactHash !==
-          (await sha256Text(serializedDefinition)) ||
-        approval.fingerprint.schemaVersion !==
-          revision.definition.schemaVersion ||
-        approval.fingerprint.rendererVersion !==
-          revision.inputs.rendererVersion ||
-        approval.fingerprint.productionBase !==
-          revision.inputs.productionBase
-      ) {
-        throw new ContentApprovalInvalidError("approval_stale");
-      }
-    } else {
-      if (!(await approvalChannelConfigurationMatches(approval))) {
-        throw new ContentApprovalInvalidError("approval_stale");
-      }
-      const fingerprint = await createContentApprovalFingerprint(
-        revision,
-        approval.fingerprint.channelConfigurationHash,
-        approval.fingerprint.channel,
-        approval.fingerprint.serializationVersion,
-        isDefinition,
-        approval.fingerprint.serializationVersion === contentSerializationVersion
-          ? await publicationDates?.(revision)
-          : undefined,
-        pageComponents,
-      );
-      if (fingerprint.value !== approval.fingerprint.value) {
-        throw new ContentApprovalInvalidError("approval_stale");
-      }
+    const revision = await requireExactRevision(
+      approval.workspaceId,
+      approval.revision,
+    );
+    if (!(await approvalChannelConfigurationMatches(approval))) {
+      throw new ContentApprovalInvalidError("approval_stale");
+    }
+    const fingerprint = await createContentApprovalFingerprint(
+      revision,
+      approval.fingerprint.channelConfigurationHash,
+      approval.fingerprint.channel,
+      approval.fingerprint.serializationVersion,
+      isDefinition,
+      approval.fingerprint.serializationVersion === contentSerializationVersion
+        ? await publicationDates?.(revision)
+        : undefined,
+      pageComponents,
+    );
+    if (fingerprint.value !== approval.fingerprint.value) {
+      throw new ContentApprovalInvalidError("approval_stale");
     }
     if (requestedBy !== undefined && requestedBy.trim() === "") {
       throw new ContentApprovalInvalidError("approval_not_found");

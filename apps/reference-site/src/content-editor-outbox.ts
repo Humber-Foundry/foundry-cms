@@ -528,10 +528,28 @@ export function createContentEditorOutboxController(
     acknowledge: (
       revision: number,
       edits: ReadonlyArray<StaleRecoveryEdit>,
-    ) =>
-      edits.length === 0
-        ? serialize(() => driver.clear(storageId))
-        : record(revision, edits),
+    ): Promise<void> =>
+      outboxRecordSize({ edits }) > maximumRecoveryEdits
+        ? Promise.reject(new Error("content_editor_outbox_too_large"))
+        : serialize(async () => {
+            // A late answer is for an older revision than the record this
+            // tab wrote after a newer revision arrived. It must not clear
+            // that record or move it back: the record holds the owner's
+            // unsaved text on the newer revision (#456).
+            const stored = await driver.read(storageId);
+            if (
+              stored !== null &&
+              stored.workspaceId === storageId &&
+              stored.baseRevision > revision
+            ) {
+              return;
+            }
+            if (edits.length === 0) {
+              await driver.clear(storageId);
+              return;
+            }
+            await driver.write({ workspaceId: storageId, baseRevision: revision, edits });
+          }),
     clear: () => serialize(() => driver.clear(storageId)),
   });
 }

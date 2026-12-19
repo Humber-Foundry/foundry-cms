@@ -40,6 +40,7 @@ import {
   type McpConnectionGrant,
   type McpConnectionPrincipal,
   type McpExecutionContext,
+  type McpInvocationAuditChoice,
   type McpReadAuditEvent,
 } from "./mcp-read";
 
@@ -58,7 +59,6 @@ type McpPublicationApplicationBase = Readonly<{
     requiredScopes: ReadonlyArray<string>;
     successfulScopesEvaluated?: () => ReadonlyArray<string>;
     context: McpExecutionContext;
-    joinedAudit?: boolean;
     recordJoinedFailure?: (
       audit: McpReadAuditEvent,
       error: McpReadError,
@@ -67,7 +67,7 @@ type McpPublicationApplicationBase = Readonly<{
       context: McpExecutionContext,
       audit: McpReadAuditEvent,
     ): Promise<Result>;
-  }): Promise<unknown>;
+  } & McpInvocationAuditChoice): Promise<unknown>;
   loadConnection(
     principal: McpConnectionPrincipal,
     context: McpExecutionContext,
@@ -915,6 +915,7 @@ export function createMcpPublicationApplication({
         requiredScopes: [requiredScope],
         successfulScopesEvaluated: () => scopesEvaluated,
         context,
+        changesStoredData: false,
         async run(execution) {
           const workspaceId = createContentWorkspaceId(
             input.workspaceId,
