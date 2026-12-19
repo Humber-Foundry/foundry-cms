@@ -1115,6 +1115,25 @@ export const bulkSendEarlierAttemptNotRuledOutSentence =
   "This campaign was not sent, because an earlier attempt to send it may have gone out. Sending it now could send it twice. Check the earlier attempt in your email provider's account. Try the send again later. It is sent only when the provider shows that the earlier attempt did not go out.";
 
 /**
+ * False when the Owner's words for a stopped send name a reason that a retry
+ * of the same send cannot fix: a link that cannot open, an approving owner
+ * who lost access, or a campaign changed while the send was prepared. Only a
+ * new approval and a new send can fix those, so a screen shows no retry
+ * button for them. Any other reason, including an earlier attempt that may
+ * have gone out, is true (#440).
+ */
+export function bulkSendRetryCanHelp(ownerReason: string | null): boolean {
+  if (ownerReason === null) return true;
+  return !(
+    ownerReason === bulkSendLinkCannotOpenSentence ||
+    ownerReason ===
+      `${bulkSendProviderConfirmedNotSentSentence} ${bulkSendLinkCannotOpenSentence}` ||
+    ownerReason === bulkSendOwnerRevokedSentence ||
+    ownerReason === bulkSendRevisionChangedSentence
+  );
+}
+
+/**
  * Refuse a stored revision that still holds a link that starts with `/`.
  * Approval, scheduling and a send now refuse it while the Owner is present;
  * the bulk send ends the operation as `blocked` instead (ADR-0071).

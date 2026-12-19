@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import {
+  bulkSendRetryCanHelp,
   campaignTestRecipientLimit,
   type HumanRole,
 } from "@humber-foundry/application";
@@ -482,7 +483,10 @@ export function CampaignSendFlow({
                 Attempt {sendOperation.attempt}, last changed{" "}
                 {report.sendOperationUpdatedAtText}.
               </p>
-              {stage === "failed" && isOwner ? (
+              {/* A button that cannot succeed does not show (#440). */}
+              {stage === "failed" &&
+              isOwner &&
+              bulkSendRetryCanHelp(sendOperation.detail) ? (
                 <button
                   type="button"
                   className="dash-button dash-button-plain"
