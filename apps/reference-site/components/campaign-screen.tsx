@@ -26,6 +26,7 @@ import { CampaignSendFlow } from "./campaign-send-flow";
 import type { EditorMediaContext } from "./change-photo-field";
 import { ConnectionStatus } from "./connection-status";
 import { EmailComposer } from "./email-composer";
+import { LanguageSwitch } from "./language-switch";
 
 /**
  * One saved email, on its own screen (#237): how it looks, the four steps
@@ -62,6 +63,7 @@ export function CampaignScreen({
   const [testProblem, setTestProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<CampaignSendReport | null>(null);
+
   const { delivery, senderDetails, senderDetailsMissing } =
     useCampaignReadiness();
   const campaignId = revision.campaignId;
@@ -123,7 +125,12 @@ export function CampaignScreen({
       const say =
         command.action === "request_test" ? setTestProblem : setMessage;
       if (!response.ok) {
-        say(refusalMessage(refusalCodeIn(body)));
+        say(
+          refusalMessage(
+            refusalCodeIn(body),
+            report?.rendered.languages.length ?? 1,
+          ),
+        );
       } else if (
         command.action === "request_test" &&
         body?.state !== "accepted"
@@ -177,11 +184,7 @@ export function CampaignScreen({
             </section>
           ) : (
             <>
-              <CampaignEmailPreview
-                html={report.rendered.html.bytes}
-                text={report.rendered.text.bytes}
-                contentId={report.rendered.html.fingerprint}
-              />
+              <CampaignPreviewInLanguages rendered={report.rendered} />
               <CampaignSendFlow
                 report={report}
                 delivery={delivery}
@@ -204,5 +207,39 @@ export function CampaignScreen({
       )}
       {message === "" ? null : <p role="status">{message}</p>}
     </section>
+  );
+}
+
+/**
+ * The email preview with one exact email per language that has one
+ * (ADR-0071). The switch draws that language's own bytes. A language with
+ * missing translations has no email of its own, so it is not offered.
+ */
+function CampaignPreviewInLanguages({
+  rendered,
+}: {
+  rendered: CampaignSendReport["rendered"];
+}) {
+  const [chosen, setChosen] = useState(rendered.defaultLanguage);
+  const shown =
+    rendered.languages.find(({ language }) => language === chosen) ?? {
+      language: rendered.defaultLanguage,
+      html: rendered.html,
+      text: rendered.text,
+    };
+  return (
+    <>
+      <LanguageSwitch
+        languages={rendered.languages.map(({ language }) => language)}
+        current={shown.language}
+        onSwitch={setChosen}
+        verb="Show"
+      />
+      <CampaignEmailPreview
+        html={shown.html.bytes}
+        text={shown.text.bytes}
+        contentId={shown.html.fingerprint}
+      />
+    </>
   );
 }

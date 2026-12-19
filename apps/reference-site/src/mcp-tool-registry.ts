@@ -1453,6 +1453,16 @@ const campaignShareImageSchema = {
   ],
 } as const;
 
+/**
+ * The language a campaign's text is written or read in (ADR-0071). Absent
+ * means the default language. A new campaign takes the default only.
+ */
+const campaignLanguageInputSchema = {
+  ...languageTagSchema,
+  description:
+    "The language of the text. Absent means the site's default language.",
+} as const;
+
 const campaignEditableProperties = {
   subject: { type: "string", minLength: 1, maxLength: 200 },
   previewText: { type: "string", minLength: 1, maxLength: 1_000 },
@@ -1494,6 +1504,28 @@ const campaignDocumentResult = {
   type: "object",
   additionalProperties: false,
   properties: {
+    language: languageTagSchema,
+    languages: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        default: languageTagSchema,
+        available: { type: "array", items: languageTagSchema, minItems: 1 },
+      },
+      required: ["default", "available"],
+    },
+    missingFields: {
+      type: "array",
+      items: {
+        enum: [
+          "subject",
+          "previewText",
+          "headerImage.alt",
+          "callToAction.label",
+          "emailContent",
+        ],
+      },
+    },
     campaignId: campaignIdSchema,
     version: { type: "integer", minimum: 1 },
     lifecycleState: { const: "draft" },
@@ -1517,6 +1549,9 @@ const campaignDocumentResult = {
     createdAt: { type: "string", format: "date-time" },
   },
   required: [
+    "language",
+    "languages",
+    "missingFields",
     "campaignId",
     "version",
     "lifecycleState",
@@ -1697,9 +1732,29 @@ const campaignStatusResult = {
             recipientCount: {
               anyOf: [{ type: "integer", minimum: 0 }, { type: "null" }],
             },
+            recipientCountByLanguage: {
+              anyOf: [
+                {
+                  type: "object",
+                  propertyNames: languageTagSchema,
+                  additionalProperties: { type: "integer", minimum: 0 },
+                },
+                { type: "null" },
+              ],
+            },
+            reason: {
+              anyOf: [{ type: "string", minLength: 1 }, { type: "null" }],
+            },
             updatedAt: { type: "string", format: "date-time" },
           },
-          required: ["state", "attempt", "recipientCount", "updatedAt"],
+          required: [
+            "state",
+            "attempt",
+            "recipientCount",
+            "recipientCountByLanguage",
+            "reason",
+            "updatedAt",
+          ],
         },
       ],
     },
@@ -2927,6 +2982,7 @@ const descriptors = {
       additionalProperties: false,
       properties: {
         idempotencyKey: idempotencyKeySchema,
+        language: campaignLanguageInputSchema,
         ...campaignEditableProperties,
       },
       required: [
@@ -2953,6 +3009,7 @@ const descriptors = {
         campaignId: campaignIdSchema,
         expectedVersion: { type: "integer", minimum: 1 },
         idempotencyKey: idempotencyKeySchema,
+        language: campaignLanguageInputSchema,
         ...campaignEditableProperties,
       },
       required: [
@@ -2973,12 +3030,13 @@ const descriptors = {
   "foundry.campaign.get": {
     name: "foundry.campaign.get",
     description:
-      "Read a campaign's editable content and metadata, without audience or recipient data.",
+      "Read a campaign's editable content and metadata in one of its languages, without audience or recipient data.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         campaignId: campaignIdSchema,
+        language: campaignLanguageInputSchema,
       },
       required: ["campaignId"],
     },
@@ -3663,9 +3721,10 @@ export function createMcpToolRegistry(application: McpReadApplication) {
             "callToAction",
             "emailContent",
           ],
-          ["headerImage", "shareImage"],
+          ["headerImage", "shareImage", "language"],
         ) &&
-        validIdempotencyKey(input.idempotencyKey)
+        validIdempotencyKey(input.idempotencyKey) &&
+        (input.language === undefined || isLanguageTag(input.language))
           ? parseCampaignEditable(input)
           : null;
       if (editable === null || !isRecord(input)) {
@@ -3681,6 +3740,9 @@ export function createMcpToolRegistry(application: McpReadApplication) {
         principal,
         {
           idempotencyKey: input.idempotencyKey as string,
+          ...(input.language === undefined
+            ? {}
+            : { language: input.language as string }),
           ...editable,
         },
         context,
@@ -3700,9 +3762,10 @@ export function createMcpToolRegistry(application: McpReadApplication) {
             "callToAction",
             "emailContent",
           ],
-          ["headerImage", "shareImage"],
+          ["headerImage", "shareImage", "language"],
         ) &&
         validIdempotencyKey(input.idempotencyKey) &&
+        (input.language === undefined || isLanguageTag(input.language)) &&
         Number.isSafeInteger(input.expectedVersion) &&
         (input.expectedVersion as number) >= 1
           ? parseCampaignEditable(input)
@@ -3725,6 +3788,9 @@ export function createMcpToolRegistry(application: McpReadApplication) {
           campaignId,
           expectedVersion: input.expectedVersion as number,
           idempotencyKey: input.idempotencyKey as string,
+          ...(input.language === undefined
+            ? {}
+            : { language: input.language as string }),
           ...editable,
         },
         context,
@@ -3732,10 +3798,12 @@ export function createMcpToolRegistry(application: McpReadApplication) {
     },
     "foundry.campaign.get": async (principal, input, context) => {
       const campaignId =
-        isRecord(input) && hasExactKeys(input, ["campaignId"])
+        isRecord(input) &&
+        hasExactKeys(input, ["campaignId"], ["language"]) &&
+        (input.language === undefined || isLanguageTag(input.language))
           ? parseCampaignId(input.campaignId)
           : null;
-      if (campaignId === null) {
+      if (campaignId === null || !isRecord(input)) {
         return application.rejectInvalidInput(
           principal,
           "foundry.campaign.get",
@@ -3744,7 +3812,16 @@ export function createMcpToolRegistry(application: McpReadApplication) {
           [mcpCampaignDraftScope],
         );
       }
-      return application.getCampaign!(principal, { campaignId }, context);
+      return application.getCampaign!(
+        principal,
+        {
+          campaignId,
+          ...(input.language === undefined
+            ? {}
+            : { language: input.language as string }),
+        },
+        context,
+      );
     },
     "foundry.campaign.request_test": async (principal, input, context) => {
       const campaignId =

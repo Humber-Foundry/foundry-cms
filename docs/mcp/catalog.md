@@ -183,7 +183,7 @@ Annotations are shown as
 | `foundry.publication.cancel` | `F / T / T / T` | Cancel one active publication schedule. |
 | `foundry.campaign.create` | `F / F / T / F` | Prepare a new standalone campaign as an independent draft revision. |
 | `foundry.campaign.edit` | `F / F / T / F` | Edit a campaign into a new immutable revision under optimistic concurrency. |
-| `foundry.campaign.get` | `T / - / - / F` | Read a campaign's editable content and metadata, without audience or recipient data. |
+| `foundry.campaign.get` | `T / - / - / F` | Read a campaign's editable content and metadata in one of its languages, without audience or recipient data. |
 | `foundry.campaign.request_test` | `F / F / T / T` | Request a test delivery to the Owner-configured verified recipients. The agent selects no recipients. |
 | `foundry.campaign.test_readiness` | `T / - / - / F` | Read whether a campaign's test delivery and Owner confirmation are current. |
 | `foundry.campaign.list` | `T / - / - / F` | List this site's campaigns with their subject and current version, without audience or recipient data. |

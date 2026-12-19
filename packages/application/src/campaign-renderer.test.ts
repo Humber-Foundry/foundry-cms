@@ -111,13 +111,16 @@ describe("campaign header image", () => {
 
     // An inbox builds its preview from the first text in the body, so the
     // preview line must come before anything else.
-    expect(rendered.html.bytes.indexOf("What changed this month.")).toBeLessThan(
-      rendered.html.bytes.indexOf("<img"),
-    );
+    expect(
+      rendered.html.bytes.indexOf("What changed this month."),
+    ).toBeLessThan(rendered.html.bytes.indexOf("<img"));
   });
 
   it("renders no image markup when the campaign has no header image", async () => {
-    const rendered = await renderCampaignRevision(buildRevision(buildInput()), 2);
+    const rendered = await renderCampaignRevision(
+      buildRevision(buildInput()),
+      2,
+    );
 
     expect(rendered.html.bytes).not.toContain("og:image");
     expect(rendered.html.bytes).not.toContain("<img");
@@ -248,7 +251,9 @@ describe("campaign share image", () => {
       2,
     );
 
-    expect(withThumb.campaignFingerprint).toBe(withoutThumb.campaignFingerprint);
+    expect(withThumb.campaignFingerprint).toBe(
+      withoutThumb.campaignFingerprint,
+    );
   });
 
   it("makes a gallery reference absolute against the canonical origin", () => {
@@ -361,6 +366,140 @@ describe("share image carried from a post", () => {
   });
 
   it("carries nothing when the post has no share image", () => {
-    expect(campaignShareImageFromPost(null, "https://harbour.example")).toBeNull();
+    expect(
+      campaignShareImageFromPost(null, "https://harbour.example"),
+    ).toBeNull();
+  });
+});
+
+describe("campaign links", () => {
+  function bodyWithLink(href: string): CampaignEditableInput["emailContent"] {
+    return {
+      version: "1.0.0",
+      type: "document",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", text: "See ", marks: [] },
+            {
+              type: "text",
+              text: "the notice",
+              marks: [{ type: "link", href }],
+            },
+          ],
+        },
+        {
+          type: "bulletList",
+          children: [
+            {
+              type: "listItem",
+              children: [
+                {
+                  type: "paragraph",
+                  children: [
+                    {
+                      type: "text",
+                      text: "listed",
+                      marks: ["bold", { type: "link", href }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    } as CampaignEditableInput["emailContent"];
+  }
+
+  it("makes a call-to-action address on the site absolute in the HTML and text parts", async () => {
+    const rendered = await renderCampaignRevision(
+      buildRevision(
+        buildInput({
+          callToAction: { label: "Read more", href: "/en/blog/harbour-news" },
+        }),
+        "https://harbour.example",
+      ),
+      2,
+    );
+
+    expect(rendered.html.bytes).toContain(
+      'href="https://harbour.example/en/blog/harbour-news"',
+    );
+    expect(rendered.text.bytes).toContain(
+      "https://harbour.example/en/blog/harbour-news",
+    );
+    expect(rendered.html.bytes).not.toContain('href="/');
+  });
+
+  it("makes a body link on the site absolute in every block that holds text", () => {
+    const authored = validateCampaignInput(
+      buildInput({ emailContent: bodyWithLink("/en/notices") }),
+      channelConfiguration,
+      "https://harbour.example",
+    );
+
+    expect(JSON.stringify(authored.emailContent)).not.toContain('"href":"/');
+    expect(
+      JSON.stringify(authored.emailContent).match(
+        /"href":"https:\/\/harbour\.example\/en\/notices"/gu,
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("keeps an absolute call-to-action and body link byte-identical", async () => {
+    const input = buildInput({
+      callToAction: { label: "Read", href: "https://example.com/update?a=1" },
+      emailContent: bodyWithLink("https://example.com/notice#top"),
+    });
+    const withOrigin = await renderCampaignRevision(
+      buildRevision(input, "https://harbour.example"),
+      2,
+    );
+    const withoutOrigin = await renderCampaignRevision(buildRevision(input), 2);
+
+    expect(
+      validateCampaignInput(input, channelConfiguration, "").callToAction,
+    ).toEqual(input.callToAction);
+    expect(
+      validateCampaignInput(input, channelConfiguration, "").emailContent,
+    ).toEqual(input.emailContent);
+    expect(withOrigin.html.bytes).toBe(withoutOrigin.html.bytes);
+    expect(withOrigin.campaignFingerprint).toBe(
+      withoutOrigin.campaignFingerprint,
+    );
+  });
+
+  it("refuses a call-to-action address on the site when the site has no address", () => {
+    expect(() =>
+      validateCampaignInput(
+        buildInput({ callToAction: { label: "Read", href: "/en/blog/x" } }),
+        channelConfiguration,
+        "",
+      ),
+    ).toThrow("campaign_link_needs_site_address");
+  });
+
+  it("refuses a body link on the site when the site has no address", () => {
+    expect(() =>
+      validateCampaignInput(
+        buildInput({ emailContent: bodyWithLink("/en/notices") }),
+        channelConfiguration,
+        "",
+      ),
+    ).toThrow("campaign_link_needs_site_address");
+  });
+
+  it("keeps a link to a place in the same email as written", () => {
+    const authored = validateCampaignInput(
+      buildInput({ emailContent: bodyWithLink("#details") }),
+      channelConfiguration,
+      "",
+    );
+
+    expect(JSON.stringify(authored.emailContent)).toContain(
+      '"href":"#details"',
+    );
   });
 });

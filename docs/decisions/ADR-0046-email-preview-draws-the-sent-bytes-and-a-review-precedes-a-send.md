@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-22
+- **Amended by:** [ADR-0071](ADR-0071-one-campaign-revision-gives-one-email-per-complete-language.md)
+  (one email per complete language, 2026-12-15)
 - **Follows:** [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md),
   [ADR-0014](ADR-0014-campaign-images.md),
   [ADR-0030](ADR-0030-campaign-channel-configuration-is-a-value.md),

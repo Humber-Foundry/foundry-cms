@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createRichTextDocumentFromPlainText,
@@ -7,6 +7,7 @@ import {
 
 import { createInMemoryCampaignBulkStateStore } from "./in-memory-campaign-bulk-state-store";
 import {
+  campaignBulkStateReport,
   CampaignBulkDeliveryError,
   createCampaignBulkDeliveryApplication,
   type CampaignBulkAudienceRecipient,
@@ -14,6 +15,7 @@ import {
   type CampaignBulkAuditEvent,
   type CampaignBulkDeliveryAdapter,
   type CampaignBulkProviderRequest,
+  type CampaignBulkSendOperation,
   type CampaignBulkSource,
 } from "./campaign-bulk-delivery";
 import { renderCampaignRevision } from "./campaign-renderer";
@@ -969,7 +971,8 @@ describe("campaign bulk delivery", () => {
       state: "provider_queued",
     });
     expect(requests).toHaveLength(1);
-    expect(requests[0]!.recipients).toEqual([recipient]);
+    // The snapshot keeps each recipient's email language (ADR-0071).
+    expect(requests[0]!.recipients).toEqual([{ ...recipient, language: "en" }]);
     expect(requests[0]!.sendArtifact.recipientCount).toBe(1);
     // A replacement audience gets its own commit; the superseded one is kept.
     expect(new Set(commits).size).toBe(2);
@@ -1810,5 +1813,506 @@ describe("bulk delivery without the sender details", () => {
     await expect(
       application.queries.campaignState({ actor: owner, campaignId }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe("a bulk send in more than one language (ADR-0071)", () => {
+  async function bilingualSource(
+    frenchBody: boolean = true,
+  ): Promise<CampaignBulkSource> {
+    const base = await source();
+    const french = {
+      subject: { value: "Mise à jour exacte", basis: "Exact tested update" },
+      previewText: {
+        value: "Le message exact testé.",
+        basis: "The exact tested message.",
+      },
+      "callToAction.label": { value: "Lire", basis: "Read" },
+      ...(frenchBody
+        ? {
+            emailContent: {
+              value: createRichTextDocumentFromPlainText("Corps exact"),
+              basis: base.revision.emailContent,
+            },
+          }
+        : {}),
+    };
+    const revision = {
+      ...base.revision,
+      languages: { default: "en", available: ["en", "fr"] },
+      emailStrings: {
+        en: { unsubscribe: "Unsubscribe" },
+        fr: { unsubscribe: "Se désabonner" },
+      },
+      translations: { fr: french },
+    };
+    const rendered = await renderCampaignRevision(revision, 1);
+    return {
+      ...base,
+      revision,
+      evidence: {
+        ...base.evidence!,
+        campaignFingerprint: rendered.campaignFingerprint,
+        htmlFingerprint: rendered.html.fingerprint,
+        textFingerprint: rendered.text.fingerprint,
+      },
+    };
+  }
+
+  const french = {
+    subscriberId: "subscriber-2",
+    identityKey: "c".repeat(64),
+    address: "french@example.test",
+    preferredLanguage: "fr",
+  };
+  const german = {
+    subscriberId: "subscriber-3",
+    identityKey: "d".repeat(64),
+    address: "german@example.test",
+    preferredLanguage: "de",
+  };
+
+  async function sendToEveryone(loadSource: () => Promise<CampaignBulkSource>) {
+    const audience = [recipient, french, german];
+    const { application, activeSubscribers, providerRequests } = fixture({
+      knownRecipients: audience,
+      resolveAudience: () => audience,
+      loadSource,
+    });
+    activeSubscribers.add(french.subscriberId);
+    activeSubscribers.add(german.subscriberId);
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-bilingual-send",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const sent = await application.scheduler.execute(requested.operation.id);
+    return { sent, providerRequests };
+  }
+
+  it("gives each recipient the email in their language, and the default language to everyone else", async () => {
+    const { sent, providerRequests } = await sendToEveryone(() =>
+      bilingualSource(),
+    );
+
+    expect(sent.state).toBe("provider_queued");
+    expect(
+      providerRequests[0]!.recipients.map(({ address, language }) => ({
+        address,
+        language,
+      })),
+    ).toEqual([
+      { address: "subscriber@example.test", language: "en" },
+      { address: "french@example.test", language: "fr" },
+      { address: "german@example.test", language: "en" },
+    ]);
+    // Only the resolved language is kept, never the stored preference.
+    expect(JSON.stringify(sent.audienceSnapshot)).not.toContain(
+      "preferredLanguage",
+    );
+  });
+
+  it("commits every language's email in one artifact with only the total recipient count", async () => {
+    const { sent } = await sendToEveryone(() => bilingualSource());
+    const artifact = sent.sendArtifact!;
+
+    expect(artifact.version).toBe("foundry.campaign-bulk-send-artifact.v3");
+    expect(artifact.recipientCount).toBe(3);
+    expect(artifact.defaultLanguage).toBe("en");
+    expect(artifact.subject).toBe("Exact tested update");
+    expect(artifact.languages).toHaveLength(1);
+    expect(Object.keys(artifact.languages![0]!).sort()).toEqual([
+      "htmlContent",
+      "htmlFingerprint",
+      "language",
+      "subject",
+      "textContent",
+      "textFingerprint",
+    ]);
+    expect(artifact.languages![0]).toMatchObject({
+      language: "fr",
+      subject: "Mise à jour exacte",
+    });
+    expect(artifact.languages![0]!.htmlContent).toContain('<html lang="fr">');
+  });
+
+  it("keeps a recipient's language on the snapshot recipient only: not in the Git artifact, an audit event or a log line", async () => {
+    const committed: string[] = [];
+    const audience = [recipient, french, german];
+    const { application, activeSubscribers, audits } = fixture({
+      knownRecipients: audience,
+      resolveAudience: () => audience,
+      loadSource: () => bilingualSource(),
+      artifactPublisher: {
+        async publish({ bytes }) {
+          committed.push(bytes);
+          return { outcome: "committed", commitSha: "b".repeat(40) };
+        },
+        async reconcile() {
+          return { outcome: "not_found" };
+        },
+      },
+    });
+    activeSubscribers.add(french.subscriberId);
+    activeSubscribers.add(german.subscriberId);
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map(
+      (method) => vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      const authorized = await authorize(application);
+      const requested = await application.commands.sendNow({
+        actor: owner,
+        requestId: "bulk-bilingual-language-places",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+      });
+      const sent = await application.scheduler.execute(requested.operation.id);
+
+      // The snapshot recipient is the one place the language is stored.
+      expect(
+        sent.audienceSnapshot!.recipients.map(({ subscriberId, language }) => ({
+          subscriberId,
+          language,
+        })),
+      ).toEqual([
+        { subscriberId: recipient.subscriberId, language: "en" },
+        { subscriberId: french.subscriberId, language: "fr" },
+        { subscriberId: german.subscriberId, language: "en" },
+      ]);
+
+      // The Git artifact holds each language's email and the total count. It
+      // names no recipient, so it cannot pair a person with a language.
+      expect(committed).toHaveLength(1);
+      expect(JSON.parse(committed[0]!)).toEqual(sent.sendArtifact);
+      for (const person of audience) {
+        expect(committed[0]).not.toContain(person.address);
+        expect(committed[0]).not.toContain(person.subscriberId);
+        expect(committed[0]).not.toContain(person.identityKey);
+      }
+      expect(committed[0]).not.toContain("recipients");
+      expect(committed[0]).not.toContain("preferredLanguage");
+
+      // No audit event and no log line is written on a send that succeeds.
+      expect(audits).toEqual([]);
+      for (const log of logs) expect(log).not.toHaveBeenCalled();
+    } finally {
+      for (const log of logs) log.mockRestore();
+    }
+  });
+
+  it("sends the default email to a language that is not complete", async () => {
+    const { providerRequests, sent } = await sendToEveryone(() =>
+      bilingualSource(false),
+    );
+
+    expect(
+      providerRequests[0]!.recipients.every(({ language }) => language === "en"),
+    ).toBe(true);
+    expect(sent.sendArtifact!.languages).toEqual([]);
+  });
+
+  it("gives a campaign in one language the default language for every recipient", async () => {
+    const { providerRequests, sent } = await sendToEveryone(source);
+
+    expect(
+      providerRequests[0]!.recipients.map(({ language }) => language),
+    ).toEqual(["en", "en", "en"]);
+    expect(sent.sendArtifact!.languages).toEqual([]);
+  });
+});
+
+describe("the bulk state report counts recipients per language (ADR-0071)", () => {
+  function operationWith(
+    recipients: ReadonlyArray<Readonly<{ language?: string }>>,
+    defaultLanguage?: string,
+  ) {
+    return {
+      id: "operation-304",
+      state: "sent",
+      attempt: 1,
+      scheduledInstant: null,
+      detail: null,
+      updatedAt: "2026-12-15T07:00:00.000Z",
+      audienceSnapshot: {
+        recipientCount: recipients.length,
+        recipients: recipients.map((recipient, index) => ({
+          subscriberId: `subscriber-${index}`,
+          identityKey: index.toString(16).padStart(64, "0"),
+          address: `reader-${index}@example.test`,
+          ...recipient,
+        })),
+      },
+      sendArtifact:
+        defaultLanguage === undefined ? null : { defaultLanguage },
+    } as unknown as CampaignBulkSendOperation;
+  }
+
+  it("gives the exact count of each language, and no address", () => {
+    const report = campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: operationWith(
+        [{ language: "en" }, { language: "fr" }, { language: "fr" }],
+        "en",
+      ),
+    });
+
+    expect(report.sendOperation?.recipientCount).toBe(3);
+    expect(report.sendOperation?.recipientCountByLanguage).toEqual({
+      en: 1,
+      fr: 2,
+    });
+    expect(JSON.stringify(report)).not.toContain("@example.test");
+  });
+
+  it("counts a recipient saved before #304 in the default language", () => {
+    const report = campaignBulkStateReport({
+      authorization: null,
+      schedule: null,
+      operation: operationWith([{}, {}]),
+    });
+
+    expect(report.sendOperation?.recipientCountByLanguage).toEqual({ en: 2 });
+  });
+});
+
+describe("a stored revision with a link that cannot open in an email (ADR-0071)", () => {
+  const notSentSentence =
+    "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
+  const resolvedTime = {
+    localDateTime: "2026-08-01T00:10:00",
+    ianaTimeZone: "UTC",
+    utcOffsetChoice: "+00:00",
+    executeAtUtc: "2026-08-01T00:10:00.000Z",
+    timeZoneDatabaseVersion: "2026a",
+  } as const;
+
+  /**
+   * The tested source with a call-to-action address that starts with `/`, as
+   * a revision saved before #304 can hold. The test evidence is unchanged,
+   * so only the link check can refuse it.
+   */
+  async function sourceWithSitePathLink(): Promise<CampaignBulkSource> {
+    const tested = await source();
+    return {
+      ...tested,
+      revision: {
+        ...tested.revision,
+        callToAction: { label: "Read", href: "/en/read" },
+      },
+    };
+  }
+
+  function publisherSpy() {
+    const published: string[] = [];
+    const publisher: CampaignBulkArtifactPublisher = {
+      async publish({ operationId }) {
+        published.push(operationId);
+        return { outcome: "committed", commitSha: "b".repeat(40) };
+      },
+      async reconcile() {
+        return { outcome: "not_found" };
+      },
+    };
+    return { published, publisher };
+  }
+
+  it("refuses the approval and saves no authorization", async () => {
+    const { application, providerRequests } = fixture({
+      loadSource: () => sourceWithSitePathLink(),
+    });
+
+    await expect(authorize(application)).rejects.toMatchObject({
+      code: "campaign_link_cannot_open",
+    });
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.authorization).toBeNull();
+    expect(providerRequests).toHaveLength(0);
+  });
+
+  it("refuses a schedule and a send now, and creates no schedule or send", async () => {
+    let linkCannotOpen = false;
+    const { application, providerRequests } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+    });
+    const authorized = await authorize(application);
+    linkCannotOpen = true;
+
+    await expect(
+      application.commands.activateSchedule({
+        actor: owner,
+        requestId: "bulk-schedule-link-0001",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+        resolvedTime,
+      }),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    await expect(
+      application.commands.sendNow({
+        actor: owner,
+        requestId: "bulk-send-now-link-0001",
+        campaignId,
+        authorizationId: authorized.authorization.id,
+      }),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.schedule).toBeNull();
+    expect(state.sendOperation).toBeNull();
+    expect(providerRequests).toHaveLength(0);
+  });
+
+  it("still reconciles an opened attempt to its real outcome, and sends nothing new", async () => {
+    let linkCannotOpen = false;
+    let sends = 0;
+    const { application } = fixture({
+      providerCampaignId: "provider-campaign-opened",
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-opened",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          return {
+            outcome: "verified",
+            providerCampaignId: "provider-campaign-opened",
+            providerMessageIds: ["provider-message-opened"],
+            facts: [],
+          };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-opened-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    expect(opened.state).toBe("ambiguous");
+    // The stored revision is read with a link that cannot open from here on.
+    linkCannotOpen = true;
+
+    const reconciled = await application.scheduler.execute(opened.id);
+
+    // The provider's answer is recorded. Delivery events then finish it.
+    expect(reconciled).toMatchObject({
+      state: "ambiguous",
+      providerCampaignId: "provider-campaign-opened",
+      providerVerification: {
+        providerMessageIds: ["provider-message-opened"],
+      },
+    });
+    expect(sends).toBe(1);
+  });
+
+  it("makes no new provider request for an opened attempt the provider never got", async () => {
+    let linkCannotOpen = false;
+    let sends = 0;
+    const { application } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-52",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          return { outcome: "not_sent" };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-opened-0002",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    linkCannotOpen = true;
+
+    await expect(
+      application.scheduler.execute(opened.id),
+    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    expect(sends).toBe(1);
+  });
+
+  it("ends a send scheduled before the change as blocked, with words the Owner can read", async () => {
+    let linkCannotOpen = false;
+    const { published, publisher } = publisherSpy();
+    const { application, advanceTo, providerRequests } = fixture({
+      loadSource: () =>
+        linkCannotOpen ? sourceWithSitePathLink() : source(),
+      artifactPublisher: publisher,
+    });
+    const authorized = await authorize(application);
+    await application.commands.activateSchedule({
+      actor: owner,
+      requestId: "bulk-schedule-link-0002",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+      resolvedTime,
+    });
+    // The stored revision is read again when the send runs.
+    linkCannotOpen = true;
+    advanceTo("2026-08-01T00:11:00.000Z");
+    const claimed = await application.scheduler.claimDue();
+
+    const executed = await application.scheduler.execute(
+      claimed!.id,
+      claimed!.leaseToken,
+    );
+
+    expect(executed).toMatchObject({
+      state: "blocked",
+      detail: "bulk_send_link_cannot_open",
+      leaseToken: null,
+      audienceSnapshot: null,
+      sendArtifact: null,
+    });
+    expect(providerRequests).toHaveLength(0);
+    expect(published).toHaveLength(0);
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    expect(state.sendOperation).toMatchObject({
+      state: "blocked",
+      detail: notSentSentence,
+    });
+
+    // A retry of the same revision is refused the same way and sends nothing.
+    const retried = await application.commands.retrySend({
+      actor: owner,
+      requestId: "bulk-retry-link-0001",
+      campaignId,
+      operationId: claimed!.id,
+    });
+    expect(retried).toMatchObject({
+      state: "blocked",
+      detail: "bulk_send_link_cannot_open",
+    });
+    expect(providerRequests).toHaveLength(0);
+    expect(published).toHaveLength(0);
   });
 });

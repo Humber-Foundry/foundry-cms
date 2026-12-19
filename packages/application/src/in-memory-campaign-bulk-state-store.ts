@@ -409,6 +409,28 @@ export function createInMemoryCampaignBulkStateStore({
         }),
       );
     },
+    async recordPreparationRefusal({ operation, reason, now }) {
+      const current = operations.get(operation.id);
+      if (
+        current === undefined ||
+        operation.leaseToken === null ||
+        current.leaseToken !== operation.leaseToken ||
+        current.state !== "preparing" ||
+        current.providerSendProof !== null
+      ) {
+        throw new CampaignBulkDeliveryError("bulk_execution_lease_lost");
+      }
+      const recorded = Object.freeze({
+        ...current,
+        state: "blocked" as const,
+        detail: reason,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        updatedAt: now,
+      });
+      operations.set(operation.id, recorded);
+      return recorded;
+    },
     async beginProviderAttempt({
       operation,
       activeSubscriberIds: ids,

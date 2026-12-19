@@ -17,6 +17,7 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+import { campaignPreviewContentSecurityPolicy } from "./campaign-operations";
 import { CampaignScreen } from "./campaign-screen";
 
 declare module "vitest/browser" {
@@ -75,6 +76,12 @@ describe("one campaign's screen, browser acceptance", () => {
        * back to its first words has its first fingerprint again.
        */
       fingerprintFollowsSubject?: boolean;
+      /** A campaign with a complete French email (ADR-0071). */
+      bilingual?: boolean;
+      /** The count of people for each language, when not the usual one. */
+      recipientCountByLanguage?: Readonly<Record<string, number>>;
+      /** The verified test recipients, when not the owner alone. */
+      testRecipientIds?: ReadonlyArray<string>;
     } = {},
   ) {
     const campaign = {
@@ -124,35 +131,83 @@ describe("one campaign's screen, browser acceptance", () => {
       sendOperationUpdatedAtText: null as string | null,
     };
 
+    const englishHtml = {
+      channel: "html",
+      bytes:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+        "<title>September news</title></head><body><p>Preview</p>" +
+        "<h2><strong>News</strong></h2></body></html>",
+      fingerprint: "html-one",
+      schemaVersion: "1.8.0",
+      rendererVersion: revision.rendererVersion,
+    };
+    const englishText = {
+      channel: "text",
+      bytes: "News",
+      fingerprint: "text-one",
+      schemaVersion: "1.8.0",
+      rendererVersion: revision.rendererVersion,
+    };
+    const frenchHtml = {
+      channel: "html",
+      bytes:
+        '<!doctype html><html lang="fr"><head><meta charset="utf-8">' +
+        "<title>Nouvelles de septembre</title></head><body><p>Aperçu</p>" +
+        "<h2><strong>Nouvelles</strong></h2></body></html>",
+      fingerprint: "html-fr",
+      schemaVersion: "1.8.0",
+      rendererVersion: revision.rendererVersion,
+    };
+    const frenchText = {
+      channel: "text",
+      bytes: "Nouvelles",
+      fingerprint: "text-fr",
+      schemaVersion: "1.8.0",
+      rendererVersion: revision.rendererVersion,
+    };
+
     function report() {
       return {
         rendered: {
           campaignId: campaign.id,
           campaignRevisionId: revision.id,
           revisionNumber: 1,
-          html: {
-            channel: "html",
-            bytes:
-              '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-              "<title>September news</title></head><body><p>Preview</p>" +
-              "<h2><strong>News</strong></h2></body></html>",
-            fingerprint: "html-one",
-            schemaVersion: "1.8.0",
-            rendererVersion: revision.rendererVersion,
-          },
-          text: {
-            channel: "text",
-            bytes: "News",
-            fingerprint: "text-one",
-            schemaVersion: "1.8.0",
-            rendererVersion: revision.rendererVersion,
-          },
+          html: englishHtml,
+          text: englishText,
           campaignFingerprint: state.campaignFingerprint,
           eligibleSubscriberCount: 412,
+          defaultLanguage: "en",
+          languages: [
+            {
+              language: "en",
+              subject: revision.subject,
+              previewText: revision.previewText,
+              html: englishHtml,
+              text: englishText,
+            },
+            ...(options.bilingual === true
+              ? [
+                  {
+                    language: "fr",
+                    subject: "Nouvelles de septembre",
+                    previewText: "Aperçu",
+                    html: frenchHtml,
+                    text: frenchText,
+                  },
+                ]
+              : []),
+          ],
+          incompleteLanguages: options.bilingual === true ? ["de"] : [],
         },
         sendSummary: {
           campaignRevisionId: options.sendSummaryRevisionId ?? revision.id,
           recipientCount: 412,
+          recipientCountByLanguage:
+            options.recipientCountByLanguage ??
+            (options.bilingual === true ? { en: 400, fr: 12 } : { en: 412 }),
+          defaultLanguage: "en",
+          emailLanguages: options.bilingual === true ? ["en", "fr"] : ["en"],
+          incompleteLanguages: options.bilingual === true ? ["de"] : [],
           subject: revision.subject,
           senderName: "Example News",
           senderAddress: "news@example.test",
@@ -198,8 +253,9 @@ describe("one campaign's screen, browser acceptance", () => {
         },
         sendOperationUpdatedAtText: state.sendOperationUpdatedAtText,
         testRecipients: {
-          ids: ["membership-owner"],
-          yours: "membership-owner",
+          ids: options.testRecipientIds ?? ["membership-owner"],
+          yours:
+            options.testRecipientIds === undefined ? "membership-owner" : null,
         },
       };
     }
@@ -277,7 +333,7 @@ describe("one campaign's screen, browser acceptance", () => {
         return Response.json(report());
       },
     );
-    return { campaign, revision, commands, state };
+    return { campaign, revision, commands, state, report };
   }
 
   function mount(revision: CampaignRevision, role: "owner" | "editor") {
@@ -835,6 +891,32 @@ describe("one campaign's screen, browser acceptance", () => {
     );
   });
 
+  it("shows a send the link check stopped as a failed send with the Owner's words (ADR-0071)", async () => {
+    // The state report gives `blocked` and the sentence for
+    // `bulk_send_link_cannot_open` (campaignBulkStateReport).
+    const notSent =
+      "This campaign was not sent, because it has a link that cannot open " +
+      "in an email. It cannot be sent again. Make a new campaign to send " +
+      "this text.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000001",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: "2026-09-25T16:00:00.000Z",
+      recipientCount: null,
+      detail: notSent,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${notSent}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeDefined();
+  });
+
   it("tells an Editor which steps belong to the site owner", async () => {
     const server = fakeNewsletterServer();
     const host = mount(server.revision, "editor");
@@ -923,6 +1005,142 @@ describe("one campaign's screen, browser acceptance", () => {
       expect(buttonNamed(host, "Change the email")!.disabled).toBe(true),
     );
     expect(host.querySelector("form.composer")).toBeNull();
+    expect(server.commands).toHaveLength(0);
+  });
+
+  it("draws each language's exact email, byte for byte, from the language switch (ADR-0071)", async () => {
+    const server = fakeNewsletterServer({ bilingual: true });
+    const host = mount(server.revision, "owner");
+    const previewHead =
+      `<meta http-equiv="Content-Security-Policy" content="${campaignPreviewContentSecurityPolicy}">` +
+      '<base target="_blank">';
+    const frame = () =>
+      host.querySelector<HTMLIFrameElement>("section.email-preview iframe")!;
+
+    await vi.waitFor(() => expect(frame()).not.toBeNull());
+    // Only the languages that have an email are offered. German has missing
+    // translations, so it has none.
+    const switchGroup = host.querySelector('[role="group"][aria-label="Language"]')!;
+    expect(
+      [...switchGroup.querySelectorAll("button")].map((b) => b.textContent),
+    ).toEqual(["EN", "FR"]);
+    expect(frame().srcdoc.replace(previewHead, "")).toBe(
+      server.report().rendered.html.bytes,
+    );
+
+    await userEvent.click(buttonNamed(host, "FR")!);
+    await vi.waitFor(() =>
+      expect(frame().srcdoc.replace(previewHead, "")).toBe(
+        server.report().rendered.languages[1]!.html.bytes,
+      ),
+    );
+    expect(host.textContent).toContain("html-fr");
+
+    await userEvent.click(buttonNamed(host, "EN")!);
+    await vi.waitFor(() =>
+      expect(frame().srcdoc.replace(previewHead, "")).toBe(
+        server.report().rendered.html.bytes,
+      ),
+    );
+  });
+
+  it("shows the owner the exact count of each language, and the language with missing translations", async () => {
+    const server = fakeNewsletterServer({ bilingual: true });
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(buttonNamed(host, "Send to 412 people now")).toBeDefined(),
+    );
+    const review = host.querySelector(".send-review")!;
+    expect(review.textContent).toContain("Going to 412 people.");
+    expect(
+      [...review.querySelectorAll(".send-review-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["In English: 400 people.", "In French: 12 people."]);
+    expect(review.textContent).toContain(
+      "German has missing translations, so its readers get the English email.",
+    );
+  });
+
+  it("names each language's count when every person gets one language, not the default (ADR-0071)", async () => {
+    const server = fakeNewsletterServer({
+      bilingual: true,
+      recipientCountByLanguage: { fr: 412 },
+    });
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(buttonNamed(host, "Send to 412 people now")).toBeDefined(),
+    );
+    const review = host.querySelector(".send-review")!;
+    // The review's subject is the English one, so the review must say that
+    // every person gets the French email.
+    expect(
+      [...review.querySelectorAll(".send-review-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["In English: 0 people.", "In French: 412 people."]);
+  });
+
+  it("says 1 person for one and people for any other count, 0 included (ADR-0071)", async () => {
+    const server = fakeNewsletterServer({
+      bilingual: true,
+      recipientCountByLanguage: { fr: 1 },
+    });
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.querySelector(".send-review-languages")).not.toBeNull(),
+    );
+    const review = host.querySelector(".send-review")!;
+    expect(
+      [...review.querySelectorAll(".send-review-languages li")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["In English: 0 people.", "In French: 1 person."]);
+  });
+
+  it("adds no language line to a campaign in one language", async () => {
+    const server = fakeNewsletterServer();
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.authorizationId = "50000000-0000-4000-8000-000000000001";
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(buttonNamed(host, "Send to 412 people now")).toBeDefined(),
+    );
+    const review = host.querySelector(".send-review")!;
+    expect(review.textContent).toContain("Going to 412 people.");
+    expect(review.querySelector(".send-review-languages")).toBeNull();
+  });
+
+  it("stops a test before the request when the test recipients do not fit every language", async () => {
+    const server = fakeNewsletterServer({
+      bilingual: true,
+      testRecipientIds: ["membership-a", "membership-b", "membership-c"],
+    });
+    server.state.readiness = "ready";
+    const host = mount(server.revision, "editor");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(
+        "A test email goes out in every language. This campaign has 2 " +
+          "languages, so one test can go to at most 2 people. Choose fewer " +
+          "test recipients.",
+      ),
+    );
+    expect(buttonNamed(host, "Send the site owner a test")!.disabled).toBe(true);
     expect(server.commands).toHaveLength(0);
   });
 });

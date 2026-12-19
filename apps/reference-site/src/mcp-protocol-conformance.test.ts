@@ -246,6 +246,9 @@ const results: Record<string, unknown> = {
     replayed: false,
   },
   "foundry.campaign.get": {
+    language: "fr",
+    languages: { default: "en", available: ["en", "fr"] },
+    missingFields: ["emailContent"],
     campaignId,
     version: 1,
     lifecycleState: "draft",
@@ -302,6 +305,8 @@ const results: Record<string, unknown> = {
       state: "sent",
       attempt: 1,
       recipientCount: 12,
+      recipientCountByLanguage: { en: 8, fr: 4 },
+      reason: null,
       updatedAt: observedAt,
     },
     scheduleRequest: null,

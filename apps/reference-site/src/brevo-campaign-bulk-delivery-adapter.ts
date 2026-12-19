@@ -1,10 +1,15 @@
 import {
+  campaignLegacyLanguage,
   type CampaignBulkDeliveryAdapter,
   type CampaignBulkProviderOutcome,
   type CampaignBulkProviderReconciliation,
   type CampaignBulkProviderRequest,
 } from "@humber-foundry/application";
 
+import {
+  brevoAcceptedMessageIds,
+  brevoCampaignMessageBody,
+} from "./brevo-campaign-message-request";
 import {
   brevoBulkCorrelationId,
   brevoProviderOccurredAt,
@@ -82,16 +87,6 @@ function messageId(value: unknown) {
  */
 export const brevoBulkRecipientLimit = 1000;
 
-function acceptedMessageIds(body: unknown, expectedVersions: number) {
-  if (typeof body !== "object" || body === null) return null;
-  const ids = "messageIds" in body ? body.messageIds : null;
-  if (!Array.isArray(ids) || ids.length !== expectedVersions) return null;
-  const normalized = ids.map(messageId);
-  return normalized.some((id) => id === null) ||
-    new Set(normalized).size !== normalized.length
-    ? null
-    : (normalized as ReadonlyArray<string>);
-}
 
 export function createBrevoCampaignBulkDeliveryAdapter({
   apiKey,
@@ -164,30 +159,58 @@ export function createBrevoCampaignBulkDeliveryAdapter({
       ) {
         return { outcome: "rejected", code: "provider_audience_unsupported" };
       }
+      // One version per recipient, in the recipient's language (ADR-0071).
+      // Brevo rejects an outer `to` alongside `messageVersions`, and a shared
+      // `to` would expose every subscriber address in the delivered header
+      // of every message. The body comes from the builder a test uses too.
+      const artifact = request.sendArtifact;
+      const defaultLanguage =
+        artifact.defaultLanguage ?? campaignLegacyLanguage;
+      let body;
+      try {
+        body = brevoCampaignMessageBody({
+          sender: configuredSender,
+          emails: [
+            {
+              language: defaultLanguage,
+              subject: artifact.subject,
+              htmlContent: artifact.htmlContent,
+              textContent: artifact.textContent,
+            },
+            ...(artifact.languages ?? []),
+          ],
+          versions: request.recipients.map(({ address, language }) => ({
+            addresses: [address],
+            language: language ?? defaultLanguage,
+          })),
+          tag: request.operationId,
+          idempotencyKey: request.operationId,
+          custom:
+            `foundry_bulk_operation:${request.operationId}` +
+            `|foundry_bulk_proof:${request.providerSendProof}`,
+        });
+      } catch (error) {
+        // A recipient whose language has no email in the committed artifact
+        // cannot be sent. Nothing reaches Brevo. Any other fault is not this
+        // refusal, so the adapter throws it again.
+        if (
+          error instanceof Error &&
+          (error.message === "brevo_message_version_language_unknown" ||
+            error.message === "brevo_message_default_email_missing")
+        ) {
+          return {
+            outcome: "rejected",
+            code: "provider_campaign_fingerprint_mismatch",
+          };
+        }
+        throw error;
+      }
       try {
         const response = await fetcher(`${endpoint}/smtp/email`, {
           method: "POST",
           headers: headers(apiKey),
           signal: AbortSignal.timeout(30_000),
-          body: JSON.stringify({
-            sender: configuredSender,
-            // One version per recipient. Brevo rejects an outer `to` alongside
-            // `messageVersions`, and a shared `to` would expose every
-            // subscriber address in the delivered header of every message.
-            messageVersions: request.recipients.map(({ address }) => ({
-              to: [{ email: address }],
-            })),
-            subject: request.sendArtifact.subject,
-            htmlContent: request.sendArtifact.htmlContent,
-            textContent: request.sendArtifact.textContent,
-            tags: [request.operationId],
-            headers: {
-              "Idempotency-Key": request.operationId,
-              "X-Mailin-custom":
-                `foundry_bulk_operation:${request.operationId}` +
-                `|foundry_bulk_proof:${request.providerSendProof}`,
-            },
-          }),
+          body: JSON.stringify(body),
         });
         if (response.status !== 201) {
           if (
@@ -211,7 +234,7 @@ export function createBrevoCampaignBulkDeliveryAdapter({
             code: "provider_bulk_send_rejected",
           };
         }
-        const providerMessageIds = acceptedMessageIds(
+        const providerMessageIds = brevoAcceptedMessageIds(
           await responseJson(response),
           request.recipients.length,
         );

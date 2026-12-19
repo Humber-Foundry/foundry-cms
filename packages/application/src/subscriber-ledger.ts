@@ -10,7 +10,10 @@ import {
   InvalidEmailAddressError,
   normalizeEmailAddress,
 } from "./email-address";
-import type { CampaignAudienceDefinition } from "./campaign";
+import type {
+  CampaignAudienceCount,
+  CampaignAudienceDefinition,
+} from "./campaign";
 import { brandErrorClass } from "./error-brand";
 
 declare const subscriberIdBrand: unique symbol;
@@ -158,13 +161,25 @@ export function createSubscriberLedgerAudienceResolver({
 }) {
   return async (
     definition: CampaignAudienceDefinition,
-  ): Promise<Readonly<{ eligibleSubscriberCount: number }>> => {
+  ): Promise<CampaignAudienceCount> => {
     requireCanonicalAudienceDefinition(definition);
     const subscribers = await store.listSubscribers(siteId);
+    const eligible = subscribers.filter(
+      (subscriber) => subscriber.state === "active",
+    );
+    // Counts by stored language, for the Owner's send review (ADR-0071).
+    const byLanguage = new Map<string | null, number>();
+    for (const subscriber of eligible) {
+      const language = subscriber.preferredLanguage ?? null;
+      byLanguage.set(language, (byLanguage.get(language) ?? 0) + 1);
+    }
     return Object.freeze({
-      eligibleSubscriberCount: subscribers.filter(
-        (subscriber) => subscriber.state === "active",
-      ).length,
+      eligibleSubscriberCount: eligible.length,
+      eligibleByPreferredLanguage: Object.freeze(
+        [...byLanguage].map(([preferredLanguage, count]) =>
+          Object.freeze({ preferredLanguage, count }),
+        ),
+      ),
     });
   };
 }
@@ -457,9 +472,13 @@ export function createSubscriberLedgerApplication({
   }) {
     validateEventTimestamp(occurredAt);
     const recordedAt = clock().toISOString();
+    // Erasure removes the language as it removes the email (#304, ADR-0071).
+    const { preferredLanguage, ...withoutLanguage } = subscriber;
     return store.appendEvent({
       subscriber: {
-        ...subscriber,
+        ...(reason === "erased" || preferredLanguage === undefined
+          ? withoutLanguage
+          : { ...withoutLanguage, preferredLanguage }),
         email: reason === "erased" ? null : subscriber.email,
         state: moreRestrictiveState(subscriber.state, reason),
         updatedAt: recordedAt,
