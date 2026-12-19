@@ -1249,9 +1249,9 @@ export function createGitHubContentPublisher({
         }
         // The v1 hash leaves out the rich-text path. This stays after #447:
         // requireApproval refuses a v1 approval, but refreshPublication still
-        // compares a stored v1 approval's channel hash. After it reconciles
-        // an ambiguous v1 publication, the hash decides whether refresh goes
-        // on to the deployment checks or records a channel failure (#458).
+        // compares a stored v1 approval's channel hash. Refresh reconciles an
+        // ambiguous v1 publication first, and then uses the result of that
+        // comparison to decide its next step (handleChannelFailure) (#458).
         return !(
           requestedVersion === legacyContentSerializationVersion &&
           path === "content/rich-text/*"
