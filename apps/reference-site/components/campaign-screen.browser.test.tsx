@@ -916,6 +916,37 @@ describe("one campaign's screen, browser acceptance", () => {
     expect(buttonNamed(host, "Try the send again")).toBeDefined();
   });
 
+  it("offers the approval again for a send that can be replaced, with its reason as one line (#440)", async () => {
+    const reason =
+      "This campaign was not sent, because it was changed while the send " +
+      "was being prepared. Send a test, approve it, then send it again.";
+    const server = fakeNewsletterServer();
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000440",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: reason,
+      ownerReason: reason,
+      canSendAgain: true,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(
+        buttonNamed(host, "Approve this email for sending"),
+      ).toBeDefined(),
+    );
+    // The reason alone, once, and no control for the old send.
+    expect(host.textContent!.split(reason)).toHaveLength(2);
+    expect(host.textContent).not.toContain(`Reason: ${reason}`);
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
   it("tells an Editor which steps belong to the site owner", async () => {
     const server = fakeNewsletterServer();
     const host = mount(server.revision, "editor");

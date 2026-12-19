@@ -149,7 +149,9 @@ async function seed() {
   `);
 }
 
-async function operations() {
+async function operations(): Promise<
+  ReadonlyArray<Record<string, unknown>>
+> {
   const { results } = await database
     .prepare(`SELECT * FROM campaign_bulk_send_operations ORDER BY id`)
     .all<Record<string, unknown>>();
