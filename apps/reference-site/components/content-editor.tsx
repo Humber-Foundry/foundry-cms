@@ -3195,7 +3195,7 @@ function EditorFieldGroups({
   workingFields: ReadonlyArray<EditableSiteField>;
   errors: Readonly<Record<string, string>>;
   editorLocked: boolean;
-  edit(edit: SiteDefinitionEdit): void;
+  edit(edit: SiteDefinitionEdit): boolean;
   updateRichTextValidation(source: string, invalid: boolean): void;
   /** Fields with no translation in the language shown. */
   missingPaths?: ReadonlySet<string>;

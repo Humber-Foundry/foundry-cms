@@ -24,10 +24,10 @@ import {
  * - When the other tab changed this field, a message says so, with a
  *   button that loads the other tab's text.
  * - Each keystroke is sent at once, as before. A keystroke after the
- *   message sends the Owner's text, as one undo step.
- * - When the Owner leaves the field and its button, the message goes and
+ *   message sends the owner's text, as one undo step.
+ * - When the owner leaves the field and its button, the message goes and
  *   the field shows what the draft holds: the other tab's text when the
- *   Owner typed nothing after the message, or the Owner's own text.
+ *   owner typed nothing after the message, or the owner's own text.
  *
  * The rich-text field handles this itself (`RichTextEditor`), so it does
  * not use this. A choice from a list is not text, so it does not use this
@@ -45,7 +45,8 @@ export function PageFieldChangedElsewhere({
 }: {
   value: string;
   locked: boolean;
-  onChange(value: string): void;
+  /** Sends the text to the draft. False when the draft refuses it. */
+  onChange(value: string): boolean;
   children(field: Readonly<{ value: string; onChange(value: string): void }>): ReactNode;
 }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -59,7 +60,7 @@ export function PageFieldChangedElsewhere({
   const latestValue = useRef(value);
   latestValue.current = value;
   // The text this field sent last. When it comes back as `value`, it is the
-  // Owner's own edit, not a change from another tab.
+  // owner's own edit, not a change from another tab.
   const sent = useRef<string | null>(null);
   // The other tab's text, which the button loads.
   const otherTabValue = useRef(value);
@@ -86,6 +87,8 @@ export function PageFieldChangedElsewhere({
     if (value === sent.current) {
       return;
     }
+    // A value this field did not send replaces the one it sent last.
+    sent.current = null;
     if (value === shownRef.current) {
       // The other tab's text is the text the field shows: nothing to say.
       setChangedElsewhere(false);
@@ -116,13 +119,18 @@ export function PageFieldChangedElsewhere({
     }
   }, [caretRequest]);
 
-  const change = (next: string) => {
+  /**
+   * Sends the text. A text the draft refuses is not shown, as before: the
+   * field keeps the text the draft holds.
+   */
+  const change = (next: string): boolean => {
+    if (!onChange(next)) return false;
     sent.current = next;
     setShown(next);
-    onChange(next);
+    return true;
   };
 
-  /** The Owner left the field and its button. */
+  /** The owner left the field and its button. */
   const leave = () => {
     setChangedElsewhere(false);
     sent.current = null;
@@ -130,18 +138,15 @@ export function PageFieldChangedElsewhere({
   };
 
   /**
-   * The button loads the other tab's text. When the Owner typed after the
-   * message, that is one new edit, so one Undo brings the Owner's typing
+   * The button loads the other tab's text. When the owner typed after the
+   * message, that is one new edit, so one Undo brings the owner's typing
    * back. The caret goes back to the end of the text.
    */
   const loadOtherTabText = () => {
     const text = otherTabValue.current;
+    if (latestValue.current !== text && !change(text)) return;
     setChangedElsewhere(false);
-    if (latestValue.current === text) {
-      setShown(text);
-    } else {
-      change(text);
-    }
+    setShown(text);
     setCaretRequest((request) => request + 1);
   };
 
@@ -159,13 +164,13 @@ export function PageFieldChangedElsewhere({
         }
       }}
       onBlur={(event) => {
-        // Between the field and its button, the Owner is still in the field.
+        // Between the field and its button, the owner is still in the field.
         if (focusStaysIn(event.relatedTarget, holder.current)) return;
         leave();
       }}
     >
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
-      {children({ value: shown, onChange: change })}
+      {children({ value: shown, onChange: (next) => void change(next) })}
       {changedElsewhere ? (
         <ChangedElsewhereNotice
           onUseOtherTabText={loadOtherTabText}

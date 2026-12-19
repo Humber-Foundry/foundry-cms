@@ -139,7 +139,6 @@ function plainText(node: unknown): string {
 const navLabel = "nav_work.label";
 const navHref = "nav_work.href";
 const footer = "site_foundry_reference.footer";
-const eyebrow = "section_hero.eyebrow";
 
 /**
  * One kind of page field beside the canvas: where its text control is, how
@@ -245,6 +244,8 @@ function revisionOf(workspaceId: string, definition: SiteDefinition, revision: n
 function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
+  // The body of every save that reached the route, in order.
+  const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -265,6 +266,7 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
         if (body.operation !== undefined) {
           return new Promise<Response>(() => undefined);
         }
+        bodies.push(body.edits);
         const edited = applySiteDefinitionEdits(
           stored,
           body.edits,
@@ -287,7 +289,8 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
   );
   return {
     stored: () => stored,
-    revision: () => revision,
+    /** The edits of every save that reached the route, in order. */
+    bodies: () => bodies,
     /** Another tab saves: the stored draft moves on by one revision. */
     saveElsewhere(next: SiteDefinition): number {
       stored = next;
@@ -346,13 +349,6 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** Lets React and the editor finish what a change started. */
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index += 1) {
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-}
-
 function undoButton(host: HTMLElement): HTMLButtonElement {
   const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (candidate) => candidate.textContent?.trim() === "Undo",
@@ -403,25 +399,25 @@ function caretIn(control: HTMLElement): number | null {
 }
 
 /**
- * Puts the caret in a control, `offset` characters into its text. An email
- * input takes the caret where the click puts it.
+ * Puts the caret in a control, two characters into its text. An input or a
+ * text area takes it at once. In the rich-text body the keyboard moves it,
+ * so the editor reads the move the way it reads the owner's keys: select
+ * all, a left arrow to the start, and two right arrows. An email input has
+ * no caret offset to read, so it only takes the click.
  */
-async function putCaret(control: HTMLElement, offset: number): Promise<void> {
+async function putCaret(control: HTMLElement): Promise<void> {
   await userEvent.click(control);
   if (!hasCaretOffset(control)) return;
   if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    control.setSelectionRange(offset, offset);
+    control.setSelectionRange(2, 2);
     return;
   }
-  const walker = control.ownerDocument.createTreeWalker(control, NodeFilter.SHOW_TEXT);
-  const text = walker.nextNode();
-  if (text === null) throw new Error("no text in the rich-text body");
-  control.ownerDocument.getSelection()!.collapse(text, offset);
-  // ProseMirror reads the new selection from the selection change event.
-  await settle();
+  // ControlOrMeta is Meta on macOS and Control elsewhere.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{ArrowLeft}{ArrowRight}{ArrowRight}");
+  await waitFor(() => caretIn(control) === 2, "the caret two characters into the field");
 }
 
-/** The caret offset that `putCaret(control, 2)` gives, as `caretIn` reads it. */
+/** The caret offset that `putCaret` gives, as `caretIn` reads it. */
 function caretAt(control: HTMLElement): number {
   return hasCaretOffset(control) ? 2 : 0;
 }
@@ -444,6 +440,49 @@ function announcements(host: HTMLElement): HTMLElement[] {
   return [
     ...host.querySelectorAll<HTMLElement>('.editor-side-page [role="status"][aria-live="polite"]'),
   ].filter((element) => element.textContent === changedElsewhere);
+}
+
+/**
+ * Another page field, for a merge the test can see and for the save count.
+ * No case below changes it, except where a step says so.
+ */
+const otherNavLabel = "nav_approach.label";
+
+function otherNavLabelInput(host: HTMLElement): HTMLInputElement {
+  const input = inField<HTMLInputElement>(host, otherNavLabel, "input");
+  if (input === null) throw new Error("no second navigation label field");
+  return input;
+}
+
+/**
+ * Counts the saves of `path` since `mark` (an index into the route's save
+ * bodies). Autosave sends every unsaved change of the draft in one save, so
+ * a count is only sure when no save can still come. So this first makes one
+ * save that the test can see: it types "?" in the second navigation label
+ * and waits until the route stores it. Any change to `path` that was not
+ * sent yet goes in that same save, and is counted.
+ */
+async function savesOfPathSince(
+  host: HTMLElement,
+  route: ReturnType<typeof fakeRevisionsRoute>,
+  language: Language,
+  mark: number,
+  path: string,
+): Promise<number> {
+  const input = otherNavLabelInput(host);
+  await userEvent.click(input);
+  input.setSelectionRange(input.value.length, input.value.length);
+  await userEvent.keyboard("?");
+  const typed = input.value;
+  expect(typed.endsWith("?")).toBe(true);
+  await waitFor(
+    () => fieldText(route.stored(), otherNavLabel, language) === typed,
+    "the control save of the second navigation label",
+  );
+  return route
+    .bodies()
+    .slice(mark)
+    .filter((edits) => edits.some((edit) => edit.path === path)).length;
 }
 
 async function enterEditMode(host: HTMLElement): Promise<void> {
@@ -490,18 +529,25 @@ describe.each([
       await waitFor(() => kind.control(editor.host) !== null, `the ${kind.name}`);
       const control = kind.control(editor.host)!;
       expect(shownText(control)).toBe(kind.start[language]);
-      await putCaret(control, 2);
+      await putCaret(control);
       expect(caretIn(control)).toBe(caretAt(control));
       return { route, editor, control };
     }
 
-    /** Another tab saves the field with `text`. */
+    /**
+     * Another tab saves the field with `text`, and the second navigation
+     * label with `otherLabel` when it is given.
+     */
     function otherTabSaves(
       route: ReturnType<typeof fakeRevisionsRoute>,
       editor: ReturnType<typeof mount>,
       text: string,
+      otherLabel?: string,
     ) {
-      const elsewhere = kind.write(route.stored(), language, text);
+      let elsewhere = kind.write(route.stored(), language, text);
+      if (otherLabel !== undefined) {
+        elsewhere = withFieldText(elsewhere, otherNavLabel, language, otherLabel);
+      }
       editor.receive(elsewhere, route.saveElsewhere(elsewhere));
     }
 
@@ -513,9 +559,12 @@ describe.each([
       const workspaceId = workspace("other_field");
       const { route, editor, control } = await caretInField(workspaceId);
 
-      const elsewhere = withFieldText(route.stored(), eyebrow, language, "Eyebrow from another tab");
-      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
-      await settle();
+      otherTabSaves(route, editor, kind.start[language], "Approach from another tab");
+      // The merge is in: the other field shows the other tab's text.
+      await waitFor(
+        () => otherNavLabelInput(editor.host).value === "Approach from another tab",
+        "the other tab's text in the other field",
+      );
 
       expect(shownText(control)).toBe(kind.start[language]);
       expect(hasCaret(control)).toBe(true);
@@ -527,6 +576,7 @@ describe.each([
     it("keeps the text and the caret when another tab changes the field, shows the message, and the button loads the other tab's text", async () => {
       const workspaceId = workspace("load");
       const { route, editor, control } = await caretInField(workspaceId);
+      const mark = route.bodies().length;
 
       otherTabSaves(route, editor, kind.other);
       await waitFor(() => notices(editor.host).length === 1, "the message on the field");
@@ -539,7 +589,8 @@ describe.each([
       await waitFor(() => shownText(control) === kind.other, "the other tab's text in the field");
       await waitFor(() => hasCaret(control), "the caret back in the field");
       expect(notices(editor.host)).toHaveLength(0);
-      await settle();
+      // The draft already holds the other tab's text: nothing to save.
+      expect(await savesOfPathSince(editor.host, route, language, mark, kind.path)).toBe(0);
       expect(kind.read(route.stored(), language)).toBe(kind.other);
       await clearContentEditorOutbox(workspaceId);
     });
@@ -558,6 +609,7 @@ describe.each([
       expect(notices(editor.host)).toHaveLength(1);
       control.blur();
       await waitFor(() => notices(editor.host).length === 0, "the message to go on leaving");
+      // The Owner's text stands.
       expect(shownText(control)).toBe(typed);
       await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
 
@@ -573,6 +625,7 @@ describe.each([
     it("with the keyboard, Tab to the button and Enter loads the other tab's text", async () => {
       const workspaceId = workspace("key_load");
       const { route, editor, control } = await caretInField(workspaceId);
+      const mark = route.bodies().length;
       otherTabSaves(route, editor, kind.other);
       await waitFor(() => notices(editor.host).length === 1, "the message on the field");
 
@@ -581,8 +634,7 @@ describe.each([
         () => control.ownerDocument.activeElement === loadButton(editor.host),
         "the focus on the button",
       );
-      // Moving to the button is not leaving the field: nothing changes yet.
-      await settle();
+      // Moving to the button is not leaving the field: nothing changes.
       expect(shownText(control)).toBe(kind.start[language]);
       expect(notices(editor.host)).toHaveLength(1);
 
@@ -590,12 +642,12 @@ describe.each([
       await waitFor(() => shownText(control) === kind.other, "the other tab's text in the field");
       await waitFor(() => hasCaret(control), "the caret back in the field");
       expect(notices(editor.host)).toHaveLength(0);
-      await settle();
+      expect(await savesOfPathSince(editor.host, route, language, mark, kind.path)).toBe(0);
       expect(kind.read(route.stored(), language)).toBe(kind.other);
       await clearContentEditorOutbox(workspaceId);
     });
 
-    it("with the keyboard, Tab past the button keeps the Owner's text", async () => {
+    it("with the keyboard, Tab past the button keeps the Owner's text after a keystroke following the message", async () => {
       const workspaceId = workspace("key_past");
       const { route, editor, control } = await caretInField(workspaceId);
       otherTabSaves(route, editor, kind.other);
@@ -603,6 +655,7 @@ describe.each([
       await userEvent.keyboard("!");
       const typed = shownText(control);
       await waitFor(() => kind.read(route.stored(), language) === typed, "the Owner's text to be saved");
+      const mark = route.bodies().length;
 
       await userEvent.keyboard("{Tab}");
       await waitFor(
@@ -612,28 +665,32 @@ describe.each([
       await userEvent.keyboard("{Tab}");
       await waitFor(() => notices(editor.host).length === 0, "the message to go on leaving");
       expect(hasCaret(control)).toBe(false);
-      await settle();
       expect(shownText(control)).toBe(typed);
+      // Leaving saves nothing more: the Owner's text, saved at the
+      // keystroke, stands.
+      expect(await savesOfPathSince(editor.host, route, language, mark, kind.path)).toBe(0);
       expect(kind.read(route.stored(), language)).toBe(typed);
+      expect(shownText(control)).toBe(typed);
       await clearContentEditorOutbox(workspaceId);
     });
 
-    // As in the #427 side panel (the Foreman's ruling, option A): each
-    // keystroke in these fields is saved at once, so nothing is unsent.
-    // With no keystroke after the message, the other tab's text stands.
-    it("shows the other tab's text and saves nothing when the Owner leaves with no keystroke after the message", async () => {
+    // The #427 option A rule, which the orchestrator accepted for every
+    // field that sends each keystroke: nothing is unsent, so with no
+    // keystroke after the message, the other tab's text stands, and
+    // leaving makes zero saves.
+    it("shows the other tab's text and makes zero saves when the Owner leaves with no keystroke after the message", async () => {
       const workspaceId = workspace("leave");
       const { route, editor, control } = await caretInField(workspaceId);
+      const mark = route.bodies().length;
       otherTabSaves(route, editor, kind.other);
       await waitFor(() => notices(editor.host).length === 1, "the message on the field");
-      const revision = route.revision();
 
       control.blur();
       await waitFor(() => notices(editor.host).length === 0, "the message to go on leaving");
       await waitFor(() => shownText(control) === kind.other, "the other tab's text in the field");
-      await settle();
+      expect(await savesOfPathSince(editor.host, route, language, mark, kind.path)).toBe(0);
       expect(kind.read(route.stored(), language)).toBe(kind.other);
-      expect(route.revision()).toBe(revision);
+      expect(shownText(control)).toBe(kind.other);
       await clearContentEditorOutbox(workspaceId);
     });
 
@@ -641,14 +698,46 @@ describe.each([
       const workspaceId = workspace("same");
       const { route, editor, control } = await caretInField(workspaceId);
 
-      otherTabSaves(route, editor, kind.start[language]);
-      await settle();
+      otherTabSaves(route, editor, kind.start[language], "Approach from another tab");
+      // The merge is in: the other field shows the other tab's text.
+      await waitFor(
+        () => otherNavLabelInput(editor.host).value === "Approach from another tab",
+        "the other tab's text in the other field",
+      );
 
       expect(notices(editor.host)).toHaveLength(0);
       expect(announcements(editor.host)).toHaveLength(0);
       expect(shownText(control)).toBe(kind.start[language]);
+      expect(hasCaret(control)).toBe(true);
       expect(caretIn(control)).toBe(caretAt(control));
       await clearContentEditorOutbox(workspaceId);
     });
+  });
+});
+
+describe("a page field beside the canvas with an edit the draft refuses (#441)", () => {
+  // Before #441 the field showed the draft's value at once, so a text the
+  // draft refused never showed. The field keeps that rule.
+  it("keeps showing the site link the draft holds when the Owner clears its address", async () => {
+    const workspaceId = "workspace_page_field_merge_refused_site_link";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite("en");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "en");
+    await enterEditMode(editor.host);
+    const link = kinds.find((kind) => kind.path === navHref)!;
+    await waitFor(() => link.control(editor.host) !== null, "the site link");
+    const control = link.control(editor.host) as HTMLInputElement;
+    await userEvent.click(control);
+
+    // ControlOrMeta is Meta on macOS and Control elsewhere.
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+    expect(control.value).toBe("hello@example.com");
+
+    expect(
+      await savesOfPathSince(editor.host, route, "en", 0, navHref),
+    ).toBe(0);
+    expect(link.read(route.stored(), "en")).toBe("hello@example.com");
+    await clearContentEditorOutbox(workspaceId);
   });
 });
