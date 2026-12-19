@@ -12,10 +12,12 @@ const fixture = fileURLToPath(
   new URL("./fixtures/browser-script-with-stub-server.mjs", import.meta.url),
 );
 
-// Process groups this file started, so a failed test leaves nothing running.
-// A group that a probe saw gone leaves this set at once: its ID can be given to
-// a new group, and the clean-up must not signal that group.
+// Process groups and scripts this file started, so a failed test leaves
+// nothing running. A group that a probe saw gone leaves its set at once: its ID
+// can be given to a new group, and the clean-up must not signal that group. A
+// script leaves its set when it exits.
 const startedGroups = new Set();
+const startedScripts = new Set();
 
 afterEach(() => {
   for (const group of startedGroups) {
@@ -26,6 +28,8 @@ afterEach(() => {
     }
   }
   startedGroups.clear();
+  for (const script of startedScripts) script.kill("SIGKILL");
+  startedScripts.clear();
 });
 
 const outputs = new WeakMap();
@@ -36,6 +40,8 @@ function scriptOutput(script) {
 
 function startScript(mode) {
   const script = spawn(process.execPath, [fixture, mode], { stdio: ["ignore", "pipe", "pipe"] });
+  startedScripts.add(script);
+  script.once("exit", () => startedScripts.delete(script));
   let output = "";
   outputs.set(script, () => output);
   script.stdout.on("data", (chunk) => {
@@ -47,19 +53,26 @@ function startScript(mode) {
   const exited = new Promise((done) => {
     script.on("exit", (code, signal) => done({ code, signal, output }));
   });
+  // Tracks the group once only, from the line that the script writes before
+  // the stub listens. Later output must not track it again after a probe saw
+  // it gone.
+  const trackGroup = () => {
+    const match = /^group (\d+)$/m.exec(output);
+    if (match) {
+      script.stdout.off("data", trackGroup);
+      startedGroups.add(Number(match[1]));
+    }
+  };
+  script.stdout.on("data", trackGroup);
   const ready = new Promise((done, fail) => {
-    // Tracks the group once only. Later output must not track it again after
-    // a probe saw it gone.
-    const trackGroupWhenReady = () => {
+    const readWhenReady = () => {
       const match = /^ready (\d+) (\d+)$/m.exec(output);
       if (match) {
-        script.stdout.off("data", trackGroupWhenReady);
-        const [port, group] = [Number(match[1]), Number(match[2])];
-        startedGroups.add(group);
-        done({ port, group });
+        script.stdout.off("data", readWhenReady);
+        done({ port: Number(match[1]), group: Number(match[2]) });
       }
     };
-    script.stdout.on("data", trackGroupWhenReady);
+    script.stdout.on("data", readWhenReady);
     exited.then(() => fail(new Error(`The script stopped before it was ready:\n${output}`)));
   });
   return { script, ready, exited };

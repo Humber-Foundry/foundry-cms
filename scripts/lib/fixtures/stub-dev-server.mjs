@@ -12,6 +12,9 @@
  *
  * With the argument "wait-ignore-term", the child ignores SIGTERM, so only
  * SIGKILL stops it. The parent does not ignore SIGTERM.
+ *
+ * When the child exits, for example because it cannot listen, the parent
+ * exits too. So a failed start leaves no process in the group.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -31,6 +34,7 @@ if (process.argv[2] === "listener") {
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
+  listener.once("exit", (code) => process.exit(code ?? 1));
   if (process.argv[2] === "leader-exits") {
     listener.stdout.once("data", (chunk) => process.stdout.write(chunk, () => process.exit(0)));
   } else {

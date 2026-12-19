@@ -4,7 +4,9 @@
  * detached, in its own process group, and given to `stopDevServerOnSignal`.
  * Like the browser scripts, it stops the server in a `finally` block.
  *
- * It writes "ready <port> <process group>" when the stub listens.
+ * It writes "group <process group>" at once after it starts the stub, before
+ * the stub listens. So a test can stop the group even when the stub never
+ * listens. It writes "ready <port> <process group>" when the stub listens.
  *
  * The first argument is the mode:
  * - "wait": waits until a signal stops it.
@@ -32,6 +34,7 @@ const server = spawn(
   },
 );
 stopDevServerOnSignal(server);
+process.stdout.write(`group ${server.pid}\n`);
 
 function stopServer(child) {
   if (child.exitCode !== null || child.pid === undefined) return;
