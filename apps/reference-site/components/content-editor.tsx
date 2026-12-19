@@ -1334,6 +1334,21 @@ export function ContentEditor({
     staleRecovery,
   ]);
 
+  /**
+   * Ends a save the route refused as a conflict or as stale. Both lock the
+   * editor. Typing not sent yet in the canvas text with the caret goes into
+   * the draft first, as leaving the text puts it there, and then the refusal
+   * locks the editor, in the same step (#462, the orchestrator's rulings).
+   */
+  function lockAfterRefusal(refusal: {
+    baseRevision: number | undefined;
+    conflict: "conflict" | "stale";
+    acknowledgedRevision?: number | undefined;
+  }): void {
+    canvasTyping.current?.();
+    dispatch({ type: "failed", ...refusal, errors: {} });
+  }
+
   function startSave(): boolean {
     if (
       hasInvalidRichText ||
@@ -1457,15 +1472,7 @@ export function ContentEditor({
         body.error === "revision_conflict"
       ) {
         persistence.discardAttempt();
-        // The typing goes into the draft before the conflict locks it, in
-        // the same step (#462, the orchestrator's ruling).
-        canvasTyping.current?.();
-        dispatch({
-          type: "failed",
-          baseRevision: sentFrom,
-          conflict: "conflict",
-          errors: {},
-        });
+        lockAfterRefusal({ baseRevision: sentFrom, conflict: "conflict" });
         setMessage(
           "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.",
         );
@@ -1488,12 +1495,10 @@ export function ContentEditor({
         if (acknowledgedRevision !== undefined) {
           takeLatestRevision(latestPersistedRevision.current, acknowledgedRevision);
         }
-        dispatch({
-          type: "failed",
+        lockAfterRefusal({
           baseRevision: sentFrom,
           conflict: "stale",
           acknowledgedRevision,
-          errors: {},
         });
         onContentStale();
         setMessage(
