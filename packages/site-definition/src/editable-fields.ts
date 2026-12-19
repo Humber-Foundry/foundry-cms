@@ -16,7 +16,7 @@ import {
   type Translations,
 } from "./index";
 import { isSiteDefinitionWithPageComponents } from "./page-component-registry";
-import { requireUniqueSectionIds } from "./section-ids";
+import { RepeatedSectionIdError, requireUniqueSectionIds } from "./section-ids";
 import {
   designContract,
   designTokenFieldPath,
@@ -1709,9 +1709,10 @@ export function listTranslatableSiteFields(
  * two parts of the site give one field path. No language view of such a
  * site can be made, and the validator refuses it (ADR-0056 section 9). The
  * validator only answers yes or no, so a save, a page operation and a
- * publish call this first, to tell the owner which path to fix. With the
- * installation's component registry, the check includes the text of
- * registered sections (ADR-0059).
+ * publish call this first, to tell the owner which path to fix. Any other
+ * fault is a shape fault. This function does not throw for it, and the
+ * validator reports it. With the installation's component registry, the
+ * check includes the text of registered sections (ADR-0059).
  */
 export function requireUniqueSiteFieldPaths(
   definition: SiteDefinition,
@@ -1720,7 +1721,14 @@ export function requireUniqueSiteFieldPaths(
   // A repeated section id is the usual cause of a repeated field path. It is
   // refused first, so the Owner reads which id and which pages to fix
   // (ADR-0072).
-  requireUniqueSectionIds(definition);
+  try {
+    requireUniqueSectionIds(definition);
+  } catch (error) {
+    if (error instanceof RepeatedSectionIdError) throw error;
+    // Any other fault is a shape fault, for example a draft in the pre-1.7.0
+    // `home` shape, which has no `pages` list. The validator reports it
+    // (#459).
+  }
   try {
     editableFieldBindings(definition, pageComponents);
   } catch (error) {
