@@ -24,6 +24,7 @@ import {
 
 import { createD1ContentRevisionStore } from "../../../../src/d1-content-revision-store";
 import { createD1MediaAssetStore } from "../../../../src/d1-media-asset-store";
+import { withLegacyHomeShape } from "../../../../src/test-support/legacy-site-definition-shape";
 import { useMigratedTestDatabase } from "../../../../src/test-support/migrated-test-database";
 
 // A photo change writes the media store first and the draft second. A refusal
@@ -189,7 +190,7 @@ describe.each([
   ["D1", d1Stores],
 ] as const)(
   "a photo change the draft refuses leaves the %s media store as it was (#446)",
-  (_name, createStores) => {
+  (storeName, createStores) => {
     let stores: Stores;
     let draftDefinition: SiteDefinition;
     /** Set to lose the response of the next draft write, once. */
@@ -588,6 +589,128 @@ describe.each([
       ).toContainEqual(
         expect.objectContaining({ occurrenceId: homeHero, revision: 1 }),
       );
+    });
+
+    /**
+     * Stores a draft in the pre-1.7.0 home shape as revision 0, with the
+     * current schema, renderer and production base, and uploads the photo.
+     * The D1 store cannot create a workspace from the old shape (its
+     * initialize reads the photos of every page in the `pages` list), so in
+     * D1 the two rows a read needs are written as an older release left them.
+     */
+    async function openOldShapeDraft() {
+      draftDefinition = referenceSiteDefinition;
+      const oldShape = withLegacyHomeShape(referenceSiteDefinition);
+      if (storeName === "D1") {
+        const contentHash = await sha256CanonicalJson(oldShape);
+        await database.batch([
+          database
+            .prepare(
+              `INSERT INTO content_workspaces (
+                 workspace_id, site_id, owner_actor_id, production_base,
+                 schema_version, renderer_version, current_revision,
+                 current_content_hash, lifecycle, created_at, updated_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, 'open', ?8, ?8)`,
+            )
+            .bind(
+              workspaceId,
+              siteId,
+              actorId,
+              "published:site_foundry_reference@1.1.0",
+              referenceSiteDefinition.schemaVersion,
+              "renderer-test-commit",
+              contentHash,
+              "2026-12-18T12:00:00.000Z",
+            ),
+          database
+            .prepare(
+              `INSERT INTO content_revisions (
+                 workspace_id, revision, definition_json, content_hash,
+                 schema_version, renderer_version, production_base,
+                 request_hash, created_at, created_by
+               ) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+            )
+            .bind(
+              workspaceId,
+              JSON.stringify(oldShape),
+              contentHash,
+              referenceSiteDefinition.schemaVersion,
+              "renderer-test-commit",
+              "published:site_foundry_reference@1.1.0",
+              "old-shape-request-hash",
+              "2026-12-18T12:00:00.000Z",
+              "system:published-base",
+            ),
+        ]);
+      } else {
+        await createContentRevisionApplication({
+          siteDefinition: referenceSiteDefinition,
+          initialDefinition: oldShape,
+          store: contentStore(),
+          workspaceId,
+          actorId,
+          rendererVersion: "renderer-test-commit",
+          productionBase: "published:site_foundry_reference@1.1.0",
+          now: () => "2026-12-18T12:00:00.000Z",
+        }).commands.create({
+          actorId,
+          workspaceId,
+          idempotencyKey: "create-old-shape-481-01",
+        });
+      }
+      await mediaApplication().commands.upload({
+        actorId,
+        assetId,
+        fileName: "new-photo.png",
+        contentType: "image/png",
+        byteLength: 3,
+        width: 1600,
+        height: 900,
+        source: new Uint8Array([1, 2, 3]),
+        idempotencyKey: "upload-photo-481-0001",
+      });
+    }
+
+    it("refuses a replace on a draft in the pre-1.7.0 home shape as stale, and writes no media row (#481)", async () => {
+      await openOldShapeDraft();
+      const before = await mediaStoreState(homeHero);
+
+      const response = await send("replace-on-old-shape-0001", {
+        operation: "replace",
+        occurrenceId: homeHero,
+        assetId,
+        baseRevision: 0,
+        contentBaseRevision: 0,
+      });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "content_revision_stale",
+      });
+      expect(await mediaStoreState(homeHero)).toStrictEqual(before);
+      await expectNoReceipt("replace-on-old-shape-0001");
+      expect((await contentApplication().queries.getCurrent()).revision).toBe(0);
+    });
+
+    it("refuses a crop on a draft in the pre-1.7.0 home shape as stale, and writes no media row (#481)", async () => {
+      await openOldShapeDraft();
+      const before = await mediaStoreState(homeHero);
+
+      const response = await send("crop-on-old-shape-0001", {
+        operation: "crop",
+        occurrenceId: homeHero,
+        baseRevision: 0,
+        contentBaseRevision: 0,
+        crop: { x: 0, y: 0, width: 0.5, height: 0.5 },
+      });
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toStrictEqual({
+        error: "content_revision_stale",
+      });
+      expect(await mediaStoreState(homeHero)).toStrictEqual(before);
+      await expectNoReceipt("crop-on-old-shape-0001");
+      expect((await contentApplication().queries.getCurrent()).revision).toBe(0);
     });
   },
 );

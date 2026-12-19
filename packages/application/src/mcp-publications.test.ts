@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createSiteId,
+  homePage,
   referenceSiteDefinition,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 // Imported from its own module rather than the package barrel: the barrel
@@ -113,15 +115,22 @@ async function fixture({
   }],
   blogOperations = null,
   previewReview = null,
+  initialDefinition,
 }: {
   connectionAt?: (read: number) => McpConnectionGrant | null;
   seedEdits?: ReadonlyArray<{ path: string; value: string }>;
   blogOperations?: BlogOperationsStub | null;
   previewReview?: McpPreviewReview | null;
+  /**
+   * The stored revision 0 of the draft. When given, the draft is not saved
+   * again, so revision 0 is its current revision.
+   */
+  initialDefinition?: SiteDefinition;
 } = {}) {
   const actorId = createContentActorId("mcp-agent-publication-56");
   const revisionApplication = createContentRevisionApplication({
     siteDefinition: referenceSiteDefinition,
+    ...(initialDefinition === undefined ? {} : { initialDefinition }),
     store: createInMemoryContentRevisionStore(),
     workspaceId,
     actorId,
@@ -134,14 +143,16 @@ async function fixture({
     workspaceId,
     idempotencyKey: "create-mcp-publication-workspace",
   });
-  await revisionApplication.commands.save({
-    actorId,
-    workspaceId,
-    schemaVersion: referenceSiteDefinition.schemaVersion,
-    baseRevision: 0,
-    edits: seedEdits,
-    idempotencyKey: "save-mcp-publication-workspace",
-  });
+  if (initialDefinition === undefined) {
+    await revisionApplication.commands.save({
+      actorId,
+      workspaceId,
+      schemaVersion: referenceSiteDefinition.schemaVersion,
+      baseRevision: 0,
+      edits: seedEdits,
+      idempotencyKey: "save-mcp-publication-workspace",
+    });
+  }
 
   let connectionReads = 0;
   const readAudit: McpReadAuditEvent[] = [];
@@ -1328,5 +1339,99 @@ describe("MCP publication orchestration", () => {
         context,
       ),
     ).rejects.toMatchObject({ code: "INSUFFICIENT_SCOPE" });
+  });
+
+  describe("a request for a stored draft in the pre-1.7.0 home shape (#481)", () => {
+    // A stored draft in the old `home` shape, with the current schema,
+    // renderer and production base, has no `pages` list. The publication
+    // tools read its pages for the draft scopes before publish's own shape
+    // check, and failed with a TypeError (TEMPORARILY_UNAVAILABLE). They must
+    // give the answer publish gives such a draft (#459): APPROVAL_STALE.
+    function olderShape(): SiteDefinition {
+      const { pages: _pages, ...rest } = structuredClone(referenceSiteDefinition);
+      const { slug: _slug, title: _title, ...home } = homePage(
+        referenceSiteDefinition,
+      );
+      return { ...rest, home } as unknown as SiteDefinition;
+    }
+
+    it("refuses foundry.publication.request with APPROVAL_STALE and claims no publication", async () => {
+      const { application, publish, publicationAudit } = await fixture({
+        initialDefinition: olderShape(),
+      });
+
+      await expect(
+        application.requestPublication(
+          principal,
+          {
+            workspaceId,
+            revision: 0,
+            approvalId,
+            idempotencyKey: "48100000-0000-4000-8000-000000000001",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "APPROVAL_STALE" });
+      expect(publish).not.toHaveBeenCalled();
+      // The same audit row as any other refused approval, for example the
+      // test "denies a substituted approval without entering publication".
+      expect(publicationAudit).toEqual([
+        expect.objectContaining({
+          operation: "foundry.publication.request",
+          outcome: "denied",
+          reason: "APPROVAL_STALE",
+        }),
+      ]);
+    });
+
+    it("refuses foundry.publication.schedule with APPROVAL_STALE and activates no schedule", async () => {
+      const activateSchedule = vi.fn();
+      const schedulePrincipal: McpConnectionPrincipal = {
+        ...principal,
+        scopes: [
+          mcpInitialScope,
+          mcpContentDraftScope,
+          mcpPublicationScheduleScope,
+        ],
+      };
+      const { application, publicationAudit } = await fixture({
+        initialDefinition: olderShape(),
+        connectionAt: () => ({ ...schedulePrincipal, status: "active" }),
+        blogOperations: {
+          commands: { activateSchedule },
+          queries: {
+            async findScheduleByWorkspaceRequest() {
+              return null;
+            },
+          },
+        } as unknown as BlogOperationsStub,
+      });
+
+      await expect(
+        application.schedulePublication(
+          schedulePrincipal,
+          {
+            workspaceId,
+            revision: 0,
+            approvalId,
+            publishAt: "2026-11-01T08:00:00.000Z",
+            reportingTimeZone: "America/Vancouver",
+            idempotencyKey: "48100000-0000-4000-8000-000000000002",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "APPROVAL_STALE" });
+      expect(activateSchedule).not.toHaveBeenCalled();
+      // The same audit row as any other refused schedule, for example the
+      // test "refuses to schedule an approval that is not a blog artifact".
+      expect(publicationAudit).toEqual([
+        expect.objectContaining({
+          operation: "foundry.publication.schedule",
+          outcome: "denied",
+          reason: "APPROVAL_STALE",
+          scheduleId: null,
+        }),
+      ]);
+    });
   });
 });
