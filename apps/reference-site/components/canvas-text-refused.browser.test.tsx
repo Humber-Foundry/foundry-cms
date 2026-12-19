@@ -1,0 +1,497 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
+
+import {
+  clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
+  outboxRecordEdits,
+} from "../src/content-editor-outbox";
+import { installedSiteDefinition } from "../foundry/site-definition";
+import {
+  editorStatus,
+  fakeRevisionsRoute,
+  fieldText,
+  mount,
+  savesOfPathSince,
+  unmountAll,
+  waitFor,
+  withFieldText,
+  withFrench,
+  type FakeRevisionsRoute,
+  type Language,
+  type MountedEditor,
+} from "../src/test-support/page-field-harness";
+
+/**
+ * Issue #488 in a real browser: a canvas text that the check refuses is
+ * never put back with no message.
+ *
+ * - The check refuses a canvas text that is empty or holds only white
+ *   space. While the Owner types such a text, a message at the text says
+ *   why, the text has `aria-invalid`, and a polite status region reads the
+ *   message once.
+ * - When the Owner leaves the text, or the editor locks, the text shows the
+ *   draft's text, and a message says what was not saved. It stays until the
+ *   Owner's next keystroke in the text.
+ * - Escape drops the typing: the text shows the draft's text with no
+ *   message (the orchestrator's ruling).
+ * - A refused text never goes into the draft, a save or the recovery
+ *   record.
+ *
+ * Each case runs in English and in French page content. The dashboard's own
+ * text is English (spec #291, decision 10), so every message is English.
+ */
+
+const blankText = "Enter at least one visible character.";
+const changedElsewhere = "Another tab changed this text.";
+const useOtherTabText = "Use the other tab's text";
+
+/** P1: the reason, then what happens on leaving. */
+function whileTyping(reason: string): string {
+  return `${reason} Not saved yet. If you leave this text now, it shows your draft's text again.`;
+}
+
+/** P2: the text that was not saved, then the reason. */
+function afterLeaving(typed: string, reason: string): string {
+  return typed === ""
+    ? `Not saved: the text was empty. ${reason}`
+    : `Not saved: “${typed}”. ${reason}`;
+}
+
+const heroTitle = "section_hero.title";
+const heroEyebrow = "section_hero.eyebrow";
+const heroSummary = "section_hero.summary";
+const contactTitle = "section_contact.title";
+const storyTitle = "section_story.props.title";
+
+/** The installed site with a registered story section after the hero. */
+function withStory(site: SiteDefinition): SiteDefinition {
+  const story = {
+    id: "section_story",
+    type: "registered",
+    component: "attentionStory",
+    props: {
+      title: "How it works",
+      introduction: "People call it many things.",
+      statementBefore: "What it comes down to is ",
+      statementHighlight: "paying attention",
+      body: "To what is said, and to what sits beneath it.",
+      attentionLabel: "Worth paying attention to:",
+      attentionHint: "go on, move them around",
+      notes: [{ id: "note_space", body: "the space between people", tone: "green" }],
+      quote: "That is not accidental.",
+      imageSrc: "/foundry-workshop.svg",
+      imageAlt: "A presenter writing on a whiteboard.",
+    },
+  } as unknown as SiteDefinition["pages"][number]["sections"][number];
+  const home = homePage(site);
+  return {
+    ...site,
+    pages: site.pages.map((candidate) =>
+      candidate.id === home.id
+        ? {
+            ...candidate,
+            sections: [candidate.sections[0]!, story, ...candidate.sections.slice(1)],
+          }
+        : candidate,
+    ),
+  };
+}
+
+/**
+ * The installed site with the story section. In French, the site is in
+ * English and French, and every text a test edits has French text.
+ */
+function startSite(language: Language): SiteDefinition {
+  const site = withStory(installedSiteDefinition);
+  if (language === "en") return site;
+  const french: ReadonlyArray<readonly [string, string]> = [
+    [heroTitle, "Un site qui évolue avec vous"],
+    [heroEyebrow, "Votre site"],
+    [heroSummary, "Apportez vos notes, nous faisons le reste."],
+    [contactTitle, "Parlons de votre projet"],
+    [storyTitle, "Comment ça marche"],
+  ];
+  return french.reduce(
+    (draft, [path, text]) => withFieldText(draft, path, "fr", text),
+    withFrench(site),
+  );
+}
+
+function canvasOf(host: HTMLElement): Document | null | undefined {
+  return host.querySelector("iframe")?.contentDocument;
+}
+
+function canvasText(host: HTMLElement, fieldPath: string): HTMLElement | null {
+  return (
+    canvasOf(host)?.querySelector<HTMLElement>(
+      `[data-field-path="${fieldPath}"][data-inline-edit]`,
+    ) ?? null
+  );
+}
+
+function requireCanvasText(host: HTMLElement, fieldPath: string): HTMLElement {
+  const target = canvasText(host, fieldPath);
+  if (target === null) throw new Error(`no canvas text ${fieldPath}`);
+  return target;
+}
+
+/** The message that describes a canvas text, read through `aria-describedby`. */
+function describedBy(host: HTMLElement, fieldPath: string): string {
+  const target = canvasText(host, fieldPath);
+  const ids = target?.getAttribute("aria-describedby")?.split(/\s+/u) ?? [];
+  return ids
+    .map((id) => target!.ownerDocument.getElementById(id)?.textContent ?? "")
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+/** The polite status regions on the canvas that say `text`. */
+function announcements(host: HTMLElement, text: string): HTMLElement[] {
+  return [
+    ...(canvasOf(host)?.querySelectorAll<HTMLElement>('[role="status"][aria-live="polite"]') ?? []),
+  ].filter((element) => element.textContent === text);
+}
+
+/** Checks that the canvas text shows `message` and that one status region reads it. */
+async function expectMessage(host: HTMLElement, fieldPath: string, message: string): Promise<void> {
+  await waitFor(() => describedBy(host, fieldPath) === message, `"${message}" at ${fieldPath}`);
+  expect(requireCanvasText(host, fieldPath).getAttribute("aria-invalid")).toBe("true");
+  expect(announcements(host, message)).toHaveLength(1);
+}
+
+/** Checks that the canvas text shows no message about a refused text. */
+function expectNoMessage(host: HTMLElement, fieldPath: string): void {
+  expect(describedBy(host, fieldPath)).toBe("");
+  expect(requireCanvasText(host, fieldPath).getAttribute("aria-invalid")).toBe("false");
+}
+
+/** The "changed in another tab" message on a canvas text, if it shows. */
+function changedMessage(host: HTMLElement, fieldPath: string): HTMLElement | null {
+  const holder = canvasText(host, fieldPath)?.parentElement;
+  return (
+    [...(holder?.querySelectorAll<HTMLElement>("[data-changed-elsewhere]") ?? [])].find(
+      (element) => element.textContent?.includes(changedElsewhere) === true,
+    ) ?? null
+  );
+}
+
+/** The text that a canvas text shows. */
+function shown(host: HTMLElement, fieldPath: string): string {
+  return canvasText(host, fieldPath)?.textContent ?? "";
+}
+
+/** Puts the caret in a canvas text, at its end, as the Owner does with a click. */
+async function clickInto(host: HTMLElement, fieldPath: string): Promise<HTMLElement> {
+  const target = requireCanvasText(host, fieldPath);
+  target.scrollIntoView({ block: "center" });
+  await userEvent.click(target);
+  await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}");
+  expect(target.ownerDocument.activeElement).toBe(target);
+  return target;
+}
+
+/** Selects all of the text that has the caret, and deletes it. */
+async function emptyText(): Promise<void> {
+  // ControlOrMeta is Meta on macOS and Control elsewhere.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await userEvent.keyboard("{Backspace}");
+}
+
+/** Types `text` one key at a time, 50 ms apart, as a person types. */
+async function typeKeyByKey(text: string, afterEachKey?: (sofar: string) => void) {
+  let sofar = "";
+  for (const key of text) {
+    await userEvent.keyboard(key);
+    sofar += key;
+    afterEachKey?.(sofar);
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+}
+
+/** Whether any recovery record holds a blank text for `path`. */
+async function recoveryHoldsBlank(workspaceId: string, path: string): Promise<boolean> {
+  const records = await listContentEditorOutboxRecords(workspaceId);
+  return records
+    .flatMap((record) => outboxRecordEdits(record))
+    .some((edit) => edit.path === path && edit.value.trim() === "");
+}
+
+/** The values of every save of `path`, in order. */
+function savedValues(route: FakeRevisionsRoute, path: string): string[] {
+  return route
+    .bodies()
+    .flatMap((edits) => edits.filter((edit) => edit.path === path).map((edit) => edit.value));
+}
+
+function undoButton(host: HTMLElement): HTMLButtonElement {
+  const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.trim() === "Undo",
+  );
+  if (button === undefined) throw new Error("no Undo button");
+  return button;
+}
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
+
+afterEach(async () => {
+  try {
+    await unmountAll();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a canvas text the check refuses, in $name (#488)", ({ language }) => {
+  /** Opens the editor on the home page, in edit mode, with the canvas drawn. */
+  async function open(name: string): Promise<{
+    route: FakeRevisionsRoute;
+    editor: MountedEditor;
+    workspaceId: string;
+  }> {
+    const workspaceId = `workspace_canvas_text_refused_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    expect(edit).toBeDefined();
+    await userEvent.click(edit!);
+    await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
+    await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title on the canvas");
+    return { route, editor, workspaceId };
+  }
+
+  it("says why an empty text is not saved while the Owner types, and saves the new text the Owner then types", async () => {
+    const { route, editor, workspaceId } = await open("retype");
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    expect(shown(editor.host, heroTitle)).toBe("");
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    await typeKeyByKey("A new title", (sofar) => {
+      expect(shown(editor.host, heroTitle)).toBe(sofar);
+    });
+    expectNoMessage(editor.host, heroTitle);
+
+    target.blur();
+    await waitFor(
+      () => fieldText(route.stored(), heroTitle, language) === "A new title",
+      "the new title to be saved",
+    );
+    expectNoMessage(editor.host, heroTitle);
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
+    expect(savedValues(route, heroTitle).some((value) => value.trim() === "")).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  describe.each([
+    { kind: "a typed section's one-line text", path: heroTitle },
+    { kind: "a typed section's text of more lines", path: heroSummary },
+    { kind: "the call-to-action title", path: contactTitle },
+    { kind: "a registered section's text", path: storyTitle },
+  ])("in $kind", ({ path }) => {
+    it("shows the draft's text and says the empty text was not saved when the Owner leaves it, keeps that message until the next keystroke, and makes zero saves", async () => {
+      const { route, editor, workspaceId } = await open(`leave_${path.replace(/\W/gu, "_")}`);
+      const before = shown(editor.host, path);
+      expect(before).not.toBe("");
+      const mark = route.bodies().length;
+
+      const target = await clickInto(editor.host, path);
+      await emptyText();
+      await expectMessage(editor.host, path, whileTyping(blankText));
+
+      target.blur();
+      await waitFor(() => shown(editor.host, path) === before, "the draft's text on the canvas");
+      await expectMessage(editor.host, path, afterLeaving("", blankText));
+
+      // Back in the text with no keystroke: the message stays.
+      await clickInto(editor.host, path);
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      expect(describedBy(editor.host, path)).toBe(afterLeaving("", blankText));
+
+      // The next keystroke ends it. Escape then drops that keystroke.
+      await userEvent.keyboard("!");
+      await waitFor(() => describedBy(editor.host, path) === "", "the message to go");
+      expectNoMessage(editor.host, path);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => shown(editor.host, path) === before, "the draft's text after Escape");
+
+      expect(await savesOfPathSince(editor.host, route, language, mark, path)).toBe(0);
+      expect(fieldText(route.stored(), path, language)).toBe(before);
+      expect(await recoveryHoldsBlank(workspaceId, path)).toBe(false);
+      await clearContentEditorOutbox(workspaceId);
+    });
+  });
+
+  it("quotes a text of only spaces when the Owner presses Enter, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("spaces");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await userEvent.keyboard("   ");
+    expect(shown(editor.host, heroTitle)).toBe("   ");
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await expectMessage(editor.host, heroTitle, afterLeaving("   ", blankText));
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  /** Another tab saves a new hero title, and the editor gets the new head. */
+  function otherTabSavesTitle(route: FakeRevisionsRoute, editor: MountedEditor): string {
+    const otherTitle = language === "en" ? "Another tab's title" : "Le titre d'un autre onglet";
+    const next = withFieldText(route.stored(), heroTitle, language, otherTitle);
+    const revision = route.saveElsewhere(next);
+    editor.receive(next, revision);
+    return otherTitle;
+  }
+
+  it("keeps both messages when another tab changes the text that shows a refused text, and the button loads the other tab's text with no message about the refused text", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_button");
+    const mark = route.bodies().length;
+    await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    const otherTitle = otherTabSavesTitle(route, editor);
+    await waitFor(() => changedMessage(editor.host, heroTitle) !== null, "the other tab's message");
+    expect(shown(editor.host, heroTitle)).toBe("");
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    const button = [...changedMessage(editor.host, heroTitle)!.querySelectorAll("button")].find(
+      (candidate) => candidate.textContent === useOtherTabText,
+    );
+    expect(button).toBeDefined();
+    await userEvent.click(button!);
+    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the other tab's title");
+    expect(changedMessage(editor.host, heroTitle)).toBeNull();
+    expectNoMessage(editor.host, heroTitle);
+    expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
+
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the other tab's text and quotes the refused text when the Owner leaves after the other tab's message, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_leave");
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    const otherTitle = otherTabSavesTitle(route, editor);
+    await waitFor(() => changedMessage(editor.host, heroTitle) !== null, "the other tab's message");
+
+    target.blur();
+    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the other tab's title");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+    expect(changedMessage(editor.host, heroTitle)).toBeNull();
+
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's text and quotes the refused text when a conflict locks the editor, and sends no save with the refused text", async () => {
+    const { route, editor, workspaceId } = await open("conflict");
+    const before = shown(editor.host, heroTitle);
+    route.holdAnswers();
+    route.refuseNextWithConflict();
+
+    // An accepted edit of the eyebrow starts a save. Its answer, a
+    // conflict, waits.
+    const bodiesBefore = route.bodies().length;
+    const eyebrow = await clickInto(editor.host, heroEyebrow);
+    await userEvent.keyboard("!");
+    eyebrow.blur();
+    await waitFor(() => route.bodies().length > bodiesBefore, "the save of the eyebrow");
+
+    const title = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's title in the locked text");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+    expect(requireCanvasText(editor.host, heroTitle).isContentEditable).toBe(false);
+    expect(title.isConnected).toBe(true);
+    expect(savedValues(route, heroTitle)).toEqual([]);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A guard, not a fail-first test: on main too, a refused text makes no
+  // undo step.
+  it("undoes the Owner's last accepted edit with Undo after a refused text, and leaves the refused text out", async () => {
+    const { route, editor, workspaceId } = await open("undo");
+    const eyebrowBefore = shown(editor.host, heroEyebrow);
+    const titleBefore = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+
+    const eyebrow = await clickInto(editor.host, heroEyebrow);
+    await userEvent.keyboard("!");
+    eyebrow.blur();
+    await waitFor(
+      () => fieldText(route.stored(), heroEyebrow, language) === `${eyebrowBefore}!`,
+      "the eyebrow to be saved",
+    );
+
+    const title = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    title.blur();
+    await waitFor(() => shown(editor.host, heroTitle) === titleBefore, "the draft's title");
+
+    await userEvent.click(undoButton(editor.host));
+    await waitFor(() => shown(editor.host, heroEyebrow) === eyebrowBefore, "the eyebrow after Undo");
+    expect(shown(editor.host, heroTitle)).toBe(titleBefore);
+    await waitFor(
+      () => fieldText(route.stored(), heroEyebrow, language) === eyebrowBefore,
+      "the eyebrow after Undo to be saved",
+    );
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(titleBefore);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("drops a refused text with Escape: the text shows the draft's text with no message, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("escape");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expectNoMessage(editor.host, heroTitle);
+    expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
+
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
