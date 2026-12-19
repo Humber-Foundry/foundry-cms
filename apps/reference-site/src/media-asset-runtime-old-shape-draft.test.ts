@@ -78,7 +78,7 @@ async function uploadPhoto() {
     assetId: photo,
     fileName: "photo.png",
     contentType: "image/png",
-    byteLength: 3,
+    byteLength: 4,
     width: 100,
     height: 100,
     source: new Uint8Array([1, 2, 3, photoNumber]),
