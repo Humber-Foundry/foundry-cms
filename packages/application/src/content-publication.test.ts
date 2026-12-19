@@ -229,8 +229,8 @@ describe("content publication application", () => {
 
   it("refuses to approve a draft in the pre-1.7.0 home shape as stale, not with a TypeError (#459)", async () => {
     // The draft keeps the current schema version, so only the shape check
-    // can refuse it. The field path check reads `pages`, which this shape
-    // does not have, so the shape check must run first.
+    // can refuse it. This shape has no `pages` list. The field path check
+    // runs first and leaves this shape fault to the shape check.
     await expect(
       createContentApprovalFingerprint(
         {
@@ -2548,8 +2548,8 @@ describe("content publication application", () => {
 
   it("refuses to publish when the draft changed to the pre-1.7.0 home shape, as stale, not with a TypeError (#459)", async () => {
     // The draft keeps the current schema version, so only the shape check
-    // can refuse it. The field path check reads `pages`, which this shape
-    // does not have, so the shape check must run first.
+    // can refuse it. This shape has no `pages` list. The field path check
+    // runs first and leaves this shape fault to the shape check.
     const attempt = await approvalOfChangedRevision({
       format: "current",
       definition: withLegacyHomeShape(revisionApplication.saved.definition),

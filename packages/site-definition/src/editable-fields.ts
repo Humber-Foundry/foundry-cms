@@ -1709,9 +1709,10 @@ export function listTranslatableSiteFields(
  * two parts of the site give one field path. No language view of such a
  * site can be made, and the validator refuses it (ADR-0056 section 9). The
  * validator only answers yes or no, so a save, a page operation and a
- * publish call this first, to tell the owner which path to fix. With the
- * installation's component registry, the check includes the text of
- * registered sections (ADR-0059).
+ * publish call this first, to tell the owner which path to fix. Any other
+ * fault is a shape fault. This function does not throw for it, and the
+ * validator reports it. With the installation's component registry, the
+ * check includes the text of registered sections (ADR-0059).
  */
 export function requireUniqueSiteFieldPaths(
   definition: SiteDefinition,

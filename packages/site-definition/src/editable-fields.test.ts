@@ -236,6 +236,7 @@ describe("the duplicate field path guard", () => {
       );
     }
   });
+
   it("leaves a draft in the pre-1.7.0 home shape to the site definition check (#459)", () => {
     // Before 1.7.0 a site had one `home` object and no `pages` list. The
     // guard cannot read the section ids of this shape. A shape fault is the
@@ -255,8 +256,18 @@ describe("the duplicate field path guard", () => {
       sections: structuredClone(homePage(referenceSiteDefinition).sections),
     });
 
-    expect(() => requireUniqueSiteFieldPaths(definition)).toThrow(
-      RepeatedSectionIdError,
+    const error = (() => {
+      try {
+        requireUniqueSiteFieldPaths(definition);
+      } catch (caught) {
+        return caught;
+      }
+      return undefined;
+    })();
+
+    expect(error).toBeInstanceOf(RepeatedSectionIdError);
+    expect((error as RepeatedSectionIdError).sectionId).toBe(
+      homePage(referenceSiteDefinition).sections[0]!.id,
     );
   });
 });
