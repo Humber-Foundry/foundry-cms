@@ -383,6 +383,7 @@ async function mcpReached(name: string, method: string, input: unknown) {
   const { entry, reached } = mcpTool(name);
   await entry.execute(mcpPrincipal, input, {
     throwIfExpired() {},
+    interruption: () => null,
     run: (operation) => operation(),
     finishDurably: (operation) => operation(),
   });

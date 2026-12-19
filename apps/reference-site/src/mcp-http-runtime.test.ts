@@ -3230,11 +3230,13 @@ describe("production MCP HTTP runtime", () => {
     expect(state.audit).toHaveLength(1);
   });
 
-  it("does not audit a read that the deadline stops before its audit starts", async () => {
-    // A read changes no stored data. When the deadline fires while the read
-    // runs, the client gets only the deadline error, so no read result
-    // leaves the server. The audit never starts, and no audit is handed to
-    // deferred Worker work.
+  it("does not audit a read that the deadline cuts off before run() returns", async () => {
+    // A read changes no stored data. Here the deadline cuts the read off in
+    // its last step, so run() never returns a result and no read result
+    // leaves the server. The client gets only the deadline error. The audit
+    // never starts, and no audit is handed to deferred Worker work. A read
+    // whose run() does return is audited, even after the deadline (#452);
+    // mcp-write-interruption-audit.test.ts covers that case.
     const requestTimeoutMs = 10;
     let readReachedLastStep: (() => void) | undefined;
     const readIsInLastStep = new Promise<void>((resolve) => {
@@ -3295,8 +3297,8 @@ describe("production MCP HTTP runtime", () => {
       vi.useRealTimers();
     }
 
-    // The read finishes after the deadline. It still does not start an
-    // audit or hand work to the Worker.
+    // The cut-off read step finishes later. Its result is discarded, so it
+    // still does not start an audit or hand work to the Worker.
     releaseRead?.();
     await vi.waitFor(() => expect(liveReleaseReadsFinished).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 0));
