@@ -111,6 +111,11 @@ jobs:
       - name: Install pinned dependencies
         run: npm ci
 
+      # Temporary for #472: makes this job fail, to prove that the final
+      # verify-reference-installation check fails. The next commit reverts it.
+      - name: Temporary failure for the #472 proof
+        run: exit 1
+
       - name: Prepare synchronized foundation artifacts
         run: npm run release:prepare
 
