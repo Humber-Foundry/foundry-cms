@@ -8,6 +8,7 @@ import {
   RepeatedSectionIdError,
   repeatedSectionIdRefusalKey,
   repeatedSectionIdSentence,
+  requireUniqueSectionIds,
   requireUniqueSectionIdsIfReadable,
   duplicatePageInDefinition,
   findPageById,
@@ -669,13 +670,25 @@ function fieldPathConflictAsValidationError(error: unknown): unknown {
  * the write reads anything else in the draft. Such a draft has the wrong
  * shape, for example the pre-1.7.0 `home` shape with no `pages` list. It is
  * refused as stale, as publish refuses it (#459, #481), and nothing is
- * written. A section id used more than once is still refused with the
- * sentence that names it (ADR-0072).
+ * written.
+ *
+ * It refuses only a wrong shape. A section id used more than once does not
+ * throw here: each caller keeps the refusal it gave before, so the Owner
+ * still reads the sentence that names the id (ADR-0072). The content
+ * revision writes and the MCP draft tools call it before they read the pages
+ * of a stored draft.
  */
-function requireReadableStoredDraft(definition: SiteDefinition): void {
-  if (!requireUniqueSectionIdsIfReadable(definition)) {
-    throw new ContentRevisionStaleError();
+export function requireReadableStoredDraft(definition: SiteDefinition): void {
+  let readable: boolean;
+  try {
+    readable = requireUniqueSectionIdsIfReadable(definition);
+  } catch (error) {
+    // The ids can be read, so the shape is right. The repeated id is the
+    // caller's to refuse.
+    if (error instanceof RepeatedSectionIdError) return;
+    throw error;
   }
+  if (!readable) throw new ContentRevisionStaleError();
 }
 
 /**
@@ -1255,8 +1268,9 @@ export function createContentRevisionApplication({
       // a copy and other content with it, or take content from the wrong
       // copy. This and saveMediaOccurrence are the only two places that write
       // a revision; a scan test keeps it so. A draft with the wrong shape is
-      // refused as stale (#481).
+      // refused as stale first (#481).
       requireReadableStoredDraft(base.definition);
+      requireUniqueSectionIds(base.definition);
       definition = await input.mutate(
         base.definition,
         observedBlogAggregates,
@@ -1908,6 +1922,7 @@ export function createContentRevisionApplication({
     // (ADR-0072, #445, #481).
     try {
       requireReadableStoredDraft(base.definition);
+      requireUniqueSectionIds(base.definition);
     } catch (error) {
       throw fieldPathConflictAsValidationError(error);
     }

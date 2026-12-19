@@ -44,6 +44,7 @@ import {
   createContentActorId,
   mintedContentBlogPostId,
   mintedContentPageId,
+  requireReadableStoredDraft,
   type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
@@ -1904,6 +1905,9 @@ export function createMcpDraftApplication({
           );
           let mutation;
           try {
+            // The edits below are made from the stored draft. A draft with
+            // the wrong shape is refused as stale first (#481).
+            requireReadableStoredDraft(current.definition);
             mutation = await execution.run(() =>
               application.commands.saveWithReplay({
                 actorId: createMcpContentActorId(principal),
@@ -2019,6 +2023,9 @@ export function createMcpDraftApplication({
           );
           let mutation;
           try {
+            // The edits below are made from the stored draft. A draft with
+            // the wrong shape is refused as stale first (#481).
+            requireReadableStoredDraft(current.definition);
             mutation = await execution.run(() =>
               application.commands.saveWithReplay({
                 actorId: createMcpContentActorId(principal),
@@ -2222,6 +2229,10 @@ export function createMcpDraftApplication({
             targetVisibility: "public",
           };
           const { definition } = await application.queries.getCurrent();
+          // A post in another language is made from the stored draft's
+          // pages. A draft with the wrong shape is refused as stale first
+          // (#481).
+          requireReadableStoredDraft(definition);
           const written = namesOtherLanguage(definition, input.language)
             ? (requireTranslationLanguage(definition, input.language, "write"),
               postStartedInLanguage(
@@ -2279,6 +2290,10 @@ export function createMcpDraftApplication({
             runtime.mediaLibraryHoldsAsset({ principal, assetId }),
           );
           const { definition } = await application.queries.getCurrent();
+          // A change in another language is read from the stored draft's
+          // pages. A draft with the wrong shape is refused as stale first
+          // (#481).
+          requireReadableStoredDraft(definition);
           const saved = await application.commands.editBlogPost({
             ...command,
             siteId: principal.siteId,
@@ -2465,6 +2480,9 @@ export function createMcpDraftApplication({
           if (current.revision !== command.baseRevision) {
             throw new ContentRevisionConflictError(current.revision);
           }
+          // A draft with the wrong shape has no pages to read. It is refused
+          // as stale before the photo store is written (#481).
+          requireReadableStoredDraft(current.definition);
           const page = findPageById(current.definition, input.pageId);
           if (page === undefined) {
             throw new McpReadError(
@@ -2516,6 +2534,7 @@ export function createMcpDraftApplication({
         replayedRecordId: async (workspaceId) => {
           const application = await load(principal, workspaceId);
           const current = await application.queries.getCurrent();
+          requireReadableStoredDraft(current.definition);
           const page = findPageById(current.definition, input.pageId);
           if (page === undefined) {
             throw new McpReadError(
@@ -2582,6 +2601,11 @@ export function createMcpDraftApplication({
               "The preview base is unavailable.",
             );
           }
+          // The scopes are read from the pages of both stored revisions. A
+          // revision with the wrong shape is refused as stale first, so no
+          // preview is prepared (#481).
+          requireReadableStoredDraft(baseRevision.definition);
+          requireReadableStoredDraft(revision.definition);
           const requiredScopes = mcpRevisionScopes(
             baseRevision,
             revision,

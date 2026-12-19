@@ -19,7 +19,9 @@ import {
   type ContentPublicationClaim,
 } from "./content-publication";
 import {
+  ContentRevisionStaleError,
   createContentWorkspaceId,
+  requireReadableStoredDraft,
   type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
@@ -188,6 +190,27 @@ function staleRevision(
         `foundry://workspaces/${workspaceId}/revisions/${latestRevision}`,
     },
   );
+}
+
+/**
+ * The draft scopes are read from the pages of both stored revisions. A
+ * revision with the wrong shape, for example a draft stored in the pre-1.7.0
+ * `home` shape with no `pages` list, is refused as publish refuses it
+ * (#459): as a stale approval (#481).
+ */
+function requireReadableRevisions(
+  ...revisions: ReadonlyArray<ContentRevision>
+): void {
+  try {
+    for (const { definition } of revisions) {
+      requireReadableStoredDraft(definition);
+    }
+  } catch (error) {
+    if (error instanceof ContentRevisionStaleError) {
+      throw new ContentApprovalInvalidError("revision_stale");
+    }
+    throw error;
+  }
 }
 
 function publicationError(
@@ -373,6 +396,7 @@ export function createMcpPublicationApplication({
         "The requested object was not found.",
       );
     }
+    requireReadableRevisions(baseRevision, revision);
     const requiredDraftScopes = mcpRevisionScopes(
       baseRevision,
       revision,
@@ -412,6 +436,7 @@ export function createMcpPublicationApplication({
         "The requested object was not found.",
       );
     }
+    requireReadableRevisions(baseRevision, revision);
     const requiredDraftScopes = mcpRevisionScopes(
       baseRevision,
       revision,
