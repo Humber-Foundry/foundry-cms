@@ -771,7 +771,10 @@ function RenderedCallToActionSection({
               <RichTextEditor
                 id={`${section.id}-rendered-body-editor`}
                 value={serializeRichTextDocument(section.body)}
-                disabled={disabled}
+                // Puck does not draw the section again when the lock starts,
+                // so `disabled` can be out of date. The lock also comes from
+                // the canvas context, which every lock change reaches (#462).
+                disabled={disabled || bodyText.lock.locked}
                 invalid={false}
                 describedBy={`${section.id}_title`}
                 label="Body"
