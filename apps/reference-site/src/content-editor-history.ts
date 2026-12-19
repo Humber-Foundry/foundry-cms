@@ -410,14 +410,32 @@ function sectionPlaces(
   });
 }
 
+/** Every section on the site with this id, in page order. */
+function sectionsWithId(
+  definition: SiteDefinition,
+  sectionId: string,
+): ReadonlyArray<PageSection> {
+  return definition.pages.flatMap(({ sections }) =>
+    sections.filter(({ id }) => id === sectionId),
+  );
+}
+
 /**
- * The section at `place` in `definition`. A section that is not on that page
- * is found by its id on another page, when exactly one section on the site
- * has that id: a section moved across pages is the same section (#431).
+ * The section at `place` in `definition`. `from` is the definition the place
+ * was read from.
+ *
+ * A section that is not on that page is found by its id on another page only
+ * when `from` and `definition` each hold that id exactly once on the whole
+ * site: then it is one section moved across pages (#431). When either holds
+ * the id more than once, the copies are different sections, so only the same
+ * page is searched, and a copy that is not there reads as absent (Codex
+ * round 1 on #431). The product refuses a repeated section id (ADR-0072), so
+ * this is defence in depth.
  */
 function sectionAt(
   definition: SiteDefinition | undefined,
   place: SectionPlace,
+  from: SiteDefinition,
 ): PageSection | undefined {
   if (definition === undefined) return undefined;
   const onPage =
@@ -425,10 +443,11 @@ function sectionAt(
       .find(({ id }) => id === place.pageId)
       ?.sections.filter(({ id }) => id === place.sectionId) ?? [];
   if (onPage.length > 0) return onPage[place.occurrence];
-  const elsewhere = definition.pages.flatMap(({ sections }) =>
-    sections.filter(({ id }) => id === place.sectionId),
-  );
-  return elsewhere.length === 1 ? elsewhere[0] : undefined;
+  const elsewhere = sectionsWithId(definition, place.sectionId);
+  return elsewhere.length === 1 &&
+    sectionsWithId(from, place.sectionId).length === 1
+    ? elsewhere[0]
+    : undefined;
 }
 
 function hiddenInLanguage(
@@ -465,11 +484,11 @@ function withLocalSectionLanguages(
   return merged.pages.reduce((result, page) => {
     let changed = false;
     const sections = sectionPlaces(page).map(({ section, place }) => {
-      const working = sectionAt(state.workingDefinition, place);
+      const working = sectionAt(state.workingDefinition, place, merged);
       if (working === undefined) return section;
-      const base = sectionAt(state.persistedDefinition, place);
-      const sentSection = sectionAt(sent, place);
-      const theirs = sectionAt(incoming, place) ?? section;
+      const base = sectionAt(state.persistedDefinition, place, merged);
+      const sentSection = sectionAt(sent, place, merged);
+      const theirs = sectionAt(incoming, place, merged) ?? section;
       const changedHere = (language: string) =>
         hiddenInLanguage(working, language) !== hiddenInLanguage(base, language) ||
         (sent !== undefined &&
@@ -537,13 +556,14 @@ function stepRemovesSectionChangedElsewhere(
 ): boolean {
   return incoming.pages.some((page) =>
     sectionPlaces(page).some(({ section, place }) => {
-      const base = sectionAt(state.persistedDefinition, place);
+      const base = sectionAt(state.persistedDefinition, place, incoming);
       if (base === undefined) return false;
       const list = hiddenLanguagesKey(section);
       const changedElsewhere =
         list !== hiddenLanguagesKey(base) &&
-        (sent === undefined || list !== hiddenLanguagesKey(sectionAt(sent, place)));
-      return changedElsewhere && sectionAt(step, place) === undefined;
+        (sent === undefined ||
+          list !== hiddenLanguagesKey(sectionAt(sent, place, incoming)));
+      return changedElsewhere && sectionAt(step, place, incoming) === undefined;
     }),
   );
 }
