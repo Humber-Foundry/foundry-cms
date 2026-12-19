@@ -1496,9 +1496,9 @@ export function ContentEditor({
         // An answer for the revision the editor already has: the editor took
         // this save's own revision before the answer came. It only ends
         // "saving", and browser recovery storage takes the acknowledgement
-        // as for any answer (#456). It shows no message and changes nothing
-        // else on the page.
-        void persistence
+        // as for any answer (#456). A failed acknowledgement is shown as for
+        // any answer. Nothing else on the page changes.
+        const acknowledged = persistence
           .acknowledge(
             attempt.idempotencyKey,
             saved.revision,
@@ -1506,13 +1506,21 @@ export function ContentEditor({
               ? []
               : draftRecoveryEdits(saved.definition, latestWorkingDefinition.current),
           )
-          .catch(() => undefined);
+          .then(
+            () => true,
+            () => false,
+          );
         dispatch({
           type: "saved",
           definition: saved.definition,
           revision: saved.revision,
           sent,
         });
+        if (!(await acknowledged)) {
+          setMessage(
+            "Saved, but this browser could not clear its local recovery copy.",
+          );
+        }
         return;
       }
       // The edits still to save after this one: the working draft against

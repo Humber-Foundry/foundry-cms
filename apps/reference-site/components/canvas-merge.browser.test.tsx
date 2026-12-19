@@ -258,6 +258,7 @@ const expectedSaves: Readonly<Record<string, number>> = {
   "a save restored after a reload whose answer is late (#456) > keeps the Owner's text in the recovery record and sends it once on the newer revision": 2,
   "a save restored after a reload whose answer is late (#456) > drops the refusal of a restored save from an older revision the editor already had, and shows the refusal of the resend": 2,
   "a save restored after a reload whose answer is late (#456) > only ends saving for a save answer for the revision the editor already has": 1,
+  "a save restored after a reload whose answer is late (#456) > says the browser could not clear its recovery copy when the acknowledgement of an answer for the revision the editor has fails": 1,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'fields'": 2,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'conflict'": 2,
   "a save restored after a reload whose answer is late (#456) > sends no further save after the resend on the newer revision is refused with 'stale'": 2,
@@ -2187,6 +2188,52 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
       "Saved, but this browser could not clear its local recovery copy.",
     );
     await autosaveIntervals(2);
+    expect(route.bodies()).toHaveLength(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // The ruling on Codex round 1, item (a): on the same path, a failed
+  // acknowledgement in browser recovery storage is shown as for any answer.
+  it("says the browser could not clear its recovery copy when the acknowledgement of an answer for the revision the editor has fails", async () => {
+    const workspaceId = "workspace_save_answer_equal_revision_storage_fails";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const ownerDraft = withFieldText(start, title, language, ownersHeadline);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: draftRecoveryEdits(start, ownerDraft),
+    });
+    const route = fakeRevisionsRoute(start);
+    route.holdAnswers();
+
+    const editor = mount(workspaceId, start, language);
+    await waitFor(() => route.heldAnswers() === 1, "the save to be sent");
+    editor.receive(route.stored(), route.revision());
+    // The newer revision holds the Owner's text, so the record is cleared.
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if ((await listContentEditorOutboxRecords(workspaceId)).length === 0) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    expect(await listContentEditorOutboxRecords(workspaceId)).toEqual([]);
+
+    // From now on, browser recovery storage cannot clear a record.
+    vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(() => {
+      throw new DOMException("The clear failed.", "UnknownError");
+    });
+    try {
+      route.releaseAnswers();
+      await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
+      await waitFor(
+        () =>
+          editor.host.textContent?.includes(
+            "Saved, but this browser could not clear its local recovery copy.",
+          ) === true,
+        "the message that the recovery copy was not cleared",
+      );
+    } finally {
+      vi.mocked(IDBObjectStore.prototype.delete).mockRestore();
+    }
     expect(route.bodies()).toHaveLength(1);
     await clearContentEditorOutbox(workspaceId);
   });
