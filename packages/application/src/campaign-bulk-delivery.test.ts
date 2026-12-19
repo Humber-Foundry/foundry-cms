@@ -2420,9 +2420,15 @@ describe("a blocked send can be sent again (#440)", () => {
   function countingProvider() {
     const sends = new Map<string, number>();
     const reads = new Map<string, number>();
-    const control: { oldTag: Reconciliation; uncertainSends: boolean } = {
+    const control: {
+      oldTag: Reconciliation;
+      uncertainSends: boolean;
+      /** Runs once, at the start of the next read of any tag. */
+      beforeNextRead: (() => void) | null;
+    } = {
       oldTag: { outcome: "not_sent" },
       uncertainSends: false,
+      beforeNextRead: null,
     };
     const adapter: Omit<CampaignBulkDeliveryAdapter, "providerCampaignIdFor"> =
       {
@@ -2444,6 +2450,9 @@ describe("a blocked send can be sent again (#440)", () => {
               };
         },
         async reconcileBulk(request) {
+          const beforeRead = control.beforeNextRead;
+          control.beforeNextRead = null;
+          beforeRead?.();
           reads.set(
             request.operationId,
             (reads.get(request.operationId) ?? 0) + 1,
@@ -2822,6 +2831,142 @@ describe("a blocked send can be sent again (#440)", () => {
 
     expect(provider.sendsFor(requested.operation.id)).toBe(1);
     expect(provider.sendsFor(first.id)).toBe(1);
+  });
+
+  /**
+   * Round 2: an earlier attempt the provider answered `not_sent` for, after
+   * its Owner lost access. The Owner gets access back and approves again,
+   * and that send ends failed because the earlier tag now shows an event.
+   */
+  async function notRuledOutAfterLostOwner() {
+    const parts = harness();
+    const { application, provider, activeOwners, advanceTo } = parts;
+    provider.control.uncertainSends = true;
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-chain-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    expect(opened.state).toBe("ambiguous");
+    activeOwners.delete("membership-owner");
+    advanceTo("2026-08-01T00:20:00.000Z");
+    const earlier = await application.scheduler.execute(opened.id);
+    expect(earlier).toMatchObject({
+      state: "blocked",
+      detail: "owner_authority_revoked",
+    });
+    expect(earlier.providerAbsenceConfirmedAt).not.toBeNull();
+
+    activeOwners.add("membership-owner");
+    provider.control.uncertainSends = false;
+    provider.control.oldTag = {
+      outcome: "verified",
+      providerCampaignId: "provider-campaign-52",
+      providerMessageIds: ["provider-message-late"],
+      facts: [],
+    };
+    advanceTo("2026-08-01T00:40:00.000Z");
+    const approved = await authorize(application, "bulk-authorize-chain-0002");
+    const second = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-chain-0002",
+      campaignId,
+      authorizationId: approved.authorization.id,
+    });
+    const notRuledOut = await application.scheduler.execute(
+      second.operation.id,
+    );
+    expect(notRuledOut).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+    });
+    expect(provider.sendsFor(notRuledOut.id)).toBe(0);
+    return { ...parts, earlier, notRuledOut };
+  }
+
+  it("round 2: a save during the retry of a send an earlier attempt stopped lets a new send replace it, and the replacement still reads the earlier tag", async () => {
+    const parts = await notRuledOutAfterLostOwner();
+    const { application, provider, earlier, notRuledOut } = parts;
+    // The Owner saves the campaign while the retry is being prepared.
+    provider.control.beforeNextRead = () => parts.save();
+    await expect(
+      application.commands.retrySend({
+        actor: owner,
+        requestId: "bulk-retry-chain-0001",
+        campaignId,
+        operationId: notRuledOut.id,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      application.queries.campaignState({ actor: owner, campaignId }),
+    ).resolves.toMatchObject({
+      sendOperation: {
+        id: notRuledOut.id,
+        state: "blocked",
+        canSendAgain: true,
+      },
+    });
+    const readsBefore = provider.readsFor(earlier.id);
+
+    const replacement = await sendSavedNow(application);
+
+    expect(replacement).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+    });
+    expect(provider.readsFor(earlier.id)).toBe(readsBefore + 1);
+    expect(provider.sendsFor(replacement.id)).toBe(0);
+    expect(provider.totalSends()).toBe(1);
+  });
+
+  it("round 2: a lost Owner during the retry of a send an earlier attempt stopped lets a new send replace it, and the replacement still reads the earlier tag", async () => {
+    const parts = await notRuledOutAfterLostOwner();
+    const { application, provider, activeOwners, earlier, notRuledOut } = parts;
+    // The Owner loses access while the retry is being prepared.
+    provider.control.beforeNextRead = () =>
+      activeOwners.delete("membership-owner");
+    await expect(
+      application.commands.retrySend({
+        actor: owner,
+        requestId: "bulk-retry-chain-0002",
+        campaignId,
+        operationId: notRuledOut.id,
+      }),
+    ).rejects.toThrow();
+    activeOwners.add("membership-owner");
+    await expect(
+      application.queries.campaignState({ actor: owner, campaignId }),
+    ).resolves.toMatchObject({
+      sendOperation: {
+        id: notRuledOut.id,
+        state: "blocked",
+        detail:
+          "This campaign was not sent, because the owner who approved it no longer has access. Another owner can approve it and send it.",
+      },
+    });
+    const readsBefore = provider.readsFor(earlier.id);
+
+    const approved = await authorize(application, "bulk-authorize-chain-0003");
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-chain-0003",
+      campaignId,
+      authorizationId: approved.authorization.id,
+    });
+    const replacement = await application.scheduler.execute(
+      requested.operation.id,
+    );
+
+    expect(replacement).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+    });
+    expect(provider.readsFor(earlier.id)).toBe(readsBefore + 1);
+    expect(provider.sendsFor(replacement.id)).toBe(0);
+    expect(provider.totalSends()).toBe(1);
   });
 
   it("still sends the same operation again when the provider never got it and nothing stops it", async () => {

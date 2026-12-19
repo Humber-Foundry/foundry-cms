@@ -366,9 +366,9 @@ async function removeOwner(name: string) {
   }
   // A site keeps at least one Owner, so a second Owner joins first.
   for (const statement of migrationStatements(`
-    INSERT INTO human_users (id, email, created_at)
+    INSERT OR IGNORE INTO human_users (id, email, created_at)
     VALUES ('user-owner-2', 'owner2@example.test', '2026-08-01T00:00:00.000Z');
-    INSERT INTO human_memberships (
+    INSERT OR IGNORE INTO human_memberships (
       id, site_id, user_id, email, identity_issuer, identity_subject,
       role, status, created_at, updated_at
     ) VALUES (
@@ -384,6 +384,21 @@ async function removeOwner(name: string) {
     .prepare(
       `UPDATE human_memberships SET status = 'suspended',
          updated_at = '2026-08-01T00:30:00.000Z'
+       WHERE id = 'membership-owner'`,
+    )
+    .run();
+}
+
+/** The Owner who approved the send gets access back. */
+async function restoreOwner(name: string) {
+  if (name === "in-memory") {
+    inMemoryOwners.add("membership-owner");
+    return;
+  }
+  await database
+    .prepare(
+      `UPDATE human_memberships SET status = 'active',
+         updated_at = '2026-08-01T00:31:00.000Z'
        WHERE id = 'membership-owner'`,
     )
     .run();
@@ -1055,7 +1070,7 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
   });
 
   // #440 1(b): a replacement whose replaced attempt may have gone out.
-  it("ends a replacement as failed before its first provider request, and keeps it LIVE", async () => {
+  it("ends a replacement as failed before its first provider request, and keeps it LIVE while it is failed", async () => {
     const store = create();
     const claimed = await claimedOperation(store);
 
@@ -1071,7 +1086,8 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       leaseToken: null,
       leaseExpiresAt: null,
     });
-    // It is never replaceable, so no new send can be made for the campaign.
+    // While it is failed it holds the campaign's one send, so no new send
+    // can be made for the campaign.
     await saveCampaign(name);
     await expect(sendSavedCampaign(store)).rejects.toThrow(
       "bulk_send_already_exists",
@@ -1438,4 +1454,146 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       verified,
     );
   });
+
+  // #440 round 2: a send that ended failed because an earlier attempt may
+  // have gone out follows the normal rule. When a save or a lost Owner stops
+  // its retry before any provider request, a new send can replace it. The
+  // earlier attempt's tag is never skipped: every operation of the campaign
+  // with a confirmed absence stays in the list a replacement reads.
+  describe.each([
+    ["a save", "campaign_revision_changed"],
+    ["a lost Owner", "owner_authority_revoked"],
+  ] as const)(
+    "a send stopped because an earlier attempt may have gone out, then by %s during its retry",
+    (stop, detail) => {
+      const notRuledOutId = "60000000-0000-4000-8000-000000000478";
+
+      it("can be replaced, and the replacement still reads the earlier attempt", async () => {
+        const store = create();
+        // The earlier attempt: the provider answered not_sent after its
+        // Owner lost access.
+        const uncertain = await ambiguousOperation(store);
+        await removeOwner(name);
+        const earlier = await store.recordProviderAbsence({
+          operation: uncertain,
+          reason: "owner_authority_revoked",
+          now: "2026-08-01T00:20:00.000Z",
+        });
+        expect(earlier).toMatchObject({ state: "blocked" });
+        expect(earlier!.providerAbsenceConfirmedAt).not.toBeNull();
+
+        // The Owner gets access back and approves the same revision again.
+        // That send's check finds the earlier attempt may have gone out.
+        await restoreOwner(name);
+        const approval = {
+          ...authorization,
+          id: "50000000-0000-4000-8000-000000000478",
+          authorizedAt: "2026-08-01T00:32:00.000Z",
+        };
+        await store.saveAuthorization({
+          requestId: "bulk-owner-authorization-478",
+          inputHash: "8".repeat(64),
+          authorization: approval,
+        });
+        await store.createSendOperation({
+          requestId: "bulk-send-operation-478",
+          inputHash: "9".repeat(64),
+          operation: {
+            ...operation,
+            id: notRuledOutId,
+            authorizationId: approval.id,
+            stableSendKey: "4".repeat(64),
+            createdAt: "2026-08-01T00:32:00.000Z",
+            updatedAt: "2026-08-01T00:32:00.000Z",
+          },
+        });
+        const claimed = (await store.claimOperation({
+          siteId,
+          operationId: notRuledOutId,
+          expectedCampaignRevisionId: revisionId,
+          expectedOwnerActorId: "membership-owner",
+          expectedRowVersion: 0,
+          heldLeaseToken: null,
+          now: "2026-08-01T00:32:01.000Z",
+          leaseToken: "lease-478",
+          leaseExpiresAt: "2026-08-01T00:37:01.000Z",
+        }))!;
+        await expect(
+          store.listConfirmedAbsentOperations({ siteId, campaignId }),
+        ).resolves.toEqual([earlier]);
+        const notRuledOut = await store.recordEarlierAttemptNotRuledOut({
+          operation: claimed,
+          now: "2026-08-01T00:32:02.000Z",
+        });
+        expect(notRuledOut).toMatchObject({
+          state: "failed",
+          detail: "bulk_send_earlier_attempt_not_ruled_out",
+        });
+
+        // The Owner's retry claims it, and the stop comes while it is being
+        // prepared.
+        await expect(
+          store.claimOperation({
+            siteId,
+            operationId: notRuledOutId,
+            expectedCampaignRevisionId: revisionId,
+            expectedOwnerActorId: "membership-owner",
+            expectedRowVersion: notRuledOut.rowVersion,
+            heldLeaseToken: null,
+            now: "2026-08-01T00:33:00.000Z",
+            leaseToken: "lease-478-retry",
+            leaseExpiresAt: "2026-08-01T00:38:00.000Z",
+          }),
+        ).resolves.toMatchObject({ state: "preparing" });
+        if (stop === "a save") {
+          await saveCampaign(name);
+        } else {
+          await removeOwner(name);
+        }
+        await expect(
+          store.findOperation({ siteId, operationId: notRuledOutId }),
+        ).resolves.toMatchObject({
+          state: "blocked",
+          detail,
+          providerSendProof: null,
+        });
+
+        // A new send replaces it, and the earlier attempt is still the one
+        // its check reads.
+        if (stop === "a save") {
+          await expect(sendSavedCampaign(store)).resolves.toMatchObject({
+            replayed: false,
+          });
+        } else {
+          await restoreOwner(name);
+          await store.saveAuthorization({
+            requestId: "bulk-owner-authorization-479",
+            inputHash: "a".repeat(64),
+            authorization: {
+              ...authorization,
+              id: "50000000-0000-4000-8000-000000000479",
+              authorizedAt: "2026-08-01T00:34:00.000Z",
+            },
+          });
+          await store.createSendOperation({
+            requestId: "bulk-send-operation-479",
+            inputHash: "b".repeat(64),
+            operation: {
+              ...operation,
+              id: replacementId,
+              authorizationId: "50000000-0000-4000-8000-000000000479",
+              stableSendKey: "5".repeat(64),
+              createdAt: "2026-08-01T00:34:00.000Z",
+              updatedAt: "2026-08-01T00:34:00.000Z",
+            },
+          });
+        }
+        const state = await store.findCampaignBulkState({ siteId, campaignId });
+        expect(state.operation?.id).toBe(replacementId);
+        await expect(
+          store.listConfirmedAbsentOperations({ siteId, campaignId }),
+        ).resolves.toEqual([earlier]);
+      });
+    },
+  );
 });
