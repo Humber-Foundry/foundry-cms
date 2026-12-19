@@ -1,10 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  browserRunExitCode,
   cacheWriteFailureMessage,
   listCacheFiles,
   writtenCacheFiles,
@@ -83,6 +93,50 @@ describe("the Turbopack dev cache guard", () => {
       ]);
     });
 
+    it("names a file rewritten with the same size and its old change time set back", () => {
+      const before = listCacheFiles(cacheFolder);
+      writeFileSync(join(cacheFolder, "LOG"), "new");
+      utimesSync(join(cacheFolder, "LOG"), oldTime, oldTime);
+
+      expect(writtenCacheFiles(before, listCacheFiles(cacheFolder))).toEqual(["LOG"]);
+    });
+
+    it("names a file replaced by a rename with the same size and change time", () => {
+      const before = listCacheFiles(cacheFolder);
+      writeFileSync(join(cacheFolder, "LOG.tmp"), "new");
+      utimesSync(join(cacheFolder, "LOG.tmp"), oldTime, oldTime);
+      renameSync(join(cacheFolder, "LOG.tmp"), join(cacheFolder, "LOG"));
+
+      expect(writtenCacheFiles(before, listCacheFiles(cacheFolder))).toEqual(["LOG"]);
+    });
+
+    it("refuses a cache folder that holds a symbolic link, and names the link", () => {
+      const outside = join(folder, "outside");
+      mkdirSync(outside);
+      symlinkSync(outside, join(cacheFolder, "abc123", "linked"));
+
+      expect(() => listCacheFiles(cacheFolder)).toThrow(
+        `${cacheFolder}/abc123/linked is a symbolic link`,
+      );
+    });
+
+    it("does not read inside a folder that a symbolic link points to", () => {
+      // Node reads through links to folders when it reads a folder tree. The
+      // folder that the link points to has a folder that no one can read.
+      const outside = join(folder, "outside");
+      mkdirSync(join(outside, "closed"), { recursive: true });
+      chmodSync(join(outside, "closed"), 0o000);
+      symlinkSync(outside, join(cacheFolder, "abc123", "linked"));
+
+      try {
+        expect(() => listCacheFiles(cacheFolder)).toThrow(
+          `${cacheFolder}/abc123/linked is a symbolic link`,
+        );
+      } finally {
+        chmodSync(join(outside, "closed"), 0o755);
+      }
+    });
+
     it("names a new file but not a removed file", () => {
       const before = listCacheFiles(cacheFolder);
       rmSync(join(cacheFolder, "abc123/00000002.sst"));
@@ -104,5 +158,20 @@ describe("the Turbopack dev cache guard", () => {
     expect(message).toContain("apps/reference-site/.next/dev/cache/turbopack/abc123/00000001.sst");
     expect(message).toContain("Turbopack dev cache on");
     expect(message).toContain("https://github.com/Humber-Foundry/foundry-cms/issues/404");
+  });
+
+  describe("the exit code of test:browser", () => {
+    it.each([
+      ["the browser tests pass and the cache is not written", { code: 0 }, 0],
+      ["the browser tests pass and the cache is written", { code: 0, cacheWritten: true }, 1],
+      ["the browser tests fail and the cache is not written", { code: 4 }, 4],
+      ["the browser tests fail and the cache is written", { code: 4, cacheWritten: true }, 4],
+      ["the run gets SIGINT", { code: 0, interruptedBy: "SIGINT", cacheWritten: true }, 130],
+      ["the run gets SIGTERM", { code: 2, interruptedBy: "SIGTERM" }, 143],
+      ["npm stops on another signal", { code: null, signal: "SIGKILL" }, 1],
+      ["npm gives no exit code", { code: null }, 1],
+    ])("when %s", (_case, run, exitCode) => {
+      expect(browserRunExitCode(run)).toBe(exitCode);
+    });
   });
 });

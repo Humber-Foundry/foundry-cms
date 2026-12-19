@@ -6,7 +6,9 @@
  * apps/reference-site/.next/dev/cache/turbopack. After the run, it lists them
  * again. If the run created or changed a file, the run fails, because a dev
  * server started with that cache on (#404). The check is also done when the
- * browser tests fail, so the output shows both results.
+ * browser tests fail, so the output shows both results. When the browser tests
+ * fail, their exit code stays. The guard refuses a cache folder that holds a
+ * symbolic link.
  *
  * Plain `npm run dev` does not use this script and keeps writing the cache.
  */
@@ -14,6 +16,7 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
 import {
+  browserRunExitCode,
   cacheWriteFailureMessage,
   listCacheFiles,
   writtenCacheFiles,
@@ -23,12 +26,13 @@ const repositoryRoot = resolve(import.meta.dirname, "..");
 const cacheFolderPath = "apps/reference-site/.next/dev/cache/turbopack";
 const cacheFolder = resolve(repositoryRoot, cacheFolderPath);
 
-// The exit codes after an interrupt. They are the same as
-// interruptedExitCode() in scripts/lib/worker-harness.mjs. That module loads
-// Playwright and Wrangler, so this script does not import it.
-const interruptedExitCodes = { SIGINT: 130, SIGTERM: 143 };
-
-const before = listCacheFiles(cacheFolder);
+let before;
+try {
+  before = listCacheFiles(cacheFolder);
+} catch (error) {
+  console.error(`test:browser failed before the browser tests started: ${error.message}`);
+  process.exit(1);
+}
 
 // The browser tests run in their own process group. npm runs the
 // test:browser:run steps through `sh`, and `sh` does not send a signal on to
@@ -64,13 +68,19 @@ run.on("error", (error) => {
 });
 
 run.on("exit", (code, signal) => {
-  const written = writtenCacheFiles(before, listCacheFiles(cacheFolder));
-  if (written.length > 0) console.error(cacheWriteFailureMessage(cacheFolderPath, written));
-  const stoppedBy = interruptedBy ?? signal;
-  if (stoppedBy) {
-    console.error(`test:browser stopped: the browser tests got ${stoppedBy}.`);
-    process.exit(interruptedExitCodes[stoppedBy] ?? 1);
+  let cacheWritten = false;
+  try {
+    const written = writtenCacheFiles(before, listCacheFiles(cacheFolder));
+    if (written.length > 0) {
+      console.error(cacheWriteFailureMessage(cacheFolderPath, written));
+      cacheWritten = true;
+    }
+  } catch (error) {
+    // The guard could not check the cache, so the run does not pass.
+    console.error(`test:browser failed: ${error.message}`);
+    cacheWritten = true;
   }
-  if (written.length > 0) process.exit(1);
-  process.exit(code ?? 1);
+  const stoppedBy = interruptedBy ?? signal;
+  if (stoppedBy) console.error(`test:browser stopped: the browser tests got ${stoppedBy}.`);
+  process.exit(browserRunExitCode({ code, signal, interruptedBy, cacheWritten }));
 });
