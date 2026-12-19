@@ -891,13 +891,12 @@ describe("one campaign's screen, browser acceptance", () => {
     );
   });
 
-  it("shows a send the link check stopped as a failed send with the Owner's words (ADR-0071)", async () => {
+  it("shows a send the link check stopped as a failed send with the Owner's words, and no retry (ADR-0071, #440)", async () => {
     // The state report gives `blocked` and the sentence for
     // `bulk_send_link_cannot_open` (campaignBulkStateReport).
     const notSent =
-      "This campaign was not sent, because it has a link that cannot open " +
-      "in an email. It cannot be sent again. Make a new campaign to send " +
-      "this text.";
+      "This campaign has a link that cannot open in an email. Open the " +
+      "campaign and save it, then send again.";
     const server = fakeNewsletterServer();
     server.state.readiness = "ready";
     server.state.sendOperation = {
@@ -914,7 +913,117 @@ describe("one campaign's screen, browser acceptance", () => {
     await vi.waitFor(() =>
       expect(host.textContent).toContain(`Reason: ${notSent}`),
     );
+    // A retry cannot fix a link. Only a save and a new send can (#440).
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
+  it("shows a send stopped because its approving owner lost access, and no retry (#440)", async () => {
+    const revoked =
+      "This campaign was not sent, because the owner who approved it no " +
+      "longer has access. Another owner can approve it and send it.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000441",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: revoked,
+      ownerReason: revoked,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${revoked}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
+  it("shows a send stopped because its campaign was changed while it was prepared, and no retry (#440)", async () => {
+    const changed =
+      "This campaign was not sent, because it was changed while the send " +
+      "was being prepared. Send a test, approve it, then send it again.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000443",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: changed,
+      ownerReason: changed,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${changed}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
+  it("offers the retry for a send stopped because an earlier attempt may have gone out (#440)", async () => {
+    const notRuledOut =
+      "This campaign was not sent, because an earlier attempt to send it " +
+      "may have gone out. Sending it now could send it twice. Check the " +
+      "earlier attempt in your email provider's account. Try the send again " +
+      "later. It is sent only when the provider shows that the earlier " +
+      "attempt did not go out.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000442",
+      state: "failed",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: notRuledOut,
+      ownerReason: notRuledOut,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${notRuledOut}`),
+    );
     expect(buttonNamed(host, "Try the send again")).toBeDefined();
+  });
+
+  it("offers the approval again for a send that can be replaced, with its reason as one line (#440)", async () => {
+    const reason =
+      "This campaign was not sent, because it was changed while the send " +
+      "was being prepared. Send a test, approve it, then send it again.";
+    const server = fakeNewsletterServer();
+    server.state.testedFingerprint = "fingerprint-one";
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000440",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: reason,
+      ownerReason: reason,
+      canSendAgain: true,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(
+        buttonNamed(host, "Approve this email for sending"),
+      ).toBeDefined(),
+    );
+    // The reason alone, once, and no control for the old send.
+    expect(host.textContent!.split(reason)).toHaveLength(2);
+    expect(host.textContent).not.toContain(`Reason: ${reason}`);
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
   });
 
   it("tells an Editor which steps belong to the site owner", async () => {

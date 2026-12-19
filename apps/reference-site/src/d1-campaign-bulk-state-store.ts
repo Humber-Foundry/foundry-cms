@@ -1,4 +1,5 @@
 import {
+  bulkSendEarlierAttemptNotRuledOutReason,
   CampaignBulkDeliveryError,
   isCampaignBulkDeliveryError,
   createCampaignId,
@@ -74,6 +75,8 @@ type OperationRow = Readonly<{
   provider_message_id: string | null;
   provider_send_proof: string | null;
   provider_verification_json: string | null;
+  provider_absence_confirmed_at: string | null;
+  row_version: number;
   detail: string | null;
   created_at: string;
   updated_at: string;
@@ -103,9 +106,22 @@ const operationProjection = `
     lease_token, lease_expires_at, audience_snapshot_json, provider_campaign_id,
     send_artifact_json, send_artifact_hash, send_artifact_commit_sha,
     provider_message_id, provider_send_proof, provider_verification_json,
-    detail, created_at, updated_at
+    provider_absence_confirmed_at, row_version, detail, created_at, updated_at
   FROM campaign_bulk_send_operations
 `;
+
+/**
+ * A send operation that holds the campaign's one send: every row except a
+ * replaceable one (#440). It is the condition of migration 0044's unique
+ * index, written for a row named `operation`.
+ */
+const liveOperationCondition = `NOT (
+  operation.state = 'blocked'
+  AND (
+    operation.provider_send_proof IS NULL
+    OR operation.provider_absence_confirmed_at IS NOT NULL
+  )
+)`;
 
 function deepFreeze<T>(value: T): T {
   if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
@@ -186,6 +202,8 @@ function toOperation(row: OperationRow): CampaignBulkSendOperation {
       row.provider_verification_json === null
         ? null
         : deepFreeze(JSON.parse(row.provider_verification_json)),
+    providerAbsenceConfirmedAt: row.provider_absence_confirmed_at,
+    rowVersion: row.row_version,
     detail: row.detail,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -304,6 +322,10 @@ function withGuardedRejections(
     releaseLease: (input) => guarded(() => store.releaseLease(input)),
     beginProviderAttempt: (input) =>
       guarded(() => store.beginProviderAttempt(input)),
+    recordProviderAbsence: (input) =>
+      guarded(() => store.recordProviderAbsence(input)),
+    recordEarlierAttemptNotRuledOut: (input) =>
+      guarded(() => store.recordEarlierAttemptNotRuledOut(input)),
     recordProviderOutcome: (input) =>
       guarded(() => store.recordProviderOutcome(input)),
     recordEvent: (input) => guarded(() => store.recordEvent(input)),
@@ -427,8 +449,10 @@ export function createD1CampaignBulkStateStore(
       }
       const competing = await database
         .prepare(
-          `SELECT id FROM campaign_bulk_send_operations
-           WHERE site_id = ?1 AND campaign_id = ?2
+          `SELECT operation.id
+           FROM campaign_bulk_send_operations AS operation
+           WHERE operation.site_id = ?1 AND operation.campaign_id = ?2
+             AND ${liveOperationCondition}
            LIMIT 1`,
         )
         .bind(value.siteId, value.campaignId)
@@ -614,8 +638,10 @@ export function createD1CampaignBulkStateStore(
           .first<AuthorizationRow>();
         const competing = await database
           .prepare(
-            `SELECT id FROM campaign_bulk_send_operations
-           WHERE site_id = ?1 AND campaign_id = ?2
+            `SELECT operation.id
+           FROM campaign_bulk_send_operations AS operation
+           WHERE operation.site_id = ?1 AND operation.campaign_id = ?2
+             AND ${liveOperationCondition}
            LIMIT 1`,
           )
           .bind(due.site_id, due.campaign_id)
@@ -755,6 +781,7 @@ export function createD1CampaignBulkStateStore(
       operationId,
       expectedCampaignRevisionId,
       expectedOwnerActorId,
+      expectedRowVersion,
       now,
       heldLeaseToken,
       leaseToken,
@@ -763,15 +790,38 @@ export function createD1CampaignBulkStateStore(
       const result = await database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-         SET attempt = attempt + 1,
+         SET row_version = row_version + 1,
+           attempt = attempt + 1,
            state = CASE WHEN state IN ('failed', 'blocked')
                         THEN 'preparing' ELSE state END,
            lease_token = ?1,
            lease_expires_at = ?2, updated_at = ?3
          WHERE site_id = ?4 AND id = ?5
            AND campaign_revision_id = ?6
+           -- Only the row the caller read. Every write advances the row
+           -- version, so an executor that read the row before any other
+           -- write takes nothing (#478).
+           AND row_version = ?9
            AND state IN (
              'preparing', 'attempting', 'ambiguous', 'failed', 'blocked'
+           )
+           -- A blocked operation the provider confirmed absent is never sent
+           -- again, and a replaceable one may run again only while no other
+           -- send of the campaign can run (#440).
+           AND NOT (
+             state = 'blocked'
+             AND (
+               provider_absence_confirmed_at IS NOT NULL
+               OR EXISTS (
+                 SELECT 1 FROM campaign_bulk_send_operations AS operation
+                 WHERE operation.site_id =
+                     campaign_bulk_send_operations.site_id
+                   AND operation.campaign_id =
+                     campaign_bulk_send_operations.campaign_id
+                   AND operation.id <> campaign_bulk_send_operations.id
+                   AND ${liveOperationCondition}
+               )
+             )
            )
            AND (
              lease_expires_at IS NULL
@@ -806,6 +856,7 @@ export function createD1CampaignBulkStateStore(
           expectedCampaignRevisionId,
           expectedOwnerActorId,
           heldLeaseToken,
+          expectedRowVersion,
         )
         .run();
       return changes(result) === 1
@@ -825,7 +876,8 @@ export function createD1CampaignBulkStateStore(
           // commit is cleared whenever the artifact hash changes. The
           // superseded commit stays in Git history untouched.
           `UPDATE campaign_bulk_send_operations
-         SET audience_snapshot_json = ?1,
+         SET row_version = row_version + 1,
+           audience_snapshot_json = ?1,
            send_artifact_json = ?2,
            send_artifact_hash = ?3,
            send_artifact_commit_sha =
@@ -862,7 +914,8 @@ export function createD1CampaignBulkStateStore(
       const result = await database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-         SET send_artifact_commit_sha =
+         SET row_version = row_version + 1,
+           send_artifact_commit_sha =
                CASE WHEN ?1 = 'committed' THEN ?2
                     ELSE send_artifact_commit_sha END,
            state = CASE WHEN ?1 = 'failed' THEN 'blocked' ELSE state END,
@@ -896,7 +949,8 @@ export function createD1CampaignBulkStateStore(
       const result = await database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-         SET state = 'blocked', detail = ?1,
+         SET row_version = row_version + 1,
+           state = 'blocked', detail = ?1,
            lease_token = NULL, lease_expires_at = NULL, updated_at = ?2
          WHERE id = ?3 AND site_id = ?4 AND lease_token = ?5
            AND state = 'preparing'
@@ -909,11 +963,71 @@ export function createD1CampaignBulkStateStore(
       }
       return (await findOperation(database, value.siteId, value.id))!;
     },
+    async recordProviderAbsence({ operation: value, reason, now }) {
+      const result = await database
+        .prepare(
+          `UPDATE campaign_bulk_send_operations
+         SET row_version = row_version + 1,
+           state = 'blocked', detail = ?1,
+           provider_absence_confirmed_at = ?2,
+           lease_token = NULL, lease_expires_at = NULL, updated_at = ?2
+         WHERE id = ?3 AND site_id = ?4
+           AND state IN ('attempting', 'ambiguous')
+           AND provider_send_proof IS NOT NULL
+           AND provider_absence_confirmed_at IS NULL
+           -- The provider showed this attempt went out, so it was sent.
+           AND provider_verification_json IS NULL
+           AND updated_at = ?5
+           AND (lease_expires_at IS NULL OR lease_expires_at <= ?2)`,
+        )
+        .bind(reason, now, value.id, value.siteId, value.updatedAt)
+        .run();
+      return changes(result) === 0
+        ? null
+        : findOperation(database, value.siteId, value.id);
+    },
+    async recordEarlierAttemptNotRuledOut({ operation: value, now }) {
+      const result = await database
+        .prepare(
+          `UPDATE campaign_bulk_send_operations
+         SET row_version = row_version + 1,
+           state = 'failed', detail = ?1,
+           lease_token = NULL, lease_expires_at = NULL, updated_at = ?2
+         WHERE id = ?3 AND site_id = ?4 AND lease_token = ?5
+           AND state = 'preparing'
+           AND provider_send_proof IS NULL`,
+        )
+        .bind(
+          bulkSendEarlierAttemptNotRuledOutReason,
+          now,
+          value.id,
+          value.siteId,
+          value.leaseToken,
+        )
+        .run();
+      if (changes(result) === 0) {
+        throw new CampaignBulkDeliveryError("bulk_execution_lease_lost");
+      }
+      return (await findOperation(database, value.siteId, value.id))!;
+    },
+    async listConfirmedAbsentOperations({ siteId, campaignId }) {
+      const rows = await database
+        .prepare(
+          `${operationProjection}
+         WHERE site_id = ?1 AND campaign_id = ?2
+           AND provider_absence_confirmed_at IS NOT NULL
+         ORDER BY created_at, id`,
+        )
+        .bind(siteId, campaignId)
+        .all<OperationRow>();
+      return rows.results.map(toOperation);
+    },
     async releaseLease({ operation: value, now }) {
       await database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-         SET lease_token = NULL, lease_expires_at = NULL, updated_at = ?1
+         SET row_version = row_version + 1,
+           lease_token = NULL, lease_expires_at = NULL, updated_at = ?1
          WHERE id = ?2 AND site_id = ?3 AND lease_token = ?4
            AND provider_send_proof IS NULL`,
         )
@@ -934,7 +1048,8 @@ export function createD1CampaignBulkStateStore(
           // a delivery event that arrives while that write is still in flight
           // already correlates to this operation.
           `UPDATE campaign_bulk_send_operations
-         SET state = 'attempting', provider_send_proof = ?1,
+         SET row_version = row_version + 1,
+           state = 'attempting', provider_send_proof = ?1,
            provider_campaign_id = COALESCE(provider_campaign_id, ?7),
            updated_at = ?2
          WHERE id = ?3 AND site_id = ?4 AND lease_token = ?5
@@ -944,6 +1059,9 @@ export function createD1CampaignBulkStateStore(
            AND send_artifact_hash IS NOT NULL
            AND send_artifact_commit_sha IS NOT NULL
            AND state IN ('preparing', 'attempting', 'ambiguous')
+           -- An attempt the provider showed went out is never sent again
+           -- (#478).
+           AND provider_verification_json IS NULL
            AND (
              provider_campaign_id IS NULL
              OR provider_campaign_id = ?7
@@ -1025,7 +1143,8 @@ export function createD1CampaignBulkStateStore(
         const result = await database
           .prepare(
             `UPDATE campaign_bulk_send_operations
-           SET state = CASE WHEN state = 'attempting' THEN 'ambiguous'
+           SET row_version = row_version + 1,
+             state = CASE WHEN state = 'attempting' THEN 'ambiguous'
                             ELSE state END,
              provider_campaign_id =
                COALESCE(provider_campaign_id, ?1),
@@ -1083,7 +1202,8 @@ export function createD1CampaignBulkStateStore(
       const result = await database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-           SET state = ?1, provider_campaign_id = ?2,
+           SET row_version = row_version + 1,
+             state = ?1, provider_campaign_id = ?2,
              provider_message_id = ?3, detail = ?4,
              lease_token = NULL, lease_expires_at = NULL, updated_at = ?5
            WHERE id = ?6 AND site_id = ?7 AND lease_token = ?8
@@ -1182,8 +1302,9 @@ export function createD1CampaignBulkStateStore(
     },
     async findCampaignBulkState({ siteId, campaignId }) {
       // Each part is at most one row: two partial unique indexes keep one
-      // active authorization and one active schedule per campaign, and one
-      // more keeps a single send operation per campaign.
+      // active authorization and one active schedule per campaign. The
+      // operation is the one send that can still run, else the newest
+      // replaceable one (#440).
       const [authorization, schedule, operation] = await Promise.all([
         database
           .prepare(
@@ -1201,7 +1322,10 @@ export function createD1CampaignBulkStateStore(
           .first<ScheduleRow>(),
         database
           .prepare(
-            `${operationProjection} WHERE site_id = ?1 AND campaign_id = ?2`,
+            `${operationProjection} AS operation
+             WHERE site_id = ?1 AND campaign_id = ?2
+             ORDER BY ${liveOperationCondition} DESC, created_at DESC, id DESC
+             LIMIT 1`,
           )
           .bind(siteId, campaignId)
           .first<OperationRow>(),
@@ -1245,7 +1369,8 @@ export function createD1CampaignBulkStateStore(
         database
           .prepare(
             `UPDATE campaign_bulk_send_operations
-           SET state = 'sent', updated_at = ?1,
+           SET row_version = row_version + 1,
+             state = 'sent', updated_at = ?1,
              lease_token = NULL, lease_expires_at = NULL
            WHERE site_id = ?2 AND id = ?3
              AND provider_campaign_id = ?4

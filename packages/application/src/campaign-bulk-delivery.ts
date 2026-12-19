@@ -8,6 +8,7 @@ import {
 } from "./deterministic-hash";
 import {
   campaignLinkCannotOpenReason,
+  campaignLinkCannotOpenSentence,
   campaignRevisionHasLinkThatCannotOpen,
   renderCampaignRevision,
 } from "./campaign-renderer";
@@ -206,10 +207,41 @@ export type CampaignBulkSendOperation = Readonly<{
     providerMessageIds: ReadonlyArray<string>;
     verifiedAt: string;
   }> | null;
+  /**
+   * When the provider answered `not_sent` for this operation's attempt and
+   * the operation then ended as `blocked`, or null. Only that answer sets it,
+   * and it never changes after that (#440).
+   */
+  providerAbsenceConfirmedAt: string | null;
+  /**
+   * Starts at 0, and every write to the operation advances it by one. A claim
+   * names the version its caller read (#478).
+   */
+  rowVersion: number;
   detail: string | null;
   createdAt: string;
   updatedAt: string;
 }>;
+
+/**
+ * True when a new send operation may take this one's place (#440). That is a
+ * `blocked` operation that never reached the email provider: it has no
+ * provider send proof, or the provider answered `not_sent` for its attempt.
+ * Every other operation holds the campaign's one send, and is never replaced.
+ * Migration 0044 holds the same rule in its unique index.
+ */
+export function bulkSendOperationIsReplaceable(
+  operation: Pick<
+    CampaignBulkSendOperation,
+    "state" | "providerSendProof" | "providerAbsenceConfirmedAt"
+  >,
+): boolean {
+  return (
+    operation.state === "blocked" &&
+    (operation.providerSendProof === null ||
+      operation.providerAbsenceConfirmedAt !== null)
+  );
+}
 
 export type CampaignBulkProviderRequest = Readonly<{
   operationId: string;
@@ -457,6 +489,13 @@ export type CampaignBulkStateStore = Readonly<{
     operationId: string;
     expectedCampaignRevisionId: CampaignRevisionId;
     expectedOwnerActorId: string;
+    /**
+     * The row version the caller read. The claim takes nothing when any write
+     * touched the operation since, so an executor that read it before another
+     * executor sent it, or recorded the provider's answer, cannot send it a
+     * second time (#478).
+     */
+    expectedRowVersion: number;
     now: string;
     /**
      * The lease this caller already holds, or null. A live lease is only
@@ -503,6 +542,39 @@ export type CampaignBulkStateStore = Readonly<{
     reason: typeof bulkSendLinkCannotOpenReason;
     now: string;
   }): Promise<CampaignBulkSendOperation>;
+  /**
+   * End an attempt the provider answered `not_sent` for, and that cannot go
+   * on, as `blocked` (#440). It records the confirmed absence, so a new send
+   * operation may replace this one, and this one is never sent again. Only an
+   * `attempting` or `ambiguous` operation with a provider proof, no live
+   * lease, and the `updatedAt` the caller read is ended. Otherwise it returns
+   * null and changes nothing.
+   */
+  recordProviderAbsence(input: {
+    operation: CampaignBulkSendOperation;
+    reason: CampaignBulkSendStopReason;
+    now: string;
+  }): Promise<CampaignBulkSendOperation | null>;
+  /**
+   * End a replacement send operation as `failed` before its first provider
+   * request (#440). The provider's report for a replaced operation's tag held
+   * an event, or could not be read completely. Only this executor's own
+   * lease on an operation in `preparing` with no provider proof can be ended
+   * this way. Anything else is refused with `bulk_execution_lease_lost`.
+   */
+  recordEarlierAttemptNotRuledOut(input: {
+    operation: CampaignBulkSendOperation;
+    now: string;
+  }): Promise<CampaignBulkSendOperation>;
+  /**
+   * The replaced operations of one campaign whose attempt the provider
+   * answered `not_sent` for, oldest first. A replacement reads each one's
+   * provider report again before its own first provider request.
+   */
+  listConfirmedAbsentOperations(input: {
+    siteId: SiteId;
+    campaignId: CampaignId;
+  }): Promise<ReadonlyArray<CampaignBulkSendOperation>>;
   beginProviderAttempt(input: {
     operation: CampaignBulkSendOperation;
     activeSubscriberIds: ReadonlyArray<string>;
@@ -531,9 +603,10 @@ export type CampaignBulkStateStore = Readonly<{
    * One campaign's current bulk rows, read only.
    *
    * Each part is at most one row. The database holds one active authorization
-   * and one active schedule per campaign, and one send operation per campaign,
-   * so a screen that asks "what step is this campaign on" needs exactly this
-   * and nothing wider.
+   * and one active schedule per campaign. The operation is the campaign's one
+   * send that can still run, if there is one. Otherwise it is the newest
+   * replaceable operation, by `createdAt` and then `id` (#440). A screen that
+   * asks "what step is this campaign on" needs exactly this and nothing wider.
    */
   findCampaignBulkState(input: {
     siteId: SiteId;
@@ -590,6 +663,13 @@ export type CampaignBulkStateReport = Readonly<{
      * `detail`, it never holds a raw code, so an agent may read it.
      */
     ownerReason: string | null;
+    /**
+     * True when this send never reached the email provider and the approval
+     * it was made under is no longer the current one. The Owner then sends a
+     * test, approves and sends again, and a new send replaces this one
+     * (#440).
+     */
+    canSendAgain: boolean;
     updatedAt: string;
   }> | null;
 }>;
@@ -644,19 +724,34 @@ export function campaignBulkStateReport(
               state.operation,
             ),
             // A refusal this module records carries the Owner's words.
-            detail:
-              ownerReason(state.operation.detail) ?? state.operation.detail,
-            ownerReason: ownerReason(state.operation.detail),
+            detail: ownerReason(state.operation) ?? state.operation.detail,
+            ownerReason: ownerReason(state.operation),
+            canSendAgain:
+              bulkSendOperationIsReplaceable(state.operation) &&
+              state.authorization?.id !== state.operation.authorizationId,
             updatedAt: state.operation.updatedAt,
           }),
   });
 }
 
-/** The Owner's words for a stored send detail this module wrote, or null. */
-function ownerReason(detail: string | null): string | null {
-  return detail === bulkSendLinkCannotOpenReason
-    ? bulkSendLinkCannotOpenSentence
-    : null;
+/** The Owner's words for a stored send detail this module knows, or null. */
+function ownerReason(operation: CampaignBulkSendOperation): string | null {
+  switch (operation.detail) {
+    case bulkSendLinkCannotOpenReason:
+      return operation.providerAbsenceConfirmedAt === null
+        ? bulkSendLinkCannotOpenSentence
+        : `${bulkSendProviderConfirmedNotSentSentence} ${bulkSendLinkCannotOpenSentence}`;
+    case bulkSendRevisionChangedReason:
+      return operation.state === "blocked"
+        ? bulkSendRevisionChangedSentence
+        : null;
+    case bulkSendOwnerRevokedReason:
+      return operation.state === "blocked" ? bulkSendOwnerRevokedSentence : null;
+    case bulkSendEarlierAttemptNotRuledOutReason:
+      return bulkSendEarlierAttemptNotRuledOutSentence;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -971,11 +1066,77 @@ export const bulkSendLinkCannotOpenReason = "bulk_send_link_cannot_open";
 
 /**
  * What the Owner reads for a bulk send that ended `blocked` by the link check.
- * One send operation is allowed per campaign, so this campaign cannot be sent
- * again (#440).
+ * It is the same text the Owner reads when the check refuses them while
+ * present. After a save, a new send replaces the blocked one (#440).
  */
-export const bulkSendLinkCannotOpenSentence =
-  "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
+export const bulkSendLinkCannotOpenSentence = campaignLinkCannotOpenSentence;
+
+/**
+ * The reason a send that was being prepared ends `blocked` when the Owner
+ * saves the campaign. Migration 0023's trigger
+ * `campaign_edit_invalidates_bulk_authority` writes it.
+ */
+export const bulkSendRevisionChangedReason = "campaign_revision_changed";
+
+/**
+ * The reason a send that was being prepared ends `blocked` when the Owner who
+ * approved it loses access. Migration 0023's trigger
+ * `campaign_owner_revocation_invalidates_bulk_authority` writes it.
+ */
+export const bulkSendOwnerRevokedReason = "owner_authority_revoked";
+
+/** The reasons a send ends `blocked` that a new send can replace (#440). */
+export type CampaignBulkSendStopReason =
+  | typeof bulkSendLinkCannotOpenReason
+  | typeof bulkSendRevisionChangedReason
+  | typeof bulkSendOwnerRevokedReason;
+
+/** What the Owner reads for a send stopped by a save during preparation. */
+export const bulkSendRevisionChangedSentence =
+  "This campaign was not sent, because it was changed while the send was being prepared. Send a test, approve it, then send it again.";
+
+/** What the Owner reads for a send stopped because its approver lost access. */
+export const bulkSendOwnerRevokedSentence =
+  "This campaign was not sent, because the owner who approved it no longer has access. Another owner can approve it and send it.";
+
+/**
+ * What the Owner reads before the link text when the provider answered
+ * `not_sent` for an attempt that the link check then stopped.
+ */
+export const bulkSendProviderConfirmedNotSentSentence =
+  "The email provider confirmed that this campaign was not sent.";
+
+/**
+ * The reason a replacement send ends `failed` before its first provider
+ * request. The provider's report for a replaced send's tag held an event, or
+ * could not be read completely, so the earlier attempt may have gone out
+ * (#440).
+ */
+export const bulkSendEarlierAttemptNotRuledOutReason =
+  "bulk_send_earlier_attempt_not_ruled_out";
+
+/** What the Owner reads for that reason. */
+export const bulkSendEarlierAttemptNotRuledOutSentence =
+  "This campaign was not sent, because an earlier attempt to send it may have gone out. Sending it now could send it twice. Check the earlier attempt in your email provider's account. Try the send again later. It is sent only when the provider shows that the earlier attempt did not go out.";
+
+/**
+ * False when the Owner's words for a stopped send name a reason that a retry
+ * of the same send cannot fix: a link that cannot open, an approving owner
+ * who lost access, or a campaign changed while the send was prepared. Only a
+ * new approval and a new send can fix those, so a screen shows no retry
+ * button for them. Any other reason, including an earlier attempt that may
+ * have gone out, is true (#440).
+ */
+export function bulkSendRetryCanHelp(ownerReason: string | null): boolean {
+  if (ownerReason === null) return true;
+  return !(
+    ownerReason === bulkSendLinkCannotOpenSentence ||
+    ownerReason ===
+      `${bulkSendProviderConfirmedNotSentSentence} ${bulkSendLinkCannotOpenSentence}` ||
+    ownerReason === bulkSendOwnerRevokedSentence ||
+    ownerReason === bulkSendRevisionChangedSentence
+  );
+}
 
 /**
  * Refuse a stored revision that still holds a link that starts with `/`.
@@ -986,6 +1147,29 @@ function requireLinksThatOpen(revision: CampaignRevision) {
   if (campaignRevisionHasLinkThatCannotOpen(revision)) {
     throw new CampaignBulkDeliveryError(campaignLinkCannotOpenReason);
   }
+}
+
+/**
+ * Why an attempt the provider answered `not_sent` for cannot go on, or null
+ * when it can. The checks follow the ways a send ends `blocked` before any
+ * provider request: a save, the approving Owner losing access, and a link
+ * that cannot open in an email (#440).
+ */
+async function stopReasonAfterNotSentFor(
+  operation: CampaignBulkSendOperation,
+  authorization: CampaignBulkAuthorization,
+  source: CampaignBulkSource,
+  ownerStillHasAuthority: (ownerActorId: string) => Promise<boolean>,
+): Promise<CampaignBulkSendStopReason | null> {
+  if (source.campaign.currentRevisionId !== operation.campaignRevisionId) {
+    return bulkSendRevisionChangedReason;
+  }
+  if (!(await ownerStillHasAuthority(authorization.ownerActorId))) {
+    return bulkSendOwnerRevokedReason;
+  }
+  return campaignRevisionHasLinkThatCannotOpen(source.revision)
+    ? bulkSendLinkCannotOpenReason
+    : null;
 }
 
 function artifactBytes(artifact: CampaignBulkSendArtifact) {
@@ -1371,6 +1555,8 @@ export function createCampaignBulkDeliveryApplication({
       providerMessageId: null,
       providerSendProof: null,
       providerVerification: null,
+      providerAbsenceConfirmedAt: null,
+      rowVersion: 0,
       detail: null,
       createdAt: now,
       updatedAt: now,
@@ -1444,6 +1630,21 @@ export function createCampaignBulkDeliveryApplication({
     }
   }
 
+  function stopReasonAfterNotSent(
+    operation: CampaignBulkSendOperation,
+    authorization: CampaignBulkAuthorization,
+    source: CampaignBulkSource,
+  ) {
+    return stopReasonAfterNotSentFor(
+      operation,
+      authorization,
+      source,
+      async (ownerActorId) =>
+        authorization.state !== "invalidated" &&
+        (await validateOwnerAuthority(ownerActorId)),
+    );
+  }
+
   async function execute(
     operationId: string,
     heldLeaseToken: string | null = null,
@@ -1471,7 +1672,7 @@ export function createCampaignBulkDeliveryApplication({
         throw new CampaignBulkDeliveryError("bulk_provider_evidence_invalid");
       }
       return Object.freeze({
-        operationId,
+        operationId: operation.id,
         stableSendKey: operation.stableSendKey,
         providerCampaignId: operation.providerCampaignId,
         providerSendProof: operation.providerSendProof,
@@ -1511,6 +1712,7 @@ export function createCampaignBulkDeliveryApplication({
       return confirmed ?? recorded;
     }
 
+    let providerAnsweredNotSent = false;
     if (
       existing.state === "attempting" ||
       existing.state === "ambiguous" ||
@@ -1524,12 +1726,32 @@ export function createCampaignBulkDeliveryApplication({
       ) {
         return "outcome" in reconciled ? existing : reconciled;
       }
+      providerAnsweredNotSent = true;
     }
 
     const source = await loadSource(
       existing.campaignId,
       authorization.testExecutionId,
     );
+    if (providerAnsweredNotSent) {
+      // The provider has no record of this attempt. When the send cannot go
+      // on, it ends as `blocked` with its reason, and the confirmed absence
+      // lets a new send replace it. Nothing is sent for this operation again
+      // (#440).
+      const reason = await stopReasonAfterNotSent(existing, authorization, source);
+      if (reason !== null) {
+        const ended = await store.recordProviderAbsence({
+          operation: existing,
+          reason,
+          now: clock().toISOString(),
+        });
+        return (
+          ended ??
+          (await store.findOperation({ siteId, operationId })) ??
+          existing
+        );
+      }
+    }
     await requireExactAuthorizationSource(authorization, source, true);
     if (
       authorization.state !== "active" ||
@@ -1549,6 +1771,7 @@ export function createCampaignBulkDeliveryApplication({
       heldLeaseToken,
       expectedCampaignRevisionId: existing.campaignRevisionId,
       expectedOwnerActorId: authorization.ownerActorId,
+      expectedRowVersion: existing.rowVersion,
       now: now.toISOString(),
       leaseToken,
       leaseExpiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
@@ -1779,6 +2002,32 @@ export function createCampaignBulkDeliveryApplication({
           sendArtifactHash: operation.sendArtifactHash,
           sendArtifactCommitSha: operation.sendArtifactCommitSha,
         }));
+      if (operation.providerSendProof === null) {
+        // A replacement's first provider request waits until the provider's
+        // report for each replaced operation's tag still shows nothing. The
+        // provider answered `not_sent` for those attempts once. If a report
+        // now holds an event, or cannot be read completely, the earlier
+        // attempt may have gone out, and this operation sends nothing (#440).
+        const replaced = await store.listConfirmedAbsentOperations({
+          siteId,
+          campaignId: operation.campaignId,
+        });
+        for (const earlier of replaced) {
+          if (earlier.id === operationId) continue;
+          const reported = await adapter.reconcileBulk(requestFor(earlier));
+          if (reported.outcome === "not_sent") continue;
+          if (reported.outcome === "verified") {
+            // The provider shows the earlier attempt went out. Its facts
+            // still reach the suppression ledger. The earlier row is left as
+            // it is.
+            await recordPolledFacts(earlier, reported.facts ?? []);
+          }
+          return store.recordEarlierAttemptNotRuledOut({
+            operation,
+            now: clock().toISOString(),
+          });
+        }
+      }
       const providerCampaignId = adapter.providerCampaignIdFor(operationId);
       const attempting = await store.beginProviderAttempt({
         operation,
