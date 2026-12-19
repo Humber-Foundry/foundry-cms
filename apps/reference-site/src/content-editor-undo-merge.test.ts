@@ -19,7 +19,7 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import {
   contentEditorReducer,
   createContentEditorState,
-  sectionLanguagesChangedElsewhere,
+  mergeSectionLanguagesForTest,
   type ContentEditorState,
 } from "./content-editor-history";
 import { withSecondPage, secondPageId } from "./test-support/two-page-site-definition";
@@ -557,10 +557,11 @@ describe("a step that differs from the confirmed French only in its basis (#339,
   });
 });
 
-describe("another tab's save that changes a section's languages (#339, Codex round 2)", () => {
-  // A change saved elsewhere to the languages any section is hidden in
-  // clears the whole undo and redo history, with the notice. Each test
-  // presses Undo and Redo after the merge and reads the draft.
+describe("another tab's save that changes a section's languages (#339, Codex round 2; #431)", () => {
+  // #339 cleared the whole history when another tab changed any section's
+  // hidden languages. #431 replaces that with a merge language by language,
+  // so each step is kept and merged. Each test presses Undo and Redo after
+  // the merge and reads the draft.
   const languages = {
     default: "en",
     available: ["en", "fr", "es"],
@@ -575,14 +576,6 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     site: { ...withSecondPage().site, languages },
   };
   const homeId = homePage(threeLanguages).id;
-  // The texts the orchestrator chose for this clear (#339).
-  const languagesUndoNotice =
-    "Another tab changed which languages some sections show in. Your Undo history was cleared so that change is kept.";
-  const languagesRedoNotice =
-    "Another tab changed which languages some sections show in. Your Redo history was cleared so that change is kept.";
-  const languagesBothNotice =
-    "Another tab changed which languages some sections show in. Your Undo and Redo history was cleared so that change is kept.";
-
   function hide(
     definition: SiteDefinition,
     sectionId: string,
@@ -618,7 +611,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     return { undone, redone };
   }
 
-  it("clears the history when this tab saved a hide and the other tab hides the section in Spanish", () => {
+  it("keeps the undo step when this tab saved a hide and the other tab hides the section in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const hidden = hide(threeLanguages, "section_hero", "fr");
     const saved = autosave(
@@ -631,16 +624,16 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(hidden, "section_hero", "es"),
       revision: 3,
     });
-    expect(merged.past).toEqual([]);
-    expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesUndoNotice);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
 
+    // Undo takes back this tab's French hide only.
     const { undone, redone } = undoThenRedo(merged);
-    expect(hiddenIn(undone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
+    expect(hiddenIn(undone.workingDefinition, "section_hero")).toEqual(["es"]);
     expect(hiddenIn(redone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
   });
 
-  it("clears a redo step that hides the section in French when the other tab hides it in Spanish", () => {
+  it("keeps a redo step that hides the section in French when the other tab hides it in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const undone = contentEditorReducer(
       contentEditorReducer(start, {
@@ -655,16 +648,20 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(threeLanguages, "section_hero", "es"),
       revision: 2,
     });
-    expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesRedoNotice);
+    expect(merged.future).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
 
+    // Redo puts back this tab's French hide, and the Spanish hide stays.
     const after = undoThenRedo(merged);
     expect(hiddenIn(after.undone.workingDefinition, "section_hero")).toEqual(["es"]);
-    expect(hiddenIn(after.redone.workingDefinition, "section_hero")).toEqual(["es"]);
+    expect(hiddenIn(after.redone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
   });
 
   it("does not let Undo remove a saved new section that the other tab hid in Spanish", () => {
-    // Codex finding 1: the undo step comes from before the section was added.
+    // Codex finding 1 on #339: the undo step comes from before the section
+    // was added. Going back to it would remove the section and the other
+    // tab's change with it, so the step is dropped, as a step that would
+    // write over the other tab's change is (#431).
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const home = homePage(threeLanguages);
     const proof = home.sections.find(({ id }) => id === "section_proof")!;
@@ -689,17 +686,18 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       revision: 3,
     });
     expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesUndoNotice);
+    expect(merged.historyNotice).toBe(undoNotice);
 
     const { undone, redone } = undoThenRedo(merged);
     expect(hiddenIn(undone.workingDefinition, "section_added")).toEqual(["es"]);
     expect(hiddenIn(redone.workingDefinition, "section_added")).toEqual(["es"]);
   });
 
-  it("does not let Redo move a section to another page without the other tab's Spanish hide", () => {
-    // Codex finding 2: the redo step moves the proof section from the home
-    // page to the second page. The other tab hides it in Spanish on the
-    // home page.
+  it("lets Redo move a section to another page with the other tab's Spanish hide", () => {
+    // Codex finding 2 on #339: the redo step moves the proof section from
+    // the home page to the second page. The other tab hides it in Spanish
+    // on the home page. The section is found by its id on the other page,
+    // so the Spanish hide moves with it (#431).
     const start = createContentEditorState({ definition: twoPages, revision: 1 });
     const home = homePage(twoPages);
     const second = findPageById(twoPages, secondPageId)!;
@@ -722,11 +720,15 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(twoPages, "section_proof", "es"),
       revision: 2,
     });
-    expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesRedoNotice);
+    expect(merged.future).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+    expect(pageOf(merged.workingDefinition, "section_proof")).toBe(homeId);
+    expect(hiddenIn(merged.workingDefinition, "section_proof")).toEqual(["es"]);
 
     const after = undoThenRedo(merged);
-    expect(pageOf(after.redone.workingDefinition, "section_proof")).toBe(homeId);
+    expect(pageOf(after.undone.workingDefinition, "section_proof")).toBe(homeId);
+    expect(hiddenIn(after.undone.workingDefinition, "section_proof")).toEqual(["es"]);
+    expect(pageOf(after.redone.workingDefinition, "section_proof")).toBe(secondPageId);
     expect(hiddenIn(after.redone.workingDefinition, "section_proof")).toEqual(["es"]);
   });
 
@@ -755,7 +757,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(hiddenIn(redone.workingDefinition, "section_hero")).toEqual(["fr"]);
   });
 
-  it("clears the history when a save is running and the other tab hides the section in Spanish", () => {
+  it("keeps the history when a save is running and the other tab hides the section in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const saving = contentEditorReducer(
       contentEditorReducer(start, {
@@ -771,12 +773,13 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       revision: 2,
       sent: saving.workingDefinition,
     });
-    expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesUndoNotice);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
+    expect(hiddenIn(merged.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
 
     const { undone, redone } = undoThenRedo(merged);
-    expect(undone.workingDefinition).toEqual(merged.workingDefinition);
-    expect(redone.workingDefinition).toEqual(merged.workingDefinition);
+    expect(hiddenIn(undone.workingDefinition, "section_hero")).toEqual(["es"]);
+    expect(hiddenIn(redone.workingDefinition, "section_hero")).toEqual(["fr", "es"]);
   });
 
   it("keeps the history when neither tab changed a section's languages", () => {
@@ -798,9 +801,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(text(redone.workingDefinition, quote)).toBe("Saved in another tab");
   });
 
-  it("clears the history when the other tab changes the languages of a section this tab did not touch", () => {
-    // By design: any change to a section's languages saved elsewhere clears
-    // the history, even when no step changed that section.
+  it("keeps the history when the other tab changes the languages of a section this tab did not touch", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     const edited = edit(start, { path: title, value: "Local headline" });
 
@@ -809,16 +810,17 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(threeLanguages, "section_proof", "es"),
       revision: 2,
     });
-    expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesUndoNotice);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
 
     const { undone, redone } = undoThenRedo(merged);
-    expect(text(undone.workingDefinition, title)).toBe("Local headline");
+    expect(text(undone.workingDefinition, title)).toBe(text(threeLanguages, title));
     expect(hiddenIn(undone.workingDefinition, "section_proof")).toEqual(["es"]);
     expect(text(redone.workingDefinition, title)).toBe("Local headline");
+    expect(hiddenIn(redone.workingDefinition, "section_proof")).toEqual(["es"]);
   });
 
-  it("names Undo and Redo when the cleared history held both kinds of step", () => {
+  it("keeps undo and redo steps together when the other tab hides a section in Spanish", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
     let state = edit(start, { path: title, value: "Local headline" });
     state = edit(state, { path: quote, value: "Local quote" });
@@ -831,16 +833,22 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(threeLanguages, "section_proof", "es"),
       revision: 2,
     });
-    expect(merged.past).toEqual([]);
-    expect(merged.future).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesBothNotice);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.future).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
 
     const { undone, redone } = undoThenRedo(merged);
-    expect(text(undone.workingDefinition, title)).toBe("Local headline");
+    expect(text(undone.workingDefinition, title)).toBe(text(threeLanguages, title));
+    expect(hiddenIn(undone.workingDefinition, "section_proof")).toEqual(["es"]);
+    expect(text(redone.workingDefinition, title)).toBe("Local headline");
     expect(text(redone.workingDefinition, quote)).toBe(text(threeLanguages, quote));
+    expect(hiddenIn(redone.workingDefinition, "section_proof")).toEqual(["es"]);
+    const redoneAgain = contentEditorReducer(redone, { type: "redo" });
+    expect(text(redoneAgain.workingDefinition, quote)).toBe("Local quote");
+    expect(hiddenIn(redoneAgain.workingDefinition, "section_proof")).toEqual(["es"]);
   });
 
-  it("shows no notice when there were no steps to clear", () => {
+  it("shows no notice when there were no steps", () => {
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
 
     const merged = contentEditorReducer(start, {
@@ -854,10 +862,11 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(hiddenIn(merged.workingDefinition, "section_proof")).toEqual(["es"]);
   });
 
-  it("clears the history when a section id repeats across pages and the other tab hides one of them in Spanish", () => {
+  it("keeps the Spanish hide on the home page's copy and leaves the second page's copy when a section id repeats across pages", () => {
     // Codex finding on 4c94e1ec: the home page and the second page both
     // hold "section_hero". This tab saved "Hide in French" on the home
-    // page's copy; the second page's copy is shown in every language.
+    // page's copy; the second page's copy is shown in every language. The
+    // other tab hides the home page's copy in Spanish.
     const hero = homePage(twoPages).sections.find(({ id }) => id === "section_hero")!;
     const second = findPageById(twoPages, secondPageId)!;
     const repeated = replacePage(twoPages, {
@@ -876,24 +885,60 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
       definition: hide(hiddenFrench, "section_hero", "es"),
       revision: 3,
     });
-    expect(merged.past).toEqual([]);
-    expect(merged.historyNotice).toBe(languagesUndoNotice);
+    expect(merged.past).toHaveLength(1);
+    expect(merged.historyNotice).toBeUndefined();
 
+    const homeHero = (draft: SiteDefinition) =>
+      homePage(draft).sections.find(({ id }) => id === "section_hero")?.hiddenIn ?? [];
+    const secondHero = (draft: SiteDefinition) =>
+      findPageById(draft, secondPageId)!.sections.find(({ id }) => id === "section_hero")
+        ?.hiddenIn ?? [];
     const { undone, redone } = undoThenRedo(merged);
-    for (const draft of [undone.workingDefinition, redone.workingDefinition]) {
-      expect(
-        homePage(draft).sections.find(({ id }) => id === "section_hero")?.hiddenIn,
-      ).toEqual(["fr", "es"]);
-      expect(
-        findPageById(draft, secondPageId)!.sections.find(({ id }) => id === "section_hero")
-          ?.hiddenIn ?? [],
-      ).toEqual([]);
-    }
+    expect(homeHero(undone.workingDefinition)).toEqual(["es"]);
+    expect(secondHero(undone.workingDefinition)).toEqual([]);
+    expect(homeHero(redone.workingDefinition)).toEqual(["fr", "es"]);
+    expect(secondHero(redone.workingDefinition)).toEqual([]);
+  });
+
+  it("keeps the Spanish hide on the second page's copy when the other tab hides that copy", () => {
+    // The same repeated id; the other tab hides the second page's copy in
+    // Spanish. Undo and Redo must not change the home page's copy.
+    const hero = homePage(twoPages).sections.find(({ id }) => id === "section_hero")!;
+    const second = findPageById(twoPages, secondPageId)!;
+    const repeated = replacePage(twoPages, {
+      ...second,
+      sections: [...second.sections, hero],
+    });
+    const hiddenFrench = hide(repeated, "section_hero", "fr");
+    const start = createContentEditorState({ definition: repeated, revision: 1 });
+    const saved = autosave(
+      contentEditorReducer(start, { type: "compose", definition: hiddenFrench }),
+      2,
+    );
+
+    const merged = contentEditorReducer(saved, {
+      type: "externalRevision",
+      definition: hide(hiddenFrench, "section_hero", "es", secondPageId),
+      revision: 3,
+    });
+    const homeHero = (draft: SiteDefinition) =>
+      homePage(draft).sections.find(({ id }) => id === "section_hero")?.hiddenIn ?? [];
+    const secondHero = (draft: SiteDefinition) =>
+      findPageById(draft, secondPageId)!.sections.find(({ id }) => id === "section_hero")
+        ?.hiddenIn ?? [];
+    const { undone, redone } = undoThenRedo(merged);
+    expect(homeHero(undone.workingDefinition)).toEqual([]);
+    expect(secondHero(undone.workingDefinition)).toEqual(["es"]);
+    expect(homeHero(redone.workingDefinition)).toEqual(["fr"]);
+    expect(secondHero(redone.workingDefinition)).toEqual(["es"]);
   });
 
   describe("a section id that repeats on one page", () => {
     // The home page holds "section_proof" twice. Each argument is the
-    // hidden languages of one copy, in page order.
+    // hidden languages of one copy, in page order. Such a draft cannot
+    // reach the merge through the reducer (the last test shows why), so
+    // these tests call the merge rule directly: once with this tab's draft,
+    // and once with an undo step in its place, as the history merge does.
     const home = homePage(threeLanguages);
     const proof = home.sections.find(({ id }) => id === "section_proof")!;
     const withCopies = (...lists: ReadonlyArray<ReadonlyArray<string>>) =>
@@ -906,42 +951,50 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
           ),
         ],
       });
-    const changedElsewhere = (
-      base: SiteDefinition,
+    const copies = (definition: SiteDefinition) =>
+      homePage(definition)
+        .sections.filter(({ id }) => id === "section_proof")
+        .map((section) => section.hiddenIn ?? []);
+    const merge = (
+      confirmed: SiteDefinition,
+      draft: SiteDefinition,
       incoming: SiteDefinition,
       sent?: SiteDefinition,
     ) =>
-      sectionLanguagesChangedElsewhere(
-        createContentEditorState({ definition: base, revision: 1 }),
+      mergeSectionLanguagesForTest(
+        {
+          ...createContentEditorState({ definition: confirmed, revision: 1 }),
+          workingDefinition: draft,
+        },
         incoming,
         sent,
       );
 
-    it("reports a change when the other tab hides one copy in Spanish too", () => {
-      expect(changedElsewhere(withCopies(["fr"], []), withCopies(["fr", "es"], []))).toBe(true);
+    it("keeps the other tab's Spanish hide on the first copy, and this tab's French hide on the second", () => {
+      const confirmed = withCopies([], []);
+      const merged = merge(confirmed, withCopies([], ["fr"]), withCopies(["es"], []));
+      expect(copies(merged)).toEqual([["es"], ["fr"]]);
+      // An undo step from before the French hide keeps the Spanish hide and
+      // does not change the second copy.
+      expect(copies(merge(confirmed, confirmed, withCopies(["es"], [])))).toEqual([["es"], []]);
     });
 
-    it("reports a change when the two copies are in the other order", () => {
-      expect(changedElsewhere(withCopies([], ["fr"]), withCopies([], ["fr", "es"]))).toBe(true);
-      expect(changedElsewhere(withCopies(["fr"], []), withCopies([], ["fr", "es"]))).toBe(true);
+    it("keeps both tabs' changes on one copy, language by language", () => {
+      const confirmed = withCopies(["fr"], []);
+      const merged = merge(confirmed, withCopies([], []), withCopies(["fr", "es"], []));
+      // This tab showed French on the first copy; the other tab hid it in Spanish.
+      expect(copies(merged)).toEqual([["es"], []]);
+      expect(copies(merge(confirmed, confirmed, withCopies(["fr", "es"], [])))).toEqual([
+        ["fr", "es"],
+        [],
+      ]);
     });
 
-    it("reports no change when only the order of the two copies changed", () => {
-      // The entries are sorted, so moving the copies is not a languages change.
-      expect(changedElsewhere(withCopies(["fr"], []), withCopies([], ["fr"]))).toBe(false);
-      expect(
-        changedElsewhere(withCopies(["fr"], ["es"]), withCopies(["es"], ["fr"])),
-      ).toBe(false);
-    });
-
-    it("reports no change when the incoming lists are this tab's sent draft", () => {
-      expect(
-        changedElsewhere(
-          withCopies(["fr"], []),
-          withCopies(["fr", "es"], []),
-          withCopies(["fr", "es"], []),
-        ),
-      ).toBe(false);
+    it("keeps nothing from the other tab when its lists are this tab's sent draft", () => {
+      const confirmed = withCopies([], []);
+      const sent = withCopies(["fr"], []);
+      const merged = merge(confirmed, sent, sent, sent);
+      expect(copies(merged)).toEqual([["fr"], []]);
     });
 
     it("is refused by the field-path check before the languages rule runs (today's behaviour)", () => {
