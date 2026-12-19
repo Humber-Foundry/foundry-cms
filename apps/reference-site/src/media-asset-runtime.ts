@@ -19,7 +19,7 @@ import {
   createMediaAssetApplicationForEnvironment,
   publishedMediaAssetUsage,
 } from "./media-asset-environment-runtime";
-import { storedDraftPhotoUse } from "./stored-draft-read";
+import { readStoredDraftPhotos } from "./stored-draft-read";
 
 export { MediaAssetConfigurationError } from "./media-asset-environment-runtime";
 
@@ -71,14 +71,13 @@ export async function loadMediaAssetApplication(actorId: ContentActorId) {
         // (#493). Every local draft belongs to the one local Owner.
         for (const [workspaceId, store] of contentRuntime.__foundryContentRevisionStores ?? []) {
           const current = await store.getCurrent();
-          const use = storedDraftPhotoUse(
-            current.definition,
+          const draft = readStoredDraftPhotos(
+            { definition: current.definition },
             current.inputs.schemaVersion,
-            assetId,
           );
-          if (use === "unreadable") {
+          if (!draft.readable) {
             usages.push({ kind: "unreadable_draft", owner: "you" });
-          } else if (use === "used") {
+          } else if (draft.photos.has(assetId)) {
             usages.push({ kind: "draft", workspaceId: createContentWorkspaceId(workspaceId) });
           }
         }

@@ -7,7 +7,7 @@ import {
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import type { D1DatabaseBinding } from "./d1-human-access-store";
-import { storedDraftPhotoUse } from "./stored-draft-read";
+import { readStoredDraftPhotos } from "./stored-draft-read";
 
 /**
  * Every open draft that uses the photo, including drafts owned by others.
@@ -37,13 +37,14 @@ export async function findOpenDraftPhotoUsages(
   }>();
   return rows.results.flatMap((row): MediaAssetUsage[] => {
     const owner = row.owner_actor_id === actorId ? "you" as const : "another_member" as const;
-    const use = storedDraftPhotoUse(
-      JSON.parse(row.definition_json),
+    // The stored text is decoded inside the gate, so a row that is not
+    // valid JSON also counts as using the photo (#493).
+    const draft = readStoredDraftPhotos(
+      { json: row.definition_json },
       row.schema_version,
-      assetId,
     );
-    if (use === "unreadable") return [{ kind: "unreadable_draft", owner }];
-    return use === "used"
+    if (!draft.readable) return [{ kind: "unreadable_draft", owner }];
+    return draft.photos.has(assetId)
       ? [{ kind: "draft", workspaceId: createContentWorkspaceId(row.workspace_id), owner }]
       : [];
   });
