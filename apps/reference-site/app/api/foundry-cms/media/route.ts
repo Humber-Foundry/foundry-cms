@@ -268,6 +268,34 @@ function assertContentOccurrenceMutationSafe(
   }
 }
 
+/**
+ * Runs every check that can refuse the draft save before the photo store is
+ * written, so a refusal known in advance leaves the photo store as it was
+ * (#446). The save first goes against the base the editor read and, after a
+ * conflict, against the current revision, so both are checked. Only home
+ * page photos can be bound here.
+ */
+async function assertContentMediaSaveAllowed(
+  binding: Awaited<ReturnType<typeof loadContentBinding>>,
+  actorId: ReturnType<typeof createContentActorId>,
+  occurrenceId: ReturnType<typeof createMediaOccurrenceId>,
+) {
+  const renderedOccurrenceId = requireRenderedMediaOccurrenceId(occurrenceId);
+  const revisions = new Set([
+    binding.contentBaseRevision,
+    binding.current.revision,
+  ]);
+  for (const baseRevision of revisions) {
+    await binding.contentApplication.queries.checkMediaOccurrenceSave({
+      actorId,
+      workspaceId: binding.workspaceId,
+      schemaVersion: installedSiteDefinition.schemaVersion,
+      baseRevision,
+      occurrenceId: renderedOccurrenceId,
+    });
+  }
+}
+
 async function bindOccurrenceToContentRevision({
   actorId,
   idempotencyKey,
@@ -584,6 +612,7 @@ export async function POST(request: Request) {
         baseRevision,
         workspaceOccurrence,
       );
+      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       const replaceCommand = {
         actorId,
         occurrenceId,
@@ -633,6 +662,7 @@ export async function POST(request: Request) {
         baseRevision,
         workspaceOccurrence,
       );
+      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       const inheritedOccurrence = (
         homePage(binding.current.definition).media ?? []
       ).find((candidate) => candidate.occurrenceId === occurrenceId);
