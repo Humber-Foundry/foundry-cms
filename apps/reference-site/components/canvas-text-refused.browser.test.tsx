@@ -3,6 +3,11 @@ import { page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 
+// Puck's own styles, as the editor loads them (app/dash/layout.tsx), so the
+// canvas has the Owner's layout. The step that ends a section selection
+// clicks an empty part of Puck's canvas holder, which these styles give.
+import "@puckeditor/core/no-external.css";
+
 import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
