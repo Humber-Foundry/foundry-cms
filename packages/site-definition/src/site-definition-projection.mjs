@@ -347,6 +347,12 @@ export function projectSiteDefinitionSchema(value) {
     value.definitionVersion === projectedSiteDefinitionVersion &&
     value.schemaVersion === projectedSiteDefinitionVersion
   ) {
+    // The current schema holds pages. No release writes one `home` object
+    // with the current version, so only a hand-made value holds it, and no
+    // step can upgrade it (#493).
+    if (storedAsOnePage) {
+      throw new TypeError("site_definition_invalid");
+    }
     return value;
   }
   if (

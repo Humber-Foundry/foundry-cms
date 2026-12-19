@@ -83,6 +83,7 @@ describe("revision preview page", () => {
         pages: [
           {
             slug: "",
+            sections: [],
             seo: {
               title: "Edited SEO title",
               description: "Edited SEO description",

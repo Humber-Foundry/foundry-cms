@@ -172,6 +172,7 @@ vi.mock("@/src/blog-dashboard-context", () => ({
 const {
   loadDashboardWorkspace,
   loadEditedOrPublishedDefinition,
+  preservedRevisionOf,
 } = await import("./dashboard-page-context");
 const { default: OverviewPage } = await import("@/app/dash/page");
 // The Pages and Design route files only return this component's element,
@@ -503,6 +504,84 @@ describe.each([
         ).toBe("ContentRevisionStaleError");
       }
       expect((await application.queries.getCurrent()).revision).toBe(0);
+    });
+  });
+
+  describe("what the dashboard loader gives for each draft", () => {
+    async function load(draft: StoredDraft) {
+      useStoredDraft(await createStore(draft));
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const workspace = await loadDashboardWorkspace(
+          undefined,
+          "/dash/pages",
+          undefined,
+        );
+        return { workspace, logged: logged.mock.calls };
+      } finally {
+        logged.mockRestore();
+      }
+    }
+
+    it("reads an older-version draft upgraded, keeps its stored version, and logs nothing", async () => {
+      const { workspace, logged } = await load(
+        drafts["an older-version draft"](),
+      );
+
+      expect(workspace.contentRevision.definition.schemaVersion).toBe(
+        referenceSiteDefinition.schemaVersion,
+      );
+      // The stored version stays, so every write refuses the draft as stale
+      // and the recovery is offered.
+      expect(workspace.contentRevision.inputs.schemaVersion).toBe("1.6.0");
+      expect(workspace.schemaRecovery).toEqual([]);
+      expect(workspace.storedDraftUnreadable).toBeUndefined();
+      // The recovery screen reads the upgraded draft.
+      expect(preservedRevisionOf(workspace).definition).toBe(
+        workspace.contentRevision.definition,
+      );
+      expect(logged).toEqual([]);
+    });
+
+    it.each([
+      [
+        "a current-version draft with the old shape",
+        "stored_draft_shape_unreadable",
+      ],
+      [
+        "an older-version draft the projection refuses",
+        "stored_draft_upgrade_refused",
+      ],
+    ] as const)(
+      "offers %s the recovery with no stored edits, and logs the reason code only",
+      async (name, reason) => {
+        const { workspace, logged } = await load(drafts[name]());
+
+        expect(workspace.storedDraftUnreadable).toBe(true);
+        expect(workspace.schemaRecovery).toEqual([]);
+        // The pages read the published site in place of the draft.
+        expect(workspace.contentRevision.definition).toBe(
+          referenceSiteDefinition,
+        );
+        // The recovery screen gets no stored draft: only the browser
+        // record's own edits can be carried.
+        expect(preservedRevisionOf(workspace).definition).toBeUndefined();
+        expect(preservedRevisionOf(workspace).revision).toBe(0);
+        expect(logged).toEqual([["stored_draft_unreadable", { reason }]]);
+      },
+    );
+
+    it("gives a screen that only reads the site the published site for a draft it cannot read", async () => {
+      useStoredDraft(
+        await createStore(
+          drafts["a current-version draft with the old shape"](),
+        ),
+      );
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+      expect(await loadEditedOrPublishedDefinition()).toBe(
+        referenceSiteDefinition,
+      );
     });
   });
 

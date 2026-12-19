@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-18
+- **Amended:** 2026-12-19 by issue #493 (a stored draft is projected for
+  reading, never rewritten)
 
 ## Context
 
@@ -110,6 +112,26 @@ upgrade.
 Media occurrence ids are still the closed pair `occurrence_home_hero` and
 `occurrence_home_detail`, and the analytics content id is still the home page
 id. Ticket #162 opens both to any page.
+
+### A stored draft is projected for reading, never rewritten
+
+Amended 2026-12-19 by issue #493.
+
+The stores give a draft revision as it is stored. A page that reads a draft
+reads it through the projection: the dashboard loaders, the draft preview and
+the review of an agent's preview. The upgraded draft is kept in memory only.
+The stored rows are never rewritten.
+
+The revision keeps its stored version. So a draft stored under an older
+schema still counts as an older-schema draft: every write refuses it as
+stale, and the Owner carries its edits to a fresh draft through the recovery
+screen.
+
+A draft that the projection cannot read is not shown. The dashboard offers
+the same recovery, with no stored edits, and the draft preview and the review
+give the missing page. One such draft is a `home` object stored with the
+current version. No release writes it, so the projection refuses it as
+`site_definition_invalid` instead of passing it through.
 
 ## Alternatives considered
 

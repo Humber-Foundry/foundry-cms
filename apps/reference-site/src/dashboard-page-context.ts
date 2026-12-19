@@ -31,6 +31,7 @@ import { revisionPreviewGatewayUrl } from "@/src/content-revision-links";
 import { installedSite } from "@/foundry/site-definition.server";
 import { durableSchemaRecoveryEdits } from "@/src/content-schema-recovery";
 import type { StaleRecoveryEdit } from "@/src/content-editor-recovery";
+import { readStoredDraft } from "@/src/stored-draft-read";
 
 /**
  * Every `/dash` route needs the same three things before it can render: who is
@@ -93,7 +94,15 @@ export const loadEditedOrPublishedDefinition = cache(
         latest,
         actorId,
       );
-      return (await application.queries.getCurrent()).definition;
+      const published = await loadPublishedDefinition();
+      // A draft under an older schema is read upgraded. A draft that cannot
+      // be read shows the published site, as a draft that cannot be loaded
+      // does below (#493).
+      const draft = readStoredDraft(
+        await application.queries.getCurrent(),
+        published.schemaVersion,
+      );
+      return draft.readable ? draft.definition : published;
     } catch (error) {
       // The draft cannot be read. The published site is still the truth about
       // what visitors see, so a read-only screen shows that rather than
@@ -117,8 +126,18 @@ export const loadMutationToken = cache(async (): Promise<string> => {
 export type DashboardWorkspace = Readonly<{
   /** The workspace the owner is editing. It always exists. */
   workspaceId: ContentWorkspaceId;
-  /** The workspace's current revision. A workspace always has one. */
+  /**
+   * The workspace's current revision. A workspace always has one. Its
+   * definition is one a page can read: a draft under an older schema is
+   * upgraded in memory, and a draft that cannot be read is replaced by the
+   * published site. Its `inputs` are always the stored ones (#493).
+   */
   contentRevision: ContentRevision;
+  /**
+   * Set when the stored draft cannot be read at all. `schemaRecovery` is then
+   * empty, and the recovery screen gets no stored draft to read (#493).
+   */
+  storedDraftUnreadable?: true;
   previewUrl: string;
   contentStale: boolean;
   /**
@@ -177,14 +196,18 @@ async function resolveDashboardWorkspaceId(
 }
 
 /** The preserved draft a recovery screen offers to replace. */
-export function preservedRevisionOf(contentRevision: ContentRevision) {
+export function preservedRevisionOf(workspace: DashboardWorkspace) {
+  const { contentRevision } = workspace;
   return {
     workspaceId: contentRevision.workspaceId,
     revision: contentRevision.revision,
     schemaVersion: contentRevision.inputs.schemaVersion,
     // The stored draft. Recovery reads the pages of an old browser record
-    // from it (#343).
-    definition: contentRevision.definition,
+    // from it (#343). A draft that cannot be read gives none: only the
+    // browser record's own edits can then be carried (#493).
+    definition: workspace.storedDraftUnreadable
+      ? undefined
+      : contentRevision.definition,
   };
 }
 
@@ -248,23 +271,37 @@ export async function loadDashboardWorkspace(
       workspaceId,
       actorId,
     );
-    const contentRevision = await contentApplication.queries.getCurrent();
+    const storedRevision = await contentApplication.queries.getCurrent();
+    // The one read of the stored draft for every page (#493). Nothing is
+    // written: an older draft is upgraded in memory only.
+    const draft = readStoredDraft(storedRevision, definition.schemaVersion);
+    const contentRevision: ContentRevision = {
+      ...storedRevision,
+      definition: draft.readable ? draft.definition : definition,
+    };
 
     let schemaRecovery: ReadonlyArray<StaleRecoveryEdit> | undefined;
-    if (contentRevision.inputs.schemaVersion !== definition.schemaVersion) {
+    if (!draft.readable) {
+      // The existing older-schema recovery, with no stored edits: the
+      // draft's own edits cannot be read (#493).
+      schemaRecovery = [];
+    } else if (
+      storedRevision.inputs.schemaVersion !== definition.schemaVersion
+    ) {
       const baseRevision = await contentApplication.queries.getRevision(0);
       if (baseRevision === null) {
         throw new ContentRevisionConfigurationError();
       }
-      schemaRecovery = durableSchemaRecoveryEdits(
-        baseRevision.definition,
-        contentRevision.definition,
-      );
+      const base = readStoredDraft(baseRevision, definition.schemaVersion);
+      schemaRecovery = base.readable
+        ? durableSchemaRecoveryEdits(base.definition, draft.definition)
+        : [];
     }
 
     return {
       workspaceId,
       contentRevision,
+      ...(draft.readable ? {} : { storedDraftUnreadable: true as const }),
       previewUrl: revisionPreviewGatewayUrl(
         contentRevision.workspaceId,
         contentRevision.revision,
