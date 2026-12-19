@@ -11,6 +11,7 @@ import {
   isContentRevisionConflictError,
   ContentRevisionConfigurationError,
   ContentRevisionStaleError,
+  requireReadableStoredDraft,
   isContentRevisionValidationError,
   isContentWorkspaceAccessError,
   createContentActorId,
@@ -244,6 +245,12 @@ function assertContentOccurrenceMutationSafe(
   baseRevision: number,
   workspaceOccurrence: Readonly<{ revision: number }> | null,
 ) {
+  // This check reads the home page of both revisions. A draft with the wrong
+  // shape has no pages to read, so it is refused as stale first (#481). The
+  // guard does nothing for a draft with the right shape, so this slot check
+  // still runs before the draft checks in assertContentMediaSaveAllowed.
+  requireReadableStoredDraft(binding.base.definition);
+  requireReadableStoredDraft(binding.current.definition);
   const selected = (revision: typeof binding.current) =>
     (homePage(revision.definition).media ?? []).find(
       (candidate) => candidate.occurrenceId === occurrenceId,

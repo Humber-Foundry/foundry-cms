@@ -19,7 +19,9 @@ import {
   type ContentPublicationClaim,
 } from "./content-publication";
 import {
+  ContentRevisionStaleError,
   createContentWorkspaceId,
+  requireReadableStoredDraft,
   type ContentRevision,
   type ContentRevisionApplication,
   type ContentWorkspaceId,
@@ -190,6 +192,39 @@ function staleRevision(
   );
 }
 
+/**
+ * The draft scopes are read from the pages of both stored revisions. A
+ * revision with the wrong shape, for example a draft stored in the pre-1.7.0
+ * `home` shape with no `pages` list, is refused as publish refuses it
+ * (#459): as a stale approval (#481).
+ */
+function requireReadableRevisions(
+  ...revisions: ReadonlyArray<ContentRevision>
+): void {
+  try {
+    for (const { definition } of revisions) {
+      requireReadableStoredDraft(definition);
+    }
+  } catch (error) {
+    if (error instanceof ContentRevisionStaleError) {
+      throw new ContentApprovalInvalidError("revision_stale");
+    }
+    throw error;
+  }
+}
+
+/** The MCP answer to an approval that is missing or no longer current. */
+function approvalError(error: ContentApprovalInvalidError): McpReadError {
+  return new McpReadError(
+    error.code === "approval_not_found"
+      ? "APPROVAL_REQUIRED"
+      : "APPROVAL_STALE",
+    error.code === "approval_not_found"
+      ? "An exact current human approval is required."
+      : "The human approval is no longer current.",
+  );
+}
+
 function publicationError(
   error: unknown,
   requiredScope:
@@ -198,14 +233,7 @@ function publicationError(
 ): McpReadError {
   if (error instanceof McpReadError) return error;
   if (error instanceof ContentApprovalInvalidError) {
-    return new McpReadError(
-      error.code === "approval_not_found"
-        ? "APPROVAL_REQUIRED"
-        : "APPROVAL_STALE",
-      error.code === "approval_not_found"
-        ? "An exact current human approval is required."
-        : "The human approval is no longer current.",
-    );
+    return approvalError(error);
   }
   if (isContentPublicationIdempotencyError(error)) {
     return new McpReadError(
@@ -373,6 +401,7 @@ export function createMcpPublicationApplication({
         "The requested object was not found.",
       );
     }
+    requireReadableRevisions(baseRevision, revision);
     const requiredDraftScopes = mcpRevisionScopes(
       baseRevision,
       revision,
@@ -412,6 +441,7 @@ export function createMcpPublicationApplication({
         "The requested object was not found.",
       );
     }
+    requireReadableRevisions(baseRevision, revision);
     const requiredDraftScopes = mcpRevisionScopes(
       baseRevision,
       revision,
@@ -921,12 +951,22 @@ export function createMcpPublicationApplication({
             input.workspaceId,
           );
           if (namesPreview(input.operationId)) {
-            const scoped = await authorizedRevision(
-              principal,
-              workspaceId,
-              input.revision,
-              execution,
-            );
+            let scoped: ExactRevision;
+            try {
+              scoped = await authorizedRevision(
+                principal,
+                workspaceId,
+                input.revision,
+                execution,
+              );
+            } catch (error) {
+              // A revision with the wrong shape is refused as a stale
+              // approval, as request and schedule refuse it (#481).
+              if (error instanceof ContentApprovalInvalidError) {
+                throw approvalError(error);
+              }
+              throw error;
+            }
             scopesEvaluated = [
               requiredScope,
               ...scoped.requiredDraftScopes,
