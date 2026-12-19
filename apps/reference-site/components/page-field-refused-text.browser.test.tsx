@@ -547,3 +547,88 @@ async function waitForOtherTabButton(host: HTMLElement): Promise<HTMLButtonEleme
   }, "the other tab's message");
   return button!;
 }
+
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("the email address of a site link, in $name (#485)", ({ language }) => {
+  const navHref = "nav_work.href";
+
+  /** The email input of the site link, with the caret, after the Owner selects all its text. */
+  async function openEmail(name: string): Promise<{
+    route: FakeRevisionsRoute;
+    editor: MountedEditor;
+    field: HTMLInputElement;
+    workspaceId: string;
+  }> {
+    const workspaceId = `workspace_page_field_email_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = withDefaultValue(startSite(language), navHref, "mailto:hello@example.com");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    await waitFor(
+      () => inField(editor.host, navHref, 'input[type="email"]') !== null,
+      "the site link's email input",
+    );
+    const field = inField<HTMLInputElement>(editor.host, navHref, 'input[type="email"]')!;
+    expect(field.value).toBe("hello@example.com");
+    await userEvent.click(field);
+    expect(hasCaret(field)).toBe(true);
+    await selectAll();
+    return { route, editor, field, workspaceId };
+  }
+
+  /** The stored link of the site link. */
+  function storedHref(route: FakeRevisionsRoute): string | undefined {
+    return fieldText(route.stored(), navHref, "en");
+  }
+
+  // An email input's value never has a space at its start or end: the
+  // browser removes ASCII spaces there when it reads the value. So the test
+  // types one more letter after the space. The space shows in the value
+  // only if the field kept it under the caret.
+  it("keeps a space typed after the address while the Owner types, stores the address without it, and shows no message", async () => {
+    const { route, editor, field, workspaceId } = await openEmail("space");
+
+    await typeKeyByKey("owner@example.com ", (sofar) => {
+      expect(field.value).toBe(sofar.trimEnd());
+    });
+    await waitFor(() => storedHref(route) === "mailto:owner@example.com", "the address to be saved");
+    expectNoMessage(editor.host, navHref);
+
+    await userEvent.keyboard("x");
+    expect(field.value).toBe("owner@example.com x");
+    expectNoMessage(editor.host, navHref);
+
+    field.blur();
+    await waitFor(() => storedHref(route) === "mailto:owner@example.com x", "the address and letter to be saved");
+    expect(field.value).toBe("owner@example.com x");
+    expectNoMessage(editor.host, navHref);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a pasted non-breaking space after the address while the Owner is in the field, stores the address without it, and shows the stored address after the Owner leaves", async () => {
+    const { route, editor, field, workspaceId } = await openEmail("nbsp");
+
+    await typeKeyByKey("owner@example.com", (sofar) => {
+      expect(field.value).toBe(sofar);
+    });
+    await waitFor(() => storedHref(route) === "mailto:owner@example.com", "the address to be saved");
+
+    // execCommand("insertText") puts text in the field with a real input
+    // event, as a paste does.
+    expect(document.execCommand("insertText", false, " ")).toBe(true);
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    expect(field.value).toBe("owner@example.com ");
+    expect(hasCaret(field)).toBe(true);
+    expectNoMessage(editor.host, navHref);
+    await waitFor(() => storedHref(route) === "mailto:owner@example.com", "the stored address without the space");
+
+    field.blur();
+    await waitFor(() => field.value === "owner@example.com", "the stored address in the field");
+    expect(storedHref(route)).toBe("mailto:owner@example.com");
+    expectNoMessage(editor.host, navHref);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
