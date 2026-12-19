@@ -43,6 +43,9 @@ vi.mock("server-only", () => ({}));
 //   configuration is empty, because the stub publisher reads none of it.
 //   publish() calls no deploy hook and starts no build. It stops after the
 //   commit. A later refresh follows the deployment.
+// - The execution context. In production the Worker runtime gives one to
+//   each MCP request. The test context never stops. In the success tests,
+//   it also reads the rows before the tool writes its own audit row.
 // - The private photo bucket (R2). The tools in this file do not use it,
 //   but the production assembly needs one.
 // The test also sets FOUNDRY_RELEASE_COMMIT_SHA, which the deployed site
@@ -125,16 +128,19 @@ const tools = {
     operation: "foundry.publication.request",
     idempotencyKey: "publication-request-467-0001",
     resultTable: "content_publications",
+    resultIdColumn: "id",
   },
   schedule: {
     operation: "foundry.publication.schedule",
     idempotencyKey: "publication-schedule-467-0001",
     resultTable: "blog_post_schedules",
+    resultIdColumn: "id",
   },
   cancel: {
     operation: "foundry.publication.cancel",
     idempotencyKey: "publication-cancel-467-0001",
     resultTable: "blog_post_schedule_cancellations",
+    resultIdColumn: "schedule_id",
   },
 } as const;
 type Tool = (typeof tools)[keyof typeof tools];
@@ -276,6 +282,33 @@ describe("each MCP publication tool records one result row and one audit row in 
     };
   }
 
+  /**
+   * The execution context that the Worker runtime gives each MCP request in
+   * production. This one never stops and runs each operation as given.
+   * `beforeDurableWrite` runs before each write that must finish even if the
+   * request stops.
+   */
+  function executionContext(beforeDurableWrite?: () => Promise<void>) {
+    return {
+      throwIfExpired() {},
+      interruption: () => null,
+      run: <Result>(operation: () => Promise<Result>) => operation(),
+      finishDurably: async <Result>(operation: () => Promise<Result>) => {
+        await beforeDurableWrite?.();
+        return operation();
+      },
+    };
+  }
+
+  /** The result rows of one tool with this id. */
+  async function resultRowsWithId(tool: Tool, operationId: string) {
+    return count(
+      `SELECT COUNT(*) AS count FROM ${tool.resultTable}
+       WHERE ${tool.resultIdColumn} = ?1`,
+      operationId,
+    );
+  }
+
   /** The audit rows of one tool that name this result. */
   async function auditRowsNaming(tool: Tool, operationId: string) {
     return count(
@@ -300,25 +333,13 @@ describe("each MCP publication tool records one result row and one audit row in 
     const readings: Array<Awaited<ReturnType<typeof rowsFor>>> = [];
     return {
       readings,
-      context: {
-        throwIfExpired() {},
-        interruption: () => null,
-        run: <Result>(operation: () => Promise<Result>) => operation(),
-        finishDurably: async <Result>(operation: () => Promise<Result>) => {
-          readings.push(await rowsFor(tool));
-          return operation();
-        },
-      },
+      context: executionContext(async () => {
+        readings.push(await rowsFor(tool));
+      }),
     };
   }
 
-  /** An execution context that runs each operation as given. */
-  const context = {
-    throwIfExpired() {},
-    interruption: () => null,
-    run: <Result>(operation: () => Promise<Result>) => operation(),
-    finishDurably: <Result>(operation: () => Promise<Result>) => operation(),
-  };
+  const context = executionContext();
 
   /**
    * A draft with one new blog post, a preview of it that the agent prepared,
@@ -457,8 +478,8 @@ describe("each MCP publication tool records one result row and one audit row in 
   /**
    * One success left one result row and one allowed audit row. The store
    * wrote that audit row in the same D1 write as the result row: the rows
-   * were there before the tool wrote its own audit row. The audit row names
-   * the result.
+   * were there before the tool wrote its own audit row. The result row has
+   * the result id, and the audit row names it.
    */
   async function expectOneJoinedSuccess(
     tool: Tool,
@@ -473,6 +494,7 @@ describe("each MCP publication tool records one result row and one audit row in 
     };
     expect(readings).toStrictEqual([one]);
     expect(await rowsFor(tool)).toStrictEqual(one);
+    expect(await resultRowsWithId(tool, result.operationId)).toBe(1);
     expect(await auditRowsNaming(tool, result.operationId)).toBe(1);
   }
 
@@ -489,6 +511,7 @@ describe("each MCP publication tool records one result row and one audit row in 
       replayedAudit: 1,
       deniedAudit: 0,
     });
+    expect(await resultRowsWithId(tool, first.operationId)).toBe(1);
     expect(await auditRowsNaming(tool, first.operationId)).toBe(2);
   }
 
