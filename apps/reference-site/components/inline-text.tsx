@@ -234,6 +234,14 @@ export function InlineText({
    * Puts unsent typing into the draft before the editor locks, the same
    * commit that leaving the text makes: one Undo step (#462). The text keeps
    * the caret and its message.
+   *
+   * The text's own record of the visit is not changed: the typing still
+   * counts as typed in this visit. A conflict can end up not being one once
+   * the typing is in the draft, for example when the typing puts back the
+   * stored text and another tab changed it (Codex round 1 on #462). Then no
+   * lock follows, the editor takes the other tab's text, and the text is in
+   * the #427 state: the message shows, and leaving still commits the
+   * Owner's text. When a lock follows, a locked text commits nothing.
    */
   const flushForLock = () => {
     if (!changed.current) return;
@@ -241,10 +249,7 @@ export function InlineText({
     const ownerTextWins =
       next !== lastCommitted.current || typedAfterMessage.current;
     if (!ownerTextWins || next === latestValue.current) return;
-    if (onCommit(next)) {
-      changed.current = false;
-      lastCommitted.current = next;
-    }
+    onCommit(next);
   };
   const flushRef = useRef(flushForLock);
   flushRef.current = flushForLock;
