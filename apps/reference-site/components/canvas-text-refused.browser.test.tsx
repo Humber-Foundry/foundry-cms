@@ -234,6 +234,61 @@ async function clickInto(host: HTMLElement, fieldPath: string): Promise<HTMLElem
   return target;
 }
 
+/**
+ * Ends the section selection the way the Owner does on a desktop screen: a
+ * real click on an empty part of the canvas, outside every section. Puck's
+ * canvas holder then clears the selection. The page field list beside the
+ * canvas shows only while no section is selected, and the save count types
+ * in it.
+ *
+ * The canvas text must be left already, so this click is never the leave,
+ * the save or the restore that a test checks. The check below fails the
+ * test when the text still has the caret.
+ */
+async function endSectionSelection(host: HTMLElement, fieldPath: string): Promise<void> {
+  const text = requireCanvasText(host, fieldPath);
+  expect(text.ownerDocument.activeElement).not.toBe(text);
+  if (host.querySelector(".editor-side-page") === null) {
+    // Puck's canvas holder (its class is "_PuckCanvas_…"). Its click
+    // handler clears the selection when the click lands on no section and
+    // no drop zone.
+    const holder = host.querySelector<HTMLElement>('[class*="_PuckCanvas_"]');
+    if (holder === null) throw new Error("no canvas holder");
+    const box = holder.getBoundingClientRect();
+    const corners: ReadonlyArray<readonly [number, number]> = [
+      [3, box.height - 3],
+      [box.width - 3, box.height - 3],
+      [3, 3],
+      [box.width - 3, 3],
+    ];
+    // An empty part: in the holder, and not the canvas frame, a control, or
+    // a section.
+    const empty = corners.find(([x, y]) => {
+      const hit = document.elementFromPoint(box.left + x, box.top + y);
+      return (
+        hit !== null &&
+        holder.contains(hit) &&
+        hit.closest(
+          "iframe, button, a, input, select, textarea, [data-puck-component], [data-puck-dropzone]",
+        ) === null
+      );
+    });
+    if (empty === undefined) throw new Error("no empty part of the canvas to click");
+    const [x, y] = empty;
+    step("selection ends", {
+      fieldPath,
+      x: Math.round(x),
+      y: Math.round(y),
+      target: document.elementFromPoint(box.left + x, box.top + y)?.className ?? null,
+    });
+    await userEvent.click(holder, { position: { x, y } });
+  }
+  await waitFor(
+    () => host.querySelector(".editor-side-page") !== null,
+    "the page field list beside the canvas",
+  );
+}
+
 /** Selects all of the text that has the caret, and deletes it. */
 async function emptyText(): Promise<void> {
   // ControlOrMeta is Meta on macOS and Control elsewhere.
@@ -338,6 +393,7 @@ describe.each([
       "the new title to be saved",
     );
     expectNoMessage(editor.host, heroTitle);
+    await endSectionSelection(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
     expect(savedValues(route, heroTitle).some((value) => value.trim() === "")).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -376,6 +432,7 @@ describe.each([
       await userEvent.keyboard("{Escape}");
       await waitFor(() => shown(editor.host, path) === before, "the draft's text after Escape");
 
+      await endSectionSelection(editor.host, path);
       expect(await savesOfPathSince(editor.host, route, language, mark, path)).toBe(0);
       expect(fieldText(route.stored(), path, language)).toBe(before);
       expect(await recoveryHoldsBlank(workspaceId, path)).toBe(false);
@@ -396,6 +453,7 @@ describe.each([
     await userEvent.keyboard("{Enter}");
     await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
     await expectMessage(editor.host, heroTitle, afterLeaving("   ", blankText));
+    await endSectionSelection(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
@@ -454,6 +512,7 @@ describe.each([
     await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
     expect(changedMessage(editor.host, heroTitle)).toBeNull();
 
+    await endSectionSelection(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
@@ -537,6 +596,7 @@ describe.each([
     expectNoMessage(editor.host, heroTitle);
     expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
 
+    await endSectionSelection(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
