@@ -7,6 +7,7 @@ import {
 
 import { createInMemoryCampaignBulkStateStore } from "./in-memory-campaign-bulk-state-store";
 import {
+  bulkSendRetryCanHelp,
   campaignBulkStateReport,
   CampaignBulkDeliveryError,
   createCampaignBulkDeliveryApplication,
@@ -2914,5 +2915,48 @@ describe("two executors of one send (#478)", () => {
     await executorA.catch(() => null);
 
     expect(sends).toBe(1);
+  });
+});
+
+// A button that cannot succeed must not show. The screen reads only the
+// Owner's words, so this decides from them (#440).
+describe("a retry can help only for a reason a retry can fix (#440)", () => {
+  const link =
+    "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+
+  it("says no for the link check, with or without the provider's answer", () => {
+    expect(bulkSendRetryCanHelp(link)).toBe(false);
+    expect(
+      bulkSendRetryCanHelp(
+        `The email provider confirmed that this campaign was not sent. ${link}`,
+      ),
+    ).toBe(false);
+  });
+
+  it("says no when the approving owner lost access", () => {
+    expect(
+      bulkSendRetryCanHelp(
+        "This campaign was not sent, because the owner who approved it no longer has access. Another owner can approve it and send it.",
+      ),
+    ).toBe(false);
+  });
+
+  it("says no when the campaign was changed while the send was prepared", () => {
+    expect(
+      bulkSendRetryCanHelp(
+        "This campaign was not sent, because it was changed while the send was being prepared. Send a test, approve it, then send it again.",
+      ),
+    ).toBe(false);
+  });
+
+  it("says yes when an earlier attempt may have gone out, and for any other reason", () => {
+    expect(
+      bulkSendRetryCanHelp(
+        "This campaign was not sent, because an earlier attempt to send it may have gone out. Sending it now could send it twice. Check the earlier attempt in your email provider's account. Try the send again later. It is sent only when the provider shows that the earlier attempt did not go out.",
+      ),
+    ).toBe(true);
+    expect(bulkSendRetryCanHelp("provider_timeout")).toBe(true);
+    expect(bulkSendRetryCanHelp("bulk_artifact_publication_failed")).toBe(true);
+    expect(bulkSendRetryCanHelp(null)).toBe(true);
   });
 });

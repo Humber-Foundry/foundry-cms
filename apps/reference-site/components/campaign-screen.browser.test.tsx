@@ -891,7 +891,7 @@ describe("one campaign's screen, browser acceptance", () => {
     );
   });
 
-  it("shows a send the link check stopped as a failed send with the Owner's words (ADR-0071)", async () => {
+  it("shows a send the link check stopped as a failed send with the Owner's words, and no retry (ADR-0071, #440)", async () => {
     // The state report gives `blocked` and the sentence for
     // `bulk_send_link_cannot_open` (campaignBulkStateReport).
     const notSent =
@@ -912,6 +912,60 @@ describe("one campaign's screen, browser acceptance", () => {
 
     await vi.waitFor(() =>
       expect(host.textContent).toContain(`Reason: ${notSent}`),
+    );
+    // A retry cannot fix a link. Only a save and a new send can (#440).
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
+  it("shows a send stopped because its approving owner lost access, and no retry (#440)", async () => {
+    const revoked =
+      "This campaign was not sent, because the owner who approved it no " +
+      "longer has access. Another owner can approve it and send it.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000441",
+      state: "blocked",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: revoked,
+      ownerReason: revoked,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${revoked}`),
+    );
+    expect(buttonNamed(host, "Try the send again")).toBeUndefined();
+  });
+
+  it("offers the retry for a send stopped because an earlier attempt may have gone out (#440)", async () => {
+    const notRuledOut =
+      "This campaign was not sent, because an earlier attempt to send it " +
+      "may have gone out. Sending it now could send it twice. Check the " +
+      "earlier attempt in your email provider's account. Try the send again " +
+      "later. It is sent only when the provider shows that the earlier " +
+      "attempt did not go out.";
+    const server = fakeNewsletterServer();
+    server.state.readiness = "ready";
+    server.state.sendOperation = {
+      id: "60000000-0000-4000-8000-000000000442",
+      state: "failed",
+      attempt: 1,
+      scheduledInstant: null,
+      recipientCount: null,
+      detail: notRuledOut,
+      ownerReason: notRuledOut,
+      canSendAgain: false,
+      updatedAt: "2026-09-25T16:00:01.000Z",
+    };
+    const host = mount(server.revision, "owner");
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(`Reason: ${notRuledOut}`),
     );
     expect(buttonNamed(host, "Try the send again")).toBeDefined();
   });
