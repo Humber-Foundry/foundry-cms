@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn(() => ({ pid: 1 })) }));
 vi.mock("node:child_process", () => ({ spawn: spawnMock }));
 
-const { startBrowserTestDevServer, stopDevServerOnSignal } =
+const { startBrowserTestDevServer, stopDevServerOnSignal, useStopSystemForTests } =
   await import("./browser-test-dev-server.mjs");
 
 const repositoryRoot = resolve(import.meta.dirname, "..", "..");
@@ -21,10 +21,10 @@ describe("startBrowserTestDevServer", () => {
   });
 
   it("starts npm run dev for the reference site with the scripts' spawn options", () => {
-    const server = startBrowserTestDevServer(
-      ["--hostname", "127.0.0.1", "--port", "4123"],
-      { FOUNDRY_PRIVATE_PREVIEW_ORIGIN: "http://127.0.0.1:4123", NEXT_TELEMETRY_DISABLED: "1" },
-    );
+    const server = startBrowserTestDevServer(["--hostname", "127.0.0.1", "--port", "4123"], {
+      FOUNDRY_PRIVATE_PREVIEW_ORIGIN: "http://127.0.0.1:4123",
+      NEXT_TELEMETRY_DISABLED: "1",
+    });
 
     expect(server).toEqual({ pid: 1 });
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -125,5 +125,95 @@ describe("stopDevServerOnSignal", () => {
 
     server.emit("exit", 0, null);
     expect(counts()).toEqual([sigint, sigterm]);
+  });
+});
+
+describe("the stop on SIGINT or SIGTERM", () => {
+  // PIDs above the largest PID on macOS and Linux. The test system below
+  // takes every kill() call, so no real signal is sent.
+  const firstGroup = 2 ** 30;
+  const secondGroup = 2 ** 30 + 1;
+  let restore;
+
+  beforeEach(() => {
+    spawnMock.mockClear();
+  });
+
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+  });
+
+  function fakeServer(pid) {
+    return Object.assign(new EventEmitter(), { pid });
+  }
+
+  function noSuchGroup() {
+    return Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+  }
+
+  // The test system: kill() calls `kill`, sleep() moves a fake clock, and
+  // exit() gives its code to the returned promise.
+  function useTestSystem(kill) {
+    let clock = 0;
+    let exitWith;
+    const exited = new Promise((done) => {
+      exitWith = done;
+    });
+    restore = useStopSystemForTests({
+      kill,
+      exit: (code) => exitWith(code),
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
+    return exited;
+  }
+
+  // The helper's SIGTERM handler, called straight. No signal is sent.
+  function helperHandler(before) {
+    return process.listeners("SIGTERM").find((listener) => !before.includes(listener));
+  }
+
+  it("refuses to start a dev server once a stop has started, and spawns nothing", async () => {
+    let groupRuns = true;
+    const exited = useTestSystem(() => {
+      if (!groupRuns) throw noSuchGroup();
+    });
+    const before = process.listeners("SIGTERM");
+    spawnMock.mockReturnValueOnce(fakeServer(firstGroup));
+    startBrowserTestDevServer(["--port", "4123"]);
+
+    helperHandler(before)("SIGTERM");
+
+    expect(() => startBrowserTestDevServer(["--port", "4124"])).toThrow(
+      "startBrowserTestDevServer refused: the dev servers are stopping on SIGTERM.",
+    );
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    groupRuns = false;
+    expect(await exited).toBe(143);
+  });
+
+  it("never probes or signals a group again after a probe found it gone", async () => {
+    const calls = [];
+    const exited = useTestSystem((pid, signal) => {
+      calls.push([pid, signal]);
+      // The first group stops after SIGTERM. The second group never stops.
+      if (pid === -firstGroup && signal !== "SIGTERM") throw noSuchGroup();
+    });
+    const before = process.listeners("SIGTERM");
+    stopDevServerOnSignal(fakeServer(firstGroup));
+    stopDevServerOnSignal(fakeServer(secondGroup));
+
+    helperHandler(before)("SIGTERM");
+
+    expect(await exited).toBe(143);
+    const firstGroupCalls = calls.filter(([pid]) => pid === -firstGroup);
+    expect(firstGroupCalls).toEqual([
+      [-firstGroup, "SIGTERM"],
+      [-firstGroup, 0],
+    ]);
+    expect(calls).toContainEqual([-secondGroup, "SIGKILL"]);
   });
 });

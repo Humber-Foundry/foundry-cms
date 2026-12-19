@@ -69,6 +69,26 @@ function groupIsRunning(group) {
   }
 }
 
+// Whether the one process with this PID runs. The group leader is a child of
+// the script, so the script removes it from the process table when it exits.
+function processIsRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function processStops(pid) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (!processIsRunning(pid)) return true;
+    await new Promise((wait) => setTimeout(wait, 20));
+  }
+  return false;
+}
+
 // After a normal stop, the script does not wait for every process in the
 // group to end. So these checks wait up to 2 s for the group to stop.
 async function groupStops(group) {
@@ -107,6 +127,25 @@ describe("a browser test script with a dev server from the helper", () => {
       expect(await portIsFree(port)).toBe(true);
     },
   );
+
+  it("on a second SIGTERM during the stop, kills the group at once and exits with the first signal's code", async () => {
+    const { script, ready, exited } = startScript("wait-ignore-term");
+    const { port, group } = await ready;
+
+    script.kill("SIGTERM");
+    // The stop has started when the group leader is gone. Its child ignores
+    // SIGTERM, so the group still runs and the stop waits.
+    expect(await processStops(group)).toBe(true);
+    expect(groupIsRunning(group)).toBe(true);
+    expect(await portIsFree(port)).toBe(false);
+
+    script.kill("SIGTERM");
+    const result = await exited;
+
+    expect(result, result.output).toMatchObject({ code: 143, signal: null });
+    expect(groupIsRunning(group)).toBe(false);
+    expect(await portIsFree(port)).toBe(true);
+  });
 
   it("stops the group on SIGTERM when npm, the group leader, has exited and its child runs on", async () => {
     const { script, ready, exited } = startScript("leader-exits");

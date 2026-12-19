@@ -9,12 +9,16 @@
  *
  * With the argument "leader-exits", the parent exits by itself after the
  * child listens, and the child runs on in the group.
+ *
+ * With the argument "wait-ignore-term", the child ignores SIGTERM, so only
+ * SIGKILL stops it. The parent does not ignore SIGTERM.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
 if (process.argv[2] === "listener") {
+  if (process.argv[3] === "wait-ignore-term") process.on("SIGTERM", () => {});
   const server = createServer();
   server.listen(0, "127.0.0.1", () => {
     process.stdout.write(`${server.address().port}\n`);
@@ -22,7 +26,7 @@ if (process.argv[2] === "listener") {
 } else {
   const listener = spawn(
     process.execPath,
-    [fileURLToPath(new URL("./stub-dev-server.mjs", import.meta.url)), "listener"],
+    [fileURLToPath(new URL("./stub-dev-server.mjs", import.meta.url)), "listener", process.argv[2]],
     {
       stdio: ["ignore", "pipe", "inherit"],
     },

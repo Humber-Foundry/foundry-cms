@@ -8,6 +8,7 @@
  *
  * The first argument is the mode:
  * - "wait": waits until a signal stops it.
+ * - "wait-ignore-term": as "wait", but the stub's child ignores SIGTERM.
  * - "leader-exits": the stub's parent exits by itself and its child runs on.
  *   The script writes "leader gone" and waits until a signal stops it.
  * - "pass": stops the server, writes "handlers <SIGINT> <SIGTERM>" with the
@@ -51,7 +52,7 @@ try {
     await new Promise((done) => server.once("exit", done));
     process.stdout.write("leader gone\n");
   }
-  if (mode === "wait" || mode === "leader-exits") {
+  if (mode === "wait" || mode === "wait-ignore-term" || mode === "leader-exits") {
     await new Promise(() => setInterval(() => {}, 1000));
   }
   if (mode === "fail") process.exitCode = 4;

@@ -29,6 +29,11 @@ const repositoryRoot = resolve(import.meta.dirname, "..", "..");
  *   process environment for this server.
  */
 export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
+  if (stopSignal) {
+    throw new Error(
+      `startBrowserTestDevServer refused: the dev servers are stopping on ${stopSignal}.`,
+    );
+  }
   const server = spawn(
     "npm",
     [
@@ -56,18 +61,42 @@ export function startBrowserTestDevServer(devArguments, extraEnv = {}) {
 
 // The exit codes after a signal, as the shell gives them.
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
-// How long the handler waits for a process group to stop after SIGTERM,
-// before it sends SIGKILL.
+// How long the stop waits for the process groups to stop after SIGTERM, and
+// then after SIGKILL.
 const stopWaitMs = 10_000;
+const killWaitMs = 2_000;
+const pollMs = 50;
 
-/** The dev servers that run now. Each one is a process group leader. */
-const runningServers = new Set();
+const realSystem = {
+  kill: (pid, signal) => process.kill(pid, signal),
+  exit: (code) => process.exit(code),
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((wait) => setTimeout(wait, ms)),
+};
+let system = realSystem;
 
 /**
- * Stop each running dev server's process group when this process gets
- * SIGINT or SIGTERM, then exit with 130 or 143. There is one handler for each
- * signal while at least one server runs, and none when no server runs. A
- * second signal of the same kind stops this process at once.
+ * The process groups of the dev servers that this helper started and has not
+ * yet seen stop. A group is removed as soon as a probe or a signal gives
+ * ESRCH, and it is not probed or signalled again: its ID can be given to a
+ * new, unrelated group.
+ */
+const liveGroups = new Set();
+
+/** The first SIGINT or SIGTERM, once a stop has started. */
+let stopSignal;
+
+/**
+ * Stop each dev server's process group when this process gets SIGINT or
+ * SIGTERM, then exit with 130 or 143.
+ *
+ * - There is one handler for each signal while at least one group runs or a
+ *   stop runs, and none at other times.
+ * - The stop sends SIGTERM to each group and waits up to 10 s. Then it sends
+ *   SIGKILL to each group that still runs, and waits up to 2 s more.
+ * - A second SIGINT or SIGTERM during the stop sends SIGKILL at once to each
+ *   group that still runs. The exit code stays the code of the first signal.
+ * - During the stop, `startBrowserTestDevServer` refuses to start a server.
  *
  * The browser scripts also stop their server in a `finally` block. A second
  * stop does no harm.
@@ -76,60 +105,108 @@ const runningServers = new Set();
  *   was started with `detached: true`, so its PID is its process group.
  */
 export function stopDevServerOnSignal(server) {
+  const group = server.pid;
   // A PID of 1 or less is not a process group that this code may stop:
   // kill(-1) sends the signal to every process of this user.
-  if (!Number.isInteger(server.pid) || server.pid <= 1) return;
-  if (runningServers.size === 0) {
-    process.once("SIGINT", stopServersAndExit);
-    process.once("SIGTERM", stopServersAndExit);
-  }
-  runningServers.add(server);
+  if (!Number.isInteger(group) || group <= 1) return;
+  if (liveGroups.size === 0 && !stopSignal) addHandlers();
+  liveGroups.add(group);
+  if (stopSignal) signalGroup(group, "SIGTERM");
   // npm is the group leader. When npm exits, a `next dev` process in its
-  // group can still run. So the server stays in the set until its whole
-  // group has stopped. The timer does not keep this process running.
+  // group can still run. So the group stays in the set until a probe finds
+  // it gone. The timer does not keep this process running.
   server.once("exit", function forgetWhenGroupStops() {
-    if (groupIsRunning(server.pid)) {
+    if (!liveGroups.has(group)) return;
+    if (groupIsRunning(group)) {
       setTimeout(forgetWhenGroupStops, 100).unref();
       return;
     }
-    runningServers.delete(server);
-    if (runningServers.size === 0) {
-      process.removeListener("SIGINT", stopServersAndExit);
-      process.removeListener("SIGTERM", stopServersAndExit);
-    }
+    if (liveGroups.size === 0 && !stopSignal) removeHandlers();
   });
 }
 
-async function stopServersAndExit(signal) {
-  const groups = [...runningServers].map((server) => server.pid);
-  for (const group of groups) signalGroup(group, "SIGTERM");
-  const deadline = Date.now() + stopWaitMs;
-  while (groups.some(groupIsRunning) && Date.now() < deadline) {
-    await new Promise((wait) => setTimeout(wait, 50));
+function addHandlers() {
+  process.on("SIGINT", onStopSignal);
+  process.on("SIGTERM", onStopSignal);
+}
+
+function removeHandlers() {
+  process.removeListener("SIGINT", onStopSignal);
+  process.removeListener("SIGTERM", onStopSignal);
+}
+
+function onStopSignal(signal) {
+  if (stopSignal) {
+    for (const group of [...liveGroups]) signalGroup(group, "SIGKILL");
+    return;
   }
-  for (const group of groups.filter(groupIsRunning)) signalGroup(group, "SIGKILL");
-  process.exit(signalExitCodes[signal]);
+  stopSignal = signal;
+  void stopGroupsAndExit();
+}
+
+async function stopGroupsAndExit() {
+  for (const group of [...liveGroups]) signalGroup(group, "SIGTERM");
+  await waitForGroupsToStop(stopWaitMs);
+  for (const group of [...liveGroups]) signalGroup(group, "SIGKILL");
+  await waitForGroupsToStop(killWaitMs);
+  system.exit(signalExitCodes[stopSignal]);
+}
+
+// Each step reads the set as it is now, so a group added during the stop is
+// waited for too.
+async function waitForGroupsToStop(ms) {
+  const deadline = system.now() + ms;
+  for (;;) {
+    for (const group of [...liveGroups]) groupIsRunning(group);
+    if (liveGroups.size === 0 || system.now() >= deadline) return;
+    await system.sleep(pollMs);
+  }
 }
 
 // This function does not throw, so one group that cannot be stopped does
 // not keep the others running or change the exit code.
 function signalGroup(group, signal) {
+  if (!liveGroups.has(group)) return;
   try {
-    process.kill(-group, signal);
+    system.kill(-group, signal);
   } catch (error) {
-    // ESRCH: the group has already stopped.
-    if (error?.code === "ESRCH") return;
+    if (error?.code === "ESRCH") {
+      liveGroups.delete(group);
+      return;
+    }
     console.error(`Could not send ${signal} to dev server process group ${group}: ${error}`);
   }
 }
 
+// A probe. A group that is gone is removed from the set.
 function groupIsRunning(group) {
+  if (!liveGroups.has(group)) return false;
   try {
-    process.kill(-group, 0);
+    system.kill(-group, 0);
     return true;
   } catch (error) {
-    if (error?.code === "ESRCH") return false;
+    if (error?.code === "ESRCH") {
+      liveGroups.delete(group);
+      return false;
+    }
     // EPERM: a process in the group runs as another user, so it runs.
     return true;
   }
+}
+
+/**
+ * For tests only: use `testSystem` in place of process.kill, process.exit,
+ * Date.now and setTimeout. The returned function puts the real ones back and
+ * clears the helper's state.
+ *
+ * @param {Partial<typeof realSystem>} testSystem
+ */
+export function useStopSystemForTests(testSystem) {
+  system = { ...realSystem, ...testSystem };
+  return () => {
+    system = realSystem;
+    stopSignal = undefined;
+    liveGroups.clear();
+    removeHandlers();
+  };
 }
