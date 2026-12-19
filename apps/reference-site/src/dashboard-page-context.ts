@@ -272,8 +272,8 @@ export async function loadDashboardWorkspace(
       actorId,
     );
     const storedRevision = await contentApplication.queries.getCurrent();
-    // The one read of the stored draft for every page (#493). Nothing is
-    // written: an older draft is upgraded in memory only.
+    // The read of the stored draft for every editing page (#493). Nothing
+    // is written: an older draft is upgraded in memory only.
     const draft = readStoredDraft(storedRevision, definition.schemaVersion);
     const contentRevision: ContentRevision = {
       ...storedRevision,

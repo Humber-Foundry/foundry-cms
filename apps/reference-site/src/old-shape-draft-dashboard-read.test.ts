@@ -1,3 +1,4 @@
+import { isValidElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -180,6 +181,9 @@ const { default: OverviewPage } = await import("@/app/dash/page");
 const { DashboardWorkspacePage } = await import(
   "@/components/dashboard-workspace-page"
 );
+const { ContentDraftRecovery } = await import(
+  "@/components/content-draft-recovery"
+);
 const { default: MediaPage } = await import("@/app/dash/media/page");
 const { default: BlogPage } = await import("@/app/dash/blog/page");
 const { default: NewBlogPostPage } = await import("@/app/dash/blog/new/page");
@@ -358,6 +362,42 @@ async function answer(run: () => Promise<unknown>): Promise<string> {
 
 const searchParams = () => Promise.resolve({});
 
+/** The first element of the given component in a returned element tree. */
+function findElement(node: unknown, type: unknown): unknown {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, type);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement(node)) return undefined;
+  if (node.type === type) return node;
+  return findElement((node.props as { children?: unknown }).children, type);
+}
+
+/** Every row the content and media tables hold, to show a read writes none. */
+async function storedRows(): Promise<Record<string, unknown[]>> {
+  const tables = [
+    "content_workspaces",
+    "content_workspace_collaborators",
+    "content_revisions",
+    "content_revision_receipts",
+    "content_revision_audit_events",
+    "content_workspace_media_references",
+    "media_assets",
+    "media_audit_events",
+  ];
+  const rows: Record<string, unknown[]> = {};
+  for (const table of tables) {
+    const result = await database
+      .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
+      .all();
+    rows[table] = result.results;
+  }
+  return rows;
+}
+
 const pages: ReadonlyArray<
   readonly [route: string, run: () => Promise<unknown>, expected: string]
 > = [
@@ -433,7 +473,7 @@ describe.each([
   ["in-memory", inMemoryStore],
   ["D1", d1Store],
 ] as const)("a %s stored draft that is not the current shape (#493)", (
-  _store,
+  store,
   createStore,
 ) => {
   describe.each(Object.entries(drafts))("%s", (_draft, createDraft) => {
@@ -461,6 +501,29 @@ describe.each([
     it.each(pages)("%s answers without a 500", async (_route, run, expected) => {
       expect(await answer(run)).toBe(expected);
     });
+
+    it.each(["pages", "design"] as const)(
+      "/dash/%s shows the older-schema recovery screen",
+      async (destination) => {
+        const element = await DashboardWorkspacePage({
+          destination,
+          searchParams: searchParams(),
+        });
+
+        expect(findElement(element, ContentDraftRecovery)).toBeDefined();
+      },
+    );
+
+    it.skipIf(store !== "D1")(
+      "changes no stored row when every page is loaded",
+      async () => {
+        const before = await storedRows();
+        for (const [, run] of pages) await answer(run);
+        await answer(() => loadEditedOrPublishedDefinition());
+
+        expect(await storedRows()).toEqual(before);
+      },
+    );
 
     it("refuses as stale each write these pages offer, and writes nothing", async () => {
       // The draft is never saved again: the Owner carries its edits to a
@@ -577,11 +640,22 @@ describe.each([
           drafts["a current-version draft with the old shape"](),
         ),
       );
-      vi.spyOn(console, "error").mockImplementationOnce(() => {});
-
-      expect(await loadEditedOrPublishedDefinition()).toBe(
-        referenceSiteDefinition,
-      );
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect(await loadEditedOrPublishedDefinition()).toBe(
+          referenceSiteDefinition,
+        );
+        expect(logged.mock.calls).toEqual([
+          [
+            "stored_draft_unreadable",
+            { reason: "stored_draft_shape_unreadable" },
+          ],
+        ]);
+      } finally {
+        // A spy left in place keeps collecting, and the next test that
+        // spies on console.error gets these calls too.
+        logged.mockRestore();
+      }
     });
   });
 

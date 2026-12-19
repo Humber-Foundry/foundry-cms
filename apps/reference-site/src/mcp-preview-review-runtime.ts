@@ -9,14 +9,10 @@ import {
 import type { SiteId } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
-import { installedSiteDefinition } from "../foundry/site-definition";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import { mcpConnectionDisplayName } from "./mcp-connection-display";
-import {
-  isStoredDraftShapeReadable,
-  readStoredDraft,
-} from "./stored-draft-read";
+import { isStoredDraftShapeReadable } from "./stored-draft-read";
 
 import { previewsWaitingForReviewQuery } from "./mcp-preview-review-limits";
 
@@ -132,15 +128,8 @@ export async function loadMcpPreviewForHuman(input: {
   }
   const base = await application.queries.getRevision(0);
   if (base === null) return null;
-  // The change summary compares the draft with the workspace's first
-  // revision, which can be stored under an older schema (#493).
-  const readableBase = readStoredDraft(
-    base,
-    installedSiteDefinition.schemaVersion,
-  );
-  if (!readableBase.readable) return null;
   const summary = createContentChangeSummary({
-    base: readableBase.definition,
+    base: base.definition,
     draft: revision.definition,
     pageComponents: installedPageComponentRegistry,
   });
