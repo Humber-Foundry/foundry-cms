@@ -10,6 +10,7 @@ import {
   pageCompositionSlotId,
   toPageCompositionIdentity,
   updateEditableSiteField,
+  type PageSection,
   type SiteDefinition,
   type SiteDefinitionEdit,
   type SitePage,
@@ -383,59 +384,188 @@ function localTranslationChanges(
   };
 }
 
-/** The languages a section is hidden in, as one comparable string. */
-function sectionLanguagesKey(
-  definition: SiteDefinition | undefined,
-  pageId: string,
+/**
+ * Where a section is: its page, its id, and how many sections with the same
+ * id come before it on that page. A section id can repeat on a page and
+ * across pages, so the id alone does not name one section (#339).
+ */
+type SectionPlace = Readonly<{
+  pageId: string;
+  sectionId: string;
+  occurrence: number;
+}>;
+
+/** Each section of a page with its place on that page. */
+function sectionPlaces(
+  page: SitePage,
+): ReadonlyArray<Readonly<{ section: PageSection; place: SectionPlace }>> {
+  const seen = new Map<string, number>();
+  return page.sections.map((section) => {
+    const occurrence = seen.get(section.id) ?? 0;
+    seen.set(section.id, occurrence + 1);
+    return {
+      section,
+      place: { pageId: page.id, sectionId: section.id, occurrence },
+    };
+  });
+}
+
+/** Every section on the site with this id, in page order. */
+function sectionsWithId(
+  definition: SiteDefinition,
   sectionId: string,
-): string {
-  const section = definition
-    ?.pages.find(({ id }) => id === pageId)
-    ?.sections.find(({ id }) => id === sectionId);
-  return JSON.stringify(section?.hiddenIn ?? []);
+): ReadonlyArray<PageSection> {
+  return definition.pages.flatMap(({ sections }) =>
+    sections.filter(({ id }) => id === sectionId),
+  );
 }
 
 /**
- * `merged` with each section's hidden languages that this tab changed and
- * has not saved: "Hide in French" or "Show in French" (#300). A section this
- * tab did not change keeps the languages of the incoming revision, so a hide
- * saved in another tab is kept too. A section the incoming revision removed
- * is left out.
+ * The section at `place` in `definition`. `from` is the definition the place
+ * was read from.
+ *
+ * A section that is not on that page is found by its id on another page only
+ * when `from` and `definition` each hold that id exactly once on the whole
+ * site: then it is one section moved across pages (#431). When either holds
+ * the id more than once, the copies are different sections, so only the same
+ * page is searched, and a copy that is not there reads as absent (Codex
+ * round 1 on #431). The product refuses a repeated section id (ADR-0072), so
+ * this is defence in depth.
+ */
+function sectionAt(
+  definition: SiteDefinition | undefined,
+  place: SectionPlace,
+  from: SiteDefinition,
+): PageSection | undefined {
+  if (definition === undefined) return undefined;
+  const onPage =
+    definition.pages
+      .find(({ id }) => id === place.pageId)
+      ?.sections.filter(({ id }) => id === place.sectionId) ?? [];
+  if (onPage.length > 0) return onPage[place.occurrence];
+  const elsewhere = sectionsWithId(definition, place.sectionId);
+  return elsewhere.length === 1 &&
+    sectionsWithId(from, place.sectionId).length === 1
+    ? elsewhere[0]
+    : undefined;
+}
+
+function hiddenInLanguage(
+  section: PageSection | undefined,
+  language: string,
+): boolean {
+  return section?.hiddenIn?.includes(language) ?? false;
+}
+
+/** A section's hidden languages as one comparable string, in any order. */
+function hiddenLanguagesKey(section: PageSection | undefined): string {
+  return JSON.stringify([...(section?.hiddenIn ?? [])].sort());
+}
+
+/**
+ * `merged` with each section's hidden languages merged language by language
+ * (#431). For each language, this tab's state is kept when this tab changed
+ * it from the confirmed draft, or from the draft a running save was sent
+ * from: "Hide in French" or "Show in French" (#300). Otherwise the incoming
+ * revision's state is kept, so a hide or show saved in another tab is kept
+ * too. A language is only hidden or shown, so when both tabs changed the
+ * same language they agree, or this tab's later change wins for that one
+ * language. A language the incoming revision removed from the site is
+ * dropped (#376). A section this tab does not hold keeps what the merge
+ * gave it.
  */
 function withLocalSectionLanguages(
   merged: SiteDefinition,
   state: ContentEditorState,
+  incoming: SiteDefinition,
   sent: SiteDefinition | undefined,
 ): SiteDefinition {
-  let result = merged;
-  for (const page of state.workingDefinition.pages) {
-    for (const section of page.sections) {
-      const working = sectionLanguagesKey(state.workingDefinition, page.id, section.id);
-      const changed =
-        working !== sectionLanguagesKey(state.persistedDefinition, page.id, section.id) ||
+  const available = merged.site.languages.available;
+  return merged.pages.reduce((result, page) => {
+    let changed = false;
+    const sections = sectionPlaces(page).map(({ section, place }) => {
+      const working = sectionAt(state.workingDefinition, place, merged);
+      if (working === undefined) return section;
+      const base = sectionAt(state.persistedDefinition, place, merged);
+      const sentSection = sectionAt(sent, place, merged);
+      const theirs = sectionAt(incoming, place, merged) ?? section;
+      const changedHere = (language: string) =>
+        hiddenInLanguage(working, language) !== hiddenInLanguage(base, language) ||
         (sent !== undefined &&
-          working !== sectionLanguagesKey(sent, page.id, section.id));
-      if (!changed) continue;
-      const target = result.pages.find(({ id }) => id === page.id);
-      if (!target?.sections.some(({ id }) => id === section.id)) continue;
-      result = replacePage(result, {
-        ...target,
-        sections: target.sections.map((candidate) => {
-          if (candidate.id !== section.id) return candidate;
-          // A language the incoming revision removed from the site is
-          // dropped, so the draft stays valid (#376).
-          const { hiddenIn: _incoming, ...rest } = candidate;
-          return withSiteHiddenLanguages(
-            (section.hiddenIn === undefined || section.hiddenIn.length === 0
-              ? rest
-              : { ...rest, hiddenIn: [...section.hiddenIn] }) as typeof candidate,
-            result.site.languages.available,
-          );
-        }),
-      });
-    }
-  }
-  return result;
+          hiddenInLanguage(working, language) !==
+            hiddenInLanguage(sentSection, language));
+      // This tab's order first, then the other tab's, so a list neither tab
+      // changed keeps its stored order.
+      const languages = [
+        ...new Set([...(working.hiddenIn ?? []), ...(theirs.hiddenIn ?? [])]),
+      ];
+      const hiddenIn = languages.filter((language) =>
+        changedHere(language)
+          ? hiddenInLanguage(working, language)
+          : hiddenInLanguage(theirs, language),
+      );
+      const ordered =
+        languages.every((language) => !changedHere(language))
+          ? [...(theirs.hiddenIn ?? [])]
+          : hiddenIn;
+      const { hiddenIn: _merged, ...rest } = section;
+      const next = withSiteHiddenLanguages(
+        (ordered.length === 0
+          ? rest
+          : { ...rest, hiddenIn: ordered }) as typeof section,
+        available,
+      );
+      if (JSON.stringify(next.hiddenIn ?? []) === JSON.stringify(section.hiddenIn ?? [])) {
+        return section;
+      }
+      changed = true;
+      return next;
+    });
+    return changed ? replacePage(result, { ...page, sections }) : result;
+  }, merged);
+}
+
+/**
+ * The hidden-language merge alone, for tests (#431). A draft with a
+ * repeated section id on one page cannot reach the merge through the
+ * reducer, because the field-path check refuses it first, so its tests call
+ * this function directly. `state.workingDefinition` is this tab's draft, or
+ * an undo or redo step in its place.
+ */
+export function mergeSectionLanguagesForTest(
+  state: ContentEditorState,
+  incoming: SiteDefinition,
+  sent?: SiteDefinition,
+): SiteDefinition {
+  return withLocalSectionLanguages(incoming, state, incoming, sent);
+}
+
+/**
+ * Whether going back to `step` would remove a section whose hidden
+ * languages another tab changed: the confirmed draft holds the section, the
+ * step does not, and the incoming revision changed its languages (#431).
+ * For example, the step comes from before this tab added the section and
+ * saved it. The incoming list counts as changed when it differs from the
+ * confirmed draft and from the draft a running save was sent from.
+ */
+function stepRemovesSectionChangedElsewhere(
+  state: ContentEditorState,
+  step: SiteDefinition,
+  incoming: SiteDefinition,
+  sent: SiteDefinition | undefined,
+): boolean {
+  return incoming.pages.some((page) =>
+    sectionPlaces(page).some(({ section, place }) => {
+      const base = sectionAt(state.persistedDefinition, place, incoming);
+      if (base === undefined) return false;
+      const list = hiddenLanguagesKey(section);
+      const changedElsewhere =
+        list !== hiddenLanguagesKey(base) &&
+        (sent === undefined ||
+          list !== hiddenLanguagesKey(sectionAt(sent, place, incoming)));
+      return changedElsewhere && sectionAt(step, place, incoming) === undefined;
+    }),
+  );
 }
 
 /**
@@ -491,73 +621,10 @@ function rebaseStep(
 ): SiteDefinition | null {
   // The step is merged as if it were the working draft.
   const stepState = { ...state, workingDefinition: step };
-  return concurrentConflicts(stepState, incoming, sent).hasConflict
+  return concurrentConflicts(stepState, incoming, sent).hasConflict ||
+    stepRemovesSectionChangedElsewhere(state, step, incoming, sent)
     ? null
     : mergeExternalRevision(stepState, incoming, sent);
-}
-
-/**
- * For each page id, the sections that are hidden in some language, as one
- * text: a sorted list of (section id, hidden languages) entries. A section
- * whose list is missing or empty is left out. Entries with the same section
- * id are all kept, because a section id can repeat on a page and across
- * pages. The entries are sorted by section id and then by the stored list,
- * so the order of the sections does not count as a change.
- */
-function hiddenSectionsByPage(
-  definition: SiteDefinition,
-): ReadonlyMap<string, string> {
-  const entriesByPage = new Map<string, string[]>();
-  for (const page of definition.pages) {
-    const entries = entriesByPage.get(page.id) ?? [];
-    for (const section of page.sections) {
-      if (section.hiddenIn !== undefined && section.hiddenIn.length > 0) {
-        entries.push(JSON.stringify([section.id, section.hiddenIn]));
-      }
-    }
-    entriesByPage.set(page.id, entries);
-  }
-  return new Map(
-    [...entriesByPage].map(([pageId, entries]) => [
-      pageId,
-      JSON.stringify([...entries].sort()),
-    ]),
-  );
-}
-
-/**
- * Whether a revision saved elsewhere changed the languages any section is
- * hidden in (#339, Codex rounds 2 and 3). The hidden sections are compared
- * page by page. A page a draft does not hold reads as no hidden sections.
- * The incoming list counts as changed when it differs from the confirmed
- * draft and from the draft a running save was sent from, so this tab's own
- * save coming back is not a change made elsewhere. The lists are compared as
- * stored, before languages removed from the site are taken out. A change
- * this rule cannot place clears more history than it must; that is
- * accepted, because it never keeps a step that would undo the change.
- *
- * Exported for tests only: a draft with a repeated section id on one page
- * cannot reach this rule through the reducer, because the field-path check
- * refuses it first, so its tests call this function directly.
- */
-export function sectionLanguagesChangedElsewhere(
-  state: ContentEditorState,
-  incoming: SiteDefinition,
-  sent: SiteDefinition | undefined,
-): boolean {
-  const persisted = hiddenSectionsByPage(state.persistedDefinition);
-  const sentLists = sent === undefined ? persisted : hiddenSectionsByPage(sent);
-  const incomingLists = hiddenSectionsByPage(incoming);
-  const none = JSON.stringify([]);
-  return [
-    ...new Set([...persisted.keys(), ...sentLists.keys(), ...incomingLists.keys()]),
-  ].some((pageId) => {
-    const list = incomingLists.get(pageId) ?? none;
-    return (
-      list !== (persisted.get(pageId) ?? none) &&
-      list !== (sentLists.get(pageId) ?? none)
-    );
-  });
 }
 
 /**
@@ -624,19 +691,6 @@ function historyNotice(
   return dropped.redo
     ? `${opening} Some changes you undid cannot be redone, because the other tab changed the same part of the page.`
     : `${opening} Undo cannot go back past them, because an earlier change of yours changed the same part of the page.`;
-}
-
-/**
- * What the owner is told when a change to section languages saved in
- * another tab cleared the history (#339). That change may be to a section
- * this tab never touched, so the text names only the languages change.
- */
-function languagesClearedNotice(
-  cleared: Readonly<{ undo: boolean; redo: boolean }>,
-): string {
-  const which =
-    cleared.undo && cleared.redo ? "Undo and Redo" : cleared.redo ? "Redo" : "Undo";
-  return `Another tab changed which languages some sections show in. Your ${which} history was cleared so that change is kept.`;
 }
 
 function mergeExternalRevision(
@@ -706,7 +760,7 @@ function mergeExternalRevision(
     },
     incoming,
   );
-  merged = withLocalSectionLanguages(merged, state, sent);
+  merged = withLocalSectionLanguages(merged, state, incoming, sent);
   for (const field of workingFields) {
     if (!locallyDirtyPaths.has(field.path)) continue;
     const updated = applyFieldEdit(merged, field);
@@ -1199,29 +1253,16 @@ export function contentEditorReducer(
         action.definition,
         action.sent,
       );
-      // A step holds a whole draft, and the merge puts a step's list of
-      // hidden languages back whole. So a change to any section's languages
-      // saved elsewhere clears the history; the owner is told which steps
-      // were cleared, if there were any (#339, Codex round 2).
-      const clearedUndo = state.past.length > 0;
-      const clearedRedo = state.future.length > 0;
+      // Each step is merged by the same rule as the working draft, also
+      // for hidden languages, language by language (#431).
       const history = hasConflict
         ? { past: [], future: [], notice: undefined }
-        : sectionLanguagesChangedElsewhere(state, action.definition, action.sent)
-          ? {
-              past: [],
-              future: [],
-              notice:
-                clearedUndo || clearedRedo
-                  ? languagesClearedNotice({ undo: clearedUndo, redo: clearedRedo })
-                  : undefined,
-            }
-          : rebaseHistory(
-              state,
-              action.definition,
-              action.sent,
-              workingDefinition,
-            );
+        : rebaseHistory(
+            state,
+            action.definition,
+            action.sent,
+            workingDefinition,
+          );
       return {
         ...state,
         persistedDefinition: action.definition,
