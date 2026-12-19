@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createContentActorId, createMediaAssetId } from "@humber-foundry/application";
 import {
   homePage,
@@ -9,6 +9,11 @@ import {
 
 import { findOpenDraftPhotoUsages } from "./media-asset-usages";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
+import {
+  oldShapePhotoDraft,
+  type OldShapePhotoDraftName,
+} from "./test-support/old-shape-photo-drafts";
+import { insertOldShapeDraftRows } from "./test-support/old-shape-draft-rows";
 
 describe("open draft photo usages", () => {
   const { database } = useMigratedTestDatabase(["0005_content_revisions.sql"]);
@@ -52,5 +57,80 @@ describe("open draft photo usages", () => {
     )).resolves.toEqual([{
       kind: "draft", workspaceId: "workspace_other", owner: "another_member",
     }]);
+  });
+});
+
+describe("open draft photo usages of a draft that is not the current shape (#493)", () => {
+  const { database } = useMigratedTestDatabase(["0005_content_revisions.sql"]);
+  const siteId = referenceSiteDefinition.site.id;
+  const owner = createContentActorId("membership-owner");
+  const photo = createMediaAssetId("asset_old_shape_photo");
+
+  async function storeDraft(
+    name: OldShapePhotoDraftName,
+    photoAssetId: string | undefined,
+    ownerActorId: string = owner,
+  ) {
+    const draft = oldShapePhotoDraft(name, photoAssetId);
+    await insertOldShapeDraftRows(database, {
+      workspaceId: "workspace_old_shape",
+      siteId,
+      ownerActorId,
+      productionBase: "base",
+      rendererVersion: "test",
+      createdAt: "2026-12-19T00:00:00.000Z",
+      definition: draft.definition,
+      schemaVersion: draft.schemaVersion,
+    });
+  }
+
+  async function usages() {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const found = await findOpenDraftPhotoUsages(database, siteId, photo, owner);
+      return { found, logged: logged.mock.calls };
+    } finally {
+      logged.mockRestore();
+    }
+  }
+
+  it("finds the photo in an older-version draft, read through the projection, and logs nothing", async () => {
+    await storeDraft("older", photo);
+
+    expect(await usages()).toEqual({
+      found: [{ kind: "draft", workspaceId: "workspace_old_shape", owner: "you" }],
+      logged: [],
+    });
+  });
+
+  it.each([
+    ["wrong shape", photo, "stored_draft_shape_unreadable"],
+    ["wrong shape", undefined, "stored_draft_shape_unreadable"],
+    ["refused", photo, "stored_draft_upgrade_refused"],
+    ["refused", undefined, "stored_draft_upgrade_refused"],
+  ] as const)(
+    "counts a %s draft as using the photo (photo in the draft: %s), and logs the reason code only",
+    async (name, photoAssetId, reason) => {
+      await storeDraft(name, photoAssetId);
+
+      expect(await usages()).toEqual({
+        found: [{ kind: "unreadable_draft", owner: "you" }],
+        logged: [["stored_draft_unreadable", { reason }]],
+      });
+    },
+  );
+
+  it("names another member's draft that cannot be read", async () => {
+    await storeDraft("wrong shape", undefined, "membership-another-owner");
+
+    expect((await usages()).found).toEqual([
+      { kind: "unreadable_draft", owner: "another_member" },
+    ]);
+  });
+
+  it("finds no use in a right-shape draft without the photo (kept)", async () => {
+    await storeDraft("right shape", undefined);
+
+    expect(await usages()).toEqual({ found: [], logged: [] });
   });
 });
