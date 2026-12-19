@@ -1,7 +1,8 @@
 # Local checks before a push
 
-Product CI (`.github/workflows/product-ci.yml`) runs one job,
-`verify-reference-installation`. A pull request must not be the first place a
+Product CI (`.github/workflows/product-ci.yml`) runs its checks in three
+parallel jobs. A final job, `verify-reference-installation`, passes only when
+each of the three jobs succeeded. A pull request must not be the first place a
 CI step runs. Before an agent pushes a branch for review, it runs the local
 checks below at the branch head.
 

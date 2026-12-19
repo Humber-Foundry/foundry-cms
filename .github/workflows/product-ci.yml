@@ -15,8 +15,87 @@ concurrency:
   group: product-ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The checks run in three parallel jobs, so that no job reaches its 30-minute
+# limit (#472). No job reads a file that another job writes. The final job,
+# verify-reference-installation, keeps the check name that the merge flow reads.
+# It passes only when each of the three jobs succeeded.
+
 jobs:
-  verify-reference-installation:
+  # The application-seam tests write the evidence file that the MCP conformance
+  # check reads, so these steps stay in one job.
+  application-seam-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install pinned dependencies
+        run: npm ci
+
+      - name: Run application-seam tests with structured evidence
+        run: node scripts/run-tests-with-evidence.mjs /tmp/foundry-vitest.json
+
+      - name: Verify MCP conformance evidence from the test run
+        run: node scripts/verify-mcp-conformance.mjs /tmp/foundry-vitest.json
+
+      - name: Verify official MCP Inspector compatibility
+        run: npm run verify:mcp:inspector
+
+  # The bundle, Worker and whole-path checks read the builds made in this job.
+  # The thin browser tests run before the build, because both use the .next
+  # folder. The Worker build runs directly before the checks that use it.
+  browser-and-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install pinned dependencies
+        run: npm ci
+
+      - name: Install browser acceptance runtime
+        run: npx playwright install --with-deps chromium
+
+      - name: Run thin browser acceptance tests
+        run: npm run test:browser
+
+      - name: Build optimized Next.js application
+        run: npm run build
+
+      - name: Verify public bundle boundary
+        run: npm run verify:bundle
+
+      - name: Build Cloudflare Workers artifact
+        run: npm run build:worker
+
+      - name: Verify the custom Worker bundle reaches no server-only module
+        run: npm run verify:worker-boundary
+
+      - name: Verify workerd runtime behavior
+        run: npm run verify:worker
+
+      - name: Run whole-path browser checks against the built Worker
+        run: npm run verify:whole-path
+
+  # The release check reads the foundation-release/ folder that the prepare
+  # step writes, so both stay in this job. The prepare step refuses untracked
+  # files, so it runs directly after the install. The integrity check reads
+  # only tracked files and the GitHub API.
+  release-and-short-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -44,44 +123,37 @@ jobs:
       - name: Verify generated MCP tool input validators
         run: npm run verify:mcp-validators
 
-      - name: Run application-seam tests with structured evidence
-        run: node scripts/run-tests-with-evidence.mjs /tmp/foundry-vitest.json
-
-      - name: Verify MCP conformance evidence from the test run
-        run: node scripts/verify-mcp-conformance.mjs /tmp/foundry-vitest.json
-
-      - name: Verify official MCP Inspector compatibility
-        run: npm run verify:mcp:inspector
-
-      - name: Install browser acceptance runtime
-        run: npx playwright install --with-deps chromium
-
-      - name: Run thin browser acceptance tests
-        run: npm run test:browser
-
       - name: Type-check workspaces
         run: npm run typecheck
-
-      - name: Build optimized Next.js application
-        run: npm run build
-
-      - name: Verify public bundle boundary
-        run: npm run verify:bundle
-
-      - name: Build Cloudflare Workers artifact
-        run: npm run build:worker
-
-      - name: Verify the custom Worker bundle reaches no server-only module
-        run: npm run verify:worker-boundary
-
-      - name: Verify workerd runtime behavior
-        run: npm run verify:worker
-
-      - name: Run whole-path browser checks against the built Worker
-        run: npm run verify:whole-path
 
       - name: Verify public repository integrity
         env:
           GH_TOKEN: ${{ github.token }}
           WAYFINDER_FORBIDDEN_TERMS: ${{ secrets.WAYFINDER_FORBIDDEN_TERMS }}
         run: npm run verify:integrity
+
+  # This job always runs, also when a job above failed, was cancelled or was
+  # skipped. It fails unless each job above has the result "success".
+  verify-reference-installation:
+    needs:
+      - application-seam-tests
+      - browser-and-worker
+      - release-and-short-checks
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require every split job to succeed
+        env:
+          SEAM_RESULT: ${{ needs.application-seam-tests.result }}
+          BROWSER_RESULT: ${{ needs.browser-and-worker.result }}
+          RELEASE_RESULT: ${{ needs.release-and-short-checks.result }}
+        run: |
+          echo "application-seam-tests: $SEAM_RESULT"
+          echo "browser-and-worker: $BROWSER_RESULT"
+          echo "release-and-short-checks: $RELEASE_RESULT"
+          if [ "$SEAM_RESULT" != "success" ] || [ "$BROWSER_RESULT" != "success" ] || [ "$RELEASE_RESULT" != "success" ]; then
+            echo "A split job did not succeed. The Product CI check fails."
+            exit 1
+          fi
+          echo "Every split job succeeded."
