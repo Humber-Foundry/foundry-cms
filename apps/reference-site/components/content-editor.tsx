@@ -146,6 +146,7 @@ import {
   publicationLabels,
   type PublicationRecord,
 } from "./publication-history";
+import { PageFieldChangedElsewhere } from "./page-field-changed-elsewhere";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
@@ -3429,7 +3430,20 @@ function EditorFieldGroups({
                   );
                 }
                 const FieldWrapper = hasCheck ? "div" : "label";
-                return (
+                const editText = (value: string) =>
+                  edit({
+                    path: field.path,
+                    format: "plainText",
+                    value,
+                  });
+                // `shownValue` is the text the field shows. A text field
+                // shows the text that `PageFieldChangedElsewhere` gives it,
+                // so another tab's save does not change it under the caret
+                // (#441).
+                const renderField = (
+                  shownValue: string,
+                  onTextChange: (value: string) => void,
+                ) => (
                   <FieldWrapper
                     key={field.path}
                     {...highlightProps(field.path)}
@@ -3452,18 +3466,12 @@ function EditorFieldGroups({
                     {field.siteHrefTargets !== undefined ? (
                       <SiteHrefField
                         id={`${field.path}-field`}
-                        value={field.value}
+                        value={shownValue}
                         targets={field.siteHrefTargets}
                         disabled={editorLocked}
                         invalid={Boolean(errors[field.path])}
                         describedBy={fieldDescribedBy}
-                        onChange={(value) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value,
-                          })
-                        }
+                        onChange={onTextChange}
                       />
                     ) : field.values !== undefined ? (
                       <select
@@ -3494,15 +3502,11 @@ function EditorFieldGroups({
                         {...missingNaming}
                         className="editor-field-textarea"
                         disabled={editorLocked}
-                        value={field.value}
+                        value={shownValue}
                         aria-invalid={Boolean(errors[field.path])}
                         aria-describedby={fieldDescribedBy}
                         onChange={(event) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value: event.target.value,
-                          })
+                          onTextChange(event.target.value)
                         }
                       />
                     ) : (
@@ -3510,20 +3514,34 @@ function EditorFieldGroups({
                         id={inputId}
                         {...missingNaming}
                         disabled={editorLocked}
-                        value={field.value}
+                        value={shownValue}
                         aria-invalid={Boolean(errors[field.path])}
                         aria-describedby={fieldDescribedBy}
                         onChange={(event) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value: event.target.value,
-                          })
+                          onTextChange(event.target.value)
                         }
                       />
                     )}
                     {fieldError}
                   </FieldWrapper>
+                );
+                // A choice from a list is not text: it shows the draft's
+                // value at once.
+                if (
+                  field.siteHrefTargets === undefined &&
+                  field.values !== undefined
+                ) {
+                  return renderField(field.value, editText);
+                }
+                return (
+                  <PageFieldChangedElsewhere
+                    key={field.path}
+                    value={field.value}
+                    locked={editorLocked}
+                    onChange={editText}
+                  >
+                    {(text) => renderField(text.value, text.onChange)}
+                  </PageFieldChangedElsewhere>
                 );
               })}
             </div>
