@@ -155,8 +155,35 @@ function announcements(host: HTMLElement, text: string): HTMLElement[] {
   ].filter((element) => element.textContent === text);
 }
 
+/**
+ * Writes one step of the test to the console, with the test's name and the
+ * time since the page loaded, as evidence (as canvas-merge's #462 "observe"
+ * does). Browser mode shows the console only for a failed test, so a test
+ * that times out shows the last step it reached.
+ */
+function step(name: string, detail: Readonly<Record<string, unknown>> = {}): void {
+  console.log(
+    `#488 step ${JSON.stringify({
+      test: expect.getState().currentTestName,
+      step: name,
+      ms: Math.round(performance.now()),
+      ...detail,
+    })}`,
+  );
+}
+
+/** The element with the focus, looked for inside the canvas frame too. */
+function focusedElement(): Element | null {
+  const active = document.activeElement;
+  if (active instanceof HTMLIFrameElement) {
+    return active.contentDocument?.activeElement ?? active;
+  }
+  return active;
+}
+
 /** Checks that the canvas text shows `message` and that one status region reads it. */
 async function expectMessage(host: HTMLElement, fieldPath: string, message: string): Promise<void> {
+  step("message wait starts", { fieldPath, message, describedBy: describedBy(host, fieldPath) });
   await waitFor(() => describedBy(host, fieldPath) === message, `"${message}" at ${fieldPath}`);
   expect(requireCanvasText(host, fieldPath).getAttribute("aria-invalid")).toBe("true");
   expect(announcements(host, message)).toHaveLength(1);
@@ -188,9 +215,16 @@ async function clickInto(host: HTMLElement, fieldPath: string): Promise<HTMLElem
   const target = requireCanvasText(host, fieldPath);
   target.scrollIntoView({ block: "center" });
   await userEvent.click(target);
+  const focusNeeded = target.ownerDocument.activeElement !== target;
+  step("clicked", {
+    fieldPath,
+    focusNeeded,
+    focused: target.ownerDocument.activeElement?.tagName ?? null,
+  });
   // A click in the canvas frame does not always leave the focus on the
   // text, so the text takes it here, as the #427 tests do.
-  if (target.ownerDocument.activeElement !== target) target.focus();
+  if (focusNeeded) target.focus();
+  step("focused", { fieldPath, focusNeeded, hasFocus: target.ownerDocument.activeElement === target });
   // The caret goes to the end of the text, as InlineText's own button for
   // another tab's text puts it.
   const selection = target.ownerDocument.getSelection();
@@ -205,6 +239,11 @@ async function emptyText(): Promise<void> {
   // ControlOrMeta is Meta on macOS and Control elsewhere.
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   await userEvent.keyboard("{Backspace}");
+  const focused = focusedElement();
+  step("emptied", {
+    focusedPath: focused?.getAttribute("data-field-path") ?? null,
+    text: focused?.textContent ?? null,
+  });
 }
 
 /** Types `text` one key at a time, 50 ms apart, as a person types. */
@@ -276,6 +315,7 @@ describe.each([
     await userEvent.click(edit!);
     await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
     await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title on the canvas");
+    step("opened", { workspaceId });
     return { route, editor, workspaceId };
   }
 
@@ -330,6 +370,7 @@ describe.each([
 
       // The next keystroke ends it. Escape then drops that keystroke.
       await userEvent.keyboard("!");
+      step("message wait starts", { fieldPath: path, message: "", describedBy: describedBy(editor.host, path) });
       await waitFor(() => describedBy(editor.host, path) === "", "the message to go");
       expectNoMessage(editor.host, path);
       await userEvent.keyboard("{Escape}");
