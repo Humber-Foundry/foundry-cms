@@ -307,9 +307,21 @@ describe.each([
   it("says why a 13th keyword is not saved, shows the 12 keywords after the Owner leaves, and makes zero saves", async () => {
     const { route, editor, field, workspaceId } = await openAt("keywords_thirteen", keywords);
     expect(field.value).toBe(twelve);
+
+    // ", " is accepted. English stores the keywords tidied, so the draft does
+    // not change. French stores a translation as typed, so ", " is a real
+    // edit and is saved. The count starts once that text is stored, so it
+    // counts only the refused key.
+    await typeKeyByKey(", ");
+    expectNoMessage(editor.host, keywords);
+    const acceptedText = language === "fr" ? `${twelve}, ` : twelve;
+    await waitFor(
+      () => fieldText(route.stored(), keywords, language) === acceptedText,
+      "the accepted keywords to be stored",
+    );
     const mark = route.bodies().length;
 
-    await typeKeyByKey(", k");
+    await typeKeyByKey("k");
     expect(field.value).toBe(`${twelve}, k`);
     await expectMessage(editor.host, keywords, whileTyping(tooManyKeywords));
 
