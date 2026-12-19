@@ -1,0 +1,436 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  createContentActorId,
+  createContentRevisionApplication,
+  createContentWorkspaceId,
+  createInMemoryContentRevisionStore,
+  type ContentRevision,
+  type ContentRevisionStore,
+} from "@humber-foundry/application";
+import {
+  createSiteId,
+  homePage,
+  referenceSiteDefinition,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
+
+import { createD1ContentRevisionStore } from "./d1-content-revision-store";
+import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
+import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
+import { insertOldShapeDraftRows } from "./test-support/old-shape-draft-rows";
+import siteWithPosts from "./test-support/single-language-site-with-posts.json";
+
+/**
+ * #493: a stored draft that cannot be read as the current schema must not
+ * crash a dashboard page with a 500.
+ *
+ * Two drafts are stored, in the in-memory store and in D1:
+ *
+ * - An older-version draft: the pre-1.7.0 `home` shape, stamped 1.6.0, with
+ *   no language settings. A release before 1.7.0 wrote exactly this, so a
+ *   live installation holds it after an update. The projection upgrades it.
+ * - A current-version draft with the `home` shape. No release writes it; only
+ *   a hand-made or edited row holds it (#481). The projection cannot read it.
+ *
+ * Each page runs with the real dashboard loader over the real store. Only the
+ * sources a page reads beside the draft (messages, analytics, campaigns and
+ * so on) are replaced. A page is called, not drawn: every read of the draft
+ * that these pages make happens in the page function itself.
+ */
+
+// The mock factories below read these, and a factory can run before the
+// module body, so they are hoisted with it.
+const mocks = vi.hoisted(() => ({
+  application: undefined as unknown,
+  workspaceId: "workspace_old_shape_read",
+  access: {
+    state: "authorized",
+    identity: { binding: { issuer: "issuer", subject: "subject" } },
+    membership: {
+      id: "membership-owner",
+      siteId: "",
+      role: "owner",
+    },
+  },
+}));
+
+const siteId = createSiteId(siteWithPosts.site.id);
+mocks.access.membership.siteId = siteId;
+const actorId = createContentActorId(mocks.access.membership.id);
+const workspaceId = createContentWorkspaceId(mocks.workspaceId);
+const rendererVersion = "renderer-test-commit";
+const productionBase = "published:site_foundry_reference@1.1.0";
+const createdAt = "2026-12-19T12:00:00.000Z";
+const postId = siteWithPosts.blog.posts[0]!.id;
+
+vi.mock("server-only", () => ({}));
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  // Per-request memoization is React's job. Each test reads its own store.
+  return { ...actual, cache: <T>(callback: T): T => callback };
+});
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
+}));
+vi.mock("next/navigation", () => ({
+  notFound() {
+    throw new Error("not_found");
+  },
+  redirect(destination: string) {
+    throw new Error(`redirect:${destination}`);
+  },
+}));
+
+vi.mock("@/src/human-access-runtime", () => ({
+  loadHumanAccessRequestContext: async () => mocks.access,
+}));
+vi.mock("@/src/human-mutation-runtime", () => ({
+  createHumanMutationToken: async () => "mutation-token",
+}));
+vi.mock("@/src/content-revision-runtime", () => ({
+  latestContentWorkspaceIdForActor: async () => mocks.workspaceId,
+  loadContentRevisionApplication: async () => mocks.application,
+  openDefaultContentWorkspace: async () => {
+    throw new Error("the workspace already exists");
+  },
+  openDefaultWorkspaceIdempotencyKey: "dashboard-open-default-workspace",
+  requireExistingContentWorkspaceAccess: async () => undefined,
+}));
+vi.mock("@/foundry/site-definition.server", () => ({
+  installedSite: {
+    application: {
+      queries: { getPublishedSite: async () => referenceSiteDefinition },
+    },
+  },
+}));
+vi.mock("@/src/settings-page-context", () => ({
+  requireAuthorizedSettingsAccess: async () => mocks.access,
+}));
+vi.mock("@/src/site-time-zone", () => ({
+  loadSiteTimeZone: async () => "America/Toronto",
+}));
+vi.mock("@/src/human-access-environment", () => ({
+  loadHumanAccessEnvironment: async () => ({}),
+}));
+vi.mock("@/src/public-form-messages-runtime", () => ({
+  loadMessagesAttention: async () => null,
+  loadFormMessageCounts: async () => new Map(),
+  loadPublicFormInbox: async () => ({
+    inbox: { messages: [], unreadCount: 0, olderCursor: null },
+    suspectedSpam: [],
+    notificationHealth: { failed: 0, adapter: "ready" },
+  }),
+}));
+vi.mock("@/src/mcp-preview-review-runtime", () => ({
+  loadPreviewsWaitingForReview: async () => [],
+  unnamedConnectedApp: "A connected app",
+}));
+vi.mock("@/src/blog-post-operations-runtime", () => ({
+  loadBlogPostOperationalSummaries: async () => new Map(),
+}));
+vi.mock("@/src/blog-schedule-request-runtime", () => ({
+  blogScheduleRequestAgentNames: async () => new Map(),
+}));
+vi.mock("@/src/analytics-dashboard-runtime", () => ({
+  loadAnalyticsOverview: async () => null,
+}));
+vi.mock("@/src/content-publication-runtime", () => ({
+  loadContentPublicationQueries: async () => ({ listHistory: async () => [] }),
+}));
+vi.mock("@/src/campaign-schedule-request-runtime", () => ({
+  loadOverviewCampaignScheduleRequests: async () => [],
+  loadPendingCampaignScheduleRequests: async () => [],
+}));
+vi.mock("@/src/subscriber-ledger-runtime", () => ({
+  loadSubscriberStateCounts: async () => null,
+}));
+vi.mock("@/src/dashboard-request-contexts", () => ({
+  loadDashboardCampaignRequestContext: async () => ({
+    application: {
+      queries: {
+        listCampaigns: async () => [],
+        getCampaign: async () => ({ version: 1 }),
+        getRevision: async () => ({ subject: "An email" }),
+      },
+    },
+    scheduleProposals: [],
+  }),
+}));
+vi.mock("@/src/blog-dashboard-context", () => ({
+  loadBlogPostSummaries: async () => ({
+    summaries: new Map(),
+    pendingScheduleRequestAgentNames: new Map(),
+  }),
+  loadBlogPostOperationalContext: async () => ({
+    summaries: new Map(),
+    archivedPosts: [],
+    pendingScheduleRequestAgentNames: new Map(),
+  }),
+}));
+
+const {
+  loadDashboardWorkspace,
+  loadEditedOrPublishedDefinition,
+} = await import("./dashboard-page-context");
+const { default: OverviewPage } = await import("@/app/dash/page");
+const { default: PagesPage } = await import("@/app/dash/pages/page");
+const { default: DesignPage } = await import("@/app/dash/design/page");
+const { default: MediaPage } = await import("@/app/dash/media/page");
+const { default: BlogPage } = await import("@/app/dash/blog/page");
+const { default: NewBlogPostPage } = await import("@/app/dash/blog/new/page");
+const { default: BlogPostPage } = await import("@/app/dash/blog/[postId]/page");
+const { default: CampaignsPage } = await import("@/app/dash/campaigns/page");
+const { default: NewCampaignPage } = await import(
+  "@/app/dash/campaigns/new/page"
+);
+const { default: CampaignPage } = await import(
+  "@/app/dash/campaigns/[campaignId]/page"
+);
+const { default: LanguagesPage } = await import(
+  "@/app/dash/settings/languages/page"
+);
+const { default: FormsPage } = await import("@/app/dash/forms/page");
+
+const { database } = useMigratedTestDatabase(
+  [
+    "0005_content_revisions.sql",
+    "0007_content_publication.sql",
+    "0008_media_assets.sql",
+    "0011_blog_post_transition_audit.sql",
+    "0013_blog_post_verified_state.sql",
+    "0014_blog_post_artifact_fingerprints.sql",
+    "0015_blog_post_render_artifacts.sql",
+    "0022_blog_post_scheduling_archive.sql",
+    "0040_content_workspace_media_references.sql",
+  ],
+  { compatibilityDate: "2026-07-26" },
+);
+
+/** What a 1.6.0 release stored: one `home` object, no language settings. */
+function storedByAnOlderRelease(): Record<string, any> {
+  const stored = withLegacyHomeShape(
+    siteWithPosts as unknown as SiteDefinition,
+  );
+  stored.definitionVersion = "1.6.0";
+  stored.schemaVersion = "1.6.0";
+  delete stored.site.languages;
+  return stored;
+}
+
+/** The `home` shape with the current version: only a hand-made row. */
+function handMadeCurrentVersion(
+  languages: ReadonlyArray<string> = ["en"],
+): Record<string, any> {
+  const stored = withLegacyHomeShape(
+    siteWithPosts as unknown as SiteDefinition,
+  );
+  stored.site.languages = {
+    ...stored.site.languages,
+    available: [...languages],
+  };
+  return stored;
+}
+
+type StoredDraft = Readonly<{
+  definition: Record<string, any>;
+  schemaVersion: string;
+}>;
+
+const drafts = {
+  "an older-version draft": (): StoredDraft => ({
+    definition: storedByAnOlderRelease(),
+    schemaVersion: "1.6.0",
+  }),
+  "a current-version draft with the old shape": (): StoredDraft => ({
+    definition: handMadeCurrentVersion(),
+    schemaVersion: referenceSiteDefinition.schemaVersion,
+  }),
+} as const;
+
+function storedRevision(draft: StoredDraft): ContentRevision {
+  return {
+    workspaceId,
+    revision: 0,
+    definition: draft.definition as unknown as SiteDefinition,
+    inputs: {
+      contentHash: "stored-content-hash",
+      schemaVersion:
+        draft.schemaVersion as ContentRevision["inputs"]["schemaVersion"],
+      rendererVersion,
+      productionBase,
+    },
+    createdAt,
+    createdBy: actorId,
+  };
+}
+
+/**
+ * The in-memory store holding the stored draft as revision 0. The
+ * application always stamps the installed version on a revision it creates,
+ * so the revision is given to the store as a row would be read from D1.
+ */
+async function inMemoryStore(draft: StoredDraft): Promise<ContentRevisionStore> {
+  const revision = storedRevision(draft);
+  return {
+    ...createInMemoryContentRevisionStore(),
+    async initialize() {
+      return false;
+    },
+    async requireAccess() {},
+    async getCurrent() {
+      return revision;
+    },
+    async getRevision(number) {
+      return number === 0 ? revision : null;
+    },
+  };
+}
+
+async function d1Store(draft: StoredDraft): Promise<ContentRevisionStore> {
+  await insertOldShapeDraftRows(database, {
+    workspaceId,
+    siteId,
+    ownerActorId: actorId,
+    productionBase,
+    rendererVersion,
+    createdAt,
+    definition: draft.definition,
+    schemaVersion: draft.schemaVersion,
+  });
+  return createD1ContentRevisionStore(database, siteId, workspaceId);
+}
+
+function useStoredDraft(store: ContentRevisionStore) {
+  mocks.application = createContentRevisionApplication({
+    siteDefinition: referenceSiteDefinition,
+    initialDefinition: referenceSiteDefinition,
+    store,
+    workspaceId,
+    actorId,
+    rendererVersion,
+    productionBase,
+    now: () => createdAt,
+  });
+}
+
+/**
+ * What a request to the page gets: the page, a redirect, a missing page, or
+ * a crash, which Next.js answers with a 500.
+ */
+async function answer(run: () => Promise<unknown>): Promise<string> {
+  try {
+    await run();
+    return "page";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "not_found") return "not found";
+    if (message.startsWith("redirect:")) return "redirect";
+    return `500 (${error instanceof Error ? error.name : "thrown"}: ${message})`;
+  }
+}
+
+const searchParams = () => Promise.resolve({});
+
+const pages: ReadonlyArray<
+  readonly [route: string, run: () => Promise<unknown>, expected: string]
+> = [
+  ["/dash", () => OverviewPage({ searchParams: searchParams() }), "page"],
+  ["/dash/pages", () => PagesPage({ searchParams: searchParams() }), "page"],
+  ["/dash/design", () => DesignPage({ searchParams: searchParams() }), "page"],
+  ["/dash/media", () => MediaPage({ searchParams: searchParams() }), "page"],
+  ["/dash/blog", () => BlogPage({ searchParams: searchParams() }), "page"],
+  // The blog writing screens send an older-schema draft to the posts list,
+  // where the recovery is offered.
+  [
+    "/dash/blog/new",
+    () => NewBlogPostPage({ searchParams: searchParams() }),
+    "redirect",
+  ],
+  [
+    "/dash/blog/<id>",
+    () =>
+      BlogPostPage({
+        params: Promise.resolve({ postId }),
+        searchParams: searchParams(),
+      }),
+    "redirect",
+  ],
+  [
+    "/dash/campaigns",
+    () => CampaignsPage({ searchParams: searchParams() }),
+    "page",
+  ],
+  [
+    "/dash/campaigns/new",
+    () => NewCampaignPage({ searchParams: searchParams() }),
+    "page",
+  ],
+  [
+    "/dash/campaigns/<id>",
+    () =>
+      CampaignPage({
+        params: Promise.resolve({ campaignId: "campaign_one" }),
+        searchParams: searchParams(),
+      }),
+    "page",
+  ],
+  [
+    "/dash/settings/languages",
+    () => LanguagesPage({ searchParams: searchParams() }),
+    "page",
+  ],
+  ["/dash/forms", () => FormsPage({ searchParams: searchParams() }), "page"],
+];
+
+describe.each([
+  ["in-memory", inMemoryStore],
+  ["D1", d1Store],
+] as const)("a %s stored draft that is not the current shape (#493)", (
+  _store,
+  createStore,
+) => {
+  describe.each(Object.entries(drafts))("%s", (_draft, createDraft) => {
+    beforeEach(async () => {
+      useStoredDraft(await createStore(createDraft()));
+    });
+
+    it("loads for an editing page as a draft whose pages can be read, with the older-schema recovery", async () => {
+      const workspace = await loadDashboardWorkspace(
+        undefined,
+        "/dash/pages",
+        undefined,
+      );
+
+      expect(() => homePage(workspace.contentRevision.definition)).not.toThrow();
+      expect(workspace.schemaRecovery).toBeDefined();
+    });
+
+    it("loads for a screen that only reads the site as a site whose pages can be read", async () => {
+      const definition = await loadEditedOrPublishedDefinition();
+
+      expect(() => homePage(definition)).not.toThrow();
+    });
+
+    it.each(pages)("%s answers without a 500", async (_route, run, expected) => {
+      expect(await answer(run)).toBe(expected);
+    });
+  });
+
+  describe("a current-version draft with the old shape, on a site with two languages", () => {
+    beforeEach(async () => {
+      useStoredDraft(
+        await createStore({
+          definition: handMadeCurrentVersion(["en", "fr"]),
+          schemaVersion: referenceSiteDefinition.schemaVersion,
+        }),
+      );
+    });
+
+    it("/dash/campaigns answers without a 500", async () => {
+      expect(
+        await answer(() => CampaignsPage({ searchParams: searchParams() })),
+      ).toBe("page");
+    });
+  });
+});
