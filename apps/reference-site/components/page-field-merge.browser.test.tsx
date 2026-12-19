@@ -551,8 +551,12 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
   // value after the owner's own edit as the owner's own would hide that
   // change. (A keystroke that changes the field, against another tab's
   // change to that field, is a conflict, and the #462 lock handles it.)
-  // The other tab's head is passed in from the keystroke's input event,
-  // but the editor merges it in a later step, not in the same React commit.
+  // The other tab's head arrives in the next task after the keystroke, as
+  // in the dashboard, which gets a head from its own fetch, never from
+  // inside an input event. (Rendered from inside the keystroke's input
+  // event, the head put the old value back into the input before React's
+  // change handler read it, so the keystroke never reached the editor;
+  // #485.)
   it("shows the message when another tab's change to the keywords follows a keystroke that leaves them unchanged", async () => {
     const workspaceId = "workspace_page_field_merge_tidied_same_event";
     const { route, editor, control } = await openWithFocus(
@@ -566,8 +570,10 @@ describe("a page field that stores a tidied copy of the text sent (#441)", () =>
     control.addEventListener(
       "input",
       () => {
-        const elsewhere = withDefaultValue(route.stored(), keywords, otherTab);
-        editor.receiveInSameEvent(elsewhere, route.saveElsewhere(elsewhere));
+        window.setTimeout(() => {
+          const elsewhere = withDefaultValue(route.stored(), keywords, otherTab);
+          editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+        }, 0);
       },
       { capture: true, once: true },
     );

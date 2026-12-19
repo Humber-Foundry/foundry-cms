@@ -238,20 +238,6 @@ export function mount(
         ),
       );
     },
-    /**
-     * Passes in a newer revision head without forcing it on screen at once,
-     * so a test can pass it in from inside a browser event. The editor
-     * merges the revision in a later step (an effect after the head is on
-     * screen), not in the same step as that event.
-     */
-    receiveInSameEvent(next: SiteDefinition, revision: number) {
-      root.render(
-        createElement(ContentEditor, {
-          ...props,
-          revisionHead: revisionOf(workspaceId, next, revision) as never,
-        }),
-      );
-    },
   };
 }
 
