@@ -1377,14 +1377,39 @@ function MergeSync({
   mergeVersion: number;
   getPage(): SitePage;
 }) {
-  const dispatch = useVisualPuck((state) => state.dispatch);
-  const drawnMergeVersion = useRef(mergeVersion);
-  useEffect(() => {
-    if (drawnMergeVersion.current === mergeVersion) return;
-    drawnMergeVersion.current = mergeVersion;
-    drawPage(dispatch, getPage());
-  }, [dispatch, getPage, mergeVersion]);
+  useDrawPageAtNewVersion(mergeVersion, getPage);
   return null;
+}
+
+/**
+ * Draws on the canvas, in place, the owner's edit in the page field list
+ * beside it (#490). The field list sits in the canvas's side panel, so a
+ * rebuild would take the caret out of the field the owner types in. The
+ * editor counts each such edit. At a new count the canvas takes the page
+ * again at once, as for a merge: a later change on the canvas is read from
+ * the canvas's whole page, so a page that is not yet drawn again would write
+ * the old text over the edit.
+ */
+function FieldEditSync({
+  fieldEditVersion,
+  getPage,
+}: {
+  fieldEditVersion: number;
+  getPage(): SitePage;
+}) {
+  useDrawPageAtNewVersion(fieldEditVersion, getPage);
+  return null;
+}
+
+/** Gives the canvas the page again, in place, each time `version` changes. */
+function useDrawPageAtNewVersion(version: number, getPage: () => SitePage) {
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const drawnVersion = useRef(version);
+  useEffect(() => {
+    if (drawnVersion.current === version) return;
+    drawnVersion.current = version;
+    drawPage(dispatch, getPage());
+  }, [dispatch, getPage, version]);
 }
 
 /**
@@ -1737,6 +1762,7 @@ export function VisualComponentEditor({
   onTextFocus = ignoreTextFocus,
   missingTextHighlight,
   mergeVersion = 0,
+  fieldEditVersion = 0,
   conflictPaths = noMissingPaths,
   typing,
 }: {
@@ -1810,6 +1836,11 @@ export function VisualComponentEditor({
    * (#427). The canvas then draws the merged text in place.
    */
   mergeVersion?: number;
+  /**
+   * Goes up by one when the owner's edit in the page field list beside the
+   * canvas changed the draft (#490). The canvas then draws it in place.
+   */
+  fieldEditVersion?: number;
   /**
    * The field paths a conflict lists as changed elsewhere. The canvas text
    * with the caret shows its message when the lock starts (#462).
@@ -2003,6 +2034,7 @@ export function VisualComponentEditor({
               canvasLanguage={canvasLanguage}
             />
             <MergeSync mergeVersion={mergeVersion} getPage={getPage} />
+            <FieldEditSync fieldEditVersion={fieldEditVersion} getPage={getPage} />
             <MissingTextSelection />
             <EndHighlightOnAction doc={document} />
             {/* The page is the editing surface: the live preview dominates,

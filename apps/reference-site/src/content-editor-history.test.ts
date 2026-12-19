@@ -267,6 +267,40 @@ describe("content editor history", () => {
     expect(next.projectionVersion).toBe(initial.projectionVersion + 1);
   });
 
+  it("draws an edit from the page field list in place, and builds the canvas again for other edits (#490)", () => {
+    const initial = createContentEditorState({
+      definition: referenceSiteDefinition,
+      revision: 4,
+    });
+    const typed = contentEditorReducer(initial, {
+      type: "edit",
+      path: "nav_work.label",
+      value: "Selected work and more",
+      drawInPlace: true,
+    });
+    expect(typed.projectionVersion).toBe(initial.projectionVersion);
+    expect(typed.fieldEditVersion).toBe(initial.fieldEditVersion + 1);
+    // Still one undo step for the edit.
+    expect(typed.past).toHaveLength(initial.past.length + 1);
+
+    const recovered = contentEditorReducer(typed, {
+      type: "edit",
+      path: "nav_work.label",
+      value: "Recovered label",
+    });
+    expect(recovered.projectionVersion).toBe(typed.projectionVersion + 1);
+    expect(recovered.fieldEditVersion).toBe(typed.fieldEditVersion);
+
+    // A refused edit changes neither count.
+    const refused = contentEditorReducer(typed, {
+      type: "edit",
+      path: "no_such.field",
+      value: "x",
+      drawInPlace: true,
+    });
+    expect(refused).toBe(typed);
+  });
+
   it("can undo after save while preserving the newly persisted revision", () => {
     const initial = createContentEditorState({
       definition: referenceSiteDefinition,
