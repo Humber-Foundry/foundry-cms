@@ -43,6 +43,13 @@ describe("the Turbopack dev cache guard", () => {
     ]);
   });
 
+  it("gives the same relative paths when the folder path ends with a separator", () => {
+    mkdirSync(join(cacheFolder, "abc123"), { recursive: true });
+    writeFileSync(join(cacheFolder, "abc123", "00000001.sst"), "data");
+
+    expect([...listCacheFiles(`${cacheFolder}/`).keys()]).toEqual(["abc123/00000001.sst"]);
+  });
+
   describe("with an older cache folder already present", () => {
     const oldTime = new Date("2026-01-01T00:00:00Z");
 

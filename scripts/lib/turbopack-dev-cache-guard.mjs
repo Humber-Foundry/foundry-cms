@@ -1,5 +1,5 @@
 /**
- * The run-time guard of `npm run test:browser` (#455).
+ * The Turbopack dev cache guard that `npm run test:browser` runs (#455).
  *
  * The browser test scripts must start the dev server only through
  * `startBrowserTestDevServer` in `scripts/lib/browser-test-dev-server.mjs`,
@@ -9,14 +9,21 @@
  * changed.
  */
 import { lstatSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+
+/**
+ * The size and change time of one file.
+ *
+ * @typedef {{ size: number, mtimeMs: number }} CacheFileState
+ */
 
 /**
  * List the files under a folder, with the size and change time of each.
- * When the folder does not exist, the list is empty.
+ * When the folder does not exist, the list is empty. A file that is removed
+ * while the list is made is not in the list.
  *
  * @param {string} folder
- * @returns {Map<string, { size: number, mtimeMs: number }>} Keys are paths
+ * @returns {Map<string, CacheFileState>} Keys are paths
  *   relative to the folder, with "/" between the parts.
  */
 export function listCacheFiles(folder) {
@@ -31,12 +38,15 @@ export function listCacheFiles(folder) {
   for (const entry of entries) {
     if (entry.isDirectory()) continue;
     const path = join(entry.parentPath, entry.name);
-    const { size, mtimeMs } = lstatSync(path);
-    const relativePath = path
-      .slice(folder.length + 1)
-      .split("\\")
-      .join("/");
-    files.set(relativePath, { size, mtimeMs });
+    let state;
+    try {
+      state = lstatSync(path);
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const relativePath = relative(folder, path).split(sep).join("/");
+    files.set(relativePath, { size: state.size, mtimeMs: state.mtimeMs });
   }
   return files;
 }
@@ -46,8 +56,8 @@ export function listCacheFiles(folder) {
  * or change time. A file that is only in the first list was removed; that is
  * not a write, so it is not in the result.
  *
- * @param {Map<string, { size: number, mtimeMs: number }>} before
- * @param {Map<string, { size: number, mtimeMs: number }>} after
+ * @param {Map<string, CacheFileState>} before
+ * @param {Map<string, CacheFileState>} after
  * @returns {string[]} Relative paths, sorted.
  */
 export function writtenCacheFiles(before, after) {
@@ -72,6 +82,6 @@ export function cacheWriteFailureMessage(folder, files) {
     "A dev server started with the Turbopack dev cache on. Start each dev server only through",
     "startBrowserTestDevServer in scripts/lib/browser-test-dev-server.mjs, which turns the cache off.",
     "See https://github.com/Humber-Foundry/foundry-cms/issues/404.",
-    "A `npm run dev` in this worktree during the run also writes the cache.",
+    "An `npm run dev` that runs in this worktree at the same time also writes the cache.",
   ].join("\n");
 }
