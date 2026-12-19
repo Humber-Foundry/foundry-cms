@@ -81,8 +81,10 @@ before it reads the draft. The Owner previews and approves again.**
   approval check no longer asks for the v1 channel hash. That is true, but
   it is not the only caller. Refresh (`refreshPublication`) reads the
   stored approval directly and does not run the approval check. For a v1
-  approval it still asks for the v1 channel hash, to decide whether an
-  ambiguous v1 commit is reconciled. So the v1 channel hash code stays.
+  approval it still asks for the v1 channel hash. Refresh reconciles an
+  ambiguous v1 publication whatever the hash says. After that, the hash
+  decides whether refresh goes on to the deployment checks or records a
+  channel failure. So the v1 channel hash code stays.
 
 ## Alternatives considered
 
