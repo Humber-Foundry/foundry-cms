@@ -491,6 +491,10 @@ describe.each([
     expectNoMessage(editor.host, heroTitle);
     expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
 
+    // The button puts the caret back in the text. The Owner then leaves it.
+    // The button dropped the typing, so leaving sends nothing.
+    requireCanvasText(editor.host, heroTitle).blur();
+    await endSectionSelection(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
