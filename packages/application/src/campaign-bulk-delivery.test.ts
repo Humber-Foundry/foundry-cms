@@ -2852,6 +2852,80 @@ describe("a blocked send can be sent again (#440)", () => {
 });
 
 describe("two executors of one send (#478)", () => {
+  it("makes no second provider request when another executor recorded the provider's verification after this one read", async () => {
+    let sends = 0;
+    let pauseNextLoad = false;
+    let resumePaused: () => void = () => {};
+    let pausedLoadStarted: () => void = () => {};
+    const pausedAtLoad = new Promise<void>((resolve) => {
+      pausedLoadStarted = resolve;
+    });
+    // What the provider's report says, in order. The first executor reads
+    // `not_sent`. The report then shows the attempt.
+    const reports: Array<"not_sent" | "verified"> = ["not_sent", "verified"];
+    const { application } = fixture({
+      loadSource: async () => {
+        if (pauseNextLoad) {
+          pauseNextLoad = false;
+          pausedLoadStarted();
+          await new Promise<void>((resolve) => {
+            resumePaused = resolve;
+          });
+        }
+        return source();
+      },
+      adapter: {
+        async sendBulk() {
+          sends += 1;
+          return {
+            outcome: "ambiguous",
+            providerCampaignId: "provider-campaign-52",
+            code: "provider_timeout",
+          };
+        },
+        async reconcileBulk() {
+          const report = reports.shift() ?? "verified";
+          return report === "not_sent"
+            ? { outcome: "not_sent" }
+            : {
+                outcome: "verified",
+                providerCampaignId: "provider-campaign-52",
+                providerMessageIds: ["provider-message-52"],
+                facts: [],
+              };
+        },
+      },
+    });
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-race-0002",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(requested.operation.id);
+    expect(opened.state).toBe("ambiguous");
+    expect(sends).toBe(1);
+
+    // Executor A reads the uncertain operation, hears `not_sent`, and waits
+    // before it claims.
+    pauseNextLoad = true;
+    const executorA = application.scheduler.execute(requested.operation.id);
+    await pausedAtLoad;
+    // Executor B hears that the attempt went out, and records that without a
+    // claim.
+    const executorB = await application.scheduler.execute(
+      requested.operation.id,
+    );
+    expect(executorB.providerVerification).not.toBeNull();
+
+    // Executor A goes on from what it read before.
+    resumePaused();
+    await executorA.catch(() => null);
+
+    expect(sends).toBe(1);
+  });
+
   it("makes no second provider request when a paused executor claims after another one sent", async () => {
     let sends = 0;
     let pauseNextLoad = false;

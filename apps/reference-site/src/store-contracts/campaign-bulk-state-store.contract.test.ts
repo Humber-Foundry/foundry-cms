@@ -311,6 +311,7 @@ async function claimedOperation(store: CampaignBulkStateStore) {
     expectedOwnerActorId: "membership-owner",
     expectedState: "preparing",
     expectedAttempt: 0,
+    expectedRowVersion: 0,
     heldLeaseToken: null,
     now: "2026-08-01T00:04:01.000Z",
     leaseToken: "lease-304",
@@ -451,12 +452,86 @@ async function claimAgain(store: CampaignBulkStateStore, now: string) {
     expectedOwnerActorId: "membership-owner",
     expectedState: read!.state,
     expectedAttempt: read!.attempt,
+    expectedRowVersion: read!.rowVersion,
     heldLeaseToken: null,
     now,
     leaseToken: "lease-again",
     leaseExpiresAt: "2026-08-01T01:00:00.000Z",
   });
 }
+
+/**
+ * A claim made from an earlier read of the operation, at a time when every
+ * lease has expired. Only the read's row version can make it take nothing.
+ */
+function staleClaim(
+  store: CampaignBulkStateStore,
+  read: CampaignBulkSendOperation,
+) {
+  return store.claimOperation({
+    siteId,
+    operationId: read.id,
+    expectedCampaignRevisionId: read.campaignRevisionId,
+    expectedOwnerActorId: "membership-owner",
+    expectedState: read.state,
+    expectedAttempt: read.attempt,
+    expectedRowVersion: read.rowVersion,
+    heldLeaseToken: null,
+    now: "2026-08-01T02:00:00.000Z",
+    leaseToken: "lease-stale",
+    leaseExpiresAt: "2026-08-01T02:05:00.000Z",
+  });
+}
+
+/** The provider's answer that the attempt went out. */
+const verifiedOutcome = {
+  outcome: "verified",
+  providerCampaignId: "provider-campaign-304",
+  providerMessageIds: ["provider-message-304"],
+} as const;
+
+/** An uncertain attempt that the provider then showed went out. */
+async function verifiedOperation(store: CampaignBulkStateStore) {
+  return store.recordProviderOutcome({
+    operation: await ambiguousOperation(store),
+    outcome: verifiedOutcome,
+    now: "2026-08-01T00:04:06.000Z",
+  });
+}
+
+/**
+ * Every store method that writes an operation row. Each one must advance
+ * the row version (#478).
+ */
+const operationRowWrites = [
+  "createSendOperation",
+  "claimDueSchedule",
+  "claimOperation",
+  "saveAudienceSnapshot",
+  "recordArtifactPublication",
+  "releaseLease",
+  "recordPreparationRefusal",
+  "recordProviderAbsence",
+  "recordEarlierAttemptNotRuledOut",
+  "beginProviderAttempt",
+  "recordProviderOutcome",
+  "confirmProviderAcceptance",
+] as const;
+
+/** Every other store method. None writes an operation row. */
+const otherStoreMethods = [
+  "recordAudit",
+  "findAuthorizationByRequest",
+  "findAuthorization",
+  "saveAuthorization",
+  "activateSchedule",
+  "cancelSchedule",
+  "findOperation",
+  "listReconciliationCandidates",
+  "listConfirmedAbsentOperations",
+  "recordEvent",
+  "findCampaignBulkState",
+] as const;
 
 function dueSchedule(id: string, executeAtUtc: string): CampaignBulkSchedule {
   return {
@@ -716,6 +791,7 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       expectedOwnerActorId: "membership-owner",
       expectedState: "blocked",
       expectedAttempt: blocked.attempt,
+      expectedRowVersion: blocked.rowVersion,
       heldLeaseToken: null,
       now: "2026-08-01T00:06:00.000Z",
       leaseToken: "lease-440",
@@ -1025,5 +1101,351 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
     await expect(
       store.findOperation({ siteId, operationId }),
     ).resolves.toMatchObject({ state: "attempting" });
+  });
+
+  // #478: a claim takes nothing when any write touched the operation row
+  // after the caller read it. Every write is listed here, so a new one cannot
+  // be missed.
+  describe("every write to an operation row makes a claim from an earlier read take nothing (#478)", () => {
+    it("lists every store method as a write to an operation row or not", () => {
+      const store = create();
+      expect(Object.keys(store).sort()).toEqual(
+        [...operationRowWrites, ...otherStoreMethods].sort(),
+      );
+    });
+
+    it("starts a new operation at row version 0", async () => {
+      const store = create();
+      const claimed = await claimedOperation(store);
+      expect(claimed.rowVersion).toBe(1);
+      const scheduleStore = create();
+      await scheduleStore.saveAuthorization({
+        requestId: "bulk-owner-authorization-478",
+        inputHash: "1".repeat(64),
+        authorization,
+      });
+      const created = await scheduleStore.createSendOperation({
+        requestId: "bulk-send-operation-478",
+        inputHash: "3".repeat(64),
+        operation,
+      });
+      expect(created.value.rowVersion).toBe(0);
+    });
+
+    it("starts an operation a due schedule makes at row version 0", async () => {
+      const store = create();
+      await store.saveAuthorization({
+        requestId: "bulk-owner-authorization-478",
+        inputHash: "1".repeat(64),
+        authorization,
+      });
+      await store.activateSchedule({
+        requestId: "bulk-schedule-478",
+        inputHash: "5".repeat(64),
+        schedule: dueSchedule(
+          "80000000-0000-4000-8000-000000000478",
+          "2026-08-01T00:10:00.000Z",
+        ),
+      });
+      const claimedDue = await store.claimDueSchedule({
+        now: "2026-08-01T00:10:30.000Z",
+        latenessCutoff: "2026-08-01T00:00:00.000Z",
+        leaseToken: "lease-due-478",
+        leaseExpiresAt: "2026-08-01T00:15:30.000Z",
+        createOperationId: () => "60000000-0000-4000-8000-000000000478",
+      });
+      expect(claimedDue).not.toBeNull();
+      await expect(
+        store.findOperation({
+          siteId,
+          operationId: "60000000-0000-4000-8000-000000000478",
+        }),
+      ).resolves.toMatchObject({ rowVersion: 0 });
+    });
+
+    // Each case reads the operation, makes one write, and returns the read.
+    const writes: ReadonlyArray<
+      readonly [
+        string,
+        (store: CampaignBulkStateStore) => Promise<CampaignBulkSendOperation>,
+      ]
+    > = [
+      [
+        "claimOperation",
+        async (store) => {
+          await store.saveAuthorization({
+            requestId: "bulk-owner-authorization-304",
+            inputHash: "1".repeat(64),
+            authorization,
+          });
+          const created = await store.createSendOperation({
+            requestId: "bulk-send-operation-304",
+            inputHash: "3".repeat(64),
+            operation,
+          });
+          await claimAgain(store, "2026-08-01T00:04:01.000Z");
+          return created.value;
+        },
+      ],
+      [
+        "saveAudienceSnapshot",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await store.saveAudienceSnapshot({
+            operation: read,
+            snapshot: bilingualSnapshot(),
+            sendArtifact: bilingualArtifact,
+            sendArtifactHash: "7".repeat(64),
+            now: "2026-08-01T00:04:02.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordArtifactPublication",
+        async (store) => {
+          const read = (await store.saveAudienceSnapshot({
+            operation: await claimedOperation(store),
+            snapshot: bilingualSnapshot(),
+            sendArtifact: bilingualArtifact,
+            sendArtifactHash: "7".repeat(64),
+            now: "2026-08-01T00:04:02.000Z",
+          }))!;
+          await store.recordArtifactPublication({
+            operation: read,
+            outcome: { outcome: "committed", commitSha: "8".repeat(40) },
+            now: "2026-08-01T00:04:03.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "releaseLease",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await store.releaseLease({
+            operation: read,
+            now: "2026-08-01T00:04:02.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordPreparationRefusal",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await store.recordPreparationRefusal({
+            operation: read,
+            reason: "bulk_send_link_cannot_open",
+            now: "2026-08-01T00:04:02.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordProviderAbsence",
+        async (store) => {
+          const read = await ambiguousOperation(store);
+          await store.recordProviderAbsence({
+            operation: read,
+            reason: "bulk_send_link_cannot_open",
+            now: "2026-08-01T00:20:00.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordEarlierAttemptNotRuledOut",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await store.recordEarlierAttemptNotRuledOut({
+            operation: read,
+            now: "2026-08-01T00:04:02.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "beginProviderAttempt",
+        async (store) => {
+          const saved = await store.saveAudienceSnapshot({
+            operation: await claimedOperation(store),
+            snapshot: bilingualSnapshot(),
+            sendArtifact: bilingualArtifact,
+            sendArtifactHash: "7".repeat(64),
+            now: "2026-08-01T00:04:02.000Z",
+          });
+          const read = await store.recordArtifactPublication({
+            operation: saved!,
+            outcome: { outcome: "committed", commitSha: "8".repeat(40) },
+            now: "2026-08-01T00:04:03.000Z",
+          });
+          await store.beginProviderAttempt({
+            operation: read,
+            activeSubscriberIds: [...subscribers],
+            providerCampaignId: "provider-campaign-304",
+            providerSendProof: "9".repeat(64),
+            now: "2026-08-01T00:04:04.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordProviderOutcome (an uncertain answer)",
+        async (store) => {
+          const read = await attemptingOperation(store);
+          await store.recordProviderOutcome({
+            operation: read,
+            outcome: {
+              outcome: "ambiguous",
+              providerCampaignId: "provider-campaign-304",
+              code: "provider_result_ambiguous",
+            },
+            now: "2026-08-01T00:04:05.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "recordProviderOutcome (the provider's verification)",
+        async (store) => {
+          const read = await ambiguousOperation(store);
+          await store.recordProviderOutcome({
+            operation: read,
+            outcome: verifiedOutcome,
+            now: "2026-08-01T00:04:06.000Z",
+          });
+          return read;
+        },
+      ],
+      [
+        "confirmProviderAcceptance",
+        async (store) => {
+          const read = await verifiedOperation(store);
+          for (const identityKey of ["d".repeat(64), "e".repeat(64)]) {
+            await store.recordEvent({
+              eventId: identityKey.slice(0, 1).repeat(63) + "8",
+              payloadFingerprint: "9".repeat(64),
+              siteId,
+              operationId,
+              providerCampaignId: "provider-campaign-304",
+              providerMessageId: "provider-message-304",
+              providerSendProof: "9".repeat(64),
+              recipientIdentityKey: identityKey,
+              type: "delivered",
+              occurredAt: "2026-08-01T00:04:07.000Z",
+              receivedAt: "2026-08-01T00:04:07.000Z",
+              source: "webhook",
+            });
+          }
+          await expect(
+            store.confirmProviderAcceptance({
+              siteId,
+              operationId,
+              providerCampaignId: "provider-campaign-304",
+              providerMessageIds: ["provider-message-304"],
+              now: "2026-08-01T00:04:08.000Z",
+            }),
+          ).resolves.toMatchObject({ state: "sent" });
+          return read;
+        },
+      ],
+      [
+        "the save trigger (campaign_edit_invalidates_bulk_authority)",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await saveCampaign(name);
+          await expect(
+            store.findOperation({ siteId, operationId }),
+          ).resolves.toMatchObject({
+            state: "blocked",
+            detail: "campaign_revision_changed",
+          });
+          return read;
+        },
+      ],
+      [
+        "the lost-owner trigger (campaign_owner_revocation_invalidates_bulk_authority)",
+        async (store) => {
+          const read = await claimedOperation(store);
+          await removeOwner(name);
+          await expect(
+            store.findOperation({ siteId, operationId }),
+          ).resolves.toMatchObject({
+            state: "blocked",
+            detail: "owner_authority_revoked",
+          });
+          return read;
+        },
+      ],
+    ];
+
+    it.each(writes)(
+      "%s advances the row version, and a claim from the read before it takes nothing",
+      async (_write, writeAfterRead) => {
+        const store = create();
+        const read = await writeAfterRead(store);
+        const written = (await store.findOperation({ siteId, operationId }))!;
+        expect(written.rowVersion).toBe(read.rowVersion + 1);
+
+        await expect(staleClaim(store, read)).resolves.toBeNull();
+        // Nothing changed, and no lease was given, so no provider attempt
+        // can open from that read.
+        await expect(
+          store.findOperation({ siteId, operationId }),
+        ).resolves.toEqual(written);
+      },
+    );
+
+    it("names every write to an operation row in a case", () => {
+      const named = new Set(writes.map(([write]) => write.split(" ")[0]!));
+      for (const write of operationRowWrites) {
+        if (write === "createSendOperation" || write === "claimDueSchedule") {
+          continue;
+        }
+        expect(named.has(write)).toBe(true);
+      }
+    });
+  });
+
+  // #478, round 2: an attempt the provider showed went out is never sent
+  // again.
+  it("opens no provider attempt for an operation the provider showed went out", async () => {
+    const store = create();
+    const verified = await verifiedOperation(store);
+    const claimed = await claimAgain(store, "2026-08-01T00:10:00.000Z");
+    expect(claimed).not.toBeNull();
+
+    await expect(
+      store.beginProviderAttempt({
+        operation: claimed!,
+        activeSubscriberIds: [...subscribers],
+        providerCampaignId: "provider-campaign-304",
+        providerSendProof: "9".repeat(64),
+        now: "2026-08-01T00:10:01.000Z",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({
+      state: "ambiguous",
+      providerVerification: verified.providerVerification,
+    });
+  });
+
+  it("records no absence for an operation the provider showed went out", async () => {
+    const store = create();
+    const verified = await verifiedOperation(store);
+
+    await expect(
+      store.recordProviderAbsence({
+        operation: verified,
+        reason: "bulk_send_link_cannot_open",
+        now: "2026-08-01T00:20:00.000Z",
+      }),
+    ).resolves.toBeNull();
+    await expect(store.findOperation({ siteId, operationId })).resolves.toEqual(
+      verified,
+    );
   });
 });

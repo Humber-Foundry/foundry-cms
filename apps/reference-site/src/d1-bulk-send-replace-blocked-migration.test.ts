@@ -118,10 +118,14 @@ async function seed() {
     ${approvedCampaign("spare")}
     ${approvedCampaign("proof")}
     ${approvedCampaign("uncertain")}
+    ${approvedCampaign("version")}
+    ${approvedCampaign("edit")}
     ${sendOperation("unsent", "operation-unsent")}
     ${sendOperation("spare", "operation-spare")}
     ${sendOperation("proof", "operation-proof")}
     ${sendOperation("uncertain", "operation-uncertain")}
+    ${sendOperation("version", "operation-version")}
+    ${sendOperation("edit", "operation-edit")}
   `);
   // Stopped by the link check before any provider request.
   await run(`
@@ -149,9 +153,7 @@ async function seed() {
   `);
 }
 
-async function operations(): Promise<
-  ReadonlyArray<Record<string, unknown>>
-> {
+async function operations(): Promise<ReadonlyArray<Record<string, unknown>>> {
   const { results } = await database
     .prepare(`SELECT * FROM campaign_bulk_send_operations ORDER BY id`)
     .all<Record<string, unknown>>();
@@ -196,7 +198,11 @@ afterAll(async () => {
 describe("migration 0044: a blocked send that never reached the provider can be replaced (#440)", () => {
   it("keeps every stored send as it was, with no confirmed absence", async () => {
     expect(await operations()).toEqual(
-      before.map((row) => ({ ...row, provider_absence_confirmed_at: null })),
+      before.map((row) => ({
+        ...row,
+        provider_absence_confirmed_at: null,
+        row_version: 0,
+      })),
     );
     const index = await database
       .prepare(
@@ -208,17 +214,19 @@ describe("migration 0044: a blocked send that never reached the provider can be 
   });
 
   it("lets a new send and a new schedule replace a blocked send without a provider proof", async () => {
-
     await newSchedule("unsent", "schedule-unsent");
     await newSend("unsent", "operation-unsent-2");
 
     const rows = await operations();
-    expect(
-      rows.filter((row) => row.campaign_id === "campaign-unsent"),
-    ).toEqual([
-      expect.objectContaining({ id: "operation-unsent", state: "blocked" }),
-      expect.objectContaining({ id: "operation-unsent-2", state: "preparing" }),
-    ]);
+    expect(rows.filter((row) => row.campaign_id === "campaign-unsent")).toEqual(
+      [
+        expect.objectContaining({ id: "operation-unsent", state: "blocked" }),
+        expect.objectContaining({
+          id: "operation-unsent-2",
+          state: "preparing",
+        }),
+      ],
+    );
     // The replaced send may not run again beside its replacement.
     await expect(
       run(`
@@ -229,23 +237,21 @@ describe("migration 0044: a blocked send that never reached the provider can be 
   });
 
   it("never replaces a blocked send with a provider proof, or an uncertain send", async () => {
-
     await expect(newSend("proof", "operation-proof-2")).rejects.toThrow(
       "UNIQUE constraint failed",
     );
-    await expect(
-      newSchedule("proof", "schedule-proof"),
-    ).rejects.toThrow("campaign_bulk_send_already_exists");
-    await expect(
-      newSend("uncertain", "operation-uncertain-2"),
-    ).rejects.toThrow("UNIQUE constraint failed");
+    await expect(newSchedule("proof", "schedule-proof")).rejects.toThrow(
+      "campaign_bulk_send_already_exists",
+    );
+    await expect(newSend("uncertain", "operation-uncertain-2")).rejects.toThrow(
+      "UNIQUE constraint failed",
+    );
     await expect(
       newSchedule("uncertain", "schedule-uncertain"),
     ).rejects.toThrow("campaign_bulk_send_already_exists");
   });
 
   it("ends an uncertain send as blocked only with a confirmed absence, and never sends it again", async () => {
-
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
@@ -278,7 +284,6 @@ describe("migration 0044: a blocked send that never reached the provider can be 
   });
 
   it("refuses a confirmed absence on a send without a provider proof, or on a new row", async () => {
-
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
@@ -321,5 +326,60 @@ describe("migration 0044: a blocked send that never reached the provider can be 
     await expect(newSend("spare", "operation-spare-3")).rejects.toThrow(
       "UNIQUE constraint failed",
     );
+  });
+
+  // #478: a claim compares the row version it read, so every write to a send
+  // must advance it by exactly one.
+  it("refuses a write to a send that does not advance its row version by one", async () => {
+    await expect(
+      run(`
+        UPDATE campaign_bulk_send_operations SET updated_at = '${at}'
+        WHERE id = 'operation-version';
+      `),
+    ).rejects.toThrow("campaign_bulk_send_row_version_invalid");
+    await expect(
+      run(`
+        UPDATE campaign_bulk_send_operations
+        SET row_version = row_version + 2
+        WHERE id = 'operation-version';
+      `),
+    ).rejects.toThrow("campaign_bulk_send_row_version_invalid");
+    await run(`
+      UPDATE campaign_bulk_send_operations
+      SET row_version = row_version + 1
+      WHERE id = 'operation-version';
+    `);
+    const row = await database
+      .prepare(
+        `SELECT row_version FROM campaign_bulk_send_operations
+         WHERE id = 'operation-version'`,
+      )
+      .first<{ row_version: number }>();
+    expect(row?.row_version).toBe(1);
+  });
+
+  it("still blocks a send being prepared when its campaign is saved, and advances its row version", async () => {
+    await run(`
+      INSERT INTO campaign_revisions (
+        id, site_id, campaign_id, revision_number, revision_json, created_at
+      ) VALUES (
+        'revision-edit-2', 'site_reference', 'campaign-edit', 2, '{}', '${at}'
+      );
+      UPDATE campaigns
+      SET current_revision_id = 'revision-edit-2', version = 2,
+        updated_at = '2026-08-01T00:05:00.000Z'
+      WHERE id = 'campaign-edit';
+    `);
+    const row = await database
+      .prepare(
+        `SELECT state, detail, row_version FROM campaign_bulk_send_operations
+         WHERE id = 'operation-edit'`,
+      )
+      .first();
+    expect(row).toEqual({
+      state: "blocked",
+      detail: "campaign_revision_changed",
+      row_version: 1,
+    });
   });
 });
