@@ -157,6 +157,7 @@ function sendOperation(): CampaignBulkSendOperation {
     providerSendProof: null,
     providerVerification: null,
     providerAbsenceConfirmedAt: null,
+    rowVersion: 0,
     detail: null,
     createdAt: "2026-08-01T00:04:00.000Z",
     updatedAt: "2026-08-01T00:04:00.000Z",
@@ -236,8 +237,7 @@ describe("D1 campaign bulk state store", () => {
       operationId: sendOperation().id,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "preparing",
-      expectedAttempt: 0,
+      expectedRowVersion: 0,
       heldLeaseToken: null,
       now: "2026-08-01T00:04:01.000Z",
       leaseToken: "lease-52",
@@ -485,6 +485,7 @@ describe("D1 campaign bulk state store", () => {
       providerSendProof: null,
       providerVerification: null,
       providerAbsenceConfirmedAt: null,
+      rowVersion: 0,
       detail: null,
       createdAt: "2026-08-01T00:04:00.000Z",
       updatedAt: "2026-08-01T00:04:00.000Z",
@@ -498,7 +499,7 @@ describe("D1 campaign bulk state store", () => {
       database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-         SET stable_send_key = ?1
+         SET row_version = row_version + 1, stable_send_key = ?1
          WHERE id = ?2`,
         )
         .bind("9".repeat(64), operationValue.id)
@@ -509,8 +510,7 @@ describe("D1 campaign bulk state store", () => {
       operationId: operationValue.id,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "preparing",
-      expectedAttempt: 0,
+      expectedRowVersion: 0,
       heldLeaseToken: null,
       now: "2026-08-01T00:04:01.000Z",
       leaseToken: "lease-52",
@@ -587,6 +587,7 @@ describe("D1 campaign bulk state store", () => {
       providerSendProof: null,
       providerVerification: null,
       providerAbsenceConfirmedAt: null,
+      rowVersion: 0,
       detail: null,
       createdAt: "2026-08-01T00:04:00.000Z",
       updatedAt: "2026-08-01T00:04:00.000Z",
@@ -601,8 +602,7 @@ describe("D1 campaign bulk state store", () => {
       operationId: operationValue.id,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "preparing",
-      expectedAttempt: 0,
+      expectedRowVersion: 0,
       heldLeaseToken: null,
       now: "2026-08-01T00:04:01.000Z",
       leaseToken: "lease-52",
@@ -653,7 +653,7 @@ describe("D1 campaign bulk state store", () => {
       database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-           SET state = 'sent', provider_verification_json = '{}'
+           SET row_version = row_version + 1, state = 'sent', provider_verification_json = '{}'
            WHERE id = ?1`,
         )
         .bind(operationValue.id)
@@ -663,7 +663,7 @@ describe("D1 campaign bulk state store", () => {
       database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-           SET state = 'sent',
+           SET row_version = row_version + 1, state = 'sent',
              provider_verification_json =
                '{"providerMessageIds":[""],"verifiedAt":"2026-08-01T00:04:06.000Z"}'
            WHERE id = ?1`,
@@ -699,7 +699,7 @@ describe("D1 campaign bulk state store", () => {
       database
         .prepare(
           `UPDATE campaign_bulk_send_operations
-           SET state = 'sent' WHERE id = ?1`,
+           SET row_version = row_version + 1, state = 'sent' WHERE id = ?1`,
         )
         .bind(operationValue.id)
         .run(),
@@ -980,8 +980,7 @@ describe("D1 campaign bulk state store", () => {
         operationId: sendOperation().id,
         expectedCampaignRevisionId: revisionId,
         expectedOwnerActorId: "membership-owner",
-        expectedState: "blocked",
-        expectedAttempt: 0,
+        expectedRowVersion: 1,
         heldLeaseToken: null,
         now: "2026-08-01T00:06:00.000Z",
         leaseToken: "lease-after-edit",
@@ -1196,8 +1195,7 @@ describe("D1 campaign bulk state store", () => {
       operationId: sendOperation().id,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "preparing",
-      expectedAttempt: 0,
+      expectedRowVersion: 0,
       heldLeaseToken: null,
       now: "2026-08-01T00:04:01.000Z",
       leaseToken: "lease-orphaned",
@@ -1240,8 +1238,7 @@ describe("D1 campaign bulk state store", () => {
       operationId: sendOperation().id,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "attempting",
-      expectedAttempt: attempting!.attempt,
+      expectedRowVersion: attempting!.rowVersion,
       heldLeaseToken: null,
       now: "2026-08-01T00:10:00.000Z",
       leaseToken: "lease-reclaimed",

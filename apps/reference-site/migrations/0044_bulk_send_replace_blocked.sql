@@ -124,3 +124,98 @@ WHEN EXISTS (
 BEGIN
   SELECT RAISE(ABORT, 'campaign_bulk_send_already_exists');
 END;
+
+-- #478: an executor reads a send operation, then claims it. The claim names
+-- the row version it read and takes nothing when the row has changed since.
+-- So every write to a row must advance its version by exactly one. These two
+-- triggers only refuse. They write nothing, so a store write still changes
+-- exactly one row.
+ALTER TABLE campaign_bulk_send_operations
+ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TRIGGER campaign_bulk_send_operations_row_version_starts_at_zero
+BEFORE INSERT ON campaign_bulk_send_operations
+WHEN NEW.row_version <> 0
+BEGIN
+  SELECT RAISE(ABORT, 'campaign_bulk_send_row_version_invalid');
+END;
+
+CREATE TRIGGER campaign_bulk_send_operations_row_version_advances
+BEFORE UPDATE ON campaign_bulk_send_operations
+WHEN NEW.row_version IS NOT OLD.row_version + 1
+BEGIN
+  SELECT RAISE(ABORT, 'campaign_bulk_send_row_version_invalid');
+END;
+
+-- The same two triggers as migration 0023, but each write to a send
+-- operation also advances its row version.
+DROP TRIGGER campaign_edit_invalidates_bulk_authority;
+
+CREATE TRIGGER campaign_edit_invalidates_bulk_authority
+AFTER UPDATE OF current_revision_id ON campaigns
+WHEN NEW.current_revision_id <> OLD.current_revision_id
+BEGIN
+  UPDATE campaign_bulk_authorizations
+  SET state = 'invalidated', invalidated_at = NEW.updated_at
+  WHERE site_id = NEW.site_id
+    AND campaign_id = NEW.id
+    AND state = 'active';
+
+  UPDATE campaign_bulk_schedules
+  SET state = 'blocked', updated_at = NEW.updated_at
+  WHERE site_id = NEW.site_id
+    AND campaign_id = NEW.id
+    AND state IN ('active', 'claimed');
+
+  UPDATE campaign_bulk_send_operations
+  SET state = 'blocked',
+      detail = 'campaign_revision_changed',
+      lease_token = NULL,
+      lease_expires_at = NULL,
+      updated_at = NEW.updated_at,
+      row_version = row_version + 1
+  WHERE site_id = NEW.site_id
+    AND campaign_id = NEW.id
+    AND state = 'preparing';
+END;
+
+DROP TRIGGER campaign_owner_revocation_invalidates_bulk_authority;
+
+CREATE TRIGGER campaign_owner_revocation_invalidates_bulk_authority
+AFTER UPDATE OF status, role ON human_memberships
+WHEN OLD.status <> NEW.status
+  OR OLD.role <> NEW.role
+BEGIN
+  UPDATE campaign_bulk_authorizations
+  SET state = 'invalidated',
+      invalidated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE site_id = NEW.site_id
+    AND owner_actor_id = NEW.id
+    AND state = 'active'
+    AND (NEW.status <> 'active' OR NEW.role <> 'owner');
+
+  UPDATE campaign_bulk_schedules
+  SET state = 'blocked', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE authorization_id IN (
+    SELECT id FROM campaign_bulk_authorizations
+    WHERE site_id = NEW.site_id
+      AND owner_actor_id = NEW.id
+      AND state = 'invalidated'
+  )
+    AND state IN ('active', 'claimed');
+
+  UPDATE campaign_bulk_send_operations
+  SET state = 'blocked',
+      detail = 'owner_authority_revoked',
+      lease_token = NULL,
+      lease_expires_at = NULL,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+      row_version = row_version + 1
+  WHERE authorization_id IN (
+    SELECT id FROM campaign_bulk_authorizations
+    WHERE site_id = NEW.site_id
+      AND owner_actor_id = NEW.id
+      AND state = 'invalidated'
+  )
+    AND state = 'preparing';
+END;

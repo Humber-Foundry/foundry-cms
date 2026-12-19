@@ -30,7 +30,22 @@ export function createInMemoryCampaignBulkStateStore({
 }): CampaignBulkStateStore {
   const authorizations = new Map<string, CampaignBulkAuthorization>();
   const schedules = new Map<string, CampaignBulkSchedule>();
-  const operations = new Map<string, CampaignBulkSendOperation>();
+  // Every write to an operation goes through `set`. It gives a new
+  // operation row version 0 and advances an existing one's by one, the same
+  // rule migration 0044 holds the D1 store to. A claim compares the version
+  // the caller read (#478).
+  const operations = new (class extends Map<string, CampaignBulkSendOperation> {
+    override set(id: string, next: CampaignBulkSendOperation) {
+      const prior = super.get(id);
+      return super.set(
+        id,
+        Object.freeze({
+          ...next,
+          rowVersion: prior === undefined ? 0 : prior.rowVersion + 1,
+        }),
+      );
+    }
+  })();
   const authorizationReceipts = new Map<
     string,
     Receipt<CampaignBulkAuthorization>
@@ -292,8 +307,9 @@ export function createInMemoryCampaignBulkStateStore({
         }
       }
       operations.set(operation.id, operation);
-      sendReceipts.set(requestId, { inputHash, value: operation });
-      return Object.freeze({ value: operation, replayed: false });
+      const created = operations.get(operation.id)!;
+      sendReceipts.set(requestId, { inputHash, value: created });
+      return Object.freeze({ value: created, replayed: false });
     },
     async claimDueSchedule({
       now,
@@ -363,6 +379,7 @@ export function createInMemoryCampaignBulkStateStore({
           providerSendProof: null,
           providerVerification: null,
           providerAbsenceConfirmedAt: null,
+          rowVersion: 0,
           detail: null,
           createdAt: now,
           updatedAt: now,
@@ -376,7 +393,7 @@ export function createInMemoryCampaignBulkStateStore({
           }),
         );
         operations.set(operation.id, operation);
-        return operation;
+        return operations.get(operation.id)!;
       }
       return null;
     },
@@ -407,8 +424,7 @@ export function createInMemoryCampaignBulkStateStore({
       operationId,
       expectedCampaignRevisionId,
       expectedOwnerActorId,
-      expectedState,
-      expectedAttempt,
+      expectedRowVersion,
       now,
       heldLeaseToken,
       leaseToken,
@@ -416,14 +432,10 @@ export function createInMemoryCampaignBulkStateStore({
     }) {
       const operation = operations.get(operationId);
       if (operation === undefined) return null;
-      // Only the state and attempt the caller read. An executor that read the
-      // operation before another executor moved it on takes nothing (#478).
-      if (
-        operation.state !== expectedState ||
-        operation.attempt !== expectedAttempt
-      ) {
-        return null;
-      }
+      // Only the row the caller read. Every write advances the row version,
+      // so an executor that read it before any other write takes nothing
+      // (#478).
+      if (operation.rowVersion !== expectedRowVersion) return null;
       const authority = authorizations.get(operation.authorizationId);
       if (
         authority === undefined ||
@@ -471,7 +483,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operationId, claimed);
-      return claimed;
+      return operations.get(operationId)!;
     },
     async saveAudienceSnapshot({
       operation,
@@ -507,7 +519,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, saved);
-      return saved;
+      return operations.get(operation.id)!;
     },
     async recordArtifactPublication({ operation, outcome, now }) {
       const current = operations.get(operation.id);
@@ -532,7 +544,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
     },
     async releaseLease({ operation, now }) {
       const current = operations.get(operation.id);
@@ -573,7 +585,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
     },
     async recordProviderAbsence({ operation, reason, now }) {
       const current = operations.get(operation.id);
@@ -582,6 +594,8 @@ export function createInMemoryCampaignBulkStateStore({
         (current.state !== "attempting" && current.state !== "ambiguous") ||
         current.providerSendProof === null ||
         current.providerAbsenceConfirmedAt !== null ||
+        // The provider showed this attempt went out, so it was sent.
+        current.providerVerification !== null ||
         current.updatedAt !== operation.updatedAt ||
         (current.leaseExpiresAt !== null && current.leaseExpiresAt > now)
       ) {
@@ -597,7 +611,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, ended);
-      return ended;
+      return operations.get(operation.id)!;
     },
     async recordEarlierAttemptNotRuledOut({ operation, now }) {
       const current = operations.get(operation.id);
@@ -619,7 +633,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, ended);
-      return ended;
+      return operations.get(operation.id)!;
     },
     async listConfirmedAbsentOperations({ campaignId }) {
       return [...operations.values()]
@@ -646,6 +660,8 @@ export function createInMemoryCampaignBulkStateStore({
         current?.leaseToken !== operation.leaseToken ||
         current.leaseExpiresAt === null ||
         current.leaseExpiresAt <= now ||
+        // An attempt the provider showed went out is never sent again (#478).
+        current.providerVerification !== null ||
         current.audienceSnapshot === null ||
         current.sendArtifactCommitSha === null ||
         (current.providerCampaignId !== null &&
@@ -669,7 +685,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, attempting);
-      return attempting;
+      return operations.get(operation.id)!;
     },
     async recordProviderOutcome({ operation, outcome, now }) {
       const current = operations.get(operation.id);
@@ -740,7 +756,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
     },
     async recordEvent(event) {
       const prior = events.get(event.eventId);
@@ -891,7 +907,7 @@ export function createInMemoryCampaignBulkStateStore({
           );
         }
       }
-      return sent;
+      return operations.get(operationId)!;
     },
   });
 

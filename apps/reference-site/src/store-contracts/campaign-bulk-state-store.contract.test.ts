@@ -224,6 +224,7 @@ const operation: CampaignBulkSendOperation = {
   providerSendProof: null,
   providerVerification: null,
   providerAbsenceConfirmedAt: null,
+  rowVersion: 0,
   detail: null,
   createdAt: "2026-08-01T00:04:00.000Z",
   updatedAt: "2026-08-01T00:04:00.000Z",
@@ -309,8 +310,6 @@ async function claimedOperation(store: CampaignBulkStateStore) {
     operationId,
     expectedCampaignRevisionId: revisionId,
     expectedOwnerActorId: "membership-owner",
-    expectedState: "preparing",
-    expectedAttempt: 0,
     expectedRowVersion: 0,
     heldLeaseToken: null,
     now: "2026-08-01T00:04:01.000Z",
@@ -450,8 +449,6 @@ async function claimAgain(store: CampaignBulkStateStore, now: string) {
     operationId,
     expectedCampaignRevisionId: revisionId,
     expectedOwnerActorId: "membership-owner",
-    expectedState: read!.state,
-    expectedAttempt: read!.attempt,
     expectedRowVersion: read!.rowVersion,
     heldLeaseToken: null,
     now,
@@ -473,8 +470,6 @@ function staleClaim(
     operationId: read.id,
     expectedCampaignRevisionId: read.campaignRevisionId,
     expectedOwnerActorId: "membership-owner",
-    expectedState: read.state,
-    expectedAttempt: read.attempt,
     expectedRowVersion: read.rowVersion,
     heldLeaseToken: null,
     now: "2026-08-01T02:00:00.000Z",
@@ -720,8 +715,7 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
         operationId,
         expectedCampaignRevisionId: revisionId,
         expectedOwnerActorId: "membership-owner",
-        expectedState: "preparing",
-        expectedAttempt: 1,
+        expectedRowVersion: 1,
         heldLeaseToken: null,
         now: "2026-08-01T01:00:00.000Z",
         leaseToken: "lease-stale",
@@ -735,8 +729,7 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
         operationId,
         expectedCampaignRevisionId: revisionId,
         expectedOwnerActorId: "membership-owner",
-        expectedState: "ambiguous",
-        expectedAttempt: 0,
+        expectedRowVersion: 0,
         heldLeaseToken: null,
         now: "2026-08-01T01:00:00.000Z",
         leaseToken: "lease-stale",
@@ -753,8 +746,7 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       operationId,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "ambiguous",
-      expectedAttempt: 1,
+      expectedRowVersion: uncertain.rowVersion,
       heldLeaseToken: null,
       now: "2026-08-01T01:00:00.000Z",
       leaseToken: "lease-current",
@@ -789,8 +781,6 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
       operationId,
       expectedCampaignRevisionId: revisionId,
       expectedOwnerActorId: "membership-owner",
-      expectedState: "blocked",
-      expectedAttempt: blocked.attempt,
       expectedRowVersion: blocked.rowVersion,
       heldLeaseToken: null,
       now: "2026-08-01T00:06:00.000Z",
@@ -1116,20 +1106,20 @@ describe.each(factories)("campaign bulk state store: %s", (name, create) => {
 
     it("starts a new operation at row version 0", async () => {
       const store = create();
-      const claimed = await claimedOperation(store);
-      expect(claimed.rowVersion).toBe(1);
-      const scheduleStore = create();
-      await scheduleStore.saveAuthorization({
+      await store.saveAuthorization({
         requestId: "bulk-owner-authorization-478",
         inputHash: "1".repeat(64),
         authorization,
       });
-      const created = await scheduleStore.createSendOperation({
+      const created = await store.createSendOperation({
         requestId: "bulk-send-operation-478",
         inputHash: "3".repeat(64),
         operation,
       });
       expect(created.value.rowVersion).toBe(0);
+      await expect(
+        store.findOperation({ siteId, operationId }),
+      ).resolves.toMatchObject({ rowVersion: 0 });
     });
 
     it("starts an operation a due schedule makes at row version 0", async () => {

@@ -230,7 +230,7 @@ describe("migration 0044: a blocked send that never reached the provider can be 
     // The replaced send may not run again beside its replacement.
     await expect(
       run(`
-        UPDATE campaign_bulk_send_operations SET state = 'preparing'
+        UPDATE campaign_bulk_send_operations SET row_version = row_version + 1, state = 'preparing'
         WHERE id = 'operation-unsent';
       `),
     ).rejects.toThrow("UNIQUE constraint failed");
@@ -255,27 +255,27 @@ describe("migration 0044: a blocked send that never reached the provider can be 
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
-        SET state = 'blocked', detail = 'bulk_send_link_cannot_open'
+        SET row_version = row_version + 1, state = 'blocked', detail = 'bulk_send_link_cannot_open'
         WHERE id = 'operation-uncertain';
       `),
     ).rejects.toThrow("campaign_bulk_send_transition_invalid");
     await run(`
       UPDATE campaign_bulk_send_operations
-      SET state = 'blocked', detail = 'bulk_send_link_cannot_open',
+      SET row_version = row_version + 1, state = 'blocked', detail = 'bulk_send_link_cannot_open',
         provider_absence_confirmed_at = '2026-08-01T00:20:00.000Z'
       WHERE id = 'operation-uncertain';
     `);
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
-        SET state = 'preparing'
+        SET row_version = row_version + 1, state = 'preparing'
         WHERE id = 'operation-uncertain';
       `),
     ).rejects.toThrow("campaign_bulk_send_transition_invalid");
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
-        SET provider_absence_confirmed_at = NULL
+        SET row_version = row_version + 1, provider_absence_confirmed_at = NULL
         WHERE id = 'operation-uncertain';
       `),
     ).rejects.toThrow("campaign_bulk_send_absence_invalid");
@@ -287,7 +287,7 @@ describe("migration 0044: a blocked send that never reached the provider can be 
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
-        SET provider_absence_confirmed_at = '2026-08-01T00:20:00.000Z'
+        SET row_version = row_version + 1, provider_absence_confirmed_at = '2026-08-01T00:20:00.000Z'
         WHERE id = 'operation-unsent';
       `),
     ).rejects.toThrow("campaign_bulk_send_absence_invalid");
@@ -313,13 +313,13 @@ describe("migration 0044: a blocked send that never reached the provider can be 
     await expect(
       run(`
         UPDATE campaign_bulk_send_operations
-        SET state = 'failed', detail = 'bulk_send_link_cannot_open'
+        SET row_version = row_version + 1, state = 'failed', detail = 'bulk_send_link_cannot_open'
         WHERE id = 'operation-spare-2';
       `),
     ).rejects.toThrow("campaign_bulk_send_transition_invalid");
     await run(`
       UPDATE campaign_bulk_send_operations
-      SET state = 'failed', detail = 'bulk_send_earlier_attempt_not_ruled_out'
+      SET row_version = row_version + 1, state = 'failed', detail = 'bulk_send_earlier_attempt_not_ruled_out'
       WHERE id = 'operation-spare-2';
     `);
     // The failed replacement holds the campaign's one send.

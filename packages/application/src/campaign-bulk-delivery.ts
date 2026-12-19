@@ -213,6 +213,11 @@ export type CampaignBulkSendOperation = Readonly<{
    * and it never changes after that (#440).
    */
   providerAbsenceConfirmedAt: string | null;
+  /**
+   * Starts at 0, and every write to the operation advances it by one. A claim
+   * names the version its caller read (#478).
+   */
+  rowVersion: number;
   detail: string | null;
   createdAt: string;
   updatedAt: string;
@@ -485,12 +490,12 @@ export type CampaignBulkStateStore = Readonly<{
     expectedCampaignRevisionId: CampaignRevisionId;
     expectedOwnerActorId: string;
     /**
-     * The state and attempt the caller read. The claim takes nothing when the
-     * operation has moved on since, so an executor that read it before another
-     * executor sent it cannot send it a second time (#478).
+     * The row version the caller read. The claim takes nothing when any write
+     * touched the operation since, so an executor that read it before another
+     * executor sent it, or recorded the provider's answer, cannot send it a
+     * second time (#478).
      */
-    expectedState: CampaignBulkSendOperation["state"];
-    expectedAttempt: number;
+    expectedRowVersion: number;
     now: string;
     /**
      * The lease this caller already holds, or null. A live lease is only
@@ -1551,6 +1556,7 @@ export function createCampaignBulkDeliveryApplication({
       providerSendProof: null,
       providerVerification: null,
       providerAbsenceConfirmedAt: null,
+      rowVersion: 0,
       detail: null,
       createdAt: now,
       updatedAt: now,
@@ -1765,8 +1771,7 @@ export function createCampaignBulkDeliveryApplication({
       heldLeaseToken,
       expectedCampaignRevisionId: existing.campaignRevisionId,
       expectedOwnerActorId: authorization.ownerActorId,
-      expectedState: existing.state,
-      expectedAttempt: existing.attempt,
+      expectedRowVersion: existing.rowVersion,
       now: now.toISOString(),
       leaseToken,
       leaseExpiresAt: new Date(now.getTime() + 5 * 60_000).toISOString(),
