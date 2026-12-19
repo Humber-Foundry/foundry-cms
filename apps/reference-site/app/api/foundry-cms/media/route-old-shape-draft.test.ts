@@ -14,6 +14,7 @@ import type { PrivateMediaBucket } from "../../../../src/r2-media-source-store";
 import { useMigratedTestDatabase } from "../../../../src/test-support/migrated-test-database";
 import { insertOldShapeDraftRows } from "../../../../src/test-support/old-shape-draft-rows";
 import {
+  malformedDefinitionJson,
   oldShapePhotoDraft,
   type OldShapePhotoDraftName,
 } from "../../../../src/test-support/old-shape-photo-drafts";
@@ -183,12 +184,19 @@ async function uploadPhoto() {
   });
 }
 
-async function storeDraft(name: OldShapePhotoDraftName, photoAssetId?: string) {
+async function storeDraft(
+  name: OldShapePhotoDraftName,
+  photoAssetId?: string,
+  row: Readonly<{ definitionJson?: string; ownerActorId?: string }> = {},
+) {
   const draft = oldShapePhotoDraft(name, photoAssetId);
   await insertOldShapeDraftRows(database, {
     workspaceId,
     siteId,
-    ownerActorId: actorId,
+    ownerActorId: row.ownerActorId ?? actorId,
+    ...(row.definitionJson === undefined
+      ? {}
+      : { definitionJson: row.definitionJson }),
     productionBase: "published:site_foundry_reference@1.1.0",
     rendererVersion: "renderer-test-commit",
     createdAt: "2026-12-19T00:00:00.000Z",
@@ -287,6 +295,32 @@ describe("photo access with a stored draft that is not the current shape (#493)"
     },
   );
 
+  it.each([
+    ["a current-version draft with no blog", {}, "stored_draft_photo_list_failed"],
+    [
+      "a stored definition that is not valid JSON",
+      { definitionJson: malformedDefinitionJson },
+      "stored_draft_json_unreadable",
+    ],
+  ] as const)(
+    "gives the published site's photos for %s, and logs the reason code only (Codex round 2)",
+    async (_name, row, reason) => {
+      await uploadPhoto();
+      await storeDraft("no blog", photo, row);
+      const before = await rows(contentTables);
+
+      const answer = await send("access-old-shape-0001", { operation: "access" });
+
+      expect({ status: answer.status, logged: answer.logged }).toEqual({
+        status: 200,
+        logged: [["stored_draft_unreadable", { reason }]],
+      });
+      expect(harness.tokenScopes).toHaveLength(1);
+      expect(harness.tokenScopes[0]).not.toContain(photo);
+      expect(await rows(contentTables)).toEqual(before);
+    },
+  );
+
   it("gives a right-shape draft's photos (kept)", async () => {
     await uploadPhoto();
     await storeDraft("right shape", photo);
@@ -358,6 +392,55 @@ describe("photo delete with a stored draft that is not the current shape (#493)"
           error: "media_asset_referenced",
           references: 1,
           usages: ["your_unreadable_draft"],
+        },
+      });
+      expect(answer.logged).toEqual([["stored_draft_unreadable", { reason }]]);
+    },
+  );
+
+  it.each([
+    [
+      "the Owner's current-version draft with no blog",
+      {},
+      "your_unreadable_draft",
+      "stored_draft_photo_list_failed",
+    ],
+    [
+      "the Owner's stored definition that is not valid JSON",
+      { definitionJson: malformedDefinitionJson },
+      "your_unreadable_draft",
+      "stored_draft_json_unreadable",
+    ],
+    [
+      "another member's stored definition that is not valid JSON",
+      {
+        definitionJson: malformedDefinitionJson,
+        ownerActorId: "membership-another-owner",
+      },
+      "another_members_unreadable_draft",
+      "stored_draft_json_unreadable",
+    ],
+  ] as const)(
+    "refuses the delete for %s, keeps the photo in D1 and R2, and logs the reason code only (Codex round 2)",
+    async (_name, row, usage, reason) => {
+      await uploadPhoto();
+      await storeDraft("no blog", photo, row);
+      const before = await rows([...photoTables, ...contentTables]);
+
+      const answer = await send("delete-old-shape-0001", {
+        operation: "delete",
+        assetId: photo,
+      });
+
+      // The photo first, so a run on older code still shows whether it
+      // stayed.
+      await expectPhotoKept(before);
+      expect({ status: answer.status, body: answer.body }).toEqual({
+        status: 409,
+        body: {
+          error: "media_asset_referenced",
+          references: 1,
+          usages: [usage],
         },
       });
       expect(answer.logged).toEqual([["stored_draft_unreadable", { reason }]]);

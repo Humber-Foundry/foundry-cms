@@ -14,6 +14,8 @@ import siteWithPosts from "./single-language-site-with-posts.json";
  *   hand-made row holds this. It cannot be read.
  * - refused: what a 1.7.0 release stored, with a page at `index`. Schema
  *   1.8.0 reserves that slug, so the projection refuses it. It cannot be read.
+ * - no blog: a current-version draft whose pages can be read but that has
+ *   no `blog`. Only a hand-made row holds this. Its photos cannot be listed.
  * - right shape: a current draft with the current shape.
  */
 export type OldShapePhotoDraft = Readonly<{
@@ -25,6 +27,7 @@ export type OldShapePhotoDraftName =
   | "older"
   | "wrong shape"
   | "refused"
+  | "no blog"
   | "right shape";
 
 /** The home page's hero, holding the given photo. */
@@ -70,5 +73,9 @@ export function oldShapePhotoDraft(
     return { definition: current, schemaVersion: "1.7.0" };
   }
   current.pages[0].media = media;
+  if (name === "no blog") delete current.blog;
   return { definition: current, schemaVersion: current.schemaVersion };
 }
+
+/** Stored definition text that is not valid JSON: only a damaged row. */
+export const malformedDefinitionJson = '{"schemaVersion": "1.8.0", "pages": [';

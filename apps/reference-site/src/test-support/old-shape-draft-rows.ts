@@ -30,6 +30,7 @@ export async function insertOldShapeDraftRows(
     createdAt,
     definition = withLegacyHomeShape(referenceSiteDefinition),
     schemaVersion = referenceSiteDefinition.schemaVersion,
+    definitionJson = JSON.stringify(definition),
   }: Readonly<{
     workspaceId: string;
     siteId: string;
@@ -41,6 +42,11 @@ export async function insertOldShapeDraftRows(
     definition?: unknown;
     /** The version in both rows. The current version by default. */
     schemaVersion?: string;
+    /**
+     * The exact text of the stored definition. The JSON of `definition` by
+     * default. Give it to store text that is not valid JSON.
+     */
+    definitionJson?: string;
   }>,
 ): Promise<void> {
   const contentHash = await sha256CanonicalJson(definition);
@@ -73,7 +79,7 @@ export async function insertOldShapeDraftRows(
       )
       .bind(
         workspaceId,
-        JSON.stringify(definition),
+        definitionJson,
         contentHash,
         schemaVersion,
         rendererVersion,

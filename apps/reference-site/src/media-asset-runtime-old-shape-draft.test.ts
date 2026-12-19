@@ -145,6 +145,23 @@ describe("the development photo delete check with a stored draft that is not the
     },
   );
 
+  it("refuses the delete for a current-version draft with no blog, keeps the photo, and logs a photo-list failure (Codex round 2)", async () => {
+    const { media, photo } = await uploadPhoto();
+    storeDraft("no blog", photo);
+
+    const { refusal, logged } = await deletePhoto(media, photo);
+
+    // The photo first, so a run on older code still shows whether it stayed.
+    expect(await media.queries.getAsset(photo)).not.toBeNull();
+    expect(refusal).toMatchObject({
+      message: "media_asset_referenced",
+      usages: [{ kind: "unreadable_draft", owner: "you" }],
+    });
+    expect(logged).toEqual([
+      ["stored_draft_unreadable", { reason: "stored_draft_photo_list_failed" }],
+    ]);
+  });
+
   it("deletes a photo that a right-shape draft does not use (kept)", async () => {
     const { media, photo } = await uploadPhoto();
     storeDraft("right shape");

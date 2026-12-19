@@ -10,6 +10,7 @@ import {
 import { findOpenDraftPhotoUsages } from "./media-asset-usages";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
 import {
+  malformedDefinitionJson,
   oldShapePhotoDraft,
   type OldShapePhotoDraftName,
 } from "./test-support/old-shape-photo-drafts";
@@ -70,9 +71,11 @@ describe("open draft photo usages of a draft that is not the current shape (#493
     name: OldShapePhotoDraftName,
     photoAssetId: string | undefined,
     ownerActorId: string = owner,
+    definitionJson?: string,
   ) {
     const draft = oldShapePhotoDraft(name, photoAssetId);
     await insertOldShapeDraftRows(database, {
+      ...(definitionJson === undefined ? {} : { definitionJson }),
       workspaceId: "workspace_old_shape",
       siteId,
       ownerActorId,
@@ -119,6 +122,24 @@ describe("open draft photo usages of a draft that is not the current shape (#493
       });
     },
   );
+
+  it("counts a current-version draft with no blog as using the photo, and logs a photo-list failure (Codex round 2)", async () => {
+    await storeDraft("no blog", photo);
+
+    expect(await usages()).toEqual({
+      found: [{ kind: "unreadable_draft", owner: "you" }],
+      logged: [["stored_draft_unreadable", { reason: "stored_draft_photo_list_failed" }]],
+    });
+  });
+
+  it("counts a stored definition that is not valid JSON as using the photo (Codex round 2)", async () => {
+    await storeDraft("no blog", photo, owner, malformedDefinitionJson);
+
+    expect(await usages()).toEqual({
+      found: [{ kind: "unreadable_draft", owner: "you" }],
+      logged: [["stored_draft_unreadable", { reason: "stored_draft_json_unreadable" }]],
+    });
+  });
 
   it("names another member's draft that cannot be read", async () => {
     await storeDraft("wrong shape", undefined, "membership-another-owner");
