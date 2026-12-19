@@ -46,6 +46,9 @@ let interruptedBy;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     interruptedBy ??= signal;
+    // When npm did not start, there is no group, and the "error" handler stops
+    // this script.
+    if (run.pid === undefined) return;
     try {
       process.kill(-run.pid, signal);
     } catch (error) {
