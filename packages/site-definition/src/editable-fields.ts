@@ -1852,8 +1852,12 @@ export function blogPostIdsForSiteDefinitionEdits(
   ];
 }
 
-/** The sentence for a field edit that no other sentence fits (#485). */
-const cannotStoreText = "This text cannot be stored in this field.";
+/**
+ * The sentence for a field edit that no other sentence fits (#485). The
+ * editor's canvas uses it too, for a canvas text that the section's check
+ * refuses for a reason that names no other sentence (#488).
+ */
+export const cannotStoreTextSentence = "This text cannot be stored in this field.";
 
 /** A letter or a number, in any script (#485). */
 const letterOrNumber = /[\p{L}\p{N}]/u;
@@ -1912,7 +1916,7 @@ function fieldEditOutcome(
     ({ field }) => field.path === edit.path,
   );
   if (binding === undefined) {
-    return refuse(cannotStoreText);
+    return refuse(cannotStoreTextSentence);
   }
   if ((edit.format ?? "plainText") !== binding.field.format) {
     return refuse("The field value format does not match its schema.");
@@ -1959,7 +1963,7 @@ function fieldEditOutcome(
     return refuse("Enter at least one visible character.");
   }
   if (emptiedByWriteStep(definition, edit, binding, pageComponents)) {
-    return refuse(binding.emptiedReason ?? cannotStoreText);
+    return refuse(binding.emptiedReason ?? cannotStoreTextSentence);
   }
   if (isTranslationEdit(definition, edit)) {
     // The language and the field are checked by `setTranslation` or
@@ -1985,7 +1989,7 @@ function fieldEditOutcome(
         refusal: null,
       };
     } catch {
-      return refuse(cannotStoreText);
+      return refuse(cannotStoreTextSentence);
     }
   }
   const draft = structuredClone(
@@ -1994,7 +1998,7 @@ function fieldEditOutcome(
   try {
     binding.write(draft, edit.value);
   } catch {
-    return refuse(cannotStoreText);
+    return refuse(cannotStoreTextSentence);
   }
   normalizeSeoShareImages(draft);
   return { definition: draft as unknown as SiteDefinition, refusal: null };
