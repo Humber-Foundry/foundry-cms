@@ -491,6 +491,7 @@ export type SaveContentMediaOccurrenceCommand = Readonly<{
   baseRevision: number;
   occurrence: SiteMediaOccurrence;
   idempotencyKey: string;
+  joinedAudit?: JoinedMcpMutationAudit;
 }>;
 
 export function isValidContentMutationIdempotencyKey(
@@ -2305,7 +2306,10 @@ export function createContentRevisionApplication({
         }
         await store.requireAccess(actorId);
         const currentProductionBase = await resolveProductionBase();
-        const requestHash = await sha256CanonicalJson(command);
+        // The MCP audit of this call is not part of the request: it differs
+        // on every call, as for every other save.
+        const { joinedAudit, ...requestIdentity } = command;
+        const requestHash = await sha256CanonicalJson(requestIdentity);
         const replay = await store.replay(
           command.idempotencyKey,
           requestHash,
@@ -2319,6 +2323,14 @@ export function createContentRevisionApplication({
             })
           ) {
             throw new ContentRevisionStaleError(replay.revision);
+          }
+          if (joinedAudit !== undefined) {
+            await store.recordJoinedMcpAudit(joinedAudit, {
+              resultHash: replay.inputs.contentHash,
+              workspaceId: replay.workspaceId,
+              revision: replay.revision,
+              contentHash: replay.inputs.contentHash,
+            });
           }
           return replay;
         }
@@ -2397,6 +2409,9 @@ export function createContentRevisionApplication({
             assetId: command.occurrence.asset.assetId,
             crop: command.occurrence.crop,
           },
+          // The MCP receipt and audit row are written in the same write as
+          // the revision, as for every other joined MCP tool (#446).
+          ...(joinedAudit === undefined ? {} : { joinedAudit }),
           })
         ).revision;
       },
