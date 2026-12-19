@@ -1008,6 +1008,48 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
     expect(secondHero(redone.workingDefinition)).toEqual(["es"]);
   });
 
+  it("does not let Undo remove a saved second copy of a section id that the other tab hid in Spanish", () => {
+    // Codex round 1 on #431, P1: the home page holds "section_hero". This
+    // tab adds a copy with the same id to the second page and saves. The
+    // undo step comes from before that copy existed. The other tab hides the
+    // second page's copy in Spanish. The home page's copy is not the same
+    // section, so the step must not count as holding it: going back to the
+    // step would remove the second page's copy and the Spanish hide.
+    const hero = homePage(twoPages).sections.find(({ id }) => id === "section_hero")!;
+    const second = findPageById(twoPages, secondPageId)!;
+    const withCopy = replacePage(twoPages, {
+      ...second,
+      sections: [...second.sections, hero],
+    });
+    const start = createContentEditorState({ definition: twoPages, revision: 1 });
+    const saved = autosave(
+      contentEditorReducer(start, { type: "compose", definition: withCopy }),
+      2,
+    );
+    const secondHero = (draft: SiteDefinition) =>
+      findPageById(draft, secondPageId)!.sections.find(({ id }) => id === "section_hero");
+    expect(secondHero(saved.past[0]!)).toBeUndefined();
+
+    const merged = contentEditorReducer(saved, {
+      type: "externalRevision",
+      definition: hide(withCopy, "section_hero", "es", secondPageId),
+      revision: 3,
+    });
+    expect(merged.past).toEqual([]);
+    expect(merged.historyNotice).toBe(undoNotice);
+    expect(merged.workingDefinition).toEqual(
+      hide(saved.workingDefinition, "section_hero", "es", secondPageId),
+    );
+
+    const { undone, redone } = undoThenRedo(merged);
+    for (const draft of [undone.workingDefinition, redone.workingDefinition]) {
+      expect(secondHero(draft)?.hiddenIn).toEqual(["es"]);
+      expect(
+        homePage(draft).sections.find(({ id }) => id === "section_hero")?.hiddenIn ?? [],
+      ).toEqual([]);
+    }
+  });
+
   describe("a section id that repeats on one page", () => {
     // The home page holds "section_proof" twice. Each argument is the
     // hidden languages of one copy, in page order. Such a draft cannot
