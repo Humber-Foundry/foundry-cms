@@ -502,6 +502,12 @@ type EditableFieldBinding = Readonly<{
    * the generic schema-mismatch message.
    */
   validate?(value: string): string | null;
+  /**
+   * The sentence to show when the field's write step stores an empty text
+   * for a typed text that holds a letter or a number (#485). Without it,
+   * the owner reads the generic sentence.
+   */
+  emptiedReason?: string;
   write(definition: MutableSiteDefinition, value: string): void;
 }>;
 
@@ -528,6 +534,7 @@ type EditableFieldBindingInput = Readonly<{
   siteHrefTargets?: EditableSiteFieldBase["siteHrefTargets"];
   blogPostId?: BlogPostId;
   validate?(value: string): string | null;
+  emptiedReason?: string;
   write(definition: MutableSiteDefinition, value: string): void;
 }>;
 
@@ -554,6 +561,7 @@ function fieldBinding({
   siteHrefTargets,
   blogPostId,
   validate,
+  emptiedReason,
   write,
 }: EditableFieldBindingInput &
   Readonly<{
@@ -577,6 +585,7 @@ function fieldBinding({
     } as EditableSiteField,
     ...(blogPostId === undefined ? {} : { blogPostId }),
     ...(validate === undefined ? {} : { validate }),
+    ...(emptiedReason === undefined ? {} : { emptiedReason }),
     write,
   };
 }
@@ -1082,6 +1091,9 @@ function editableFieldBindings(
         multiline: false,
         optional: true,
         hint: seoFieldHints.shareImageAlt,
+        // With no share image address, the pair is stored as no share
+        // image, so a typed description is stored as an empty text.
+        emptiedReason: "Add the share image address first.",
         write: (draft, value) => {
           writeShareImage(draft, "alt", value);
         },
@@ -1840,35 +1852,91 @@ export function blogPostIdsForSiteDefinitionEdits(
   ];
 }
 
-export function updateEditableSiteField(
+/** The sentence for a field edit that no other sentence fits (#485). */
+const cannotStoreText = "This text cannot be stored in this field.";
+
+/** A letter or a number, in any script (#485). */
+const letterOrNumber = /[\p{L}\p{N}]/u;
+
+type FieldEditOutcome =
+  | Readonly<{ definition: SiteDefinition; refusal: null }>
+  | Readonly<{ definition: null; refusal: string }>;
+
+/**
+ * Whether the field's write step stores an empty text for a typed text
+ * that holds a letter or a number. A typed text of only separators,
+ * spaces or punctuation that tidies to empty is a normal tidy: for
+ * example "," in the keywords, or "/" in the site address (#485).
+ *
+ * The text is written into a copy of the definition, as the language view
+ * writes a translation, so a translation is checked as the field list
+ * shows it.
+ */
+function emptiedByWriteStep(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  binding: EditableFieldBinding,
+  pageComponents?: PageComponentRegistry,
+): boolean {
+  if (edit.format === "richText" || !letterOrNumber.test(edit.value)) {
+    return false;
+  }
+  const draft = structuredClone(definition) as unknown as MutableSiteDefinition;
+  try {
+    binding.write(draft, edit.value);
+  } catch {
+    return false;
+  }
+  normalizeSeoShareImages(draft);
+  const stored = editableFieldBindings(
+    draft as unknown as SiteDefinition,
+    pageComponents,
+  ).find(
+    ({ field }) => field.path === edit.path,
+  )?.field.value;
+  return stored === "";
+}
+
+/**
+ * One field edit: the new definition, or the sentence that says why the
+ * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
+ * both read this, so they refuse the same edits.
+ */
+function fieldEditOutcome(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
   pageComponents?: PageComponentRegistry,
-): SiteDefinition | null {
+): FieldEditOutcome {
+  const refuse = (refusal: string): FieldEditOutcome => ({ definition: null, refusal });
   const binding = editableFieldBindings(definition, pageComponents).find(
     ({ field }) => field.path === edit.path,
   );
   if (binding === undefined) {
-    return null;
+    return refuse(cannotStoreText);
+  }
+  if ((edit.format ?? "plainText") !== binding.field.format) {
+    return refuse("The field value format does not match its schema.");
   }
   if (
-    (edit.format ?? "plainText") !== binding.field.format ||
-    (binding.field.values !== undefined &&
-      !binding.field.values.includes(edit.value)) ||
-    (edit.format !== "richText" &&
-      (binding.validate?.(edit.value) ?? null) !== null)
+    binding.field.values !== undefined &&
+    !binding.field.values.includes(edit.value)
   ) {
-    return null;
+    return refuse(
+      `Choose a value registered by Site Definition ${definition.definitionVersion}.`,
+    );
   }
-  if (basisRefusal(definition, edit, binding) !== null) {
-    return null;
+  if (edit.format !== "richText") {
+    const fieldRule = binding.validate?.(edit.value) ?? null;
+    if (fieldRule !== null) return refuse(fieldRule);
+  }
+  const basis = basisRefusal(definition, edit, binding);
+  if (basis !== null) {
+    return refuse(basis);
   }
   // A basis meets every limit the field's text meets, through the one
   // shared check (#391).
-  if (
-    isTranslationEdit(definition, edit) &&
-    typeof edit.basis === "string" &&
-    translationBasisRefusal(
+  if (isTranslationEdit(definition, edit) && typeof edit.basis === "string") {
+    const translationBasis = translationBasisRefusal(
       definition,
       edit.language,
       edit.path,
@@ -1877,41 +1945,47 @@ export function updateEditableSiteField(
         : edit.basis,
       undefined,
       pageComponents,
-    ) !== null
+    );
+    if (translationBasis !== null) return refuse(translationBasis);
+  }
+  // A translation is checked like the field's own text: a required text
+  // may not be blank.
+  if (
+    isTranslationEdit(definition, edit) &&
+    edit.format !== "richText" &&
+    !binding.field.optional &&
+    edit.value.trim() === ""
   ) {
-    return null;
+    return refuse("Enter at least one visible character.");
+  }
+  if (emptiedByWriteStep(definition, edit, binding, pageComponents)) {
+    return refuse(binding.emptiedReason ?? cannotStoreText);
   }
   if (isTranslationEdit(definition, edit)) {
-    // A translation is checked like the field's own text: a required text
-    // may not be blank. The language and the field are checked by
-    // `setTranslation` or `setTranslationEntry`, which refuse a shared
-    // field. A recovered check keeps the English the owner checked
-    // (`basis`, #300).
-    if (
-      edit.format !== "richText" &&
-      !binding.field.optional &&
-      edit.value.trim() === ""
-    ) {
-      return null;
-    }
+    // The language and the field are checked by `setTranslation` or
+    // `setTranslationEntry`, which refuse a shared field. A recovered check
+    // keeps the English the owner checked (`basis`, #300).
     try {
-      return carriesBasis(edit)
-        ? setTranslationEntry(
-            definition,
-            edit.language,
-            edit.path,
-            translationEntryOf(edit),
-            pageComponents,
-          )
-        : setTranslation(
-            definition,
-            edit.language,
-            edit.path,
-            translationValue(edit),
-            pageComponents,
-          );
+      return {
+        definition: carriesBasis(edit)
+          ? setTranslationEntry(
+              definition,
+              edit.language,
+              edit.path,
+              translationEntryOf(edit),
+              pageComponents,
+            )
+          : setTranslation(
+              definition,
+              edit.language,
+              edit.path,
+              translationValue(edit),
+              pageComponents,
+            ),
+        refusal: null,
+      };
     } catch {
-      return null;
+      return refuse(cannotStoreText);
     }
   }
   const draft = structuredClone(
@@ -1920,10 +1994,37 @@ export function updateEditableSiteField(
   try {
     binding.write(draft, edit.value);
   } catch {
-    return null;
+    return refuse(cannotStoreText);
   }
   normalizeSeoShareImages(draft);
-  return draft as unknown as SiteDefinition;
+  return { definition: draft as unknown as SiteDefinition, refusal: null };
+}
+
+export function updateEditableSiteField(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition | null {
+  return fieldEditOutcome(definition, edit, pageComponents).definition;
+}
+
+/**
+ * Why one field edit is refused, as a sentence the owner reads, or `null`
+ * when `updateEditableSiteField` accepts it (#485). The editor's field list
+ * shows the sentence at the field while the owner types.
+ *
+ * A text that the field's write step stores as an empty text is refused
+ * when the typed text holds a letter or a number, so no typed word goes
+ * away without a message. This check is for one field edit.
+ * `applySiteDefinitionEdits` does not make it, so a batch can still send a
+ * share image's address and description in either order.
+ */
+export function siteFieldEditRefusal(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): string | null {
+  return fieldEditOutcome(definition, edit, pageComponents).refusal;
 }
 
 /**

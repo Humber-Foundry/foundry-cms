@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import {
   parseSiteHref,
   type EditableSiteField,
@@ -113,6 +115,20 @@ export function SiteHrefField({
   onChange(value: string): void;
 }) {
   const parsed = parseFieldValue(value, targets);
+  // The email text as the Owner typed it, while the email input has the
+  // caret. The stored link is tidied (`buildHref` trims the address), but
+  // the input shows what the Owner typed, so a keystroke is never undone
+  // (#485). The input shows it only while the link is the one this text
+  // makes and the editor is not locked. After the Owner leaves, the input
+  // shows the stored address.
+  const [typedEmail, setTypedEmail] = useState<string | null>(null);
+  const shownEmail =
+    typedEmail !== null &&
+    !disabled &&
+    parsed.target === "email" &&
+    value === buildHref({ ...parsed, email: typedEmail })
+      ? typedEmail
+      : parsed.email;
   const page = targets.find((candidate) => candidate.id === parsed.pageId);
   const firstPageId = targets[0]?.id ?? "";
 
@@ -154,6 +170,7 @@ export function SiteHrefField({
   };
 
   const setEmail = (email: string) => {
+    setTypedEmail(email);
     onChange(buildHref({ ...parsed, email }));
   };
 
@@ -211,8 +228,9 @@ export function SiteHrefField({
           aria-invalid={invalid}
           aria-describedby={describedBy}
           placeholder="owner@example.com"
-          value={parsed.email}
+          value={shownEmail}
           onChange={(event) => setEmail(event.target.value)}
+          onBlur={() => setTypedEmail(null)}
         />
       ) : null}
     </div>
