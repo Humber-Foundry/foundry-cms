@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -14,7 +15,7 @@ import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
@@ -27,10 +28,29 @@ const graphifyIndexScript = join(
 const refreshLockRef = "refs/graphify/refresh-lock";
 
 let emptyRepository;
+// The base repository that createRepository copies. It is built once (#468).
+let baseTemplate;
+// A repository with a published snapshot, and its cache. The query and
+// status tests copy it with createRefreshedRepository (#468).
+let refreshedTemplate;
+// One fake Graphify script for all the tests that do not need their own.
+let sharedGraphify;
+
+beforeAll(() => {
+  baseTemplate = buildBaseTemplate();
+  refreshedTemplate = buildRefreshedTemplate();
+});
 
 afterAll(() => {
-  if (emptyRepository !== undefined) {
-    rmSync(emptyRepository, { recursive: true, force: true });
+  for (const directory of [
+    emptyRepository,
+    baseTemplate?.root,
+    refreshedTemplate?.root,
+    refreshedTemplate?.cache,
+  ]) {
+    if (directory !== undefined) {
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });
 
@@ -266,9 +286,10 @@ function writeStaleRefLock(root) {
   writeFileSync(lockPath, "simulated stale Git ref lock\n");
 }
 
-function createRepository(
-  root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-")),
-) {
+// Builds the base repository: two source files in one commit on main, with
+// origin/main at that commit.
+function buildBaseTemplate() {
+  const root = mkdtempSync(join(tmpdir(), "foundry-graphify-template-"));
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "stable.ts"), "export const stable = true;\n");
   writeFileSync(join(root, "src", "changed.ts"), "export const changed = 1;\n");
@@ -279,6 +300,74 @@ function createRepository(
   const main = commitAll(root, "initial");
   git(root, "update-ref", "refs/remotes/origin/main", main);
   return { root, main };
+}
+
+// Gives a test its own copy of the base repository, at root. A copy starts no
+// Git process, so it costs much less than a new repository (#468).
+function createRepository(
+  root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-")),
+) {
+  cpSync(baseTemplate.root, root, { recursive: true });
+  return { root, main: baseTemplate.main };
+}
+
+// Builds a repository with a published snapshot, for the query and status
+// tests. The tests that read a snapshot but do not test the refresh copy it,
+// so each of them does not run its own refresh (#468).
+// - The base commit also holds the files that some of these tests change:
+//   src/unindexed.txt, tsconfig.json and config/aliases.json. A test that
+//   does not change one of these files gets the same result as without it.
+// - origin is a host URL. With origin ".", the repository identity in the
+//   snapshot is the repository path, and a copy at another path does not
+//   match it. The local-path identity has its own tests, which keep their
+//   own refresh.
+function buildRefreshedTemplate() {
+  const { root } = createRepository();
+  writeFileSync(join(root, "src", "unindexed.txt"), "initial\n");
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["src/*"] } } }),
+  );
+  mkdirSync(join(root, "config"));
+  writeFileSync(
+    join(root, "config", "aliases.json"),
+    JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["src/*"] } } }),
+  );
+  const main = commitAll(root, "add query test sources");
+  git(root, "update-ref", "refs/remotes/origin/main", main);
+  git(
+    root,
+    "remote",
+    "set-url",
+    "origin",
+    "https://example.test/foundry/cms.git",
+  );
+  const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+  const refreshed = runIndex(root, ["refresh"], { cache });
+  if (refreshed.status !== 0) {
+    throw new Error(`The template refresh failed:\n${refreshed.output}`);
+  }
+  return { root, main, cache };
+}
+
+// Gives a test its own copy of the refreshed repository and of its cache.
+function createRefreshedRepository() {
+  const root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-"));
+  cpSync(refreshedTemplate.root, root, { recursive: true });
+  const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+  cpSync(refreshedTemplate.cache, cache, { recursive: true });
+  return {
+    root,
+    main: refreshedTemplate.main,
+    cache,
+    graphify: sharedFakeGraphify(),
+    graph: writeFakeGraph(root),
+  };
+}
+
+function sharedFakeGraphify() {
+  sharedGraphify ??= createFakeGraphify();
+  return sharedGraphify;
 }
 
 function createFakeGraphify() {
@@ -509,7 +598,7 @@ function writeFakeGraph(repository) {
 function runIndex(repository, arguments_, options = {}) {
   const cache =
     options.cache ?? mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-  const graphify = options.graphify ?? createFakeGraphify();
+  const graphify = options.graphify ?? sharedFakeGraphify();
   const graph = options.graph ?? writeFakeGraph(repository);
   try {
     return {
@@ -791,13 +880,8 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("uses the branch merge-base snapshot and excludes branch-modified files", () => {
-    const { root, main } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, main, cache, graphify, graph } =
+      createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(join(root, "src", "changed.ts"), "export const changed = 2;\n");
@@ -825,18 +909,8 @@ describe("commit-pinned Graphify index", () => {
   ])(
     "emits no query output when %s state changes during Graphify",
     (queryMutation) => {
-      const { root } = createRepository();
-      const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-      const graphify = createFakeGraphify();
-      const graph = writeFakeGraph(root);
-      if (queryMutation === "relationships") {
-        writeFileSync(join(root, "src", "unindexed.txt"), "initial\n");
-        const main = commitAll(root, "add unindexed source");
-        git(root, "update-ref", "refs/remotes/origin/main", main);
-      }
-      expect(
-        runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-      ).toBe(0);
+      // The base commit holds src/unindexed.txt for the relationships row.
+      const { root, cache, graphify, graph } = createRefreshedRepository();
       git(root, "checkout", "-b", "feature");
       if (queryMutation === "merge-base") {
         writeFileSync(
@@ -952,13 +1026,7 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("excludes staged and unstaged files before querying", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(join(root, "src", "stable.ts"), "export const stable = false;\n");
@@ -978,13 +1046,7 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("excludes both sides of committed and staged renames", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     git(root, "mv", "src/stable.ts", "src/stable-renamed.ts");
@@ -1004,19 +1066,8 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("drops all relationships when branch changes can affect module resolution", () => {
-    const { root } = createRepository();
-    writeFileSync(
-      join(root, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["src/*"] } } }),
-    );
-    const main = commitAll(root, "add resolver configuration");
-    git(root, "update-ref", "refs/remotes/origin/main", main);
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    // The base commit holds tsconfig.json with the "src/*" path.
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(
@@ -1039,13 +1090,7 @@ describe("commit-pinned Graphify index", () => {
   it.each([".graphifyignore", "src/.gitignore"])(
     "fails closed when branch ignore rules differ at %s",
     (ignorePath) => {
-      const { root } = createRepository();
-      const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-      const graphify = createFakeGraphify();
-      const graph = writeFakeGraph(root);
-      expect(
-        runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-      ).toBe(0);
+      const { root, cache, graphify, graph } = createRefreshedRepository();
 
       git(root, "checkout", "-b", "feature");
       writeFileSync(join(root, ignorePath), "/stable.ts\n");
@@ -1073,13 +1118,7 @@ describe("commit-pinned Graphify index", () => {
   );
 
   it("fails closed when an untracked ignore file hides itself", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(
@@ -1110,12 +1149,10 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("reports status unavailable when the Graphify executable cannot start", () => {
-    const { root } = createRepository();
-    const result = runIndex(root, ["refresh"]);
-    expect(result.status, result.output).toBe(0);
+    const { root, cache } = createRefreshedRepository();
 
     const status = runIndex(root, ["status"], {
-      cache: result.cache,
+      cache,
       env: { GRAPHIFY_BIN: "/definitely/missing/graphify" },
     });
 
@@ -1127,13 +1164,7 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("drops all relationships when an added file can become a resolution target", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(join(root, "src", "new-target.ts"), "export const target = 1;\n");
@@ -1151,20 +1182,8 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("drops all relationships when an extended JSON config changes", () => {
-    const { root } = createRepository();
-    mkdirSync(join(root, "config"));
-    writeFileSync(
-      join(root, "config", "aliases.json"),
-      JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["src/*"] } } }),
-    );
-    const main = commitAll(root, "add extended resolver config");
-    git(root, "update-ref", "refs/remotes/origin/main", main);
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    // The base commit holds config/aliases.json with the "src/*" path.
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(
@@ -1185,13 +1204,7 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("drops unrelated relationships when only an indexed source changes", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     writeFileSync(join(root, "src", "changed.ts"), "export const changed = 2;\n");
@@ -1209,13 +1222,7 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("fails closed when a branch has integrated main without a matching snapshot", () => {
-    const { root } = createRepository();
-    const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-    const graphify = createFakeGraphify();
-    const graph = writeFakeGraph(root);
-    expect(
-      runIndex(root, ["refresh"], { cache, graphify, graph }).status,
-    ).toBe(0);
+    const { root, cache, graphify, graph } = createRefreshedRepository();
 
     git(root, "checkout", "-b", "feature");
     git(root, "checkout", "main");
@@ -1238,12 +1245,10 @@ describe("commit-pinned Graphify index", () => {
   });
 
   it("rejects a snapshot whose graph no longer matches its metadata hash", () => {
-    const { root, main } = createRepository();
-    const result = runIndex(root, ["refresh"]);
-    expect(result.status, result.output).toBe(0);
+    const { root, main, cache } = createRefreshedRepository();
     writeFileSync(
       join(
-        result.cache,
+        cache,
         "snapshots",
         main,
         "graphify-out",
@@ -1252,20 +1257,16 @@ describe("commit-pinned Graphify index", () => {
       '{"nodes":[],"links":[]}',
     );
 
-    const query = runIndex(root, ["query", "stable"], {
-      cache: result.cache,
-    });
+    const query = runIndex(root, ["query", "stable"], { cache });
 
     expect(query.status).not.toBe(0);
     expect(query.output).toContain("Graph snapshot integrity check failed");
   });
 
   it("rejects snapshot source-path metadata that is not repository-relative", () => {
-    const { root, main } = createRepository();
-    const result = runIndex(root, ["refresh"]);
-    expect(result.status, result.output).toBe(0);
+    const { root, main, cache } = createRefreshedRepository();
     const metadataPath = join(
-      result.cache,
+      cache,
       "snapshots",
       main,
       "metadata.json",
@@ -1274,9 +1275,7 @@ describe("commit-pinned Graphify index", () => {
     metadata.sourcePathFormat = "absolute";
     writeFileSync(metadataPath, JSON.stringify(metadata));
 
-    const query = runIndex(root, ["query", "stable"], {
-      cache: result.cache,
-    });
+    const query = runIndex(root, ["query", "stable"], { cache });
 
     expect(query.status).not.toBe(0);
     expect(query.output).toContain("Graph snapshot integrity check failed");
