@@ -9,6 +9,8 @@ import {
   listEditableSiteFields,
   pageFieldPath,
   referenceSiteDefinition,
+  RepeatedSectionIdError,
+  requireUniqueSiteFieldPaths,
   serializeSiteDefinitionRichTextForPublication,
   type SiteDefinition,
   type SitePage,
@@ -233,6 +235,40 @@ describe("the duplicate field path guard", () => {
         "page_about.section_hero.variant",
       );
     }
+  });
+
+  it("leaves a draft in the pre-1.7.0 home shape to the site definition check (#459)", () => {
+    // Before 1.7.0 a site had one `home` object and no `pages` list. The
+    // guard cannot read the section ids of this shape. A shape fault is the
+    // site definition check's to report, so the guard must not throw.
+    const { pages: _pages, ...rest } = structuredClone(referenceSiteDefinition);
+    const { slug: _slug, title: _title, ...home } = homePage(
+      referenceSiteDefinition,
+    );
+    const olderShape = { ...rest, home } as unknown as SiteDefinition;
+
+    expect(() => requireUniqueSiteFieldPaths(olderShape)).not.toThrow();
+    expect(isSiteDefinition(olderShape)).toBe(false);
+  });
+
+  it("still names a section id that two pages share (ADR-0072)", () => {
+    const definition = withSecondPage({
+      sections: structuredClone(homePage(referenceSiteDefinition).sections),
+    });
+
+    const error = (() => {
+      try {
+        requireUniqueSiteFieldPaths(definition);
+      } catch (caught) {
+        return caught;
+      }
+      return undefined;
+    })();
+
+    expect(error).toBeInstanceOf(RepeatedSectionIdError);
+    expect((error as RepeatedSectionIdError).sectionId).toBe(
+      homePage(referenceSiteDefinition).sections[0]!.id,
+    );
   });
 });
 
