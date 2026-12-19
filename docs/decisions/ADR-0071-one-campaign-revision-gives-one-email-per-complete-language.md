@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-15
 - **Issue:** [#304](https://github.com/Humber-Foundry/foundry-cms/issues/304)
+- **Amended:** 2026-12-18 by issue
+  [#440](https://github.com/Humber-Foundry/foundry-cms/issues/440) (a
+  blocked bulk send can be sent again)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
 - **Amends:** [ADR-0006](ADR-0006-bulk-campaign-execution-boundary.md)
   (the bulk request and the send artifact) and
@@ -217,23 +220,30 @@ the send status shows this text in the dashboard and in
 to the text in one place, `campaignBulkStateReport`. `send.reason` holds only
 such text, never a raw code, and is null for any other stopped send:
 
-> This campaign was not sent, because it has a link that cannot open in an
-> email. It cannot be sent again. Make a new campaign to send this text.
+> This campaign has a link that cannot open in an email. Open the campaign
+> and save it, then send again.
 
-The text differs from the one above because a campaign has at most one send
-operation (`campaign_bulk_send_one_logical_operation`, migration 0023), and
-that operation stays bound to the old revision. After a save, the blocked
-operation can never be claimed again, and no new one can be made. The same
-refusal, with no way to send again, already exists for an operation
-blocked by an edit (`campaign_revision_changed`). Foundry has no command that copies a
-campaign. [#440](https://github.com/Humber-Foundry/foundry-cms/issues/440)
-tracks a way to send such a campaign again.
+It is the same text as above. A blocked send that never reached the
+provider can be replaced by a new one (#440, ADR-0006 "A blocked send that
+never reached the provider can be replaced"). So after a save, a new test
+and a new approval, the campaign is sent again.
+
+Until #440, the text said that the campaign could not be sent again: a
+campaign could have only one send operation, in any state, and a blocked
+one stayed bound to the old revision. #440 removed that dead end, also for
+an operation blocked by an edit (`campaign_revision_changed`) or by the
+approving Owner's lost access (`owner_authority_revoked`).
 
 The check never stops a reconcile. A test or a bulk send whose provider
 attempt has opened is reconciled with the provider first. The check refuses
-only a new provider request, and that request then sends nothing. One gap
-is known: a bulk attempt that opened before this change, and that the
-provider never got, stays `ambiguous` with no reason shown (#440).
+only a new provider request, and that request then sends nothing. A bulk
+attempt that opened before this change, and that the provider answers
+`not_sent` for, ends as `blocked` with this reason and a confirmed absence
+(#440). The Owner reads:
+
+> The email provider confirmed that this campaign was not sent. This
+> campaign has a link that cannot open in an email. Open the campaign and
+> save it, then send again.
 
 The guard changes no stored data and no fingerprint. Saving the campaign
 writes a new revision, and the Owner sends a new test and approves again,

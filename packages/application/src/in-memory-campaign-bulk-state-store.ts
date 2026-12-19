@@ -1,6 +1,10 @@
 import { sha256CanonicalJson } from "./deterministic-hash";
 import type { CampaignId, CampaignRevisionId } from "./campaign";
 import {
+  bulkSendEarlierAttemptNotRuledOutReason,
+  bulkSendOwnerRevokedReason,
+  bulkSendRevisionChangedReason,
+  bulkSendOperationIsReplaceable,
   campaignDeliveryAttemptedEventTypes,
   CampaignBulkDeliveryError,
   type CampaignBulkAuthorization,
@@ -16,14 +20,32 @@ export function createInMemoryCampaignBulkStateStore({
   currentRevision,
   activeOwners,
   activeSubscribers,
+  clock = () => new Date(),
 }: {
   currentRevision(campaignId: CampaignId): CampaignRevisionId;
   activeOwners: Set<string>;
   activeSubscribers: Set<string>;
+  /** The time the mirrored database triggers write. */
+  clock?: () => Date;
 }): CampaignBulkStateStore {
   const authorizations = new Map<string, CampaignBulkAuthorization>();
   const schedules = new Map<string, CampaignBulkSchedule>();
-  const operations = new Map<string, CampaignBulkSendOperation>();
+  // Every write to an operation goes through `set`. It gives a new
+  // operation row version 0 and advances an existing one's by one, the same
+  // rule migration 0044 holds the D1 store to. A claim compares the version
+  // the caller read (#478).
+  const operations = new (class extends Map<string, CampaignBulkSendOperation> {
+    override set(id: string, next: CampaignBulkSendOperation) {
+      const prior = super.get(id);
+      return super.set(
+        id,
+        Object.freeze({
+          ...next,
+          rowVersion: prior === undefined ? 0 : prior.rowVersion + 1,
+        }),
+      );
+    }
+  })();
   const authorizationReceipts = new Map<
     string,
     Receipt<CampaignBulkAuthorization>
@@ -31,6 +53,19 @@ export function createInMemoryCampaignBulkStateStore({
   const scheduleReceipts = new Map<string, Receipt<CampaignBulkSchedule>>();
   const sendReceipts = new Map<string, Receipt<CampaignBulkSendOperation>>();
   const events = new Map<string, VerifiedCampaignDeliveryEvent>();
+
+  // The campaign's one send that can still run, other than `exceptId`. A
+  // replaceable operation never counts (#440, migration 0044).
+  function liveOperation(campaignId: CampaignId, exceptId?: string) {
+    return (
+      [...operations.values()].find(
+        (existing) =>
+          existing.campaignId === campaignId &&
+          existing.id !== exceptId &&
+          !bulkSendOperationIsReplaceable(existing),
+      ) ?? null
+    );
+  }
 
   function replay<T>(
     receipts: Map<string, Receipt<T>>,
@@ -45,7 +80,113 @@ export function createInMemoryCampaignBulkStateStore({
     return Object.freeze({ value: prior.value, replayed: true });
   }
 
-  return Object.freeze({
+  // The revision each campaign had when this store last looked, so a change
+  // is seen once, as the database trigger sees one update.
+  const seenRevisions = new Map<CampaignId, CampaignRevisionId>();
+
+  function revisionOf(campaignId: CampaignId) {
+    try {
+      return currentRevision(campaignId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Apply what migration 0023's triggers do in D1 when a campaign is saved
+   * (`campaign_edit_invalidates_bulk_authority`) or an Owner loses access
+   * (`campaign_owner_revocation_invalidates_bulk_authority`). D1 runs them
+   * when the change is written. This store learns of a change only through
+   * `currentRevision` and `activeOwners`, so it applies them before each
+   * call. The store contract suite holds both stores to the same result.
+   */
+  function settle() {
+    const now = clock().toISOString();
+    const campaigns = new Set<CampaignId>([
+      ...[...authorizations.values()].map(({ campaignId }) => campaignId),
+      ...[...schedules.values()].map(({ campaignId }) => campaignId),
+      ...[...operations.values()].map(({ campaignId }) => campaignId),
+    ]);
+    for (const campaignId of campaigns) {
+      const current = revisionOf(campaignId);
+      if (current === null) continue;
+      const seen = seenRevisions.get(campaignId);
+      seenRevisions.set(campaignId, current);
+      if (seen === undefined || seen === current) continue;
+      for (const row of authorizations.values()) {
+        if (row.campaignId === campaignId && row.state === "active") {
+          authorizations.set(
+            row.id,
+            Object.freeze({ ...row, state: "invalidated", invalidatedAt: now }),
+          );
+        }
+      }
+      for (const row of schedules.values()) {
+        if (
+          row.campaignId === campaignId &&
+          (row.state === "active" || row.state === "claimed")
+        ) {
+          schedules.set(
+            row.id,
+            Object.freeze({ ...row, state: "blocked", updatedAt: now }),
+          );
+        }
+      }
+      for (const row of operations.values()) {
+        if (row.campaignId === campaignId && row.state === "preparing") {
+          operations.set(
+            row.id,
+            Object.freeze({
+              ...row,
+              state: "blocked",
+              detail: bulkSendRevisionChangedReason,
+              leaseToken: null,
+              leaseExpiresAt: null,
+              updatedAt: now,
+            }),
+          );
+        }
+      }
+    }
+    const revoked = new Set<string>();
+    for (const row of authorizations.values()) {
+      if (row.state === "active" && !activeOwners.has(row.ownerActorId)) {
+        authorizations.set(
+          row.id,
+          Object.freeze({ ...row, state: "invalidated", invalidatedAt: now }),
+        );
+        revoked.add(row.id);
+      }
+    }
+    for (const row of schedules.values()) {
+      if (
+        revoked.has(row.authorizationId) &&
+        (row.state === "active" || row.state === "claimed")
+      ) {
+        schedules.set(
+          row.id,
+          Object.freeze({ ...row, state: "blocked", updatedAt: now }),
+        );
+      }
+    }
+    for (const row of operations.values()) {
+      if (revoked.has(row.authorizationId) && row.state === "preparing") {
+        operations.set(
+          row.id,
+          Object.freeze({
+            ...row,
+            state: "blocked",
+            detail: bulkSendOwnerRevokedReason,
+            leaseToken: null,
+            leaseExpiresAt: null,
+            updatedAt: now,
+          }),
+        );
+      }
+    }
+  }
+
+  const store: CampaignBulkStateStore = Object.freeze({
     async recordAudit() {},
     async findAuthorizationByRequest({ ownerActorId, requestId }) {
       return authorizationReceipts.get(`${ownerActorId}:${requestId}`) ?? null;
@@ -93,10 +234,8 @@ export function createInMemoryCampaignBulkStateStore({
       ) {
         throw new CampaignBulkDeliveryError("bulk_authorization_stale");
       }
-      for (const existing of operations.values()) {
-        if (existing.campaignId === schedule.campaignId) {
-          throw new CampaignBulkDeliveryError("bulk_send_already_exists");
-        }
+      if (liveOperation(schedule.campaignId) !== null) {
+        throw new CampaignBulkDeliveryError("bulk_send_already_exists");
       }
       for (const existing of schedules.values()) {
         if (
@@ -149,10 +288,8 @@ export function createInMemoryCampaignBulkStateStore({
       ) {
         throw new CampaignBulkDeliveryError("bulk_authorization_stale");
       }
-      for (const existing of operations.values()) {
-        if (existing.campaignId === operation.campaignId) {
-          throw new CampaignBulkDeliveryError("bulk_send_already_exists");
-        }
+      if (liveOperation(operation.campaignId) !== null) {
+        throw new CampaignBulkDeliveryError("bulk_send_already_exists");
       }
       for (const [scheduleId, schedule] of schedules) {
         if (
@@ -170,8 +307,9 @@ export function createInMemoryCampaignBulkStateStore({
         }
       }
       operations.set(operation.id, operation);
-      sendReceipts.set(requestId, { inputHash, value: operation });
-      return Object.freeze({ value: operation, replayed: false });
+      const created = operations.get(operation.id)!;
+      sendReceipts.set(requestId, { inputHash, value: created });
+      return Object.freeze({ value: created, replayed: false });
     },
     async claimDueSchedule({
       now,
@@ -198,7 +336,8 @@ export function createInMemoryCampaignBulkStateStore({
           authority === undefined ||
           authority.state !== "active" ||
           currentRevision(due.campaignId) !== authority.campaignRevisionId ||
-          !activeOwners.has(authority.ownerActorId)
+          !activeOwners.has(authority.ownerActorId) ||
+          liveOperation(due.campaignId) !== null
         ) {
           schedules.set(
             due.id,
@@ -239,6 +378,8 @@ export function createInMemoryCampaignBulkStateStore({
           providerMessageId: null,
           providerSendProof: null,
           providerVerification: null,
+          providerAbsenceConfirmedAt: null,
+          rowVersion: 0,
           detail: null,
           createdAt: now,
           updatedAt: now,
@@ -252,7 +393,7 @@ export function createInMemoryCampaignBulkStateStore({
           }),
         );
         operations.set(operation.id, operation);
-        return operation;
+        return operations.get(operation.id)!;
       }
       return null;
     },
@@ -283,6 +424,7 @@ export function createInMemoryCampaignBulkStateStore({
       operationId,
       expectedCampaignRevisionId,
       expectedOwnerActorId,
+      expectedRowVersion,
       now,
       heldLeaseToken,
       leaseToken,
@@ -290,6 +432,10 @@ export function createInMemoryCampaignBulkStateStore({
     }) {
       const operation = operations.get(operationId);
       if (operation === undefined) return null;
+      // Only the row the caller read. Every write advances the row version,
+      // so an executor that read it before any other write takes nothing
+      // (#478).
+      if (operation.rowVersion !== expectedRowVersion) return null;
       const authority = authorizations.get(operation.authorizationId);
       if (
         authority === undefined ||
@@ -315,6 +461,16 @@ export function createInMemoryCampaignBulkStateStore({
       ) {
         return null;
       }
+      // A blocked operation the provider confirmed absent is never sent
+      // again, and a replaceable one may run again only while no other send
+      // of the campaign can run (#440).
+      if (
+        operation.state === "blocked" &&
+        (operation.providerAbsenceConfirmedAt !== null ||
+          liveOperation(operation.campaignId, operation.id) !== null)
+      ) {
+        return null;
+      }
       const claimed = Object.freeze({
         ...operation,
         state:
@@ -327,7 +483,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operationId, claimed);
-      return claimed;
+      return operations.get(operationId)!;
     },
     async saveAudienceSnapshot({
       operation,
@@ -363,7 +519,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, saved);
-      return saved;
+      return operations.get(operation.id)!;
     },
     async recordArtifactPublication({ operation, outcome, now }) {
       const current = operations.get(operation.id);
@@ -388,7 +544,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
     },
     async releaseLease({ operation, now }) {
       const current = operations.get(operation.id);
@@ -429,7 +585,68 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
+    },
+    async recordProviderAbsence({ operation, reason, now }) {
+      const current = operations.get(operation.id);
+      if (
+        current === undefined ||
+        (current.state !== "attempting" && current.state !== "ambiguous") ||
+        current.providerSendProof === null ||
+        current.providerAbsenceConfirmedAt !== null ||
+        // The provider showed this attempt went out, so it was sent.
+        current.providerVerification !== null ||
+        current.updatedAt !== operation.updatedAt ||
+        (current.leaseExpiresAt !== null && current.leaseExpiresAt > now)
+      ) {
+        return null;
+      }
+      const ended: CampaignBulkSendOperation = Object.freeze({
+        ...current,
+        state: "blocked",
+        detail: reason,
+        providerAbsenceConfirmedAt: now,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        updatedAt: now,
+      });
+      operations.set(operation.id, ended);
+      return operations.get(operation.id)!;
+    },
+    async recordEarlierAttemptNotRuledOut({ operation, now }) {
+      const current = operations.get(operation.id);
+      if (
+        current === undefined ||
+        operation.leaseToken === null ||
+        current.leaseToken !== operation.leaseToken ||
+        current.state !== "preparing" ||
+        current.providerSendProof !== null
+      ) {
+        throw new CampaignBulkDeliveryError("bulk_execution_lease_lost");
+      }
+      const ended: CampaignBulkSendOperation = Object.freeze({
+        ...current,
+        state: "failed",
+        detail: bulkSendEarlierAttemptNotRuledOutReason,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        updatedAt: now,
+      });
+      operations.set(operation.id, ended);
+      return operations.get(operation.id)!;
+    },
+    async listConfirmedAbsentOperations({ campaignId }) {
+      return [...operations.values()]
+        .filter(
+          (existing) =>
+            existing.campaignId === campaignId &&
+            existing.providerAbsenceConfirmedAt !== null,
+        )
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) ||
+            left.id.localeCompare(right.id),
+        );
     },
     async beginProviderAttempt({
       operation,
@@ -443,6 +660,8 @@ export function createInMemoryCampaignBulkStateStore({
         current?.leaseToken !== operation.leaseToken ||
         current.leaseExpiresAt === null ||
         current.leaseExpiresAt <= now ||
+        // An attempt the provider showed went out is never sent again (#478).
+        current.providerVerification !== null ||
         current.audienceSnapshot === null ||
         current.sendArtifactCommitSha === null ||
         (current.providerCampaignId !== null &&
@@ -466,7 +685,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, attempting);
-      return attempting;
+      return operations.get(operation.id)!;
     },
     async recordProviderOutcome({ operation, outcome, now }) {
       const current = operations.get(operation.id);
@@ -537,7 +756,7 @@ export function createInMemoryCampaignBulkStateStore({
         updatedAt: now,
       });
       operations.set(operation.id, recorded);
-      return recorded;
+      return operations.get(operation.id)!;
     },
     async recordEvent(event) {
       const prior = events.get(event.eventId);
@@ -577,7 +796,16 @@ export function createInMemoryCampaignBulkStateStore({
           ({ state }) => state === "active",
         ),
         schedule: forCampaign(schedules, ({ state }) => state === "active"),
-        operation: forCampaign(operations, () => true),
+        operation:
+          liveOperation(campaignId) ??
+          [...operations.values()]
+            .filter((row) => row.campaignId === campaignId)
+            .sort(
+              (left, right) =>
+                right.createdAt.localeCompare(left.createdAt) ||
+                right.id.localeCompare(left.id),
+            )[0] ??
+          null,
       });
     },
     async confirmProviderAcceptance({
@@ -679,7 +907,19 @@ export function createInMemoryCampaignBulkStateStore({
           );
         }
       }
-      return sent;
+      return operations.get(operationId)!;
     },
   });
+
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(store).map(([name, method]) => [
+        name,
+        (...args: unknown[]) => {
+          settle();
+          return (method as (...input: unknown[]) => unknown)(...args);
+        },
+      ]),
+    ),
+  ) as CampaignBulkStateStore;
 }
