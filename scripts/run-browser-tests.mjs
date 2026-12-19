@@ -35,18 +35,17 @@ const run = spawn("npm", ["run", "test:browser:run"], {
   stdio: "inherit",
 });
 
-// On the first stop signal, wait for the browser tests to stop, so their own
-// clean-up runs before the guard checks the cache. A second signal of the same
-// kind stops this script at once. A Ctrl-C in the terminal goes to the browser
-// tests too, so only SIGTERM is sent on.
+// Send each SIGINT and SIGTERM on to the browser tests, as npm does. This
+// script does not stop on a signal. It waits for the browser tests to stop, so
+// their own clean-up runs before the guard checks the cache, and no browser
+// test process is left without its parent.
 let interruptedBy;
-process.once("SIGINT", () => {
-  interruptedBy ??= "SIGINT";
-});
-process.once("SIGTERM", () => {
-  interruptedBy ??= "SIGTERM";
-  run.kill("SIGTERM");
-});
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    interruptedBy ??= signal;
+    run.kill(signal);
+  });
+}
 
 run.on("error", (error) => {
   console.error(`test:browser failed: could not start the browser tests: ${error.message}`);
