@@ -265,6 +265,20 @@ report lag allowance counts from when the old operation ended `blocked`, so
 a replacement sent soon after that time ends `failed` and needs a later
 retry.
 
+**The old tags are read through any chain of replacements.** The rule is
+that the check of earlier tags is never skipped. The `failed` operation
+itself made no provider request, so it has no tag of its own. If a save or a
+lost Owner stops its retry while it is being prepared, it ends `blocked` with
+no proof, and a new operation may replace it. That replacement runs the same
+check. The check reads every operation of the campaign with a confirmed
+absence, not only the one it replaces, and an absence is never removed. So
+each replacement in a chain reads every earlier tag again before its first
+provider request. An operation reads the earlier tags only before its own
+first request. A retry of an operation that already holds a proof does not
+read them again. That is safe: only one operation of a campaign is LIVE, so
+no new absence can appear while it runs, and it read every earlier tag
+before its first request.
+
 **When the old tag shows that the earlier attempt went out.** A `verified`
 answer for an old tag means that the provider now shows that an attempt went
 out after Foundry recorded that it did not. Foundry then sends nothing for
