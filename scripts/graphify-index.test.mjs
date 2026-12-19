@@ -15,7 +15,7 @@ import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 const repositoryRoot = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
@@ -35,22 +35,39 @@ let baseTemplate;
 let refreshedTemplate;
 // One fake Graphify script for all the tests that do not need their own.
 let sharedGraphify;
+// The folders that the template helpers make. afterAll removes them.
+const templateFolders = [];
+// The folders that createRepository and createRefreshedRepository make for
+// one test. afterEach removes them, also when the test fails.
+const testFolders = [];
+
+// Makes a temporary folder and records it in folders at once, so a later
+// failure in the same helper cannot leave it unrecorded.
+function makeRecordedFolder(folders, prefix) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(folder);
+  return folder;
+}
+
+function removeFolders(folders) {
+  for (const folder of folders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 beforeAll(() => {
   baseTemplate = buildBaseTemplate();
   refreshedTemplate = buildRefreshedTemplate();
 });
 
+afterEach(() => {
+  removeFolders(testFolders);
+});
+
 afterAll(() => {
-  for (const directory of [
-    emptyRepository,
-    baseTemplate?.root,
-    refreshedTemplate?.root,
-    refreshedTemplate?.cache,
-  ]) {
-    if (directory !== undefined) {
-      rmSync(directory, { recursive: true, force: true });
-    }
+  removeFolders(templateFolders);
+  if (emptyRepository !== undefined) {
+    rmSync(emptyRepository, { recursive: true, force: true });
   }
 });
 
@@ -300,7 +317,10 @@ function writeStaleRefLock(root) {
 // Builds the base repository: two source files in one commit on main, with
 // origin/main at that commit.
 function buildBaseTemplate() {
-  const root = mkdtempSync(join(tmpdir(), "foundry-graphify-template-"));
+  const root = makeRecordedFolder(
+    templateFolders,
+    "foundry-graphify-template-",
+  );
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "stable.ts"), "export const stable = true;\n");
   writeFileSync(join(root, "src", "changed.ts"), "export const changed = 1;\n");
@@ -315,9 +335,18 @@ function buildBaseTemplate() {
 
 // Gives a test its own copy of the base repository, at root. A copy starts no
 // Git process, so it costs much less than a new repository (#468).
-function createRepository(
-  root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-")),
-) {
+// When the test gives root, afterEach removes root but not its parent.
+function createRepository(root) {
+  if (root === undefined) {
+    return copyBaseTemplate(
+      makeRecordedFolder(testFolders, "foundry-graphify-repo-"),
+    );
+  }
+  testFolders.push(root);
+  return copyBaseTemplate(root);
+}
+
+function copyBaseTemplate(root) {
   cpSync(baseTemplate.root, root, { recursive: true });
   return { root, main: baseTemplate.main };
 }
@@ -333,7 +362,9 @@ function createRepository(
 //   match it. The local-path identity has its own tests, which keep their
 //   own refresh.
 function buildRefreshedTemplate() {
-  const { root } = createRepository();
+  const { root } = copyBaseTemplate(
+    makeRecordedFolder(templateFolders, "foundry-graphify-template-"),
+  );
   writeFileSync(join(root, "src", "unindexed.txt"), "initial\n");
   writeFileSync(
     join(root, "tsconfig.json"),
@@ -353,8 +384,12 @@ function buildRefreshedTemplate() {
     "origin",
     "https://example.test/foundry/cms.git",
   );
-  const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
-  const refreshed = runIndex(root, ["refresh"], { cache });
+  const cache = makeRecordedFolder(templateFolders, "foundry-graphify-cache-");
+  const graph = writeFakeGraph(
+    root,
+    makeRecordedFolder(templateFolders, "foundry-fake-graph-"),
+  );
+  const refreshed = runIndex(root, ["refresh"], { cache, graph });
   if (refreshed.status !== 0) {
     throw new Error(`The template refresh failed:\n${refreshed.output}`);
   }
@@ -363,29 +398,34 @@ function buildRefreshedTemplate() {
 
 // Gives a test its own copy of the refreshed repository and of its cache.
 function createRefreshedRepository() {
-  const root = mkdtempSync(join(tmpdir(), "foundry-graphify-repo-"));
+  const root = makeRecordedFolder(testFolders, "foundry-graphify-repo-");
   cpSync(refreshedTemplate.root, root, { recursive: true });
-  const cache = mkdtempSync(join(tmpdir(), "foundry-graphify-cache-"));
+  const cache = makeRecordedFolder(testFolders, "foundry-graphify-cache-");
   cpSync(refreshedTemplate.cache, cache, { recursive: true });
   return {
     root,
     main: refreshedTemplate.main,
     cache,
     graphify: sharedFakeGraphify(),
-    graph: writeFakeGraph(root),
+    graph: writeFakeGraph(
+      root,
+      makeRecordedFolder(testFolders, "foundry-fake-graph-"),
+    ),
   };
 }
 
+// afterAll removes the shared script's folder.
 function sharedFakeGraphify() {
-  sharedGraphify ??= createFakeGraphify();
+  sharedGraphify ??= createFakeGraphify(
+    makeRecordedFolder(templateFolders, "foundry-fake-graphify-"),
+  );
   return sharedGraphify;
 }
 
-function createFakeGraphify() {
-  const executable = join(
-    mkdtempSync(join(tmpdir(), "foundry-fake-graphify-")),
-    "fake-graphify.mjs",
-  );
+function createFakeGraphify(
+  folder = mkdtempSync(join(tmpdir(), "foundry-fake-graphify-")),
+) {
+  const executable = join(folder, "fake-graphify.mjs");
   writeFileSync(
     executable,
     `#!/usr/bin/env node
@@ -561,12 +601,12 @@ process.exit(2);
   return executable;
 }
 
-function writeFakeGraph(repository) {
+function writeFakeGraph(
+  repository,
+  folder = mkdtempSync(join(tmpdir(), "foundry-fake-graph-")),
+) {
   const canonicalRepository = git(repository, "rev-parse", "--show-toplevel");
-  const graph = join(
-    mkdtempSync(join(tmpdir(), "foundry-fake-graph-")),
-    "graph.json",
-  );
+  const graph = join(folder, "graph.json");
   writeFileSync(
     graph,
     JSON.stringify({
