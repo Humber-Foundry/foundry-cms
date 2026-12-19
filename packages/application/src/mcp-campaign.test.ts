@@ -801,6 +801,7 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
               recipientCountByLanguage: { en: 30, fr: 12 },
               detail: null,
               ownerReason: null,
+              canSendAgain: false,
               updatedAt: now,
             },
           },
@@ -852,6 +853,7 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
         attempt: 0,
         scheduledInstant: "2026-08-20T17:00:00.000Z",
         audienceSnapshot: null,
+        providerAbsenceConfirmedAt: null,
         detail,
         updatedAt: now,
       } as unknown as CampaignBulkSendOperation,
@@ -878,7 +880,7 @@ describe("an agent reads where a campaign stands and asks for a send time", () =
     expect(success.result.send).toMatchObject({
       state: "blocked",
       reason:
-        "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.",
+        "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.",
     });
     expect(JSON.stringify(success.result)).not.toContain(
       "bulk_send_link_cannot_open",

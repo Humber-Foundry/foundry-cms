@@ -31,6 +31,7 @@ const { database } = useMigratedTestDatabase([
   "0016_campaign_authoring.sql",
   "0021_campaign_test_delivery.sql",
   "0023_campaign_bulk_delivery.sql",
+  "0044_bulk_send_replace_blocked.sql",
 ]);
 
 beforeEach(async () => {
@@ -155,6 +156,7 @@ function sendOperation(): CampaignBulkSendOperation {
     providerMessageId: null,
     providerSendProof: null,
     providerVerification: null,
+    providerAbsenceConfirmedAt: null,
     detail: null,
     createdAt: "2026-08-01T00:04:00.000Z",
     updatedAt: "2026-08-01T00:04:00.000Z",
@@ -480,6 +482,7 @@ describe("D1 campaign bulk state store", () => {
       providerMessageId: null,
       providerSendProof: null,
       providerVerification: null,
+      providerAbsenceConfirmedAt: null,
       detail: null,
       createdAt: "2026-08-01T00:04:00.000Z",
       updatedAt: "2026-08-01T00:04:00.000Z",
@@ -579,6 +582,7 @@ describe("D1 campaign bulk state store", () => {
       providerMessageId: null,
       providerSendProof: null,
       providerVerification: null,
+      providerAbsenceConfirmedAt: null,
       detail: null,
       createdAt: "2026-08-01T00:04:00.000Z",
       updatedAt: "2026-08-01T00:04:00.000Z",

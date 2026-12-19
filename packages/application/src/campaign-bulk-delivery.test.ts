@@ -212,6 +212,7 @@ function fixture(
     currentRevision: () => currentRevision,
     activeOwners,
     activeSubscribers,
+    clock: () => new Date(now),
   });
   const store = {
     ...stateStore,
@@ -2080,7 +2081,7 @@ describe("the bulk state report counts recipients per language (ADR-0071)", () =
 
 describe("a stored revision with a link that cannot open in an email (ADR-0071)", () => {
   const notSentSentence =
-    "This campaign was not sent, because it has a link that cannot open in an email. It cannot be sent again. Make a new campaign to send this text.";
+    "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
   const resolvedTime = {
     localDateTime: "2026-08-01T00:10:00",
     ianaTimeZone: "UTC",
@@ -2221,10 +2222,11 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     expect(sends).toBe(1);
   });
 
-  it("makes no new provider request for an opened attempt the provider never got", async () => {
+  it("ends an opened attempt the provider never got as blocked, and makes no new provider request", async () => {
     let linkCannotOpen = false;
     let sends = 0;
-    const { application } = fixture({
+    let reads = 0;
+    const { application, advanceTo } = fixture({
       loadSource: () =>
         linkCannotOpen ? sourceWithSitePathLink() : source(),
       adapter: {
@@ -2237,6 +2239,7 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
           };
         },
         async reconcileBulk() {
+          reads += 1;
           return { outcome: "not_sent" };
         },
       },
@@ -2249,11 +2252,27 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
       authorizationId: authorized.authorization.id,
     });
     const opened = await application.scheduler.execute(requested.operation.id);
+    expect(opened.providerSendProof).not.toBeNull();
     linkCannotOpen = true;
+    advanceTo("2026-08-01T00:20:00.000Z");
 
-    await expect(
-      application.scheduler.execute(opened.id),
-    ).rejects.toMatchObject({ code: "campaign_link_cannot_open" });
+    await expect(application.scheduler.execute(opened.id)).resolves.toMatchObject(
+      {
+        state: "blocked",
+        detail: "bulk_send_link_cannot_open",
+        providerAbsenceConfirmedAt: "2026-08-01T00:20:00.000Z",
+        // The proof of the attempt that opened is kept as it was.
+        providerSendProof: opened.providerSendProof,
+      },
+    );
+    expect(sends).toBe(1);
+
+    // The loop is gone: a later sweep neither reads the provider again nor
+    // sends for this operation.
+    const readsAfterBlock = reads;
+    advanceTo("2026-08-01T00:40:00.000Z");
+    await application.scheduler.reconcilePending();
+    expect(reads).toBe(readsAfterBlock);
     expect(sends).toBe(1);
   });
 
@@ -2314,5 +2333,467 @@ describe("a stored revision with a link that cannot open in an email (ADR-0071)"
     });
     expect(providerRequests).toHaveLength(0);
     expect(published).toHaveLength(0);
+  });
+});
+
+describe("a blocked send can be sent again (#440)", () => {
+  const savedRevisionId = createCampaignRevisionId(
+    "00000000-0000-4000-8000-000000000099",
+  );
+  const savedTestExecutionId = "00000000-0000-4000-8000-000000000098";
+  const linkSentence =
+    "This campaign has a link that cannot open in an email. Open the campaign and save it, then send again.";
+  const earlierAttemptSentence =
+    "This campaign was not sent, because an earlier attempt to send it may have gone out. Sending it now could send it twice. Check the earlier attempt in your email provider's account. Try the send again later. It is sent only when the provider shows that the earlier attempt did not go out.";
+  const resolvedTime = {
+    localDateTime: "2026-08-01T00:10:00",
+    ianaTimeZone: "UTC",
+    utcOffsetChoice: "+00:00",
+    executeAtUtc: "2026-08-01T00:10:00.000Z",
+    timeZoneDatabaseVersion: "2026a",
+  } as const;
+
+  /** The tested source, with a link that starts with `/` when asked. */
+  async function sourceBeforeSave(siteLink: boolean) {
+    const tested = await source();
+    return siteLink
+      ? {
+          ...tested,
+          revision: {
+            ...tested.revision,
+            callToAction: { label: "Read", href: "/en/read" },
+          },
+        }
+      : tested;
+  }
+
+  /**
+   * The campaign after the Owner saved it. The saved revision has its own
+   * delivered and confirmed test. An older approval still reads its own test.
+   */
+  async function sourceAfterSave(
+    executionId: string,
+  ): Promise<CampaignBulkSource> {
+    const tested = await source();
+    const revision = {
+      ...tested.revision,
+      id: savedRevisionId,
+      revisionNumber: 2,
+      subject: "Saved update",
+    };
+    const rendered = await renderCampaignRevision(revision, 1);
+    const newTest = executionId === savedTestExecutionId;
+    return {
+      ...tested,
+      campaign: {
+        ...tested.campaign,
+        currentRevisionId: savedRevisionId,
+        version: 2,
+      },
+      revision,
+      evidence: newTest
+        ? {
+            ...tested.evidence!,
+            executionId: savedTestExecutionId,
+            campaignRevisionId: savedRevisionId,
+            campaignFingerprint: rendered.campaignFingerprint,
+            htmlFingerprint: rendered.html.fingerprint,
+            textFingerprint: rendered.text.fingerprint,
+          }
+        : tested.evidence,
+      confirmation: newTest
+        ? { ...tested.confirmation!, executionId: savedTestExecutionId }
+        : tested.confirmation,
+    };
+  }
+
+  type Reconciliation = Awaited<
+    ReturnType<CampaignBulkDeliveryAdapter["reconcileBulk"]>
+  >;
+
+  /**
+   * A provider that counts its reads and sends per operation. `oldTag` is
+   * what a read of any tag reports, and can change during a test. A send
+   * answers `ambiguous` while `uncertainSends` is true.
+   */
+  function countingProvider() {
+    const sends = new Map<string, number>();
+    const reads = new Map<string, number>();
+    const control: { oldTag: Reconciliation; uncertainSends: boolean } = {
+      oldTag: { outcome: "not_sent" },
+      uncertainSends: false,
+    };
+    const adapter: Omit<CampaignBulkDeliveryAdapter, "providerCampaignIdFor"> =
+      {
+        async sendBulk(request) {
+          sends.set(
+            request.operationId,
+            (sends.get(request.operationId) ?? 0) + 1,
+          );
+          return control.uncertainSends
+            ? {
+                outcome: "ambiguous",
+                providerCampaignId: "provider-campaign-52",
+                code: "provider_timeout",
+              }
+            : {
+                outcome: "accepted",
+                providerCampaignId: "provider-campaign-52",
+                providerMessageId: "provider-message-52",
+              };
+        },
+        async reconcileBulk(request) {
+          reads.set(
+            request.operationId,
+            (reads.get(request.operationId) ?? 0) + 1,
+          );
+          return control.oldTag;
+        },
+      };
+    return {
+      adapter,
+      control,
+      sendsFor: (id: string) => sends.get(id) ?? 0,
+      readsFor: (id: string) => reads.get(id) ?? 0,
+      totalSends: () => [...sends.values()].reduce((sum, n) => sum + n, 0),
+    };
+  }
+
+  /** A fixture whose campaign is read before or after the Owner's save. */
+  function harness(siteLinkBeforeSave = false) {
+    const provider = countingProvider();
+    const view = { saved: false, siteLink: siteLinkBeforeSave };
+    const parts = fixture({
+      adapter: provider.adapter,
+      loadSource: (executionId) =>
+        view.saved
+          ? sourceAfterSave(executionId)
+          : sourceBeforeSave(view.siteLink),
+    });
+    return {
+      ...parts,
+      provider,
+      view,
+      save() {
+        parts.changeRevision();
+        view.saved = true;
+      },
+    };
+  }
+
+  type Application = ReturnType<typeof fixture>["application"];
+
+  function approveSaved(application: Application) {
+    return application.commands.authorize({
+      actor: owner,
+      requestId: "bulk-authorize-saved-0001",
+      campaignId,
+      testExecutionId: savedTestExecutionId,
+    });
+  }
+
+  async function sendSavedNow(application: Application) {
+    const approved = await approveSaved(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-saved-0001",
+      campaignId,
+      authorizationId: approved.authorization.id,
+    });
+    return application.scheduler.execute(requested.operation.id);
+  }
+
+  async function sendState(application: Application) {
+    const state = await application.queries.campaignState({
+      actor: owner,
+      campaignId,
+    });
+    return state.sendOperation;
+  }
+
+  it("way in 1: sends a campaign saved during preparation exactly once", async () => {
+    const { application, provider, save } = harness();
+    const authorized = await authorize(application);
+    const first = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-first-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    save();
+
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: first.operation.id,
+      state: "blocked",
+      ownerReason:
+        "This campaign was not sent, because it was changed while the send was being prepared. Send a test, approve it, then send it again.",
+      canSendAgain: true,
+    });
+
+    const second = await sendSavedNow(application);
+
+    expect(second.state).toBe("provider_queued");
+    expect(provider.sendsFor(second.id)).toBe(1);
+    // The old send never reached the provider, so its tag is not read.
+    expect(provider.readsFor(first.operation.id)).toBe(0);
+    // Its approval is gone, so running it again is refused and sends nothing.
+    await expect(
+      application.scheduler.execute(first.operation.id),
+    ).rejects.toMatchObject({ code: "bulk_authorization_stale" });
+    await application.scheduler.reconcilePending();
+    expect(provider.sendsFor(first.operation.id)).toBe(0);
+    expect(provider.totalSends()).toBe(1);
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: second.id,
+      canSendAgain: false,
+    });
+  });
+
+  it("way in 2: sends a campaign the link check stopped exactly once, after a save", async () => {
+    const { application, provider, view, save, advanceTo } = harness();
+    // Approved and scheduled before #304 checked links.
+    const approved = await authorize(application);
+    await application.commands.activateSchedule({
+      actor: owner,
+      requestId: "bulk-schedule-way2-0001",
+      campaignId,
+      authorizationId: approved.authorization.id,
+      resolvedTime,
+    });
+    view.siteLink = true;
+    advanceTo("2026-08-01T00:11:00.000Z");
+    const claimed = await application.scheduler.claimDue();
+    const blocked = await application.scheduler.execute(
+      claimed!.id,
+      claimed!.leaseToken,
+    );
+    expect(blocked).toMatchObject({
+      state: "blocked",
+      detail: "bulk_send_link_cannot_open",
+    });
+    await expect(sendState(application)).resolves.toMatchObject({
+      ownerReason: linkSentence,
+      // The approval it was made under is still the current one.
+      canSendAgain: false,
+    });
+
+    save();
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: blocked.id,
+      ownerReason: linkSentence,
+      canSendAgain: true,
+    });
+    const reapproved = await approveSaved(application);
+    await application.commands.activateSchedule({
+      actor: owner,
+      requestId: "bulk-schedule-way2-0002",
+      campaignId,
+      authorizationId: reapproved.authorization.id,
+      resolvedTime: {
+        ...resolvedTime,
+        localDateTime: "2026-08-01T00:30:00",
+        executeAtUtc: "2026-08-01T00:30:00.000Z",
+      },
+    });
+    advanceTo("2026-08-01T00:31:00.000Z");
+    const due = await application.scheduler.claimDue();
+    const sent = await application.scheduler.execute(
+      due!.id,
+      due!.leaseToken,
+    );
+
+    expect(sent.state).toBe("provider_queued");
+    expect(provider.sendsFor(sent.id)).toBe(1);
+    expect(provider.readsFor(blocked.id)).toBe(0);
+    await application.scheduler.reconcilePending();
+    expect(provider.totalSends()).toBe(1);
+  });
+
+  it("stops a send being prepared when its Owner loses access, and says so", async () => {
+    const { application, activeOwners } = harness();
+    const authorized = await authorize(application);
+    const first = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-revoked-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    activeOwners.delete("membership-owner");
+
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: first.operation.id,
+      state: "blocked",
+      ownerReason:
+        "This campaign was not sent, because the owner who approved it no longer has access. Another owner can approve it and send it.",
+      canSendAgain: true,
+    });
+  });
+
+  /**
+   * Way in 3: an attempt opened before #304 that the provider never got. The
+   * link check then stops it, it ends `blocked` with the confirmed absence,
+   * and the Owner saves the campaign.
+   */
+  async function savedAfterNotSent() {
+    const parts = harness();
+    const { application, provider, view, advanceTo } = parts;
+    provider.control.uncertainSends = true;
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-way3-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(
+      requested.operation.id,
+    );
+    expect(opened.state).toBe("ambiguous");
+    view.siteLink = true;
+    advanceTo("2026-08-01T00:20:00.000Z");
+    const first = await application.scheduler.execute(opened.id);
+    expect(first).toMatchObject({
+      state: "blocked",
+      detail: "bulk_send_link_cannot_open",
+      providerSendProof: opened.providerSendProof,
+      providerAbsenceConfirmedAt: "2026-08-01T00:20:00.000Z",
+    });
+    await expect(sendState(application)).resolves.toMatchObject({
+      ownerReason: `The email provider confirmed that this campaign was not sent. ${linkSentence}`,
+      canSendAgain: false,
+    });
+    parts.save();
+    provider.control.uncertainSends = false;
+    advanceTo("2026-08-01T00:40:00.000Z");
+    return { ...parts, first };
+  }
+
+  it("way in 3: shows the Owner why, then sends the saved campaign exactly once", async () => {
+    const { application, provider, first } = await savedAfterNotSent();
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: first.id,
+      state: "blocked",
+      ownerReason: `The email provider confirmed that this campaign was not sent. ${linkSentence}`,
+      canSendAgain: true,
+    });
+    const readsBefore = provider.readsFor(first.id);
+
+    const second = await sendSavedNow(application);
+
+    expect(second.state).toBe("provider_queued");
+    // The old tag is read once more before the new send. The old operation
+    // is never sent again.
+    expect(provider.readsFor(first.id)).toBe(readsBefore + 1);
+    expect(provider.sendsFor(first.id)).toBe(1);
+    expect(provider.sendsFor(second.id)).toBe(1);
+  });
+
+  it("makes no provider request for a replacement when the old tag now shows an event", async () => {
+    const { application, provider, first, recordedSuppressions } =
+      await savedAfterNotSent();
+    // The provider's report for the old tag now holds an event.
+    provider.control.oldTag = {
+      outcome: "verified",
+      providerCampaignId: "provider-campaign-52",
+      providerMessageIds: ["provider-message-late"],
+      facts: [
+        {
+          providerMessageId: "provider-message-late",
+          recipientIdentityKey: recipient.identityKey,
+          type: "unsubscribed",
+          occurredAt: "2026-08-01T00:25:00.000Z",
+        },
+      ],
+    };
+
+    const second = await sendSavedNow(application);
+
+    expect(second).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+      providerSendProof: null,
+      leaseToken: null,
+    });
+    expect(provider.sendsFor(second.id)).toBe(0);
+    expect(provider.sendsFor(first.id)).toBe(1);
+    // Its facts still reach the suppression ledger.
+    expect(recordedSuppressions).toEqual([
+      expect.objectContaining({
+        recipientIdentityKey: recipient.identityKey,
+        reason: "unsubscribed",
+      }),
+    ]);
+    // The old operation is never sent again.
+    await expect(
+      application.scheduler.execute(first.id),
+    ).rejects.toMatchObject({ code: "bulk_authorization_stale" });
+    expect(provider.sendsFor(first.id)).toBe(1);
+    await expect(sendState(application)).resolves.toMatchObject({
+      id: second.id,
+      state: "failed",
+      ownerReason: earlierAttemptSentence,
+      canSendAgain: false,
+    });
+  });
+
+  it("makes no provider request for a replacement when the old tag cannot be read, and sends once after a retry that can", async () => {
+    const { application, provider, first, advanceTo } =
+      await savedAfterNotSent();
+    provider.control.oldTag = {
+      outcome: "ambiguous",
+      providerCampaignId: "provider-campaign-52",
+      code: "provider_report_incomplete",
+    };
+
+    const second = await sendSavedNow(application);
+
+    expect(second).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+    });
+    expect(provider.sendsFor(second.id)).toBe(0);
+    // The sweep never retries it on its own.
+    advanceTo("2026-08-01T01:00:00.000Z");
+    await application.scheduler.reconcilePending();
+    expect(provider.sendsFor(second.id)).toBe(0);
+
+    // Later the report can be read, and shows nothing for the old tag.
+    provider.control.oldTag = { outcome: "not_sent" };
+    const retried = await application.commands.retrySend({
+      actor: owner,
+      requestId: "bulk-retry-saved-0001",
+      campaignId,
+      operationId: second.id,
+    });
+
+    expect(retried.state).toBe("provider_queued");
+    expect(provider.sendsFor(second.id)).toBe(1);
+    expect(provider.sendsFor(first.id)).toBe(1);
+  });
+
+  it("still sends the same operation again when the provider never got it and nothing stops it", async () => {
+    const { application, provider, advanceTo } = harness();
+    provider.control.uncertainSends = true;
+    const authorized = await authorize(application);
+    const requested = await application.commands.sendNow({
+      actor: owner,
+      requestId: "bulk-send-resend-0001",
+      campaignId,
+      authorizationId: authorized.authorization.id,
+    });
+    const opened = await application.scheduler.execute(
+      requested.operation.id,
+    );
+    provider.control.uncertainSends = false;
+    advanceTo("2026-08-01T00:20:00.000Z");
+
+    const resent = await application.scheduler.execute(opened.id);
+
+    expect(resent).toMatchObject({
+      id: opened.id,
+      state: "provider_queued",
+      providerAbsenceConfirmedAt: null,
+    });
+    expect(provider.sendsFor(opened.id)).toBe(2);
   });
 });

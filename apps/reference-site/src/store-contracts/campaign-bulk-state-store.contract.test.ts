@@ -35,6 +35,7 @@ const { database } = useMigratedTestDatabase([
   "0016_campaign_authoring.sql",
   "0021_campaign_test_delivery.sql",
   "0023_campaign_bulk_delivery.sql",
+  "0044_bulk_send_replace_blocked.sql",
 ]);
 
 const siteId = createSiteId("site_reference");
@@ -43,10 +44,22 @@ const revisionId = createCampaignRevisionId(
   "30000000-0000-4000-8000-000000000304",
 );
 const testExecutionId = "40000000-0000-4000-8000-000000000304";
+// The revision a save writes, with its own delivered and confirmed test.
+const savedRevisionId = createCampaignRevisionId(
+  "30000000-0000-4000-8000-000000000440",
+);
+const savedTestExecutionId = "40000000-0000-4000-8000-000000000440";
 const operationId = "60000000-0000-4000-8000-000000000304";
 const subscribers = ["subscriber-en", "subscriber-fr"] as const;
 
+// The in-memory store learns a save and an Owner's lost access through these
+// two values. The D1 store learns them from the rows (#440).
+let inMemoryRevision = revisionId;
+let inMemoryOwners = new Set(["membership-owner"]);
+
 beforeEach(async () => {
+  inMemoryRevision = revisionId;
+  inMemoryOwners = new Set(["membership-owner"]);
   // The D1 store reads its fences from these rows. The in-memory store is
   // given the same facts through its constructor.
   const seed = `
@@ -104,6 +117,33 @@ beforeEach(async () => {
       '${testExecutionId}', 'site_reference', 'membership-owner',
       'confirm-request-304', '2026-08-01T00:02:00.000Z'
     );
+    INSERT INTO campaign_revisions (
+      id, site_id, campaign_id, revision_number, revision_json, created_at
+    ) VALUES (
+      '${savedRevisionId}', 'site_reference', '${campaignId}', 2, '{}',
+      '2026-08-01T00:30:00.000Z'
+    );
+    INSERT INTO campaign_test_deliveries (
+      execution_id, site_id, actor_id, request_id, campaign_id,
+      campaign_revision_id, binding_json, recipient_ids_json, state,
+      attempt_number, attempt_lease_until, provider_campaign_id,
+      provider_message_id, foundry_send_proof, failure_code, evidence_json,
+      created_at, updated_at
+    ) VALUES (
+      '${savedTestExecutionId}', 'site_reference', 'membership-editor',
+      'test-request-440', '${campaignId}', '${savedRevisionId}',
+      '{"campaignFingerprint":"${"f".repeat(64)}","htmlFingerprint":"${"1".repeat(64)}","textFingerprint":"${"2".repeat(64)}","senderFingerprint":"${"3".repeat(64)}","providerConfigurationFingerprint":"${"4".repeat(64)}"}',
+      '["membership-owner"]', 'accepted', 1, NULL, 'test-provider-440',
+      'test-message-440', '${"b".repeat(64)}', NULL,
+      '{"providerCampaignId":"test-provider-440","providerMessageId":"test-message-440","providerReceiptHash":"${"c".repeat(64)}"}',
+      '2026-08-01T00:31:00.000Z', '2026-08-01T00:31:00.000Z'
+    );
+    INSERT INTO campaign_test_receipt_confirmations (
+      execution_id, site_id, owner_actor_id, request_id, confirmed_at
+    ) VALUES (
+      '${savedTestExecutionId}', 'site_reference', 'membership-owner',
+      'confirm-request-440', '2026-08-01T00:32:00.000Z'
+    );
     INSERT INTO subscribers (
       id, site_id, identity_key, email, state, created_at, updated_at
     ) VALUES
@@ -130,9 +170,10 @@ const factories: ReadonlyArray<
     "in-memory",
     () =>
       createInMemoryCampaignBulkStateStore({
-        currentRevision: () => revisionId,
-        activeOwners: new Set(["membership-owner"]),
+        currentRevision: () => inMemoryRevision,
+        activeOwners: inMemoryOwners,
         activeSubscribers: new Set(subscribers),
+        clock: () => new Date("2026-08-01T00:30:00.000Z"),
       }),
   ],
   [
@@ -182,6 +223,7 @@ const operation: CampaignBulkSendOperation = {
   providerMessageId: null,
   providerSendProof: null,
   providerVerification: null,
+  providerAbsenceConfirmedAt: null,
   detail: null,
   createdAt: "2026-08-01T00:04:00.000Z",
   updatedAt: "2026-08-01T00:04:00.000Z",
@@ -276,6 +318,140 @@ async function claimedOperation(store: CampaignBulkStateStore) {
   return claimed!;
 }
 
+const savedAuthorization: CampaignBulkAuthorization = {
+  ...authorization,
+  id: "50000000-0000-4000-8000-000000000440",
+  campaignRevisionId: savedRevisionId,
+  campaignFingerprint: "f".repeat(64),
+  testExecutionId: savedTestExecutionId,
+  authorizationFingerprint: "d".repeat(64),
+  authorizedAt: "2026-08-01T00:33:00.000Z",
+};
+
+const replacementId = "60000000-0000-4000-8000-000000000441";
+
+const replacement: CampaignBulkSendOperation = {
+  ...operation,
+  id: replacementId,
+  campaignRevisionId: savedRevisionId,
+  authorizationId: savedAuthorization.id,
+  stableSendKey: "3".repeat(64),
+  createdAt: "2026-08-01T00:34:00.000Z",
+  updatedAt: "2026-08-01T00:34:00.000Z",
+};
+
+/** The Owner saves the campaign: its current revision changes. */
+async function saveCampaign(name: string) {
+  if (name === "in-memory") {
+    inMemoryRevision = savedRevisionId;
+    return;
+  }
+  await database
+    .prepare(
+      `UPDATE campaigns SET current_revision_id = ?1, version = 2,
+         updated_at = '2026-08-01T00:30:00.000Z'
+       WHERE id = ?2`,
+    )
+    .bind(savedRevisionId, campaignId)
+    .run();
+}
+
+/** The Owner who approved the send loses access. */
+async function removeOwner(name: string) {
+  if (name === "in-memory") {
+    inMemoryOwners.delete("membership-owner");
+    return;
+  }
+  // A site keeps at least one Owner, so a second Owner joins first.
+  for (const statement of migrationStatements(`
+    INSERT INTO human_users (id, email, created_at)
+    VALUES ('user-owner-2', 'owner2@example.test', '2026-08-01T00:00:00.000Z');
+    INSERT INTO human_memberships (
+      id, site_id, user_id, email, identity_issuer, identity_subject,
+      role, status, created_at, updated_at
+    ) VALUES (
+      'membership-owner-2', 'site_reference', 'user-owner-2',
+      'owner2@example.test', 'https://access.example', 'owner-2',
+      'owner', 'active', '2026-08-01T00:00:00.000Z',
+      '2026-08-01T00:00:00.000Z'
+    );
+  `)) {
+    await database.exec(statement);
+  }
+  await database
+    .prepare(
+      `UPDATE human_memberships SET status = 'suspended',
+         updated_at = '2026-08-01T00:30:00.000Z'
+       WHERE id = 'membership-owner'`,
+    )
+    .run();
+}
+
+/** Save, test and approve the campaign again, then make a new send. */
+async function sendSavedCampaign(store: CampaignBulkStateStore) {
+  await store.saveAuthorization({
+    requestId: "bulk-owner-authorization-440",
+    inputHash: "6".repeat(64),
+    authorization: savedAuthorization,
+  });
+  return store.createSendOperation({
+    requestId: "bulk-send-operation-440",
+    inputHash: "7".repeat(64),
+    operation: replacement,
+  });
+}
+
+/** An operation whose provider attempt has opened. */
+async function attemptingOperation(store: CampaignBulkStateStore) {
+  const saved = await store.saveAudienceSnapshot({
+    operation: await claimedOperation(store),
+    snapshot: bilingualSnapshot(),
+    sendArtifact: bilingualArtifact,
+    sendArtifactHash: "7".repeat(64),
+    now: "2026-08-01T00:04:02.000Z",
+  });
+  const committed = await store.recordArtifactPublication({
+    operation: saved!,
+    outcome: { outcome: "committed", commitSha: "8".repeat(40) },
+    now: "2026-08-01T00:04:03.000Z",
+  });
+  const attempting = await store.beginProviderAttempt({
+    operation: committed,
+    activeSubscriberIds: [...subscribers],
+    providerCampaignId: "provider-campaign-304",
+    providerSendProof: "9".repeat(64),
+    now: "2026-08-01T00:04:04.000Z",
+  });
+  expect(attempting?.state).toBe("attempting");
+  return attempting!;
+}
+
+/** An attempt the provider's answer left uncertain. */
+async function ambiguousOperation(store: CampaignBulkStateStore) {
+  return store.recordProviderOutcome({
+    operation: await attemptingOperation(store),
+    outcome: {
+      outcome: "ambiguous",
+      providerCampaignId: "provider-campaign-304",
+      code: "provider_result_ambiguous",
+    },
+    now: "2026-08-01T00:04:05.000Z",
+  });
+}
+
+function claimAgain(store: CampaignBulkStateStore, now: string) {
+  return store.claimOperation({
+    siteId,
+    operationId,
+    expectedCampaignRevisionId: revisionId,
+    expectedOwnerActorId: "membership-owner",
+    heldLeaseToken: null,
+    now,
+    leaseToken: "lease-again",
+    leaseExpiresAt: "2026-08-01T01:00:00.000Z",
+  });
+}
+
 function dueSchedule(id: string, executeAtUtc: string): CampaignBulkSchedule {
   return {
     id,
@@ -294,7 +470,7 @@ function dueSchedule(id: string, executeAtUtc: string): CampaignBulkSchedule {
   };
 }
 
-describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
+describe.each(factories)("campaign bulk state store: %s", (name, create) => {
   it("keeps each recipient's language and the v3 artifact exactly as saved", async () => {
     const store = create();
     const saved = await store.saveAudienceSnapshot({
@@ -494,5 +670,289 @@ describe.each(factories)("campaign bulk state store: %s", (_name, create) => {
     const state = await store.findCampaignBulkState({ siteId, campaignId });
     expect(state.schedule).toBeNull();
     expect(state.operation?.id).toBe(operationId);
+  });
+
+  // #440, way in 1: the Owner saves the campaign while its send is prepared.
+  it("lets a new send replace one a save stopped during preparation", async () => {
+    const store = create();
+    await claimedOperation(store);
+    await saveCampaign(name);
+
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({
+      state: "blocked",
+      detail: "campaign_revision_changed",
+      providerSendProof: null,
+      leaseToken: null,
+    });
+    const replaced = await sendSavedCampaign(store);
+
+    expect(replaced.value).toMatchObject({
+      id: replacementId,
+      state: "preparing",
+    });
+    const state = await store.findCampaignBulkState({ siteId, campaignId });
+    expect(state.operation?.id).toBe(replacementId);
+    expect(state.authorization?.id).toBe(savedAuthorization.id);
+  });
+
+  // #440, way in 2: the link check stopped a scheduled send.
+  it("lets a new schedule and send replace one the link check stopped", async () => {
+    const store = create();
+    await store.recordPreparationRefusal({
+      operation: await claimedOperation(store),
+      reason: "bulk_send_link_cannot_open",
+      now: "2026-08-01T00:04:02.000Z",
+    });
+    await saveCampaign(name);
+    await store.saveAuthorization({
+      requestId: "bulk-owner-authorization-440",
+      inputHash: "6".repeat(64),
+      authorization: savedAuthorization,
+    });
+    const scheduleId = "80000000-0000-4000-8000-000000000441";
+    await store.activateSchedule({
+      requestId: "bulk-schedule-441",
+      inputHash: "8".repeat(64),
+      schedule: {
+        ...dueSchedule(scheduleId, "2026-08-01T00:40:00.000Z"),
+        authorizationId: savedAuthorization.id,
+        createdAt: "2026-08-01T00:35:00.000Z",
+        updatedAt: "2026-08-01T00:35:00.000Z",
+      },
+    });
+
+    const claimed = await store.claimDueSchedule({
+      now: "2026-08-01T00:40:30.000Z",
+      latenessCutoff: "2026-08-01T00:30:00.000Z",
+      leaseToken: "lease-claim-441",
+      leaseExpiresAt: "2026-08-01T00:45:30.000Z",
+      createOperationId: () => replacementId,
+    });
+
+    expect(claimed).toMatchObject({
+      id: replacementId,
+      scheduleId,
+      campaignRevisionId: savedRevisionId,
+      state: "preparing",
+    });
+    const state = await store.findCampaignBulkState({ siteId, campaignId });
+    expect(state.operation?.id).toBe(replacementId);
+  });
+
+  // #440: the Owner who approved the send lost access during preparation.
+  it("ends a send being prepared as blocked when its Owner loses access", async () => {
+    const store = create();
+    await claimedOperation(store);
+    await removeOwner(name);
+
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({
+      state: "blocked",
+      detail: "owner_authority_revoked",
+    });
+    const state = await store.findCampaignBulkState({ siteId, campaignId });
+    expect(state.authorization).toBeNull();
+  });
+
+  // #440, way in 3: the provider answered not_sent for an opened attempt.
+  it("ends an attempt the provider never got as blocked, never sends it again, and lets a new send replace it", async () => {
+    const store = create();
+    const ambiguous = await ambiguousOperation(store);
+    expect(ambiguous.state).toBe("ambiguous");
+
+    const ended = await store.recordProviderAbsence({
+      operation: ambiguous,
+      reason: "bulk_send_link_cannot_open",
+      now: "2026-08-01T00:20:00.000Z",
+    });
+
+    expect(ended).toMatchObject({
+      state: "blocked",
+      detail: "bulk_send_link_cannot_open",
+      providerSendProof: "9".repeat(64),
+      providerAbsenceConfirmedAt: "2026-08-01T00:20:00.000Z",
+      leaseToken: null,
+    });
+    // Its authority is still current, and still it is never claimed again.
+    await expect(
+      claimAgain(store, "2026-08-01T00:21:00.000Z"),
+    ).resolves.toBeNull();
+    await expect(
+      store.listConfirmedAbsentOperations({ siteId, campaignId }),
+    ).resolves.toEqual([ended]);
+
+    await saveCampaign(name);
+    const replaced = await sendSavedCampaign(store);
+    expect(replaced.value.id).toBe(replacementId);
+    await expect(store.findOperation({ siteId, operationId })).resolves.toEqual(
+      ended,
+    );
+  });
+
+  it("records an absence only for an uncertain attempt the caller read last", async () => {
+    const store = create();
+    const ambiguous = await ambiguousOperation(store);
+
+    await expect(
+      store.recordProviderAbsence({
+        operation: { ...ambiguous, updatedAt: "2026-08-01T00:04:04.500Z" },
+        reason: "bulk_send_link_cannot_open",
+        now: "2026-08-01T00:20:00.000Z",
+      }),
+    ).resolves.toBeNull();
+    await expect(store.findOperation({ siteId, operationId })).resolves.toEqual(
+      ambiguous,
+    );
+  });
+
+  it("records no absence for a send still being prepared", async () => {
+    const store = create();
+    const claimed = await claimedOperation(store);
+
+    await expect(
+      store.recordProviderAbsence({
+        operation: claimed,
+        reason: "bulk_send_link_cannot_open",
+        now: "2026-08-01T00:20:00.000Z",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({
+      state: "preparing",
+      providerAbsenceConfirmedAt: null,
+    });
+  });
+
+  // #440: a blocked send that may have reached the provider is never replaced.
+  it("never replaces a blocked send that holds a provider proof and no confirmed absence", async () => {
+    const store = create();
+    const failed = await store.recordProviderOutcome({
+      operation: await attemptingOperation(store),
+      outcome: { outcome: "rejected", code: "provider_bulk_send_rejected" },
+      now: "2026-08-01T00:04:05.000Z",
+    });
+    expect(failed.state).toBe("failed");
+    // The Owner's retry claims it again, with its proof, and a save stops it.
+    await expect(
+      claimAgain(store, "2026-08-01T00:10:00.000Z"),
+    ).resolves.toMatchObject({ state: "preparing" });
+    await saveCampaign(name);
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({
+      state: "blocked",
+      providerSendProof: "9".repeat(64),
+      providerAbsenceConfirmedAt: null,
+    });
+
+    await expect(sendSavedCampaign(store)).rejects.toThrow(
+      "bulk_send_already_exists",
+    );
+    await expect(
+      store.activateSchedule({
+        requestId: "bulk-schedule-442",
+        inputHash: "9".repeat(64),
+        schedule: {
+          ...dueSchedule(
+            "80000000-0000-4000-8000-000000000442",
+            "2026-08-01T00:40:00.000Z",
+          ),
+          authorizationId: savedAuthorization.id,
+        },
+      }),
+    ).rejects.toThrow("bulk_send_already_exists");
+  });
+
+  // #440: a send that reached, or may have reached, the provider is never
+  // replaced, and a send that can still run is never replaced either.
+  it.each([
+    [
+      "preparing",
+      async (store: CampaignBulkStateStore) => claimedOperation(store),
+    ],
+    ["attempting", attemptingOperation],
+    ["ambiguous", ambiguousOperation],
+    [
+      "provider_queued",
+      async (store: CampaignBulkStateStore) =>
+        store.recordProviderOutcome({
+          operation: await attemptingOperation(store),
+          outcome: {
+            outcome: "accepted",
+            providerCampaignId: "provider-campaign-304",
+            providerMessageId: null,
+          },
+          now: "2026-08-01T00:04:05.000Z",
+        }),
+    ],
+    [
+      "failed",
+      async (store: CampaignBulkStateStore) =>
+        store.recordProviderOutcome({
+          operation: await attemptingOperation(store),
+          outcome: { outcome: "rejected", code: "provider_bulk_send_rejected" },
+          now: "2026-08-01T00:04:05.000Z",
+        }),
+    ],
+  ] as const)("never replaces a send that is %s", async (state, reach) => {
+    const store = create();
+    await expect(reach(store)).resolves.toMatchObject({ state });
+
+    await expect(
+      store.createSendOperation({
+        requestId: "bulk-send-operation-443",
+        inputHash: "7".repeat(64),
+        operation: {
+          ...replacement,
+          campaignRevisionId: revisionId,
+          authorizationId: authorization.id,
+        },
+      }),
+    ).rejects.toThrow("bulk_send_already_exists");
+    const state440 = await store.findCampaignBulkState({ siteId, campaignId });
+    expect(state440.operation?.id).toBe(operationId);
+  });
+
+  // #440 1(b): a replacement whose replaced attempt may have gone out.
+  it("ends a replacement as failed before its first provider request, and keeps it LIVE", async () => {
+    const store = create();
+    const claimed = await claimedOperation(store);
+
+    const ended = await store.recordEarlierAttemptNotRuledOut({
+      operation: claimed,
+      now: "2026-08-01T00:04:02.000Z",
+    });
+
+    expect(ended).toMatchObject({
+      state: "failed",
+      detail: "bulk_send_earlier_attempt_not_ruled_out",
+      providerSendProof: null,
+      leaseToken: null,
+      leaseExpiresAt: null,
+    });
+    // It is never replaceable, so no new send can be made for the campaign.
+    await saveCampaign(name);
+    await expect(sendSavedCampaign(store)).rejects.toThrow(
+      "bulk_send_already_exists",
+    );
+  });
+
+  it("refuses to end a send as failed once its provider attempt has opened", async () => {
+    const store = create();
+    const attempting = await attemptingOperation(store);
+
+    await expect(
+      store.recordEarlierAttemptNotRuledOut({
+        operation: attempting,
+        now: "2026-08-01T00:04:05.000Z",
+      }),
+    ).rejects.toThrow("bulk_execution_lease_lost");
+    await expect(
+      store.findOperation({ siteId, operationId }),
+    ).resolves.toMatchObject({ state: "attempting" });
   });
 });

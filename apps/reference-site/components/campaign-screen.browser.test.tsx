@@ -895,9 +895,8 @@ describe("one campaign's screen, browser acceptance", () => {
     // The state report gives `blocked` and the sentence for
     // `bulk_send_link_cannot_open` (campaignBulkStateReport).
     const notSent =
-      "This campaign was not sent, because it has a link that cannot open " +
-      "in an email. It cannot be sent again. Make a new campaign to send " +
-      "this text.";
+      "This campaign has a link that cannot open in an email. Open the " +
+      "campaign and save it, then send again.";
     const server = fakeNewsletterServer();
     server.state.readiness = "ready";
     server.state.sendOperation = {
