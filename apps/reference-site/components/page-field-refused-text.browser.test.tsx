@@ -579,6 +579,13 @@ describe.each([
     return { route, editor, field, workspaceId };
   }
 
+  /** The editor's own messages that have text, such as "Review the highlighted fields.". */
+  function editorMessages(host: HTMLElement): string[] {
+    return [...host.querySelectorAll<HTMLElement>(".editor-message")]
+      .map((element) => element.textContent?.trim() ?? "")
+      .filter((text) => text !== "");
+  }
+
   /** The stored link of the site link. */
   function storedHref(route: FakeRevisionsRoute): string | undefined {
     return fieldText(route.stored(), navHref, "en");
@@ -587,8 +594,11 @@ describe.each([
   // An email input's value never has a space at its start or end: the
   // browser removes ASCII spaces there when it reads the value. So the test
   // types one more letter after the space. The space shows in the value
-  // only if the field kept it under the caret.
-  it("keeps a space typed after the address while the Owner types, stores the address without it, and shows no message", async () => {
+  // only if the field kept it under the caret. React sees no change when
+  // only such a space is added, so this test also passes without the fix:
+  // it guards the fix, and the pasted non-breaking space test proves the
+  // fault.
+  it("keeps a space typed after the address while the Owner types, stores the address without it, and ends with no message after a Backspace and leaving", async () => {
     const { route, editor, field, workspaceId } = await openEmail("space");
 
     await typeKeyByKey("owner@example.com ", (sofar) => {
@@ -597,14 +607,32 @@ describe.each([
     await waitFor(() => storedHref(route) === "mailto:owner@example.com", "the address to be saved");
     expectNoMessage(editor.host, navHref);
 
+    // The space was kept: the letter comes after it.
     await userEvent.keyboard("x");
     expect(field.value).toBe("owner@example.com x");
     expectNoMessage(editor.host, navHref);
 
+    // "owner@example.com x" is not an email address, so its save is
+    // refused. Backspace makes the address whole again, and every message
+    // goes.
+    await userEvent.keyboard("{Backspace}");
+    expect(field.value).toBe("owner@example.com");
+
     field.blur();
-    await waitFor(() => storedHref(route) === "mailto:owner@example.com x", "the address and letter to be saved");
-    expect(field.value).toBe("owner@example.com x");
+    await waitFor(
+      () =>
+        storedHref(route) === "mailto:owner@example.com" &&
+        field.value === "owner@example.com" &&
+        editorMessages(editor.host).length === 0 &&
+        errorText(navHref) === "" &&
+        field.getAttribute("aria-invalid") === "false",
+      "the stored address in the field, with no message",
+    );
     expectNoMessage(editor.host, navHref);
+    expect(editorMessages(editor.host)).toEqual([]);
+    const fieldElement = editor.host.querySelector(`.editor-side-page [data-field-path="${navHref}"]`);
+    expect(fieldElement?.classList.contains("editor-field-highlight")).toBe(false);
+    expect(fieldElement?.classList.contains("editor-field-missing")).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 
