@@ -139,6 +139,9 @@ export function InlineText({
   // that keystroke the owner's text wins, also when it is the text from
   // before the other tab's change. Only setMessage clears it.
   const typedAfterMessage = useRef(false);
+  // The text that the flush for a lock put into the draft, until the
+  // editor gives it back as the value (#462).
+  const flushed = useRef<string | null>(null);
 
   /**
    * Shows or clears the message. A keystroke counts only for the message
@@ -198,6 +201,14 @@ export function InlineText({
     // The text with the caret is not rewritten while it is locked: it shows
     // the Owner's typing, which the flush put into the draft.
     if (lockedRef.current) return;
+    // The flush's own commit comes back as the value. It is the Owner's
+    // typing, not a commit that ends the visit, so the last committed value
+    // stays as it was. When no lock follows and another tab's text then
+    // arrives, leaving still commits the Owner's text (#462).
+    if (flushed.current !== null && value === flushed.current) {
+      flushed.current = null;
+      return;
+    }
     // The text has the caret. A new value that the text already shows, or
     // that it started from, is no change made elsewhere.
     if (value === lastCommitted.current) {
@@ -227,6 +238,7 @@ export function InlineText({
     }
     lastCommitted.current = latest;
     changed.current = false;
+    flushed.current = null;
     setMessage(false);
   };
 
@@ -249,7 +261,7 @@ export function InlineText({
     const ownerTextWins =
       next !== lastCommitted.current || typedAfterMessage.current;
     if (!ownerTextWins || next === latestValue.current) return;
-    onCommit(next);
+    if (onCommit(next)) flushed.current = next;
   };
   const flushRef = useRef(flushForLock);
   flushRef.current = flushForLock;
@@ -305,6 +317,7 @@ export function InlineText({
   const leave = (next: EventTarget | null) => {
     if (focusStaysIn(next, ref.current, messageRef.current)) return;
     unregisterFlush();
+    flushed.current = null;
     // A locked text sends nothing and keeps what it shows (#462).
     if (lockedRef.current) return;
     commit();
@@ -430,6 +443,7 @@ export function InlineText({
         if (typing !== undefined) typing.current = registeredFlush.current;
         if (focusStaysIn(event.relatedTarget, messageRef.current)) return;
         changed.current = false;
+        flushed.current = null;
         onSelectSection?.();
       }}
       onInput={() => {
