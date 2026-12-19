@@ -683,8 +683,8 @@ export function requireReadableStoredDraft(definition: SiteDefinition): void {
   try {
     readable = requireUniqueSectionIdsIfReadable(definition);
   } catch (error) {
-    // The ids can be read, so the shape is right. The repeated id is the
-    // caller's to refuse.
+    // The ids can be read, so the shape is right. The caller refuses the
+    // repeated id.
     if (error instanceof RepeatedSectionIdError) return;
     throw error;
   }

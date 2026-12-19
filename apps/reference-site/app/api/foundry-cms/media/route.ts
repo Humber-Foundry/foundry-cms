@@ -11,6 +11,7 @@ import {
   isContentRevisionConflictError,
   ContentRevisionConfigurationError,
   ContentRevisionStaleError,
+  requireReadableStoredDraft,
   isContentRevisionValidationError,
   isContentWorkspaceAccessError,
   createContentActorId,
@@ -244,6 +245,12 @@ function assertContentOccurrenceMutationSafe(
   baseRevision: number,
   workspaceOccurrence: Readonly<{ revision: number }> | null,
 ) {
+  // This check reads the home page of both revisions. A draft with the wrong
+  // shape has no pages to read, so it is refused as stale first (#481). A
+  // draft with the right shape gets the same checks, in the same order, as
+  // before.
+  requireReadableStoredDraft(binding.base.definition);
+  requireReadableStoredDraft(binding.current.definition);
   const selected = (revision: typeof binding.current) =>
     (homePage(revision.definition).media ?? []).find(
       (candidate) => candidate.occurrenceId === occurrenceId,
@@ -606,16 +613,13 @@ export async function POST(request: Request) {
         binding.workspaceId,
         occurrenceId,
       );
-      // The draft checks run first. The slot check below reads the home page
-      // of both revisions, so a draft with the wrong shape must be refused
-      // as stale before it (#481).
-      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       assertContentOccurrenceMutationSafe(
         binding,
         occurrenceId,
         baseRevision,
         workspaceOccurrence,
       );
+      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       const replaceCommand = {
         actorId,
         occurrenceId,
@@ -659,16 +663,13 @@ export async function POST(request: Request) {
         binding.workspaceId,
         occurrenceId,
       );
-      // The draft checks run first. The slot check below reads the home page
-      // of both revisions, so a draft with the wrong shape must be refused
-      // as stale before it (#481).
-      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       assertContentOccurrenceMutationSafe(
         binding,
         occurrenceId,
         baseRevision,
         workspaceOccurrence,
       );
+      await assertContentMediaSaveAllowed(binding, actorId, occurrenceId);
       const inheritedOccurrence = (
         homePage(binding.current.definition).media ?? []
       ).find((candidate) => candidate.occurrenceId === occurrenceId);

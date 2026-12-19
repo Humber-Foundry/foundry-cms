@@ -26,6 +26,7 @@ import { createD1ContentRevisionStore } from "../../../../src/d1-content-revisio
 import { createD1MediaAssetStore } from "../../../../src/d1-media-asset-store";
 import { withLegacyHomeShape } from "../../../../src/test-support/legacy-site-definition-shape";
 import { useMigratedTestDatabase } from "../../../../src/test-support/migrated-test-database";
+import { insertOldShapeDraftRows } from "../../../../src/test-support/old-shape-draft-rows";
 
 // A photo change writes the media store first and the draft second. A refusal
 // that can be known before the media write must leave the media store as it
@@ -594,54 +595,21 @@ describe.each([
     /**
      * Stores a draft in the pre-1.7.0 home shape as revision 0, with the
      * current schema, renderer and production base, and uploads the photo.
-     * The D1 store cannot create a workspace from the old shape (its
-     * initialize reads the photos of every page in the `pages` list), so in
-     * D1 the two rows a read needs are written as an older release left them.
+     * In D1 the rows are written as an older release left them, because the
+     * D1 store cannot create a workspace from the old shape.
      */
     async function openOldShapeDraft() {
       draftDefinition = referenceSiteDefinition;
       const oldShape = withLegacyHomeShape(referenceSiteDefinition);
       if (storeName === "D1") {
-        const contentHash = await sha256CanonicalJson(oldShape);
-        await database.batch([
-          database
-            .prepare(
-              `INSERT INTO content_workspaces (
-                 workspace_id, site_id, owner_actor_id, production_base,
-                 schema_version, renderer_version, current_revision,
-                 current_content_hash, lifecycle, created_at, updated_at
-               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, 'open', ?8, ?8)`,
-            )
-            .bind(
-              workspaceId,
-              siteId,
-              actorId,
-              "published:site_foundry_reference@1.1.0",
-              referenceSiteDefinition.schemaVersion,
-              "renderer-test-commit",
-              contentHash,
-              "2026-12-18T12:00:00.000Z",
-            ),
-          database
-            .prepare(
-              `INSERT INTO content_revisions (
-                 workspace_id, revision, definition_json, content_hash,
-                 schema_version, renderer_version, production_base,
-                 request_hash, created_at, created_by
-               ) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
-            )
-            .bind(
-              workspaceId,
-              JSON.stringify(oldShape),
-              contentHash,
-              referenceSiteDefinition.schemaVersion,
-              "renderer-test-commit",
-              "published:site_foundry_reference@1.1.0",
-              "old-shape-request-hash",
-              "2026-12-18T12:00:00.000Z",
-              "system:published-base",
-            ),
-        ]);
+        await insertOldShapeDraftRows(database, {
+          workspaceId,
+          siteId,
+          ownerActorId: actorId,
+          productionBase: "published:site_foundry_reference@1.1.0",
+          rendererVersion: "renderer-test-commit",
+          createdAt: "2026-12-18T12:00:00.000Z",
+        });
       } else {
         await createContentRevisionApplication({
           siteDefinition: referenceSiteDefinition,

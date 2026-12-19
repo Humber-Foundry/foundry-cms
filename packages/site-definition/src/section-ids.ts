@@ -61,10 +61,10 @@ export function requireUniqueSectionIds(definition: SiteDefinition): void {
  * It throws `RepeatedSectionIdError` when a section id is used more than
  * once, so the Owner still reads which id and which pages to fix (ADR-0072).
  * It returns false, and does not throw, for any other fault. Such a fault is
- * a shape fault, and each caller refuses it in its own words: publish
- * refuses it later through the site definition check (isDefinition) as
- * `revision_stale` (#459). A write refuses it at once as a stale draft
- * (#481). It returns true when every section id is used once.
+ * a shape fault. Each caller refuses it with its own existing refusal.
+ * Publish refuses it later, through the site definition check
+ * (isDefinition), as `revision_stale` (#459). A write refuses it at once as
+ * a stale draft (#481). It returns true when every section id is used once.
  */
 export function requireUniqueSectionIdsIfReadable(
   definition: SiteDefinition,

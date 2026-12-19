@@ -6,7 +6,6 @@ import {
   createContentRevisionApplication,
   createContentWorkspaceId,
   createInMemoryContentRevisionStore,
-  sha256CanonicalJson,
   type ContentRevisionStore,
 } from "@humber-foundry/application";
 import { referenceSiteDefinition } from "@humber-foundry/site-definition";
@@ -14,6 +13,7 @@ import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 import { createD1ContentRevisionStore } from "./d1-content-revision-store";
 import { withLegacyHomeShape } from "./test-support/legacy-site-definition-shape";
 import { useMigratedTestDatabase } from "./test-support/migrated-test-database";
+import { insertOldShapeDraftRows } from "./test-support/old-shape-draft-rows";
 
 // A stored draft in the pre-1.7.0 `home` shape, with the current schema,
 // renderer and production base, has no `pages` list. A save and a photo save
@@ -114,52 +114,14 @@ function d1Stores(): Stores {
   return {
     content: () => createD1ContentRevisionStore(database, siteId, workspaceId),
     async seed() {
-      // The D1 store cannot create a workspace from the old shape: its
-      // initialize reads the photo references of every page in the `pages`
-      // list (prepareMediaReferences), and the old shape has no such list.
-      // So only the two rows a read needs are written, as an older release
-      // left them.
-      const contentHash = await sha256CanonicalJson(oldShapeDraft);
-      const schemaVersion = referenceSiteDefinition.schemaVersion;
-      await database.batch([
-        database
-          .prepare(
-            `INSERT INTO content_workspaces (
-               workspace_id, site_id, owner_actor_id, production_base,
-               schema_version, renderer_version, current_revision,
-               current_content_hash, lifecycle, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, 'open', ?8, ?8)`,
-          )
-          .bind(
-            workspaceId,
-            siteId,
-            actorId,
-            productionBase,
-            schemaVersion,
-            rendererVersion,
-            contentHash,
-            createdAt,
-          ),
-        database
-          .prepare(
-            `INSERT INTO content_revisions (
-               workspace_id, revision, definition_json, content_hash,
-               schema_version, renderer_version, production_base,
-               request_hash, created_at, created_by
-             ) VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
-          )
-          .bind(
-            workspaceId,
-            JSON.stringify(oldShapeDraft),
-            contentHash,
-            schemaVersion,
-            rendererVersion,
-            productionBase,
-            "old-shape-request-hash",
-            createdAt,
-            "system:published-base",
-          ),
-      ]);
+      await insertOldShapeDraftRows(database, {
+        workspaceId,
+        siteId,
+        ownerActorId: actorId,
+        productionBase,
+        rendererVersion,
+        createdAt,
+      });
     },
     async rowCounts() {
       const counts: Record<string, number> = {};

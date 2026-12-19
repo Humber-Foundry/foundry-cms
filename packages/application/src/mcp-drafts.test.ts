@@ -5558,6 +5558,55 @@ describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", ()
     expect(opened.fixtureValue.mediaCalls).not.toContain("placeMediaOccurrence");
   });
 
+  it("refuses the replay of an earlier foundry.media.place as stale when the draft now has the old shape", async () => {
+    // The replay of a placement that succeeded reads the page of the current
+    // draft to name the placed photo. If the stored draft now has the old
+    // shape, that read must be refused as stale, not fail with a TypeError.
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const principalValue = fixtureValue.activePrincipal;
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        principalValue,
+        { expectedRevision: 0, idempotencyKey: "open-old-shape-replay" },
+        context,
+      ),
+    );
+    const request = {
+      workspaceId,
+      expectedRevision: 0,
+      idempotencyKey: "old-shape-media-replay-1",
+      pageId: homePage(referenceSiteDefinition).id,
+      slot: "hero",
+      assetId: "asset_open_day",
+    } as const;
+    await fixtureValue.application.placeMedia(principalValue, request, context);
+    const placements = [...fixtureValue.placements];
+    // The revision the replay names is still stored. Only the current draft
+    // is read in the old shape.
+    const placedDraft = fixtureValue.workspaces.get(workspaceId)!;
+    const placedCurrent = await placedDraft.queries.getCurrent();
+    fixtureValue.workspaces.set(workspaceId, {
+      ...placedDraft,
+      queries: {
+        ...placedDraft.queries,
+        async getCurrent() {
+          return {
+            ...placedCurrent,
+            definition: olderShape(placedCurrent.definition),
+          };
+        },
+      },
+    });
+
+    await expect(
+      fixtureValue.application.placeMedia(principalValue, request, context),
+    ).rejects.toMatchObject({
+      code: "STALE_REVISION",
+      reason: mcpDraftBaseOutdatedReason,
+    });
+    expect(fixtureValue.placements).toEqual(placements);
+  });
+
   it("refuses foundry.preview.prepare as stale and prepares no preview", async () => {
     const opened = await oldShapeDraft("old-shape-preview");
 
