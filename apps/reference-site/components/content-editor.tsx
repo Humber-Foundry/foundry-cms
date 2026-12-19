@@ -146,6 +146,7 @@ import {
   publicationLabels,
   type PublicationRecord,
 } from "./publication-history";
+import { PageFieldChangedElsewhere } from "./page-field-changed-elsewhere";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
@@ -1742,43 +1743,67 @@ export function ContentEditor({
   }
 
   /**
-   * One field edit. `drawInPlace` is for an edit the owner types in the page
-   * field list beside the canvas: the canvas takes the new draft in place, so
-   * the field keeps the caret (#490). Other edits, such as recovery and "Use
-   * my value", build the canvas again.
+   * Sends one field edit to the draft. Returns the new draft, or `null` when
+   * the edit is refused. The new draft is the one the reducer stores: the
+   * reducer's edit step calls the same `updateEditableSiteField` with the
+   * same arguments.
+   *
+   * `drawInPlace` is for an edit the owner types in the page field list
+   * beside the canvas: the canvas takes the new draft in place, so the field
+   * keeps the caret (#490). Other edits, such as recovery and "Use my
+   * value", build the canvas again.
    */
-  function edit(edit: SiteDefinitionEdit, drawInPlace = false): boolean {
+  function edit(
+    edit: SiteDefinitionEdit,
+    drawInPlace = false,
+  ): SiteDefinition | null {
     if (!editsAreAccepted()) {
-      return false;
+      return null;
     }
     // The same check the reducer makes. With the registry, "Use my value"
     // can put back the text of a registered section (#343).
-    if (
-      updateEditableSiteField(
-        state.workingDefinition,
-        edit,
-        installedPageComponentRegistry,
-      ) === null
-    ) {
-      return false;
+    const edited = updateEditableSiteField(
+      state.workingDefinition,
+      edit,
+      installedPageComponentRegistry,
+    );
+    if (edited === null) {
+      return null;
     }
     discardEvidenceForChangedDraft();
     dispatch({ type: "edit", ...edit, ...(drawInPlace ? { drawInPlace } : {}) });
-    return true;
+    return edited;
   }
 
   /**
    * An edit from the field list. In another language, a text field writes
    * its translation; a shared field, such as a link, writes the field for
    * every language (spec #291 section 4.6).
+   *
+   * Returns the text the draft stores for the field, as the field list
+   * shows it, or `null` when the edit is refused. A field's write step can
+   * store a tidied copy of the text sent (#441). The text is read from the
+   * new draft the same way the field list reads it (`viewFields`).
    */
-  function editInView(fieldEdit: SiteDefinitionEdit): boolean {
-    return edit(
+  function editInView(fieldEdit: SiteDefinitionEdit): string | null {
+    const edited = edit(
       inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
         ? fieldEdit
         : { ...fieldEdit, language },
       true,
     );
+    if (edited === null) {
+      return null;
+    }
+    const view = editorLanguageView(
+      edited,
+      language,
+      installedPageComponentRegistry,
+    ).definition;
+    const stored = listEditableSiteFields(view).find(
+      (field) => field.path === fieldEdit.path,
+    )?.value;
+    return typeof stored === "string" ? stored : null;
   }
 
   /**
@@ -2214,7 +2239,7 @@ export function ContentEditor({
         discardEvidenceForChangedDraft();
         dispatchRecoveredEdit(conflict, recovered);
       } else {
-        if (!edit(conflict)) {
+        if (edit(conflict) === null) {
           setMessage(
             "That recovered value no longer fits the current Site Definition. It remains preserved until you keep the latest value.",
           );
@@ -3204,7 +3229,11 @@ function EditorFieldGroups({
   workingFields: ReadonlyArray<EditableSiteField>;
   errors: Readonly<Record<string, string>>;
   editorLocked: boolean;
-  edit(edit: SiteDefinitionEdit): void;
+  /**
+   * Sends one field edit. Returns the text the draft stores for the field,
+   * or `null` when the edit is refused.
+   */
+  edit(edit: SiteDefinitionEdit): string | null;
   updateRichTextValidation(source: string, invalid: boolean): void;
   /** Fields with no translation in the language shown. */
   missingPaths?: ReadonlySet<string>;
@@ -3439,7 +3468,20 @@ function EditorFieldGroups({
                   );
                 }
                 const FieldWrapper = hasCheck ? "div" : "label";
-                return (
+                const editText = (value: string) =>
+                  edit({
+                    path: field.path,
+                    format: "plainText",
+                    value,
+                  });
+                // `shownValue` is the text the field shows. A text field
+                // shows the text that `PageFieldChangedElsewhere` gives it,
+                // so another tab's save does not change it under the caret
+                // (#441).
+                const renderField = (
+                  shownValue: string,
+                  onTextChange: (value: string) => void,
+                ) => (
                   <FieldWrapper
                     key={field.path}
                     {...highlightProps(field.path)}
@@ -3462,18 +3504,12 @@ function EditorFieldGroups({
                     {field.siteHrefTargets !== undefined ? (
                       <SiteHrefField
                         id={`${field.path}-field`}
-                        value={field.value}
+                        value={shownValue}
                         targets={field.siteHrefTargets}
                         disabled={editorLocked}
                         invalid={Boolean(errors[field.path])}
                         describedBy={fieldDescribedBy}
-                        onChange={(value) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value,
-                          })
-                        }
+                        onChange={onTextChange}
                       />
                     ) : field.values !== undefined ? (
                       <select
@@ -3504,15 +3540,11 @@ function EditorFieldGroups({
                         {...missingNaming}
                         className="editor-field-textarea"
                         disabled={editorLocked}
-                        value={field.value}
+                        value={shownValue}
                         aria-invalid={Boolean(errors[field.path])}
                         aria-describedby={fieldDescribedBy}
                         onChange={(event) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value: event.target.value,
-                          })
+                          onTextChange(event.target.value)
                         }
                       />
                     ) : (
@@ -3520,20 +3552,34 @@ function EditorFieldGroups({
                         id={inputId}
                         {...missingNaming}
                         disabled={editorLocked}
-                        value={field.value}
+                        value={shownValue}
                         aria-invalid={Boolean(errors[field.path])}
                         aria-describedby={fieldDescribedBy}
                         onChange={(event) =>
-                          edit({
-                            path: field.path,
-                            format: "plainText",
-                            value: event.target.value,
-                          })
+                          onTextChange(event.target.value)
                         }
                       />
                     )}
                     {fieldError}
                   </FieldWrapper>
+                );
+                // A choice from a list is not text: it shows the draft's
+                // value at once.
+                if (
+                  field.siteHrefTargets === undefined &&
+                  field.values !== undefined
+                ) {
+                  return renderField(field.value, editText);
+                }
+                return (
+                  <PageFieldChangedElsewhere
+                    key={field.path}
+                    value={field.value}
+                    locked={editorLocked}
+                    onChange={editText}
+                  >
+                    {(text) => renderField(text.value, text.onChange)}
+                  </PageFieldChangedElsewhere>
                 );
               })}
             </div>
