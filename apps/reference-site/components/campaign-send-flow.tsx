@@ -118,7 +118,18 @@ export function CampaignSendFlow({
   const tested = testCoversCurrentEmail(report);
   const confirmed = testConfirmed(report);
   const isOwner = role === "owner";
-  const { authorization, schedule, sendOperation } = report.bulkState;
+  const { authorization, schedule } = report.bulkState;
+  // A send that never reached the email provider, made under an approval
+  // that is no longer the current one, does not hold this step. The Owner
+  // tests, approves and sends again, and a new send replaces it (#440). Its
+  // reason stays on screen as one line above the send controls.
+  const reportedSendOperation = report.bulkState.sendOperation;
+  const sendOperation =
+    reportedSendOperation?.canSendAgain === true ? null : reportedSendOperation;
+  const replacedSendReason =
+    reportedSendOperation?.canSendAgain === true
+      ? reportedSendOperation.ownerReason
+      : null;
   const testRecipientIds =
     report.testRecipients.yours === null
       ? report.testRecipients.ids
@@ -457,6 +468,9 @@ export function CampaignSendFlow({
               Only the site owner can start, change or call off a send.
             </p>
           ) : null}
+          {replacedSendReason === null ? null : (
+            <p className="send-step-reason">{replacedSendReason}</p>
+          )}
           {sendOperation !== null ? (
             <div className="send-step-outcome">
               {sendOperation.detail === null ? null : (
