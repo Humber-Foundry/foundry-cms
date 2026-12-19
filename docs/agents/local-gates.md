@@ -47,6 +47,7 @@ Rules for the browser checks:
   sets `FOUNDRY_BROWSER_TEST_DEV_CACHE=off`, which turns off the Turbopack dev
   cache, so every server starts with no saved cache (#404). Plain
   `npm run dev` does not set it and keeps the cache.
+- `test:browser` fails if the run writes the Turbopack dev cache (#455).
 
 ## Heavy-run queue on a shared machine
 
