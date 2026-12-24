@@ -1583,3 +1583,89 @@ describe("an older recovery record whose save attempt sends a blank body (#516)"
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+/**
+ * Issue #516: a recovered blank body, when another tab saved a different
+ * body. The body is a conflict, as a recovered blank page name is (#487):
+ * the Owner sees it, "Use my value" is refused and the conflict stays, and
+ * "Keep latest" ends it. The editor sends no blank body. This guards the
+ * behaviour the editor already had.
+ */
+describe.each([
+  { languageName: "English", language: undefined },
+  { languageName: "French", language: "fr" },
+])("a recovered blank body that another tab changed, in $languageName (#516)", ({ language }) => {
+  it("shows the conflict, keeps it when 'Use my value' gives back the blank body, and ends it with 'Keep latest'", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = `workspace_registered_blank_body_conflict_${language ?? "en"}`;
+    await clearContentEditorOutbox(workspaceId);
+    const callToAction = callToActionOf(installedSiteDefinition);
+    const bodyPath = `${callToAction.id}.body`;
+    const otherTabBody = createRichTextDocumentFromPlainText("A body saved in another tab");
+    // The draft holds the other tab's body. The record's base is the body
+    // before it.
+    const startDraft: SiteDefinition =
+      language === undefined
+        ? {
+            ...installedSiteDefinition,
+            pages: installedSiteDefinition.pages.map((candidate) => ({
+              ...candidate,
+              sections: candidate.sections.map((section) =>
+                section.id === callToAction.id && section.type === "callToAction"
+                  ? { ...section, body: otherTabBody }
+                  : section,
+              ),
+            })),
+          }
+        : setTranslation(siteWithFrenchBody(), "fr", bodyPath, otherTabBody, registry);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        {
+          path: bodyPath,
+          format: "richText",
+          ...(language === undefined ? {} : { language }),
+          baseValue: serializeRichTextDocument(
+            language === undefined
+              ? callToAction.body
+              : createRichTextDocumentFromPlainText(frenchBodyWords),
+          ),
+          value: blankOf(callToAction.body),
+        },
+      ],
+    });
+
+    const route = fakeRevisionsRoute(startDraft, 3);
+    const reopened = mount(workspaceId, startDraft, 3);
+    const bodyConflict = () =>
+      [...reopened.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (row) => row.querySelector("code")?.textContent === bodyPath,
+      );
+    await waitWithinLimit(note, () => bodyConflict() !== undefined, "the conflict on the body");
+    if (language !== undefined) {
+      expect(bodyConflict()!.textContent, "the language of the conflict").toContain("French");
+    }
+
+    await userEvent.click(buttonNamed(bodyConflict()!, "Use my value")!);
+    await waitWithinLimit(
+      note,
+      () =>
+        reopened.host.textContent?.includes(
+          "That recovered value no longer fits the current Site Definition. It remains preserved until you keep the latest value.",
+        ) === true,
+      "the message that the recovered body is not used",
+    );
+    expect(bodyConflict(), "the conflict on the body after 'Use my value'").toBeDefined();
+    // The editor saves nothing while a conflict is open.
+    expect(route.saves, "the saves while the conflict is open").toHaveLength(0);
+
+    await userEvent.click(buttonNamed(bodyConflict()!, "Keep latest")!);
+    await waitWithinLimit(note, () => bodyConflict() === undefined, "the conflict to be settled by 'Keep latest'");
+    expect(
+      route.saves.filter(({ edits }) => edits.some(({ path }) => path === bodyPath)),
+      "the saves of the body",
+    ).toHaveLength(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
