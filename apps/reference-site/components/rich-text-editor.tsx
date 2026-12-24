@@ -221,7 +221,10 @@ export function RichTextEditor({
     editor?.setEditable(!disabled);
   }, [disabled, editor]);
 
-  useEffect(() => {
+  // A layout effect, so that aria-invalid and the field's message reach the
+  // page in the same step (#516). TipTap's own option update runs later in
+  // the same commit with the same values, so it does not undo this.
+  useLayoutEffect(() => {
     if (editor === null) {
       return;
     }
