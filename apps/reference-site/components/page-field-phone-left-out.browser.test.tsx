@@ -150,6 +150,9 @@ describe("a value a merge left out, on a phone (#525)", () => {
       await userEvent.click(one(host, ".editor-side-done"));
       await waitFor(() => !onScreen(one(host, ".editor-side-done")), "the closed panel sheet");
     };
+    // Menu's sheet slides up for 0.18 s when it closes; this waits for the end.
+    const menuClosed = () =>
+      waitFor(() => one(host, ".editor-controls").getBoundingClientRect().bottom <= 0, "the closed Menu sheet");
 
     // The Owner opens Menu and chooses Edit.
     await userEvent.click(menu());
@@ -181,6 +184,8 @@ describe("a value a merge left out, on a phone (#525)", () => {
     // The panel is closed: the status line names the value, and the Owner
     // sees it after opening Menu.
     await waitFor(() => statusSentences(host).join("|") === sentence, "the sentence in the status line");
+    // "Page options" closed Menu when the panel opened.
+    await menuClosed();
     expect(onScreen(statusLine())).toBe(false);
     await userEvent.click(menu());
     await waitFor(() => onScreen(one(host, "[data-merge-not-saved]")), "the status line on screen after Menu opens");
@@ -206,7 +211,7 @@ describe("a value a merge left out, on a phone (#525)", () => {
     expect(input().value).toBe("team");
     expect(statusSentences(host)).toEqual([]);
     // "Page options" closes Menu, and its sheet slides up and away.
-    await waitFor(() => one(host, ".editor-controls").getBoundingClientRect().bottom <= 0, "the closed Menu sheet");
+    await menuClosed();
     expect(onScreen(statusLine())).toBe(false);
 
     // Closing and opening the panel changes nothing at the field.
