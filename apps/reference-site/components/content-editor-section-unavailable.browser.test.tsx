@@ -29,6 +29,7 @@ import {
   readContentEditorOutbox,
 } from "../src/content-editor-outbox";
 import { listEditorPages } from "../src/editor-page-selection";
+import { waitFor } from "../src/test-support/wait-for";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
@@ -227,14 +228,6 @@ function mount(
   const entry = { host, root, uncaught };
   mounted.push(entry);
   return entry;
-}
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let index = 0; index < 250; index += 1) {
-    if (check()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 function canvasDocument(host: HTMLElement): Document | null {
