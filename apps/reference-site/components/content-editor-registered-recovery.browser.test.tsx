@@ -1107,9 +1107,8 @@ describe.each([
       while (performance.now() - start < recoveryWaitLimitMs) {
         if (await check()) {
           const passed =
-            `[#516 R1 ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms ` +
+            `[#516 ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms ` +
             `(${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount)`;
-          console.log(passed);
           await note(passed);
           return;
         }

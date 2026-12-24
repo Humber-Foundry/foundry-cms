@@ -504,7 +504,7 @@ describe("a required rich text with no visible text (#516)", () => {
           },
         ],
       },
-    } as SiteDefinition;
+    };
   }
 
   // A serialized rich text, checked by the package, as the editor sends it.
