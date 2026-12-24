@@ -351,14 +351,33 @@ export function sidePanelTextControl(
   return control;
 }
 
+/** A canvas text, a control, a link or an image: not a plain part of a section. */
+const notPlainPart =
+  "[data-inline-edit], a, button, input, textarea, select, label, img, svg, video, [role], [contenteditable]";
+
+/**
+ * True when `element` is a plain part of `section`: no canvas text, control,
+ * link or image holds it, between it and the section.
+ */
+function isPlainPart(element: Element, section: Element): boolean {
+  const holder = element.closest(notPlainPart);
+  return holder === null || holder === section || !section.contains(holder);
+}
+
 /**
  * Selects a section the way the Owner does: a real click on a part of the
  * section that is not a canvas text. Then it waits until the side panel
  * shows the field `panelPath` of that section.
  *
  * In the canvas, Puck turns off pointer events inside a section, except for
- * canvas texts and other controls. So the click point must hit the section
- * element itself, and nothing in it (#488).
+ * canvas texts and other controls. So the helper first looks for a point
+ * that hits the section element itself (#488). Some sections have no such
+ * point, because their parts cover all of the section. Then it takes a
+ * point that hits a plain part inside the section: not a canvas text, a
+ * control, a link or an image, and not a part of another section. The click
+ * goes to that part, and Puck's own click handler selects the section, as
+ * for the Owner's click. When no point is found, it throws an error that
+ * names the section and says what each point hit.
  */
 export async function selectSectionByClick(
   host: HTMLElement,
@@ -388,15 +407,32 @@ export async function selectSectionByClick(
       ]);
     }
   }
-  const point = points.find(([x, y]) => {
-    const hit = canvas.elementFromPoint(x, y);
-    return (
-      hit === section &&
-      hit.closest("[data-puck-overlay-portal], [data-inline-edit]") === null
-    );
-  });
-  if (point === undefined) throw new Error(`no part of ${sectionId} to click`);
-  const [x, y] = point;
+  const hits = points.map(([x, y]) => ({ x, y, hit: canvas.elementFromPoint(x, y) }));
+  const onSection = hits.find(
+    ({ hit }) => hit === section && hit.closest("[data-puck-overlay-portal], [data-inline-edit]") === null,
+  );
+  const insideSection = hits.find(
+    ({ hit }) =>
+      hit !== null &&
+      hit !== section &&
+      section.contains(hit) &&
+      hit.closest("[data-puck-component]") === section &&
+      isPlainPart(hit, section),
+  );
+  const found = onSection ?? insideSection;
+  if (found === undefined) {
+    const seen = [
+      ...new Set(
+        hits.map(({ hit }) =>
+          hit === null
+            ? "nothing"
+            : `${hit.tagName.toLowerCase()}${hit.getAttribute("class") ? `.${hit.getAttribute("class")!.split(" ")[0]}` : ""}`,
+        ),
+      ),
+    ];
+    throw new Error(`no part of ${sectionId} to click; the points hit: ${seen.join(", ")}`);
+  }
+  const { x, y } = found;
   await userEvent.click(section, { position: { x: x - box.left, y: y - box.top } });
   await waitFor(
     () =>

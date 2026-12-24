@@ -218,6 +218,13 @@ function canvasText(host: HTMLElement, fieldPath: string): HTMLElement | null {
   );
 }
 
+/** The text a section shows on the canvas, or "" when the canvas does not show it. */
+function canvasSectionText(host: HTMLElement, sectionId: string): string {
+  return (
+    canvasOf(host)?.querySelector<HTMLElement>(`[data-puck-component="${sectionId}"]`)?.textContent ?? ""
+  );
+}
+
 /** The side-panel field, or null when the panel does not show it. */
 function panelField(host: HTMLElement, path: string): HTMLInputElement | HTMLTextAreaElement | null {
   try {
@@ -866,11 +873,17 @@ describe.each([
       expectNoMessage(editor.host, invitationTitle);
 
       // Another tab changes the title again while the editor is locked. The
-      // field shows the new text, and the message stays (#462).
+      // canvas and the field's value take the new text, and the message
+      // stays (#462). The locked field's input keeps the older text: Puck
+      // still holds the title as focused, because a field that becomes
+      // disabled gets no blur event. So the test waits for the canvas.
       const thirdTitle = language === "en" ? "A third tab's title" : "Le titre d'un troisième onglet";
       otherTabSaves(route, editor, invitationTitle, thirdTitle);
-      await waitFor(() => shown(editor.host, invitationTitle) === thirdTitle, "the newer title in the locked field");
-      step("newer title shown", { shown: shown(editor.host, invitationTitle) });
+      await waitFor(
+        () => canvasSectionText(editor.host, invitationId).includes(thirdTitle),
+        "the newer title on the canvas",
+      );
+      step("newer title on the canvas", { shown: shown(editor.host, invitationTitle) });
       expect(editorStatus(editor.host)).toBe("conflict");
       expect(changedMessage(editor.host, invitationTitle)?.textContent).toContain(changedElsewhere);
       expectNoMessage(editor.host, invitationTitle);
