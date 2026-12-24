@@ -31,5 +31,8 @@ A test that puts the focus in a rich-text body uses `clickRichText` or `focusRic
 - After select all, ProseMirror leaves the arrow keys to the browser and learns of the move only from selectionchange. Any selection write in between (the focus timer, a changed aria attribute, a lock and unlock) loses the move.
 - A plain re-render with the same attributes does not write the selection.
 - A body inside the canvas frame is drawn from the test page by a React portal, so its ProseMirror uses the test page's timers.
+- In the proof test, the release of the held timers must not look at the helper. A release on a helper mark fails when the helper sets no timer, and passes when the helper sets one but does not wait for it. The release comes when the keys moved the caret, or 1 s after the focus with no key, on the real timer.
+- A wait limited only by animation frames can run past the test's limit on a busy machine (seen once; slow frames are the likely cause, not proven). Give it a clock limit too, so it ends at its own name.
+- While the proof test holds the timers, the pause between tries of `waitFor` is held too. So a helper whose selection check needs a second try waits for the release, even without its own timer wait.
 
 In the code: apps/reference-site/src/test-support/rich-text-focus.ts; the proof in components/rich-text-focus.browser.test.tsx. prosemirror-view `handlers.focus` sets the timer.

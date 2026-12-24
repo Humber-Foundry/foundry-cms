@@ -1,7 +1,7 @@
 import type { EditorView } from "@tiptap/pm/view";
 import { userEvent } from "vitest/browser";
 
-import { waitFor } from "./page-field-harness";
+import { waitFor } from "./wait-for";
 
 /**
  * Puts the focus in a rich-text body and waits until ProseMirror has taken
@@ -36,12 +36,6 @@ import { waitFor } from "./page-field-harness";
 /** ProseMirror's focus timer delay (prosemirror-view, `handlers.focus`). */
 const focusTimerDelay = 20;
 
-/**
- * Marks the callback of the helper's own timer, so a test that holds the
- * page's timers can tell it from every other timer (#505).
- */
-export const helperFocusTimerMark = Symbol("the rich-text focus helper's timer");
-
 type RichTextBody = HTMLElement & { editor?: { view: EditorView } };
 
 function viewOf(body: HTMLElement): EditorView {
@@ -68,10 +62,7 @@ function selectionsAgree(body: HTMLElement): boolean {
 
 async function untilProseMirrorTookTheFocus(body: HTMLElement): Promise<void> {
   // Set after the focus, so it runs after ProseMirror's focus timer.
-  await new Promise<void>((resolve) => {
-    const afterFocusTimer = Object.assign(() => resolve(), { [helperFocusTimerMark]: true });
-    globalThis.setTimeout(afterFocusTimer, focusTimerDelay);
-  });
+  await new Promise<void>((resolve) => globalThis.setTimeout(resolve, focusTimerDelay));
   await waitFor(() => selectionsAgree(body), "ProseMirror's selection to be the page's selection");
 }
 
