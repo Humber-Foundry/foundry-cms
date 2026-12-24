@@ -119,12 +119,20 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   let revision = 2;
   // The body of every save that reached the route, in order.
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
+  // For each save in `bodies`, at the same index: when it reached the
+  // route, in milliseconds since the page loaded (`performance.now()`).
+  const arrivedAt: number[] = [];
   // For each save in `bodies`, at the same index: the field paths whose
   // default-language text its compositions change, compared with the stored
   // draft just before the route applies the save, or the errors when the
   // route could not apply its compositions. A save that the route did not
   // apply (a conflict) changes nothing.
   const compositionCounts: Array<CompositionCount> = [];
+  // For each save in `bodies`, at the same index: the same count made when
+  // the save reaches the route, against the stored draft at that time. A
+  // held save and a save refused with a conflict have it too, so a test can
+  // count what a save carried before its answer (#506).
+  const arrivedCounts: Array<CompositionCount> = [];
   // How many saves the route refused with field errors (422).
   let fieldRefusals = 0;
   let refuseNextWithConflict = false;
@@ -152,6 +160,10 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
+        arrivedAt.push(Math.round(performance.now()));
+        arrivedCounts.push(
+          countCompositions(stored, body, applySaveCompositions(stored, body, registry), registry),
+        );
         const index = compositionCounts.length;
         compositionCounts.push(noCompositionCount);
         if (hold !== null) await hold;
@@ -199,6 +211,16 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
      * route refused its compositions.
      */
     compositionCounts: () => compositionCounts,
+    /**
+     * For each save in `bodies`, at the same index: the same count, made
+     * when the save reached the route. A held save and a conflict have one.
+     */
+    arrivedCounts: () => arrivedCounts,
+    /**
+     * For each save in `bodies`, at the same index: when it reached the
+     * route, in milliseconds since the page loaded.
+     */
+    arrivedAt: () => arrivedAt,
     /** How many saves the route refused with field errors (422). */
     fieldRefusals: () => fieldRefusals,
     /** Another tab saves: the stored draft moves on by one revision. */
@@ -231,7 +253,8 @@ const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }>
 
 /**
  * Mounts the editor in one language, on `pageId` (the home page when it is
- * not given). `receive` passes in a newer revision head, as the dashboard
+ * not given). The language can be the site's default language or another
+ * language of the site. `receive` passes in a newer revision head, as the dashboard
  * does when another tab saves.
  */
 export function mount(
@@ -255,7 +278,11 @@ export function mount(
     selectedPageId: pageId,
     pages: listEditorPages(definition),
     initialStale: false,
-    ...(language === "fr" ? { selectedLanguage: "fr" } : {}),
+    // The editor opens in the site's default language unless it is told
+    // another one.
+    ...(language !== definition.site.languages.default
+      ? { selectedLanguage: language }
+      : {}),
   };
   flushSync(() => root.render(createElement(ContentEditor, props)));
   mounted.push({ host, root });
@@ -333,6 +360,116 @@ export function sidePanelTextControl(
   return control;
 }
 
+/** A canvas text, a control, a link or an image: not a plain part of a section. */
+const notPlainPart =
+  "[data-inline-edit], a, button, input, textarea, select, label, img, svg, video, [role], [contenteditable]";
+
+/**
+ * True when `element` is a plain part of `section`: no canvas text, control,
+ * link or image holds it, between it and the section.
+ */
+function isPlainPart(element: Element, section: Element): boolean {
+  const holder = element.closest(notPlainPart);
+  return holder === null || holder === section || !section.contains(holder);
+}
+
+/**
+ * Selects a section the way the Owner does: a real click on a part of the
+ * section that is not a canvas text. Then it waits until the side panel
+ * shows the field `panelPath` of that section. A section whose texts are
+ * all edited on the canvas has no such field: for it, a test gives `ready`,
+ * a check that the side panel shows the section, and `panelPath` only names
+ * what the wait is for.
+ *
+ * In the canvas, Puck turns off pointer events inside a section, except for
+ * canvas texts and other controls. So the helper first looks for a point
+ * that hits the section element itself (#488). Some sections have no such
+ * point, because their parts cover all of the section. Then it takes a
+ * point that hits a plain part inside the section: not a canvas text, a
+ * control, a link or an image, and not a part of another section. The click
+ * goes to that part, and Puck's own click handler selects the section, as
+ * for the Owner's click. When no point is found, it throws an error that
+ * names the section and says what each point hit.
+ */
+export async function selectSectionByClick(
+  host: HTMLElement,
+  sectionId: string,
+  panelPath: string,
+  ready?: () => boolean,
+): Promise<void> {
+  const canvas = host.querySelector("iframe")?.contentDocument;
+  const section = canvas?.querySelector<HTMLElement>(`[data-puck-component="${sectionId}"]`);
+  if (canvas === null || canvas === undefined || section === null || section === undefined) {
+    throw new Error(`no section ${sectionId} in the canvas`);
+  }
+  const view = canvas.defaultView;
+  if (view === null) throw new Error("no canvas window");
+  // The canvas page scrolls smoothly (globals.css), so a plain scroll is
+  // still moving when the box is read. Scroll the canvas's own document at
+  // once, then wait until the section's box is inside the canvas's view.
+  section.scrollIntoView({ block: "center", behavior: "instant" });
+  await waitFor(() => {
+    const shown = section.getBoundingClientRect();
+    return (
+      view.innerHeight > 0 &&
+      shown.top < view.innerHeight &&
+      shown.bottom > 0 &&
+      shown.left < view.innerWidth &&
+      shown.right > 0
+    );
+  }, `the section ${sectionId} inside the canvas's view`);
+  const box = section.getBoundingClientRect();
+  const top = Math.max(box.top, 0);
+  const bottom = Math.min(box.bottom, view.innerHeight);
+  const left = Math.max(box.left, 0);
+  const right = Math.min(box.right, view.innerWidth);
+  // Points on a grid inside the part of the section that shows.
+  const points: Array<readonly [number, number]> = [];
+  for (let row = 1; row < 10; row += 1) {
+    for (let column = 1; column < 10; column += 1) {
+      points.push([
+        left + ((right - left) * column) / 10,
+        top + ((bottom - top) * row) / 10,
+      ]);
+    }
+  }
+  const hits = points.map(([x, y]) => ({ x, y, hit: canvas.elementFromPoint(x, y) }));
+  const onSection = hits.find(
+    ({ hit }) => hit === section && hit.closest("[data-puck-overlay-portal], [data-inline-edit]") === null,
+  );
+  const insideSection = hits.find(
+    ({ hit }) =>
+      hit !== null &&
+      hit !== section &&
+      section.contains(hit) &&
+      hit.closest("[data-puck-component]") === section &&
+      isPlainPart(hit, section),
+  );
+  const found = onSection ?? insideSection;
+  if (found === undefined) {
+    const seen = [
+      ...new Set(
+        hits.map(({ hit }) =>
+          hit === null
+            ? "nothing"
+            : `${hit.tagName.toLowerCase()}${hit.getAttribute("class") ? `.${hit.getAttribute("class")!.split(" ")[0]}` : ""}`,
+        ),
+      ),
+    ];
+    throw new Error(`no part of ${sectionId} to click; the points hit: ${seen.join(", ")}`);
+  }
+  const { x, y } = found;
+  await userEvent.click(section, { position: { x: x - box.left, y: y - box.top } });
+  await waitFor(
+    ready ??
+      (() =>
+        host.querySelector(
+          `.editor-side [data-field-path="${panelPath}"] input, .editor-side [data-field-path="${panelPath}"] textarea`,
+        ) !== null),
+    ready === undefined ? `the side panel field ${panelPath}` : `the side panel of ${sectionId}: ${panelPath}`,
+  );
+}
+
 /**
  * Counts the saves of `path` since `mark` (an index into the route's save
  * bodies). Autosave sends every unsaved change of the draft in one save, so
@@ -375,7 +512,69 @@ export async function savesOfPathSince(
       ? "the control save of the second navigation label"
       : `the control save of ${controlField}`,
   );
-  const counts = route.compositionCounts();
+  return savesOfPathSoFar(route, mark, path);
+}
+
+/**
+ * The saves of `path` since `mark` that `savesOfPathSoFar` counts, each with
+ * its place in the route's list, when it reached the route, its edits of
+ * `path` (the language and the text), and the default-language text its
+ * compositions give `path`. A translation travels as an edit, so it is in
+ * `edits`. A test puts this in the message of a count's assert, so a wrong
+ * count shows what was saved, and when.
+ */
+export function savesOfPathDetails(
+  route: FakeRevisionsRoute,
+  mark: number,
+  path: string,
+  { when = "applied" }: Readonly<{ when?: "applied" | "arrived" }> = {},
+): Array<
+  Readonly<{
+    save: number;
+    ms: number | undefined;
+    edits: unknown[];
+    byComposition: boolean;
+    compositionText: string | undefined;
+  }>
+> {
+  const counts = when === "applied" ? route.compositionCounts() : route.arrivedCounts();
+  const arrivedAt = route.arrivedAt();
+  return route
+    .bodies()
+    .map((edits, index) => ({
+      save: index,
+      ms: arrivedAt[index],
+      edits: edits
+        .filter((edit) => edit.path === path)
+        .map((edit) => ({ language: edit.language, value: edit.value })),
+      byComposition: counts[index]?.paths.has(path) === true,
+      compositionText: counts[index]?.texts.get(path),
+    }))
+    .slice(mark)
+    .filter(({ edits, byComposition }) => edits.length > 0 || byComposition);
+}
+
+/**
+ * Counts the saves of `path` since `mark` that reached the route so far,
+ * with no control save first. Use it where no save can still come, or with
+ * `when: "arrived"` while the route holds its answers.
+ *
+ * A save counts for `path` when one of its field edits names `path`, or
+ * when its compositions change the default-language text of `path`. By
+ * default the composition count is the one the route made when it applied
+ * the save, against the stored draft just before: a held save has no count
+ * until its answer, and a conflict has none. With `when: "arrived"` the
+ * count is the one the route made when the save reached it, so a held save
+ * and a conflict count too (#506). It throws when the route refused a
+ * composition of any save since `mark`.
+ */
+export function savesOfPathSoFar(
+  route: FakeRevisionsRoute,
+  mark: number,
+  path: string,
+  { when = "applied" }: Readonly<{ when?: "applied" | "arrived" }> = {},
+): number {
+  const counts = when === "applied" ? route.compositionCounts() : route.arrivedCounts();
   const saves = route
     .bodies()
     .map((edits, index) => ({ edits, composition: counts[index] }))
