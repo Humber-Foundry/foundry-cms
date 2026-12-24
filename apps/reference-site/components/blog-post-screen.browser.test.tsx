@@ -266,6 +266,13 @@ describe("one blog post's own screen", () => {
     );
   }
 
+  /** Puts `title` in the title box, as the Owner types it. */
+  async function typeTitle(title: string): Promise<void> {
+    const box = page.getByRole("textbox", { name: "Title", exact: true });
+    await userEvent.clear(box);
+    await userEvent.type(box, title);
+  }
+
   function titleInput(): HTMLInputElement {
     return document.querySelector<HTMLInputElement>('input[name="title"]')!;
   }
@@ -278,7 +285,7 @@ describe("one blog post's own screen", () => {
 
     expect(leaveIsWarned(), "no warning before the Owner types").toBe(false);
 
-    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await typeTitle("Tide notes at dawn");
 
     expect(titleInput().value).toBe("Tide notes at dawn");
     expect(leaveIsWarned(), "a warning while the title is not saved").toBe(true);
@@ -293,7 +300,7 @@ describe("one blog post's own screen", () => {
 
     render();
     await bodyEditorShown();
-    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await typeTitle("Tide notes at dawn");
     expect(leaveIsWarned(), "a warning before the save").toBe(true);
 
     // The accepted save loads this screen again. The load is stopped, so the
@@ -326,7 +333,7 @@ describe("one blog post's own screen", () => {
 
     render();
     await bodyEditorShown();
-    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await typeTitle("Tide notes at dawn");
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
 
     await waitForCheck(
@@ -351,7 +358,7 @@ describe("one blog post's own screen", () => {
 
     render();
     await bodyEditorShown();
-    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await typeTitle("Tide notes at dawn");
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
 
     await waitForCheck(
@@ -390,7 +397,7 @@ describe("one blog post's own screen", () => {
 
     render();
     await bodyEditorShown();
-    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await typeTitle("Tide notes at dawn");
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
 
     await waitForCheck(
