@@ -1292,29 +1292,6 @@ describe.each([
     step(`${action} card`, { index });
   }
 
-  /**
-   * Waits until the canvas draws `count` cards, each with an id that is not
-   * a number, and returns the ids. A card with no id in the editor shows its
-   * place instead, and a section the canvas cannot draw shows no cards.
-   */
-  async function canvasIdsOfCount(host: HTMLElement, count: number): Promise<string[]> {
-    await waitFor(() => {
-      const ids = canvasCardIds(host);
-      return ids.length === count && ids.every((id) => !/^\d+$/u.test(id));
-    }, `${count} cards with ids on the canvas`);
-    const ids = canvasCardIds(host);
-    step("card ids on the canvas", { ids });
-    return ids;
-  }
-
-  /** Waits until the stored draft has the cards `ids`, in this order. */
-  async function storedIdsBecome(route: FakeRevisionsRoute, ids: readonly string[]): Promise<void> {
-    await waitFor(
-      () => JSON.stringify(storedCardIds(route)) === JSON.stringify(ids),
-      `the stored card ids ${ids.join(", ")}`,
-    );
-  }
-
   describe("the id of a list item the Owner makes", () => {
     // A crash of the canvas is an uncaught error. Each test checks for one
     // right after each action that can crash it, so a crash fails at a
@@ -1341,6 +1318,46 @@ describe.each([
     /** Checks that no uncaught error came since the test started. */
     function expectNoUncaught(action: string): void {
       expect(uncaught, `uncaught errors after ${action}`).toEqual([]);
+    }
+
+    /**
+     * `waitFor`, with a check for uncaught errors at the start of each round.
+     * A crash can come in a later task than the action, so a wait fails at
+     * once, with a name, when one comes.
+     */
+    async function waitWithNoCrash(check: () => boolean, what: string): Promise<void> {
+      await waitFor(() => {
+        if (uncaught.length > 0) {
+          throw new Error(
+            `uncaught errors while waiting for ${what}: ${uncaught.map(String).join("; ")}`,
+          );
+        }
+        return check();
+      }, what);
+    }
+
+    /**
+     * Waits until the canvas draws `count` cards, each with an id that is
+     * not a number, and returns the ids. A card with no id in the editor
+     * shows its place instead, and a section the canvas cannot draw shows no
+     * cards.
+     */
+    async function canvasIdsOfCount(host: HTMLElement, count: number): Promise<string[]> {
+      await waitWithNoCrash(() => {
+        const ids = canvasCardIds(host);
+        return ids.length === count && ids.every((id) => !/^\d+$/u.test(id));
+      }, `${count} cards with ids on the canvas`);
+      const ids = canvasCardIds(host);
+      step("card ids on the canvas", { ids });
+      return ids;
+    }
+
+    /** Waits until the stored draft has the cards `ids`, in this order. */
+    async function storedIdsBecome(route: FakeRevisionsRoute, ids: readonly string[]): Promise<void> {
+      await waitWithNoCrash(
+        () => JSON.stringify(storedCardIds(route)) === JSON.stringify(ids),
+        `the stored card ids ${ids.join(", ")}`,
+      );
     }
 
     beforeEach(() => {
@@ -1459,7 +1476,7 @@ describe.each([
       // Drag the first new card below the second, by its handle, with the mouse.
       await commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4);
       expectNoUncaught("the drag");
-      await waitFor(
+      await waitWithNoCrash(
         () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
         "the two new cards in their new order on the canvas",
       );
