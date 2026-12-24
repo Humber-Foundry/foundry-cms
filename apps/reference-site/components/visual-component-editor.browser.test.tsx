@@ -39,6 +39,7 @@ import {
   secondPageSectionId,
   withSecondPage,
 } from "../src/test-support/two-page-site-definition";
+import { focusRichText } from "../src/test-support/rich-text-focus";
 import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
 function browserRevision(
   workspaceId: string,
@@ -309,7 +310,7 @@ describe("visual component editor browser acceptance", () => {
     )!;
     expect(editable.getAttribute("aria-invalid")).toBe("true");
 
-    editable.focus();
+    await focusRichText(editable);
     await userEvent.keyboard("{End}x");
     for (
       let index = 0;
@@ -481,7 +482,7 @@ describe("visual component editor browser acceptance", () => {
     expect(
       host.querySelector(".site-canvas .contact .rich-text-toolbar"),
     ).not.toBeNull();
-    editable!.focus();
+    await focusRichText(editable!);
     await userEvent.keyboard("{End} Caret edit.");
     for (
       let index = 0;
@@ -553,7 +554,7 @@ describe("visual component editor browser acceptance", () => {
     render((definition) => {
       latest = definition;
     });
-    editable!.focus();
+    await focusRichText(editable!);
     await userEvent.keyboard("{End} After a new render.");
     // Browser timers run late here (#466), so the wait is by real time, and
     // the asserts after it say what failed.
@@ -1005,7 +1006,7 @@ describe("visual component editor browser acceptance", () => {
     const editable = canvasDocument.querySelector<HTMLElement>(
       "#section_contact-rendered-body-editor",
     )!;
-    editable.focus();
+    await focusRichText(editable);
     await userEvent.keyboard("{End}x");
     for (
       let index = 0;

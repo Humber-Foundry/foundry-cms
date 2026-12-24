@@ -51,6 +51,7 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
 import { checkSaveCount } from "../src/test-support/save-count";
+import { focusRichText } from "../src/test-support/rich-text-focus";
 import {
   contentEditorAutosaveDelayMs,
   contentEditorAutosaveRetryMs,
@@ -1094,8 +1095,7 @@ describe.each([
     const body = canvasBody(editor.host)!;
     const before = body.textContent;
 
-    body.focus();
-    await waitFor(() => body.ownerDocument.activeElement === body, "the caret in the body");
+    await focusRichText(body);
     const first = body.querySelector("p")!.firstChild!;
     body.ownerDocument.getSelection()!.collapse(first, 4);
     const elsewhere = withBody(route.stored(), language, "Body from another tab");
@@ -1162,8 +1162,7 @@ describe.each([
     const body = canvasBody(editor.host)!;
     const before = body.textContent!;
 
-    body.focus();
-    await waitFor(() => body.ownerDocument.activeElement === body, "the caret in the body");
+    await focusRichText(body);
     const elsewhere = withBody(route.stored(), language, "Body from another tab");
     editor.receive(elsewhere, route.saveElsewhere(elsewhere));
     await waitFor(() => bodyMessage(editor.host) !== null, "the message on the body");
@@ -1201,8 +1200,7 @@ describe.each([
     const body = canvasBody(editor.host)!;
     const before = body.textContent!;
 
-    body.focus();
-    await waitFor(() => body.ownerDocument.activeElement === body, "the caret in the body");
+    await focusRichText(body);
     const elsewhere = withBody(route.stored(), language, "Body from another tab");
     editor.receive(elsewhere, route.saveElsewhere(elsewhere));
     await waitFor(() => bodyMessage(editor.host) !== null, "the message on the body");
