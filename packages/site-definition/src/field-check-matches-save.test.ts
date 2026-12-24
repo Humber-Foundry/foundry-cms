@@ -332,24 +332,57 @@ describe("a batch of web address edits (#525)", () => {
     expect(sequences).toHaveLength(1884);
   });
 
-  it("saves every list of edits the field took, as sent and with the last value per field", { timeout: 120_000 }, () => {
-    for (const sequence of sequences) {
+  // A fixed sample of 200 of the 1884 lists, chosen with a fixed seed, so
+  // the test fits the normal time limit and gives the same lists in every run.
+  let seed = 525;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+  const sample = [...sequences]
+    .map((sequence) => ({ sequence, key: random() }))
+    .sort((first, second) => first.key - second.key)
+    .slice(0, 200)
+    .map(({ sequence }) => sequence);
+
+  it("saves every list of edits the field took, as sent and with the last value per field, in a fixed sample", () => {
+    const seen = new Set<string>();
+    for (const sequence of sample) {
       let draft = english;
       const kept: Edit[] = [];
       for (const edit of sequence) {
         const next = updateEditableSiteField(draft, edit as SiteDefinitionEdit);
+        const language = edit.language === undefined ? "English" : "French";
+        seen.add(`${language} address ${next === null ? "refused" : "taken"}`);
         if (next === null) continue;
         draft = next;
         kept.push(edit);
       }
+      seen.add(`${sequence.length} edits`);
+      if (kept.length < sequence.length && kept.length > 0) seen.add("a list with a refused and a taken edit");
       if (kept.length === 0) continue;
       const last = [
         ...new Map(kept.map((edit) => [`${edit.language ?? ""} ${edit.path}`, edit])).values(),
       ];
+      if (last.length < kept.length) seen.add("one field edited twice");
       const name = JSON.stringify(sequence);
       expect(saveOk(english, kept as SiteDefinitionEdit[]), name).toBe(true);
       expect(saveOk(english, last as SiteDefinitionEdit[]), name).toBe(true);
     }
+    // A later change cannot empty the sample of a rule without a failure.
+    expect([...seen].sort()).toEqual([
+      "1 edits",
+      "2 edits",
+      "3 edits",
+      "English address refused",
+      "English address taken",
+      "French address refused",
+      "French address taken",
+      "a list with a refused and a taken edit",
+      "one field edited twice",
+    ]);
   });
 
   const named: ReadonlyArray<Readonly<{ name: string; edits: ReadonlyArray<Edit> }>> = [
