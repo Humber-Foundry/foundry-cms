@@ -74,13 +74,35 @@ function pageCaret(body: HTMLElement): number | null {
   return selection.anchorOffset;
 }
 
-/** Waits for animation frames until `check` is true; ends at a named check. */
-async function framesUntil(check: () => boolean, what: string): Promise<void> {
-  for (let frame = 0; frame < 300; frame += 1) {
+const frameLimit = 300;
+const waitLimitMs = 3_000;
+
+/**
+ * Waits for animation frames until `check` is true. The wait ends at the
+ * first of two limits: 300 frames, or 3 s on the `performance.now` clock.
+ * The clock limit is needed because frames come slowly on a busy machine.
+ * Then 300 frames can take longer than the test's own limit, and the test
+ * ends with "Test timed out" in place of the wait's name. The clock is
+ * never read from the timers, which `holdTimers` holds. With 3 s for one
+ * wait, a failed wait reports its name well inside the test's limit.
+ */
+async function framesUntil(name: string, check: () => boolean, condition: string): Promise<void> {
+  const start = performance.now();
+  let frames = 0;
+  for (;;) {
     if (check()) return;
+    const elapsed = performance.now() - start;
+    if (frames >= frameLimit || elapsed >= waitLimitMs) {
+      expect(
+        check(),
+        `${name}: still waiting for ${condition}, after ${frames} frames / ${Math.round(elapsed)} ms ` +
+          `(limit ${frameLimit} frames or ${waitLimitMs} ms)`,
+      ).toBe(true);
+      return;
+    }
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    frames += 1;
   }
-  expect(check(), what).toBe(true);
 }
 
 type HeldTimer = { id: number; setAt: number; delay: number; helper: boolean; run: () => void };
@@ -196,8 +218,8 @@ function holdArrowSelectionChanges(body: HTMLElement) {
   };
 }
 
-/** Waits for `work`, for at most 300 frames; ends at a named check. */
-async function withinFrames(work: Promise<void>, what: string): Promise<void> {
+/** Waits for `work`, with the limits of `framesUntil`; ends at a named check. */
+async function withinFrames(name: string, work: Promise<void>, condition: string): Promise<void> {
   let done = false;
   let failure: unknown = null;
   work.then(
@@ -209,7 +231,7 @@ async function withinFrames(work: Promise<void>, what: string): Promise<void> {
       done = true;
     },
   );
-  await framesUntil(() => done, what);
+  await framesUntil(name, () => done, condition);
   if (failure !== null) throw failure;
 }
 
@@ -235,10 +257,10 @@ async function openBody(): Promise<HTMLElement> {
   const root = createRoot(host);
   roots.push({ host, root });
   flushSync(() => root.render(createElement(Host)));
-  await framesUntil(() => {
+  await framesUntil("body wait", () => {
     const body = host.querySelector<HTMLElement>(".ProseMirror");
     return body !== null && (body as HTMLElement & { editor?: unknown }).editor !== undefined;
-  }, "the rich-text body");
+  }, "the rich-text body with its editor");
   return host.querySelector<HTMLElement>(".ProseMirror")!;
 }
 
@@ -274,15 +296,24 @@ async function keysWithLateFocusTimer(
       caretAfterKeys = pageCaret(body);
     })();
     await framesUntil(
+      "trigger wait",
       () => caretAfterKeys !== undefined || timers.holdsHelperTimer(),
-      "the keys sent, or clickRichText waiting for its timer",
+      "the keys to finish, or a held timer with the helper's mark",
     );
     timers.release();
-    await withinFrames(sequence, "the click and the keys, with the page's timers held");
+    await withinFrames(
+      "sequence wait",
+      sequence,
+      "the click and the keys to finish, after the release of the page's timers",
+    );
     // The keys reached the page: its caret is two characters in.
     expect(caretAfterKeys, "the page's caret after the arrow keys").toBe(2);
-    await framesUntil(() => selectionChanges.stopped() > 0, "the arrow keys' selectionchange held");
-    await framesUntil(() => timers.waiting() === 0, "every held timer run");
+    await framesUntil(
+      "selectionchange wait",
+      () => selectionChanges.stopped() > 0,
+      "a held selectionchange of the arrow keys",
+    );
+    await framesUntil("timer wait", () => timers.waiting() === 0, "every released timer to run");
     selectionChanges.release();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     return proseMirrorSelection(body);
@@ -325,8 +356,9 @@ describe("keys right after a click in a rich-text body, when ProseMirror's focus
     const body = await openBody();
     await keysWithLateFocusTimer(body, clickRichText);
     await framesUntil(
+      "caret wait",
       () => proseMirrorSelection(body) === "text 3..3",
-      "ProseMirror's caret two characters into the text",
+      "ProseMirror's caret two characters into the text (text 3..3)",
     );
     expect(pageCaret(body), "the page's caret two characters into the text").toBe(2);
   });
