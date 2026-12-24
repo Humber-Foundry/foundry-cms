@@ -1335,17 +1335,23 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("gives a duplicated card an id no other card has, and the save stores the ids the canvas draws", async () => {
-    const { route, editor, workspaceId } = await open("duplicate_card", { cards: true });
+  // "Duplicate" puts the copy before the card it copies, with the same id.
+  // The first of the two keeps the stored id and its French text; the
+  // second gets a new id. This test does not check the second card's French
+  // text: #518 gives a duplicate every translation of the card it copies.
+  it("gives the second of two duplicated cards a new id, and the first keeps the stored id and its French text", async () => {
+    const { route, editor, workspaceId } = await open("duplicate_card", { cards: true, thirdCardFrench: true });
     await selectCards(editor.host);
-    const firstTitle = storedCards(route.stored())[0]!.title;
-    await cardAction(editor.host, 0, "Duplicate");
+    const thirdTitle = storedCards(route.stored())[2]!.title;
+    await cardAction(editor.host, 2, "Duplicate");
     const ids = await canvasIdsOfCount(editor.host, 4);
-    expect(new Set(ids).size).toBe(4);
-    for (const id of startIds) expect(ids).toContain(id);
+    expect(ids.slice(0, 3)).toEqual(startIds);
+    const newId = ids[3]!;
+    expect(startIds).not.toContain(newId);
     await storedIdsBecome(route, ids);
     const titles = storedCards(route.stored()).map(({ title }) => title);
-    expect(titles.slice(0, 2)).toEqual([firstTitle, firstTitle]);
+    expect(titles.slice(2)).toEqual([thirdTitle, thirdTitle]);
+    expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
     expectNoCompositionFailure(editor.host);
     expect(route.fieldRefusals()).toBe(0);
     await clearContentEditorOutbox(workspaceId);
