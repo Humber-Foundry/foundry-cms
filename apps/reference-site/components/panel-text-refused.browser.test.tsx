@@ -525,28 +525,57 @@ describe.each([
       "the new title to be saved",
     );
     expectNoReload(editor.host);
-    const titleSaves = await savesOfPathSince(
-      editor.host,
-      route,
-      language,
-      mark,
-      invitationTitle,
-      invitationNote,
-    );
-    // A wrong count shows each counted save (when it came, its texts, and the
-    // time from each input event to it), and, as separate lists, the input
-    // events, the blur events and the times the key commands came back.
-    const saves = savesOfPathDetails(route, mark, invitationTitle).map((save) => ({
+    // The control save sends any change of the title that was not sent yet.
+    await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote);
+    // The number of saves depends on the gaps between keys: a gap longer
+    // than the autosave delay saves the text typed so far (#531). So the
+    // test checks the saved values, not their number.
+    // A save of the title is a request that changes the title. A request that
+    // repeats an earlier save of the title exactly is a save of the title
+    // too. The route does not count it, because it changes nothing, but the
+    // title is saved again. A request that carries the same title because
+    // another field changed is not a repeat: what it carries is different.
+    const changedTitle = savesOfPathDetails(route, mark, invitationTitle);
+    const sent = route.sentBodies().map((body) => JSON.stringify(body));
+    const titleSaves: Array<(typeof changedTitle)[number] & { repeats?: number }> = [];
+    for (let index = mark; index < sent.length; index += 1) {
+      const changed = changedTitle.find(({ save }) => save === index);
+      const repeated = titleSaves.find(({ save }) => sent[save] === sent[index]);
+      if (changed !== undefined) titleSaves.push(changed);
+      else if (repeated !== undefined)
+        titleSaves.push({ ...repeated, save: index, ms: route.arrivedAt()[index], repeats: repeated.save });
+    }
+    const saves = titleSaves.map((save) => ({
       ...save,
       msAfterEachInput: typing.inputs.map(({ ms }) => (save.ms === undefined ? null : save.ms - ms)),
     }));
-    expect(
-      titleSaves,
+    // A default-language title is saved in a composition. A translation is
+    // saved as a field edit in its language.
+    const titles = saves.map(
+      ({ edits, compositionText }) =>
+        (edits as Array<{ language: string; value: unknown }>).find((edit) => edit.language === language)
+          ?.value ?? compositionText,
+    );
+    // A failed check shows each saved title, each save (when it came, its
+    // texts, and the time from each input event to it), and, as separate
+    // lists, the input events, the blur events and the times the key
+    // commands came back.
+    const details =
+      `the saved titles: ${JSON.stringify(titles)}; ` +
       `the saves of the title: ${JSON.stringify(saves)}; ` +
-        `the input events: ${JSON.stringify(typing.inputs)}; ` +
-        `the blur events: ${JSON.stringify(typing.blurs)}; ` +
-        `the key commands came back: ${JSON.stringify(typing.commands)}`,
-    ).toBe(1);
+      `the input events: ${JSON.stringify(typing.inputs)}; ` +
+      `the blur events: ${JSON.stringify(typing.blurs)}; ` +
+      `the key commands came back: ${JSON.stringify(typing.commands)}`;
+    expect(titles.length, `at least one save of the title; ${details}`).toBeGreaterThan(0);
+    expect(
+      titles.every((title) => typeof title === "string" && title !== "" && "Join us".startsWith(title)),
+      `each saved title is a non-empty beginning of "Join us"; ${details}`,
+    ).toBe(true);
+    expect(
+      titles.every((title, index) => index === 0 || String(title).length > String(titles[index - 1]).length),
+      `each saved title is longer than the one before it; ${details}`,
+    ).toBe(true);
+    expect(titles.at(-1), `the last saved title; ${details}`).toBe("Join us");
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
