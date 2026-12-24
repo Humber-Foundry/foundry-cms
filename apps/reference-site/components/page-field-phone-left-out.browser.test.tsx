@@ -174,6 +174,12 @@ describe("a value a merge left out, on a phone (#525)", () => {
     await userEvent.click(one(pageGroup(host), ".editor-group-toggle"));
     expect(pageGroup(host).dataset.open).toBe("false");
     await closePanel();
+    // The closed sheet is hidden only when its slide ends. The merge comes
+    // after that, as it would for an Owner who closed the panel a moment ago.
+    await waitFor(
+      () => getComputedStyle(one(host, ".editor-stage .editor-side")).visibility === "hidden",
+      "the closed panel sheet hidden before the merge",
+    );
 
     // Another tab saves About at /contact.
     const heard = recordAnnouncements(host);
