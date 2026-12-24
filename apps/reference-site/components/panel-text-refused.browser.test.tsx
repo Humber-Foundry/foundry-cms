@@ -342,12 +342,19 @@ async function emptyText(): Promise<void> {
  * Types `text` one key at a time, 50 ms apart, as a person types. Each key
  * is a step with its time, so a failed test shows the gaps between keys.
  */
-async function typeKeyByKey(text: string): Promise<void> {
+/**
+ * Types `text` one key at a time, and returns when each key was typed, in
+ * milliseconds since the page loaded.
+ */
+async function typeKeyByKey(text: string): Promise<Array<Readonly<{ key: string; ms: number }>>> {
+  const typed: Array<Readonly<{ key: string; ms: number }>> = [];
   for (const key of text) {
     await userEvent.keyboard(key);
+    typed.push({ key, ms: Math.round(performance.now()) });
     step("key", { key });
     await new Promise((resolve) => window.setTimeout(resolve, 50));
   }
+  return typed;
 }
 
 /** Puts the caret at the end of a canvas text, with a real click. */
@@ -477,7 +484,7 @@ describe.each([
     expect(field.value).toBe("");
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
 
-    await typeKeyByKey("Join us");
+    const keys = await typeKeyByKey("Join us");
     expect(field.value).toBe("Join us");
     expectNoMessage(editor.host, invitationTitle);
     await waitFor(
@@ -493,10 +500,16 @@ describe.each([
       invitationTitle,
       invitationNote,
     );
-    // A wrong count shows each counted save: when it came, and its text.
+    // A wrong count shows each counted save (when it came, and its text) and
+    // each key (when it was typed), with the largest gap between two keys.
+    const largestKeyGap = Math.max(
+      0,
+      ...keys.slice(1).map(({ ms }, index) => ms - keys[index]!.ms),
+    );
     expect(
       titleSaves,
-      `the saves of the title: ${JSON.stringify(savesOfPathDetails(route, mark, invitationTitle))}`,
+      `the saves of the title: ${JSON.stringify(savesOfPathDetails(route, mark, invitationTitle))}; ` +
+        `the keys: ${JSON.stringify(keys)}; the largest key gap: ${largestKeyGap} ms`,
     ).toBe(1);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -1774,8 +1787,14 @@ describe.each([
           site: languageSite(other),
         });
         watchCanvasErrors(editor.host);
-        await selectSectionByClick(editor.host, attentionId, `${attentionId}.props.title`);
-        await waitWithNoCrash(() => cardSummaries(editor.host).length === 4, "the four notes in the side panel");
+        // Each text of the attention story is edited on the canvas, so the
+        // side panel shows only its notes.
+        await selectSectionByClick(
+          editor.host,
+          attentionId,
+          "the four notes",
+          () => cardSummaries(editor.host).length === 4,
+        );
         const startNotes = storedNotes(route.stored());
         expect(startNotes[1]).toEqual({ id: secondNoteId, body: secondNoteBodies[other], tone: "periwinkle" });
         await actOrCrash("Duplicate", () => cardAction(editor.host, 1, "Duplicate"));

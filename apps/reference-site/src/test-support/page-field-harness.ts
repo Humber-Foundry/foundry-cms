@@ -381,7 +381,10 @@ function isPlainPart(element: Element, section: Element): boolean {
 /**
  * Selects a section the way the Owner does: a real click on a part of the
  * section that is not a canvas text. Then it waits until the side panel
- * shows the field `panelPath` of that section.
+ * shows the field `panelPath` of that section. A section whose texts are
+ * all edited on the canvas has no such field: for it, a test gives `ready`,
+ * a check that the side panel shows the section, and `panelPath` only names
+ * what the wait is for.
  *
  * In the canvas, Puck turns off pointer events inside a section, except for
  * canvas texts and other controls. So the helper first looks for a point
@@ -397,6 +400,7 @@ export async function selectSectionByClick(
   host: HTMLElement,
   sectionId: string,
   panelPath: string,
+  ready?: () => boolean,
 ): Promise<void> {
   const canvas = host.querySelector("iframe")?.contentDocument;
   const section = canvas?.querySelector<HTMLElement>(`[data-puck-component="${sectionId}"]`);
@@ -462,11 +466,12 @@ export async function selectSectionByClick(
   const { x, y } = found;
   await userEvent.click(section, { position: { x: x - box.left, y: y - box.top } });
   await waitFor(
-    () =>
-      host.querySelector(
-        `.editor-side [data-field-path="${panelPath}"] input, .editor-side [data-field-path="${panelPath}"] textarea`,
-      ) !== null,
-    `the side panel field ${panelPath}`,
+    ready ??
+      (() =>
+        host.querySelector(
+          `.editor-side [data-field-path="${panelPath}"] input, .editor-side [data-field-path="${panelPath}"] textarea`,
+        ) !== null),
+    ready === undefined ? `the side panel field ${panelPath}` : `the side panel of ${sectionId}: ${panelPath}`,
   );
 }
 
@@ -517,17 +522,26 @@ export async function savesOfPathSince(
 
 /**
  * The saves of `path` since `mark` that `savesOfPathSoFar` counts, each with
- * its place in the route's list, when it reached the route, and its edits of
- * `path` (the language and the text). A save that counts only through its
- * compositions has no edit of `path`. A test puts this in the message of a
- * count's assert, so a wrong count shows what was saved, and when.
+ * its place in the route's list, when it reached the route, its edits of
+ * `path` (the language and the text), and the default-language text its
+ * compositions give `path`. A translation travels as an edit, so it is in
+ * `edits`. A test puts this in the message of a count's assert, so a wrong
+ * count shows what was saved, and when.
  */
 export function savesOfPathDetails(
   route: FakeRevisionsRoute,
   mark: number,
   path: string,
   { when = "applied" }: Readonly<{ when?: "applied" | "arrived" }> = {},
-): Array<Readonly<{ save: number; ms: number | undefined; edits: unknown[]; byComposition: boolean }>> {
+): Array<
+  Readonly<{
+    save: number;
+    ms: number | undefined;
+    edits: unknown[];
+    byComposition: boolean;
+    compositionText: string | undefined;
+  }>
+> {
   const counts = when === "applied" ? route.compositionCounts() : route.arrivedCounts();
   const arrivedAt = route.arrivedAt();
   return route
@@ -539,6 +553,7 @@ export function savesOfPathDetails(
         .filter((edit) => edit.path === path)
         .map((edit) => ({ language: edit.language, value: edit.value })),
       byComposition: counts[index]?.paths.has(path) === true,
+      compositionText: counts[index]?.texts.get(path),
     }))
     .slice(mark)
     .filter(({ edits, byComposition }) => edits.length > 0 || byComposition);

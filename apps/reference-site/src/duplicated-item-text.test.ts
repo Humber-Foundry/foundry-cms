@@ -64,18 +64,25 @@ const sectionId = "section_rows";
 
 type Row = { id: string; title: string; tone: string; cells: Array<{ id: string; label: string }> };
 
+const homeId = homePage(referenceSiteDefinition).id;
+/** A second page, below the home page, with its own id and web address. */
+const otherPageId = "page_more";
+
 /**
- * The reference site in English and French, with the rows section on the
- * page `pageId`, and French text for the second row and its cell.
+ * The reference site in English and French, with a second page, the rows
+ * section on the page `pageId`, and French text for the second row and its
+ * cell.
  */
 function siteWithRows(pageId: string): SiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  const otherPage = { ...home, id: otherPageId, slug: "more", sections: [] } as unknown as typeof home;
   const site: SiteDefinition = {
     ...referenceSiteDefinition,
     site: {
       ...referenceSiteDefinition.site,
       languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
     },
-    pages: referenceSiteDefinition.pages.map((page) =>
+    pages: [...referenceSiteDefinition.pages, otherPage].map((page) =>
       page.id === pageId
         ? { ...page, sections: [...page.sections, rowsComponent.createDefault(sectionId)] }
         : page,
@@ -110,8 +117,6 @@ function frenchViewCopy(row: Row): Row {
   };
 }
 
-const homeId = homePage(referenceSiteDefinition).id;
-const otherPageId = referenceSiteDefinition.pages.find(({ id }) => id !== homeId)!.id;
 
 afterEach(() => {
   vi.restoreAllMocks();

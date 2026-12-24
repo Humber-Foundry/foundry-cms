@@ -67,17 +67,25 @@ export function applySaveCompositions(
  * same text is not in the set. Translations are not compared: a save sends
  * them as field edits.
  *
+ * `texts` holds, for each path in `paths`, the default-language text the
+ * compositions give it, so a test can show what each save carried (#506).
+ *
  * `refused` holds the errors when the compositions cannot be applied. Such a
  * save must never count as "no save of this path": the refused composition
  * may hold the very text a test counts (#488).
  */
 export type CompositionCount = Readonly<{
   paths: ReadonlySet<string>;
+  texts: ReadonlyMap<string, string>;
   refused: Readonly<Record<string, string>> | null;
 }>;
 
 /** The count of a save that the route did not apply. */
-export const noCompositionCount: CompositionCount = { paths: new Set(), refused: null };
+export const noCompositionCount: CompositionCount = {
+  paths: new Set(),
+  texts: new Map(),
+  refused: null,
+};
 
 /**
  * The count of a save from `composed`, the result of
@@ -91,17 +99,17 @@ export function countCompositions(
   composed: FakeCompositionResult,
   registry: PageComponentRegistry,
 ): CompositionCount {
-  if (!composed.ok) return { paths: new Set(), refused: composed.errors };
+  if (!composed.ok) return { paths: new Set(), texts: new Map(), refused: composed.errors };
   if ((body.compositions ?? []).length === 0) return noCompositionCount;
   const before = new Map(
     listEditableSiteFields(stored, registry).map((field) => [field.path, field.value]),
   );
+  const changed = listEditableSiteFields(composed.definition, registry).filter(
+    (field) => before.get(field.path) !== field.value,
+  );
   return {
-    paths: new Set(
-      listEditableSiteFields(composed.definition, registry)
-        .filter((field) => before.get(field.path) !== field.value)
-        .map((field) => field.path),
-    ),
+    paths: new Set(changed.map((field) => field.path)),
+    texts: new Map(changed.map((field) => [field.path, field.value])),
     refused: null,
   };
 }
