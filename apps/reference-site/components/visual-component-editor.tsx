@@ -1,11 +1,14 @@
 "use client";
 
 import {
+  cloneElement,
   Component,
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -43,11 +46,20 @@ import {
 import { pageCompositionFailureMessage } from "../src/page-composition-failure-message";
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { canvasTextRefusal } from "../src/canvas-text-refusal";
+import { panelTextErrorKey, panelTextPath } from "../src/panel-text-path";
+import {
+  fieldCannotStoreTextMessage,
+  refusedAfterLeavingMessage,
+  refusedInFieldStatusMessage,
+  refusedWhileTypingMessage,
+  type RefusedText,
+} from "../src/refused-text-messages";
 import { CanvasImageField, type OpenPhotoPicker } from "./canvas-image-field";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
 import {
   ChangedElsewhereAnnouncer,
   ChangedElsewhereNotice,
+  FieldAnnouncer,
   focusStaysIn,
 } from "./changed-elsewhere-notice";
 import {
@@ -141,16 +153,20 @@ const CanvasText = createContext<CanvasTextContext>({
  * The check of a section's canvas texts (#488). It gives why the schema
  * refuses a new text, for the text to say, or null when the schema takes
  * it. `withText` builds the section with the new text at a path, and
- * `errorKey` gives the key of that text in the schema's errors.
+ * `errorKey` gives the key of that text in the schema's errors. A side-panel
+ * field uses the same check, with the page field's `fallback` sentence
+ * (#506).
  */
 function canvasTextCheck(
   withText: (path: string, next: string) => unknown,
   errorKey: (path: string) => string,
+  fallback?: string,
 ): (path: string, next: string) => string | null {
   return (path, next) =>
     canvasTextRefusal(
       installedPageComponentRegistry.validate(withText(path, next)),
       errorKey(path),
+      fallback,
     );
 }
 
@@ -252,21 +268,23 @@ function useSelectedSectionFieldPath(name: string): string | undefined {
   });
   const section = page?.sections.find(({ id }) => id === sectionId);
   if (page === undefined || section === undefined) return undefined;
-  return inlineFieldPath(page, section, name.replace(/\[(\d+)\]/gu, ".$1"));
+  return inlineFieldPath(page, section, panelTextPath(name));
 }
 
 /**
  * A plain text field of the selected section, in the side panel. Puck gives
- * a text field its value and `onChange`; the rich-text body handles another
- * tab's change itself, so it gives neither.
+ * a text field its value, its label and `onChange`; the rich-text body
+ * handles another tab's change itself, so it gives neither.
  */
 function PanelTextField({
   name,
+  label,
   value,
   onChange,
   children,
 }: {
   name: string;
+  label?: string;
   value?: unknown;
   onChange?(value: unknown): void;
   children: ReactNode;
@@ -277,6 +295,8 @@ function PanelTextField({
         children
       ) : (
         <PanelChangedElsewhere
+          name={name}
+          label={label ?? name}
           value={typeof value === "string" ? value : ""}
           onChange={onChange}
         >
@@ -296,18 +316,76 @@ function PanelTextField({
 const framesToWaitForPuck = 10;
 
 /**
- * Another tab's change to a side-panel text field that has the caret
- * (#427). Puck does not write a new value into a field that has the caret,
- * so the owner's typing stays. A message then says another tab changed the
- * text, with a button that loads it. The owner's next keystroke sends the
- * owner's text, as one undo step. The message stays until the owner leaves
- * the field and its button.
+ * The selected section with one side-panel text changed (#506). It is
+ * built the way the canvas builds a section from Puck's props, so the check
+ * sees what `accept` would see.
+ */
+function sectionWithPanelText(
+  registration: InstalledPageComponentRegistration,
+  props: Record<string, unknown>,
+  path: string,
+  next: string,
+  pageId: string,
+): PageSection {
+  const nextProps = setAtPath(props, path.split("."), next) as Record<string, unknown>;
+  // `puckPropsToSection` reads only the `type` of the section it is given.
+  // The props carry it: "registered", or the typed section's own type.
+  return puckPropsToSection(registration, props as unknown as PageSection, nextProps, pageId);
+}
+
+/**
+ * A side-panel text that was not saved (#506): the text, why, and which
+ * field. `key` is the section id and the field's path.
+ */
+type PanelNotSaved = RefusedText &
+  Readonly<{ key: string; sectionId: string; label: string }>;
+
+/**
+ * How a side-panel field tells the editor about a text that was not saved
+ * (#506). While the field shows its own message, the editor only notes it.
+ * When the field goes from view, the editor's status line says it.
+ */
+type PanelRefusalReport = Readonly<{
+  /** The Owner left the field. The field shows the message itself. */
+  left(entry: PanelNotSaved): void;
+  /** The field is gone: the Owner selected another section. */
+  gone(entry: PanelNotSaved): void;
+  /** The Owner typed in the field again: the message ends. */
+  cleared(key: string): void;
+}>;
+
+const PanelRefusals = createContext<PanelRefusalReport>({
+  left: () => undefined,
+  gone: () => undefined,
+  cleared: () => undefined,
+});
+
+/**
+ * A side-panel text field of the selected section, with two messages.
+ *
+ * Another tab's change (#427). Puck does not write a new value into a field
+ * that has the caret, so the owner's typing stays. A message then says
+ * another tab changed the text, with a button that loads it. The owner's
+ * next keystroke sends the owner's text, as one undo step. The message
+ * stays until the owner leaves the field and its button.
+ *
+ * A text that the section's check refuses (#506, as #485 does for a page
+ * field). Each keystroke is checked before it goes to Puck. A refused text
+ * is not sent: it never goes into Puck's data, the draft, a save or the
+ * recovery record, so it cannot stop a later change on the page. The field
+ * keeps it while the Owner is in it, and says why. When the Owner leaves,
+ * or the editor locks, Puck shows the draft's text in the field, and the
+ * field says what was not saved until the Owner's next keystroke in it.
  */
 function PanelChangedElsewhere({
+  name,
+  label,
   value,
   onChange,
   children,
 }: {
+  name: string;
+  label: string;
   value: string;
   onChange(value: unknown): void;
   children: ReactNode;
@@ -315,10 +393,86 @@ function PanelChangedElsewhere({
   const fieldHolder = useRef<HTMLDivElement>(null);
   const otherTabValue = useRef(value);
   const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const { page, locked } = useContext(CanvasText);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const report = useContext(PanelRefusals);
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const selectedItem = useVisualPuck((state) => state.selectedItem);
+  const path = panelTextPath(name);
+  const sectionId =
+    typeof selectedItem?.props.id === "string" ? selectedItem.props.id : "";
+  // The values a keystroke, a blur or the unmount read.
+  const latest = useRef({ selectedItem, pageId: "", sectionId, label, report });
+  latest.current = { selectedItem, pageId: page?.id ?? "", sectionId, label, report };
+  // The refused text the field shows while the Owner is in it (#506).
+  const [refused, setRefused] = useState<RefusedText | null>(null);
+  const refusedRef = useRef(refused);
+  // The refused text the Owner left, quoted until the next keystroke.
+  const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
+  const notSavedRef = useRef(notSaved);
+  const messageId = useId();
   const panelInput = () =>
     fieldHolder.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       "input, textarea",
     ) ?? null;
+
+  const showRefused = (next: RefusedText | null) => {
+    refusedRef.current = next;
+    setRefused(next);
+  };
+  const showNotSaved = (next: RefusedText | null) => {
+    notSavedRef.current = next;
+    setNotSaved(next);
+  };
+  const entry = (text: RefusedText): PanelNotSaved => ({
+    ...text,
+    key: `${latest.current.sectionId}:${path}`,
+    sectionId: latest.current.sectionId,
+    label: latest.current.label,
+  });
+
+  /** Why the section's check refuses `next` in this field, or `null`. */
+  const refusalOf = (next: string): string | null => {
+    const { selectedItem: item, pageId } = latest.current;
+    if (item === null || item === undefined) return null;
+    const registration = installedPageComponentRegistry.components[item.type];
+    if (registration === undefined) return null;
+    const props = item.props as Record<string, unknown>;
+    const check = canvasTextCheck(
+      (at, text) => sectionWithPanelText(registration, props, at, text, pageId),
+      (at) => panelTextErrorKey(String(props.id), props.type === "registered", at),
+      fieldCannotStoreTextMessage,
+    );
+    return check(path, next);
+  };
+
+  /** Each keystroke in the field: a text the check refuses is not sent. */
+  const changeChecked = (next: unknown) => {
+    // The next keystroke ends the message about a text that was not saved.
+    if (notSavedRef.current !== null) showNotSaved(null);
+    latest.current.report.cleared(`${latest.current.sectionId}:${path}`);
+    const reason = typeof next === "string" ? refusalOf(next) : null;
+    if (reason !== null) {
+      showRefused({ text: next as string, reason });
+      return;
+    }
+    if (refusedRef.current !== null) showRefused(null);
+    onChange(next);
+  };
+
+  /**
+   * The Owner left the field, or the editor locked it. Puck shows the
+   * draft's text in a field that has no focus, and the field quotes the
+   * refused text.
+   */
+  const leaveRefused = () => {
+    const left = refusedRef.current;
+    if (left === null) return;
+    showRefused(null);
+    showNotSaved(left);
+    latest.current.report.left(entry(left));
+  };
 
   useLayoutEffect(() => {
     const element = fieldHolder.current;
@@ -332,17 +486,71 @@ function PanelChangedElsewhere({
     }
   }, [value]);
 
+  // A lock counts as leaving for a refused text: a refused text never stays
+  // in a field the Owner cannot change (#506, as #485 and #488 do). Puck
+  // loads the page's value only into a field with no focus, so Puck is told
+  // the field has none. Another tab's message stays (#462).
+  useLayoutEffect(() => {
+    if (!locked || refusedRef.current === null) return;
+    leaveRefused();
+    dispatch({ type: "setUi", ui: { field: { focus: null } } });
+    // leaveRefused reads refs only, and dispatch does not change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locked]);
+
+  // A field that goes from view with a text that was not saved tells the
+  // editor, so the status line says it (#506).
+  useEffect(
+    () => () => {
+      const pending = refusedRef.current ?? notSavedRef.current;
+      if (pending !== null) latest.current.report.gone(entry(pending));
+    },
+    // entry and the refs are read when the field goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const message =
+    refused !== null
+      ? refusedWhileTypingMessage(refused.reason)
+      : notSaved !== null
+        ? refusedAfterLeavingMessage(notSaved)
+        : undefined;
+
+  // Puck draws the input, and gives it no way to take more attributes. So
+  // the message is tied to it here: `aria-invalid`, and `aria-describedby`
+  // with the message's id. React does not change attributes it did not set.
+  useLayoutEffect(() => {
+    const input = panelInput();
+    if (input === null) return;
+    const ids = (input.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/u)
+      .filter((id) => id !== "" && id !== messageId);
+    if (message === undefined) {
+      input.removeAttribute("aria-invalid");
+    } else {
+      input.setAttribute("aria-invalid", "true");
+      ids.push(messageId);
+    }
+    if (ids.length === 0) input.removeAttribute("aria-describedby");
+    else input.setAttribute("aria-describedby", ids.join(" "));
+  });
+
   /**
    * Puck loads the page's value into a field only while the field does not
    * have the caret. So the button leaves the field, sends the other tab's
    * text again if the owner typed after it came (one new undo step), and
-   * puts the caret back at the end when the field shows the text.
+   * puts the caret back at the end when the field shows the text. The other
+   * tab's text replaces a refused text, with no message about it (#506).
    */
   const loadOtherTabText = () => {
     const input = panelInput();
     if (input === null) return;
     const text = otherTabValue.current;
     setChangedElsewhere(false);
+    showRefused(null);
+    showNotSaved(null);
+    latest.current.report.cleared(`${latest.current.sectionId}:${path}`);
     (input.ownerDocument.activeElement as HTMLElement | null)?.blur();
     if (value !== text) onChange(text);
     let frames = 0;
@@ -357,6 +565,12 @@ function PanelChangedElsewhere({
     requestAnimationFrame(putCaretBack);
   };
 
+  // Puck's own field sends each keystroke with the `onChange` of its props.
+  // The field gets the checked one in its place.
+  const field = isValidElement<{ onChange?(value: unknown): void }>(children)
+    ? cloneElement(children, { onChange: changeChecked })
+    : children;
+
   return (
     <div
       ref={fieldHolder}
@@ -368,11 +582,19 @@ function PanelChangedElsewhere({
           event.stopPropagation();
           return;
         }
-        setChangedElsewhere(false);
+        // Another tab's message stays for as long as a lock lasts (#462).
+        if (!lockedRef.current) setChangedElsewhere(false);
+        leaveRefused();
       }}
     >
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
-      {children}
+      <FieldAnnouncer text={message ?? ""} />
+      {field}
+      {message !== undefined ? (
+        <small id={messageId} className="panel-field-refused" data-refused-text="">
+          {message}
+        </small>
+      ) : null}
       {changedElsewhere ? (
         <ChangedElsewhereNotice onUseOtherTabText={loadOtherTabText} />
       ) : null}
@@ -2013,6 +2235,53 @@ export function VisualComponentEditor({
     return () => { active.current = false; };
   }, []);
 
+  // Side-panel texts that were not saved (#506). `panelLeft` holds the ones
+  // whose field still shows its own message. `panelGone` holds the ones
+  // whose field is gone from view: the status line says those, with the
+  // field's label. Each ends at the Owner's next keystroke in its field.
+  const panelLeft = useRef(new Map<string, PanelNotSaved>());
+  const [panelGone, setPanelGone] = useState<ReadonlyArray<PanelNotSaved>>([]);
+  const panelGoneRef = useRef(panelGone);
+  panelGoneRef.current = panelGone;
+  const showPanelGone = useCallback((entries: ReadonlyArray<PanelNotSaved>) => {
+    if (entries.length === 0) return;
+    const keys = new Set(entries.map(({ key }) => key));
+    setPanelGone((shown) => [...shown.filter(({ key }) => !keys.has(key)), ...entries]);
+  }, []);
+  const panelRefusals = useMemo<PanelRefusalReport>(
+    () => ({
+      left: (entry) => {
+        panelLeft.current.set(entry.key, entry);
+      },
+      gone: (entry) => {
+        panelLeft.current.delete(entry.key);
+        showPanelGone([entry]);
+      },
+      cleared: (key) => {
+        panelLeft.current.delete(key);
+        if (panelGoneRef.current.some((entry) => entry.key === key)) {
+          setPanelGone((shown) => shown.filter((entry) => entry.key !== key));
+        }
+      },
+    }),
+    [showPanelGone],
+  );
+  // On a phone, the closed sheet hides its fields, also the message at a
+  // field. So the status line says what was not saved (#506). On a wide
+  // screen the panel stays beside the canvas, and Done does not show.
+  useEffect(() => {
+    if (panelOpen) return;
+    const done = panelRef.current?.querySelector<HTMLElement>(".editor-side-done");
+    if (done === null || done === undefined || done.offsetParent === null) return;
+    showPanelGone([...panelLeft.current.values()]);
+  }, [panelOpen, showPanelGone]);
+  // A section the Owner removed takes its messages with it: no message is
+  // needed (the orchestrator's ruling on #506, Q4).
+  const panelMessage = panelGone
+    .filter(({ sectionId }) => page.sections.some(({ id }) => id === sectionId))
+    .map((entry) => refusedInFieldStatusMessage(entry.label, entry))
+    .join(" ");
+
   function accept(data: Data) {
     if (!active.current || disabled) return;
     // The canvas reports the redraw of a language switch as a change. That
@@ -2060,8 +2329,16 @@ export function VisualComponentEditor({
       {message !== "" ? (
         <p className="editor-message" role="status" aria-live="polite">{message}</p>
       ) : null}
+      {/* The status region is always on the page, so a screen reader reads
+        * each new message once. The line the Owner sees shows only with a
+        * message (#506). */}
+      <FieldAnnouncer text={panelMessage} />
+      {panelMessage !== "" ? (
+        <p className="editor-message" data-panel-not-saved="">{panelMessage}</p>
+      ) : null}
       <div className="puck-editor-frame" aria-disabled={disabled} inert={disabled ? true : undefined}>
         <CanvasText.Provider value={canvasText}>
+        <PanelRefusals.Provider value={panelRefusals}>
         <HighlightContext.Provider value={missingTextHighlight}>
         <Puck
           config={config as Config}
@@ -2119,6 +2396,7 @@ export function VisualComponentEditor({
           </Puck.Layout>
         </Puck>
         </HighlightContext.Provider>
+        </PanelRefusals.Provider>
         </CanvasText.Provider>
       </div>
       {media !== undefined ? (
