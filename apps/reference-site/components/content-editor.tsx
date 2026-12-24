@@ -179,6 +179,15 @@ import type { SiteImageTile } from "../src/site-used-photos";
  * including a middle-click opening a new tab — is stopped. Switching to Edit
  * is the way to change where a link goes.
  */
+/**
+ * A refused link as the "Not saved" message quotes it: an email address
+ * without "mailto:", which the picker adds, so the message quotes what the
+ * owner typed (#525).
+ */
+function emailAddressAsTyped(href: string): string {
+  return href.startsWith("mailto:") ? href.slice("mailto:".length) : href;
+}
+
 function blockedNavigationHref(event: React.MouseEvent): string | undefined {
   const anchor = (event.target as HTMLElement).closest?.("a");
   if (anchor === null || anchor === undefined) return undefined;
@@ -3748,6 +3757,11 @@ function EditorFieldGroups({
                     value={field.value}
                     locked={editorLocked}
                     onChange={editText}
+                    // A link quotes an email address as the owner typed it,
+                    // without "mailto:" (#525).
+                    {...(field.siteHrefTargets === undefined
+                      ? {}
+                      : { quote: emailAddressAsTyped })}
                   >
                     {(text) => renderField(text.value, text.onChange, text.message)}
                   </PageFieldChangedElsewhere>

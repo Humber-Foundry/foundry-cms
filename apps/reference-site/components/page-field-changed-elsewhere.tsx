@@ -74,10 +74,17 @@ export function PageFieldChangedElsewhere({
   value,
   locked,
   onChange,
+  quote,
   children,
 }: {
   value: string;
   locked: boolean;
+  /**
+   * The words the "Not saved" message quotes for a refused text, when they
+   * are not the text itself. A link field quotes an email address without
+   * "mailto:", so the message quotes what the owner typed (#525).
+   */
+  quote?(text: string): string;
   /**
    * Sends the text to the draft. Returns the text the draft stores for the
    * field, which can be a tidied copy of the text sent, or why the draft
@@ -220,7 +227,10 @@ export function PageFieldChangedElsewhere({
     refused !== null
       ? refusedWhileTypingMessage(refused.reason)
       : notSaved !== null
-        ? refusedAfterLeavingMessage(notSaved)
+        ? refusedAfterLeavingMessage({
+            ...notSaved,
+            text: quote === undefined ? notSaved.text : quote(notSaved.text),
+          })
         : undefined;
 
   /**
