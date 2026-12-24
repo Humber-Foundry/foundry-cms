@@ -17,6 +17,7 @@ import {
   inField,
   mount,
   savesOfPathSince,
+  selectSectionByClick,
   unmountAll,
   waitFor,
   withFieldText,
@@ -25,7 +26,11 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
-import { secondPageId, withSecondPage } from "../src/test-support/two-page-site-definition";
+import {
+  secondPageId,
+  secondPageSectionId,
+  withSecondPage,
+} from "../src/test-support/two-page-site-definition";
 
 /**
  * Issue #525 in a real browser: a page field takes a text exactly when the
@@ -334,6 +339,280 @@ describe("a French page address that another page uses in French (#525)", () => 
     );
     expect(route.fieldRefusals()).toBe(0);
     expect(savedValues(route, teamSlug)).not.toContain("a-propos");
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** The status line's sentences for values that merges left out (#525). */
+function statusSentences(host: HTMLElement): string[] {
+  return [...host.querySelectorAll<HTMLElement>("[data-merge-not-saved]")].map(
+    (element) => element.textContent ?? "",
+  );
+}
+
+/** Any "changed in another tab" notice in the page field list. */
+function changedElsewhereNotices(host: HTMLElement): Element[] {
+  return [...host.querySelectorAll(".editor-side-page [data-changed-elsewhere]")];
+}
+
+/** A toolbar button by its text. */
+function toolbarButton(host: HTMLElement, text: string): HTMLButtonElement {
+  const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.trim() === text,
+  );
+  if (button === undefined) throw new Error(`no ${text} button`);
+  return button;
+}
+
+/**
+ * Every text a polite status region in the editor took, in order. A screen
+ * reader reads a region when its text changes, so each entry is one
+ * announcement.
+ */
+function recordAnnouncements(host: HTMLElement): { texts: string[]; stop(): void } {
+  const texts: string[] = [];
+  const last = new Map<Element, string>();
+  const read = () => {
+    for (const region of host.querySelectorAll('[role="status"][aria-live="polite"]')) {
+      const text = region.textContent ?? "";
+      if (last.get(region) !== text) {
+        last.set(region, text);
+        if (text !== "") texts.push(text);
+      }
+    }
+  };
+  read();
+  texts.length = 0;
+  const observer = new MutationObserver(read);
+  observer.observe(host, { subtree: true, childList: true, characterData: true });
+  return { texts, stop: () => observer.disconnect() };
+}
+
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a merge that leaves out the Owner's web address, in $name (#525)", ({ language }) => {
+  const inFrench = language === "fr" ? " in French" : "";
+  const reason = `Another page already sits at /contact${inFrench}.`;
+
+  async function open(name: string, pageId: string, path: string) {
+    const workspaceId = `workspace_page_field_merge_left_out_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language, pageId);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, path, "input") !== null, `the field ${path}`);
+    return { route, editor, workspaceId, input: textInput(editor.host, path) };
+  }
+
+  /**
+   * The Owner types "contact" into `input`. Before this tab's save goes,
+   * another tab saves `otherPath` at "contact". `beforeMerge` runs just
+   * before the merge.
+   */
+  async function typeWhileOtherTabSaves(
+    editor: MountedEditor,
+    route: FakeRevisionsRoute,
+    input: HTMLInputElement,
+    otherPath: string,
+    beforeMerge: () => void = () => undefined,
+  ): Promise<void> {
+    await userEvent.click(input);
+    input.addEventListener(
+      "input",
+      () => {
+        window.setTimeout(() => {
+          beforeMerge();
+          const elsewhere = withFieldText(route.stored(), otherPath, language, "contact");
+          editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+        }, 0);
+      },
+      { capture: true, once: true },
+    );
+    await userEvent.fill(input, "contact");
+    await waitFor(
+      () => fieldText(route.stored(), otherPath, language) === "contact",
+      "the other tab's save",
+    );
+  }
+
+  it("B8: keeps the text under the caret with the typing message and no other-tab notice, then shows the draft's address", async () => {
+    const { route, editor, workspaceId, input } = await open("caret", teamPageId, teamSlug);
+    await typeWhileOtherTabSaves(editor, route, input, aboutSlug);
+
+    await waitFor(() => errorText(teamSlug) === whileTyping(reason), "the typing message");
+    expect(input.value).toBe("contact");
+    expect(hasCaret(input)).toBe(true);
+    expect(changedElsewhereNotices(editor.host)).toEqual([]);
+    expect(statusSentences(editor.host)).toEqual([]);
+
+    input.blur();
+    await waitFor(() => input.value === "team", "the draft's address in the field");
+    await waitFor(
+      () => errorText(teamSlug) === afterLeaving("contact", reason),
+      "the quoted address after leaving",
+    );
+    const name = textInput(editor.host, siteName);
+    const before = name.value;
+    await userEvent.click(name);
+    name.setSelectionRange(name.value.length, name.value.length);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), siteName, language) === `${before}!`,
+      "the next save",
+    );
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("B13: with the caret elsewhere, shows the draft's address and the quote at the field, and nothing in the status line", async () => {
+    const { route, editor, workspaceId, input } = await open("on_screen", teamPageId, teamSlug);
+    await typeWhileOtherTabSaves(editor, route, input, aboutSlug, () => input.blur());
+
+    await waitFor(
+      () => errorText(teamSlug) === afterLeaving("contact", reason),
+      "the quoted address at the field",
+    );
+    expect(input.value).toBe("team");
+    expect(statusSentences(editor.host)).toEqual([]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("B9: puts the sentence in the status line while a section is selected, and the Owner can select its text", async () => {
+    const { route, editor, workspaceId, input } = await open("off_screen", secondPageId, aboutSlug);
+    await typeWhileOtherTabSaves(editor, route, input, teamSlug);
+    await waitFor(() => errorText(aboutSlug) === whileTyping(reason), "the typing message");
+
+    await selectSectionByClick(editor.host, secondPageSectionId, `${secondPageId}.${secondPageSectionId}.quote`);
+    await waitFor(
+      () => statusSentences(editor.host).length === 1,
+      "the sentence in the status line",
+    );
+    expect(statusSentences(editor.host)).toEqual([
+      `Not saved in Web address: “contact”. ${reason}`,
+    ]);
+    const line = editor.host.querySelector("[data-merge-not-saved]")!;
+    expect(line.closest("[inert]")).toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("B11a: keeps every draft valid through Undo and Redo after the merge, and the next save is accepted", async () => {
+    const { route, editor, workspaceId, input } = await open("undo_after", teamPageId, teamSlug);
+    await typeWhileOtherTabSaves(editor, route, input, aboutSlug);
+    input.blur();
+    await waitFor(() => input.value === "team", "the draft's address in the field");
+
+    for (const step of ["Undo", "Redo"]) {
+      const button = toolbarButton(editor.host, step);
+      if (!button.disabled) await userEvent.click(button);
+    }
+    // The sentence stays: Undo and Redo do not end it.
+    expect(errorText(teamSlug)).toBe(afterLeaving("contact", reason));
+    const name = textInput(editor.host, siteName);
+    const before = name.value;
+    await userEvent.click(name);
+    name.setSelectionRange(name.value.length, name.value.length);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), siteName, language) === `${before}!`,
+      "the next save",
+    );
+    expect(route.fieldRefusals()).toBe(0);
+    expect(savedValues(route, teamSlug)).not.toContain("contact");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("B11b: drops a Redo step that the merge would leave out, with the notice", async () => {
+    const { route, editor, workspaceId, input } = await open("redo_dropped", teamPageId, teamSlug);
+    await userEvent.click(input);
+    await userEvent.fill(input, "contact");
+    await waitFor(() => fieldText(route.stored(), teamSlug, language) === "contact", "the saved address");
+    input.blur();
+    await userEvent.click(toolbarButton(editor.host, "Undo"));
+    await waitFor(
+      () => fieldText(route.stored(), teamSlug, language) !== "contact",
+      "the undone address to be saved",
+    );
+
+    const elsewhere = withFieldText(route.stored(), aboutSlug, language, "contact");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(
+      () =>
+        editor.host.textContent?.includes(
+          "Some changes you undid cannot be redone, because the other tab changed the same part of the page.",
+        ) === true,
+      "the history notice",
+    );
+    expect(toolbarButton(editor.host, "Redo").disabled).toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("two values that one merge leaves out, in field order and heard once (#525)", () => {
+  it("B12 and B14: shows the English and the French address in field order, and a screen reader hears each value once", async () => {
+    const workspaceId = "workspace_page_field_merge_left_out_two";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite("fr");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "fr", secondPageId);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, aboutSlug, "input") !== null, "the About web address");
+    const heard = recordAnnouncements(editor.host);
+
+    // The first save waits, so both values are still the Owner's own when
+    // the other tab's save comes. The French value is typed first.
+    route.holdAnswers();
+    const french = textInput(editor.host, aboutSlug);
+    await userEvent.click(french);
+    await userEvent.fill(french, "kontakt");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+    await userEvent.click(editor.host.querySelector<HTMLButtonElement>('[aria-label="English"]')!);
+    await waitFor(() => textInput(editor.host, aboutSlug).value === "about", "the English address");
+    const english = textInput(editor.host, aboutSlug);
+    await userEvent.click(english);
+    await userEvent.fill(english, "contact");
+
+    let elsewhere = withFieldText(route.stored(), teamSlug, "en", "contact");
+    elsewhere = withFieldText(elsewhere, teamSlug, "fr", "kontakt");
+    const otherTabRevision = route.saveElsewhere(elsewhere);
+    editor.receive(elsewhere, otherTabRevision);
+    const englishSentence =
+      "Not saved in Web address: “contact”. Another page already sits at /contact.";
+    const frenchSentence =
+      "Not saved in Web address in French: “kontakt”. Another page already sits at /kontakt in French.";
+    await waitFor(
+      () => statusSentences(editor.host).join("|") === frenchSentence,
+      "the French sentence in the status line",
+    );
+    await waitFor(
+      () =>
+        errorText(aboutSlug) ===
+        whileTyping("Another page already sits at /contact."),
+      "the English message at the field",
+    );
+
+    await selectSectionByClick(editor.host, secondPageSectionId, `${secondPageId}.${secondPageSectionId}.quote`);
+    await waitFor(() => statusSentences(editor.host).length === 2, "both sentences");
+    expect(statusSentences(editor.host)).toEqual([englishSentence, frenchSentence]);
+
+    // Each value is heard once: the English one at its field, the French
+    // one in the status line. Moving the English one to the status line is
+    // not a new announcement.
+    const count = (text: string) => heard.texts.filter((entry) => entry.includes(text)).length;
+    expect(count(whileTyping("Another page already sits at /contact."))).toBe(1);
+    expect(count(frenchSentence)).toBe(1);
+    expect(count(englishSentence)).toBe(0);
+    const before = heard.texts.length;
+    // The same revision again: a new render with no new merge.
+    editor.receive(elsewhere, otherTabRevision);
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(heard.texts.slice(before).filter((text) => text.startsWith("Not saved"))).toEqual([]);
+    heard.stop();
+
+    route.refuseNextWithConflict();
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the held save's answer");
     await clearContentEditorOutbox(workspaceId);
   });
 });
