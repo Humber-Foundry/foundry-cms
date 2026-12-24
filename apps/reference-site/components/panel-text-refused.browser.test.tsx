@@ -1254,19 +1254,45 @@ describe.each([
 
   // A list item gets its own id when the Owner makes it in the side panel,
   // before the editor holds it. An id never comes back, so a new card never
-  // gets the French text of a card the Owner deleted. The canvas names each
-  // card text by the card's id in the editor; a card with no id is named by
-  // its place, so a number shows there.
+  // gets the French text of a card the Owner deleted. The canvas does not
+  // show a card's id: connector cards draw their texts as plain text. So the
+  // tests read the ids from the stored draft, and check that the canvas
+  // draws the stored cards' titles in the stored order.
 
-  /** The card ids, in order, as the canvas names the card titles. */
-  function canvasCardIds(host: HTMLElement): string[] {
-    const prefix = `${cardsId}.props.cards.`;
+  /** The id the side panel gives a new card. The save alone gives `_item_<n>`. */
+  const newCardIdPattern = /^section_cards_item_r[0-9a-f]{16}$/u;
+
+  /** The card titles the canvas draws, in order, without the marks beside them. */
+  function canvasCardTitles(host: HTMLElement): string[] {
     const titles =
       canvasOf(host)?.querySelectorAll<HTMLElement>(
-        `[data-inline-edit][data-field-path^="${prefix}"][data-field-path$=".title"]`,
+        `[data-puck-component="${cardsId}"] .connector-grid li h3`,
       ) ?? [];
-    return [...titles].map((title) =>
-      title.getAttribute("data-field-path")!.slice(prefix.length, -".title".length),
+    return [...titles].map((title) => {
+      const text = title.cloneNode(true) as HTMLElement;
+      for (const mark of text.querySelectorAll(":scope > :not(.inline-text-missing)")) mark.remove();
+      return text.textContent?.trim() ?? "";
+    });
+  }
+
+  /**
+   * The stored cards' titles as the canvas shows them, in the stored order:
+   * the default-language title, or in French the French title when the card
+   * has one.
+   */
+  function storedTitlesShown(route: FakeRevisionsRoute): string[] {
+    const stored = route.stored();
+    return storedCards(stored).map(
+      (card) =>
+        (language === "fr" ? fieldText(stored, cardPath(card.id, "title"), "fr") : undefined) ??
+        card.title,
+    );
+  }
+
+  /** Checks that the canvas draws the stored cards' titles, in the stored order. */
+  function expectCanvasMatchesStored(host: HTMLElement, route: FakeRevisionsRoute): void {
+    expect(canvasCardTitles(host), "the canvas titles, in the stored order").toEqual(
+      storedTitlesShown(route),
     );
   }
 
@@ -1357,19 +1383,20 @@ describe.each([
       failIfCrashed();
     }
 
-    /**
-     * Waits until the canvas draws `count` cards, each with an id that is
-     * not a number, and returns the ids. A card with no id in the editor
-     * shows its place instead, and a section the canvas cannot draw shows no
-     * cards.
-     */
-    async function canvasIdsOfCount(host: HTMLElement, count: number): Promise<string[]> {
-      await waitWithNoCrash(() => {
-        const ids = canvasCardIds(host);
-        return ids.length === count && ids.every((id) => !/^\d+$/u.test(id));
-      }, `${count} cards with ids on the canvas`);
-      const ids = canvasCardIds(host);
-      step("card ids on the canvas", { ids });
+    /** Waits until the canvas draws `count` cards. */
+    async function canvasCardsOfCount(host: HTMLElement, count: number): Promise<void> {
+      await waitWithNoCrash(
+        () => canvasCardTitles(host).length === count,
+        `${count} cards on the canvas`,
+      );
+      step("cards on the canvas", { titles: canvasCardTitles(host) });
+    }
+
+    /** Waits until the stored draft has `count` cards, and returns their ids. */
+    async function storedCardsOfCount(route: FakeRevisionsRoute, count: number): Promise<string[]> {
+      await waitWithNoCrash(() => storedCardIds(route).length === count, `${count} stored cards`);
+      const ids = storedCardIds(route);
+      step("stored card ids", { ids });
       return ids;
     }
 
@@ -1403,14 +1430,12 @@ describe.each([
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
       await actOrCrash("Add item", () => addCard(editor.host));
-      const ids = await canvasIdsOfCount(editor.host, 4);
+      await canvasCardsOfCount(editor.host, 4);
+      const ids = await storedCardsOfCount(route, 4);
       expect(ids.slice(0, 3)).toEqual(startIds);
-      const newId = ids[3]!;
-      expect(newId.startsWith(`${cardsId}_item_`)).toBe(true);
-      expect(startIds).not.toContain(newId);
-      expect(canvasSectionText(editor.host, cardsId)).toContain(exampleCard.title);
-      await storedIdsBecome(route, ids);
-      expect(storedCards(route.stored())[3]).toEqual({ id: newId, ...exampleCard });
+      expect(ids[3]).toMatch(newCardIdPattern);
+      expect(storedCards(route.stored())[3]).toEqual({ id: ids[3], ...exampleCard });
+      expectCanvasMatchesStored(editor.host, route);
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
@@ -1426,14 +1451,14 @@ describe.each([
       await selectCards(editor.host);
       const thirdTitle = storedCards(route.stored())[2]!.title;
       await actOrCrash("Duplicate", () => cardAction(editor.host, 2, "Duplicate"));
-      const ids = await canvasIdsOfCount(editor.host, 4);
+      await canvasCardsOfCount(editor.host, 4);
+      const ids = await storedCardsOfCount(route, 4);
       expect(ids.slice(0, 3)).toEqual(startIds);
-      const newId = ids[3]!;
-      expect(startIds).not.toContain(newId);
-      await storedIdsBecome(route, ids);
+      expect(ids[3]).toMatch(newCardIdPattern);
       const titles = storedCards(route.stored()).map(({ title }) => title);
       expect(titles.slice(2)).toEqual([thirdTitle, thirdTitle]);
       expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
+      expectCanvasMatchesStored(editor.host, route);
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
@@ -1445,16 +1470,16 @@ describe.each([
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
       await actOrCrash("Add item", () => addCard(editor.host));
-      const added = await canvasIdsOfCount(editor.host, 4);
-      const newId = added[3]!;
-      await storedIdsBecome(route, added);
+      await canvasCardsOfCount(editor.host, 4);
+      const newId = (await storedCardsOfCount(route, 4))[3]!;
+      expect(newId).toMatch(newCardIdPattern);
 
       await actOrCrash("Delete", () => cardAction(editor.host, 2, "Delete"));
-      const ids = await canvasIdsOfCount(editor.host, 3);
-      expect(ids).toEqual([firstCardId, `${cardsId}_item_2`, newId]);
-      await storedIdsBecome(route, ids);
+      await canvasCardsOfCount(editor.host, 3);
+      await storedIdsBecome(route, [firstCardId, `${cardsId}_item_2`, newId]);
       expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
       expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+      expectCanvasMatchesStored(editor.host, route);
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
@@ -1465,15 +1490,16 @@ describe.each([
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
       await actOrCrash("Delete", () => cardAction(editor.host, 2, "Delete"));
+      await canvasCardsOfCount(editor.host, 2);
       await storedIdsBecome(route, startIds.slice(0, 2));
 
       await actOrCrash("Add item", () => addCard(editor.host));
-      const ids = await canvasIdsOfCount(editor.host, 3);
-      const newId = ids[2]!;
-      expect(newId).not.toBe(thirdCardId);
-      await storedIdsBecome(route, ids);
+      await canvasCardsOfCount(editor.host, 3);
+      const newId = (await storedCardsOfCount(route, 3))[2]!;
+      expect(newId).toMatch(newCardIdPattern);
       expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
       expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+      expectCanvasMatchesStored(editor.host, route);
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
@@ -1485,21 +1511,40 @@ describe.each([
       await selectCards(editor.host);
       await actOrCrash("the first Add item", () => addCard(editor.host));
       await actOrCrash("the second Add item", () => addCard(editor.host));
-      const added = await canvasIdsOfCount(editor.host, 5);
+      await canvasCardsOfCount(editor.host, 5);
+      const added = await storedCardsOfCount(route, 5);
       const [first, second] = [added[3]!, added[4]!];
+      expect(first).toMatch(newCardIdPattern);
+      expect(second).toMatch(newCardIdPattern);
       expect(first).not.toBe(second);
+
+      // The two new cards have the same example title. A "!" on the second
+      // card's title lets the canvas order show which card is which.
+      const secondTitle = cardPath(second, "title");
+      await openCard(editor.host, 4, secondTitle);
+      await clickInto(editor.host, secondTitle);
+      await userEvent.keyboard("!");
+      await waitWithNoCrash(
+        () => fieldText(route.stored(), secondTitle, language) === `${exampleCard.title}!`,
+        "the second new card's title to be saved",
+      );
+      // Close the card again, so both new cards are drawn the same way.
+      await userEvent.click(cardSummaries(editor.host)[4]!);
+      await waitWithNoCrash(() => panelField(editor.host, secondTitle) === null, "the second new card to close");
+      expectCanvasMatchesStored(editor.host, route);
 
       // Drag the first new card below the second, by its handle, with the mouse.
       await actOrCrash("the drag", () =>
         commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4),
       );
+      await storedIdsBecome(route, [...startIds, second, first]);
       await waitWithNoCrash(
-        () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
+        () =>
+          JSON.stringify(canvasCardTitles(editor.host).slice(3)) ===
+          JSON.stringify([`${exampleCard.title}!`, exampleCard.title]),
         "the two new cards in their new order on the canvas",
       );
-      const ids = [...startIds, second, first];
-      expect(canvasCardIds(editor.host)).toEqual(ids);
-      await storedIdsBecome(route, ids);
+      expectCanvasMatchesStored(editor.host, route);
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
