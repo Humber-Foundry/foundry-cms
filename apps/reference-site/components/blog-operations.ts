@@ -267,6 +267,49 @@ export const previewNotOpenedMessage =
 export const changeNotConfirmedMessage =
   "The change could not be confirmed. Check the post, then try again.";
 
+/** What a screen says when a save's result never arrived. */
+export const saveResultUnknownMessage =
+  "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.";
+
+/** What a screen says when another post already uses the web address. */
+export const slugTakenMessage =
+  "Your text is not saved. Another post already uses this web address. Change it under “SEO and sharing”, and save again.";
+
+/**
+ * The sentence for a refused save of the post's text, or `null` when the
+ * result is not known. The server gives one `revision_conflict` for a draft
+ * changed elsewhere and for an archived post. A 503 can come after the save
+ * was written, so a retry sends the same change under the same key.
+ */
+export function refusedSaveSentence(
+  status: number,
+  body: unknown,
+  newPost: boolean,
+): string | null {
+  if (status === 503) return null;
+  const error = blogOperationErrorCode(body);
+  const { fields = {} } = (body ?? {}) as {
+    fields?: Readonly<Record<string, unknown>>;
+  };
+  if (
+    (status === 409 && error === "revision_conflict") ||
+    (status === 422 && fields.blog === "post_not_found")
+  ) {
+    return newPost
+      ? "Your text is not saved, because the draft was changed somewhere else. Copy your text before you refresh."
+      : "Your text is not saved. The draft was changed somewhere else, or this post was removed. Copy your text before you refresh.";
+  }
+  if (status === 409 && error === "revision_stale") {
+    return "Your text is not saved, because the site was updated. Copy your text before you refresh.";
+  }
+  if (status === 422 && fields.blog === "slug_already_exists") {
+    return slugTakenMessage;
+  }
+  // The server's own sentence for a photo that was deleted names the fix.
+  if (status === 422 && typeof fields.media === "string") return fields.media;
+  return "Your text is not saved. Copy your text before you refresh.";
+}
+
 /** The one sentence the Blog screen reads under its name. */
 export const blogScreenDescription =
   "Open a post to change it, preview it privately, then publish it.";
