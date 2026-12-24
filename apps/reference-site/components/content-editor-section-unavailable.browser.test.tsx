@@ -361,37 +361,6 @@ describe("a section that fails its check in the page editor (#522)", () => {
     expect(editor.uncaught).toEqual([]);
   });
 
-  it("lets the owner select the section and remove it", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const workspaceId = "workspace_section_unavailable_remove";
-    await clearContentEditorOutbox(workspaceId);
-    const draft = blankHeroSite();
-    const route = fakeRevisionsRoute(draft, 2);
-    const editor = await openEditor(workspaceId, draft, "section_hero");
-    await enterEditMode(editor, "section_hero");
-
-    await userEvent.click(canvasPlaceholder(editor.host, "section_hero")!);
-    await waitFor(
-      () => buttonNamed(editor.host, "Remove section")?.disabled === false,
-      "the 'Remove section' control",
-    );
-    await userEvent.click(buttonNamed(editor.host, "Remove section")!);
-    await waitFor(
-      () =>
-        canvasPlaceholder(editor.host, "section_hero") === null &&
-        canvasDocument(editor.host)?.getElementById("section_hero") === null,
-      "the section removed from the canvas",
-    );
-    await waitFor(
-      () => route.saves.some(({ status }) => status === 200),
-      "an accepted save",
-    );
-    expect(
-      homePage(route.stored()).sections.some(({ id }) => id === "section_hero"),
-    ).toBe(false);
-    expect(editor.uncaught).toEqual([]);
-  });
-
   it("opens the editor in the French canvas", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const workspaceId = "workspace_section_unavailable_french";
@@ -423,5 +392,69 @@ describe("a section that fails its check in the page editor (#522)", () => {
       "a save request with the new hero title",
     );
     expect(editor.uncaught).toEqual([]);
+  });
+});
+
+describe.each([
+  { languages: "English", french: false, language: undefined },
+  { languages: "French", french: true, language: "fr" },
+])("removing a section that fails its check, $languages canvas (#522)", ({ french, language }) => {
+  const suffix = french ? "fr" : "en";
+
+  async function removeWithTheMouse(workspaceId: string) {
+    await clearContentEditorOutbox(workspaceId);
+    const draft = blankHeroSite(french);
+    const route = fakeRevisionsRoute(draft, 2);
+    const editor = await openEditor(workspaceId, draft, "section_hero", language);
+    await enterEditMode(editor, "section_hero");
+    expect(route.saves).toEqual([]);
+
+    // The owner clicks the placeholder, then "Remove section", with the mouse.
+    await userEvent.click(canvasPlaceholder(editor.host, "section_hero")!);
+    await waitFor(
+      () => buttonNamed(editor.host, "Remove section")?.disabled === false,
+      "the 'Remove section' control",
+    );
+    await userEvent.click(buttonNamed(editor.host, "Remove section")!);
+    await waitFor(
+      () =>
+        canvasPlaceholder(editor.host, "section_hero") === null &&
+        canvasDocument(editor.host)?.getElementById("section_hero") === null,
+      "the section removed from the canvas",
+    );
+    return { editor, route };
+  }
+
+  it("removes the section, and the next save is accepted", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { editor, route } = await removeWithTheMouse(
+      `workspace_section_unavailable_remove_${suffix}`,
+    );
+    await waitFor(() => route.saves.length > 0, "the next save");
+    expect(route.saves[0]!.status).toBe(200);
+    expect(route.saves[0]!.compositions?.length ?? 0).toBeGreaterThan(0);
+    expect(
+      homePage(route.stored()).sections.some(({ id }) => id === "section_hero"),
+    ).toBe(false);
+    expect(editor.uncaught).toEqual([]);
+  });
+
+  it("brings the section back as the placeholder on Undo, with no crash", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { editor } = await removeWithTheMouse(
+      `workspace_section_unavailable_undo_${suffix}`,
+    );
+    await waitFor(
+      () => buttonNamed(editor.host, "Undo")?.disabled === false,
+      "the Undo control",
+    );
+    await userEvent.click(buttonNamed(editor.host, "Undo")!);
+    await waitFor(
+      () => editor.uncaught.length > 0 || canvasPlaceholder(editor.host, "section_hero") !== null,
+      "the placeholder after Undo, or a crash",
+    );
+    expect(editor.uncaught).toEqual([]);
+    expect(canvasPlaceholder(editor.host, "section_hero")?.textContent).toBe(unavailable);
+    expect(canvasDocument(editor.host)?.getElementById("section_services")).not.toBeNull();
   });
 });
