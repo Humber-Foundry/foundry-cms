@@ -38,6 +38,7 @@ import {
   noTranslation,
   preserveStaleEdits,
   translationRecoveryEdits,
+  type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
 import { listEditorPages } from "../src/editor-page-selection";
 import { otherNavLabel } from "../src/test-support/page-field-harness";
@@ -932,6 +933,12 @@ describe("'Use my value' with an empty recovered page name (#487)", () => {
  * record. The other edits come back, and the body says that it was not
  * saved.
  */
+/**
+ * How long one wait of the #516 recovery test waits before it fails with
+ * what the page held. It is well inside the test's own 15 s limit.
+ */
+const recoveryWaitLimitMs = 4_000;
+
 describe.each([
   { languageName: "English", language: undefined },
   { languageName: "French", language: "fr" },
@@ -1009,44 +1016,79 @@ describe.each([
         (row) => row.querySelector("code")?.textContent === bodyPath,
       );
     /**
-     * Checks `check` every 20 ms and stops at a 4 s deadline, well inside the
-     * test's time limit. On failure it says what the page and the record held
-     * at that moment.
+     * Checks `check` every 20 ms and stops at `recoveryWaitLimitMs`, inside
+     * the test's time limit. It logs the time of a wait that passes. On
+     * failure it says what the page, the record and the saves held at that
+     * moment.
      */
     const waitWithin = async (
-      host: HTMLElement,
+      load: Readonly<{ name: string; host: HTMLElement; mountedAt: number; saves: () => number }>,
       check: () => boolean | Promise<boolean>,
       what: string,
     ): Promise<void> => {
       const start = performance.now();
-      while (performance.now() - start < 4000) {
-        if (await check()) return;
+      while (performance.now() - start < recoveryWaitLimitMs) {
+        if (await check()) {
+          console.log(
+            `[#516 R1 ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms ` +
+              `(${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount)`,
+          );
+          return;
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 20));
       }
       const waited = Math.round(performance.now() - start);
       const stored = await readContentEditorOutbox(workspaceId);
-      const storedEdits = [...(stored?.edits ?? []), ...(stored?.newerEdits ?? [])]
-        .map((edit) => `${edit.path}${edit.language === undefined ? "" : ` (${edit.language})`}`)
-        .join(", ");
+      const describeEdits = (edits: ReadonlyArray<StaleRecoveryEdit> | undefined) =>
+        (edits ?? [])
+          .map(
+            (edit) =>
+              `${edit.path}${edit.language === undefined ? "" : ` (${edit.language})`}` +
+              (edit.path === pageNamePath ? ` = ${JSON.stringify(edit.value)}` : ""),
+          )
+          .join(", ");
+      const host = load.host;
       const input = pageNameInput(host);
+      const messages = [
+        ...host.querySelectorAll<HTMLElement>('[role="status"], [role="alert"], .editor-message'),
+      ]
+        .map((element) => element.textContent?.trim() ?? "")
+        .filter((text) => text !== "");
+      const conflicts = [...host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")]
+        .map((row) => row.querySelector("code")?.textContent ?? row.textContent ?? "");
       throw new Error(
-        `timed out after ${waited} ms waiting for ${what}. ` +
+        `timed out after ${waited} ms waiting for ${what}, ` +
+          `${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount. ` +
           `Page name field: ${input === null ? "none" : JSON.stringify(input.value)}; ` +
           `page name field disabled: ${input === null ? "none" : String(input.disabled)}; ` +
           `body editable: ${bodyEditor(host)?.getAttribute("contenteditable") ?? "none"}; ` +
           `editor status: ${host.querySelector("[data-status]")?.getAttribute("data-status") ?? "none"}; ` +
-          `record edits: ${stored === null ? "no record" : `[${storedEdits}]`}`,
+          `messages: ${JSON.stringify([...new Set(messages)])}; ` +
+          `open conflicts: ${JSON.stringify(conflicts)}; ` +
+          `saves of this load: ${load.saves()}; ` +
+          (stored === null
+            ? "record: none"
+            : `record: edits [${describeEdits(stored.edits)}], ` +
+              `newerEdits ${stored.newerEdits === undefined ? "none" : `[${describeEdits(stored.newerEdits)}]`}, ` +
+              `attempt ${stored.attempt === undefined ? "none" : "kept"}`),
       );
     };
 
     // The first load. The saves never end, so the record stays, as when
     // the tab closes before the save.
-    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const firstRoute = fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const firstMountedAt = performance.now();
     const first = mount(workspaceId, startDraft, 2, undefined, language);
+    const firstLoad = {
+      name: "first",
+      host: first.host,
+      mountedAt: firstMountedAt,
+      saves: () => firstRoute.saves.length,
+    };
     await enterEditMode(first.host);
     // Before #516 the restored empty body stopped the editor here.
     await waitWithin(
-      first.host,
+      firstLoad,
       () => pageNameInput(first.host)?.value === recoveredName,
       "the recovered page name in the draft (first load)",
     );
@@ -1060,7 +1102,7 @@ describe.each([
     // The empty body leaves the record. The other edit stays.
     let record = await readContentEditorOutbox(workspaceId);
     await waitWithin(
-      first.host,
+      firstLoad,
       async () => {
         record = await readContentEditorOutbox(workspaceId);
         const edits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
@@ -1078,11 +1120,18 @@ describe.each([
     // The second load opens the editor too, with the other edit, and the
     // message does not come back.
     unmount(first);
-    fakeRevisionsRoute(startDraft, 2);
+    const secondRoute = fakeRevisionsRoute(startDraft, 2);
+    const secondMountedAt = performance.now();
     const second = mount(workspaceId, startDraft, 2, undefined, language);
+    const secondLoad = {
+      name: "second",
+      host: second.host,
+      mountedAt: secondMountedAt,
+      saves: () => secondRoute.saves.length,
+    };
     await enterEditMode(second.host);
     await waitWithin(
-      second.host,
+      secondLoad,
       () => pageNameInput(second.host)?.value === recoveredName,
       "the recovered page name in the draft (second load)",
     );
