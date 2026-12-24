@@ -227,9 +227,9 @@ describe.each([
 ])("the call to action body made blank on the canvas and in the side panel, in $languageName (#516)", ({ language }) => {
   const newWords = { en: "Write to us", fr: "Écrivez-nous" }[language];
 
-  // The errors that reach the window uncaught during one test. Before #516
-  // the editor threw one when the canvas drew the blank body.
-  // `firstUncaught` resolves at the first of them.
+  // The errors that reach the window or the canvas window uncaught during
+  // one test. Before #516 the editor threw one when the canvas drew the
+  // blank body. `firstUncaught` resolves at the first of them.
   let uncaught: unknown[] = [];
   let firstUncaught: Promise<void> = Promise.resolve();
   let resolveFirstUncaught: () => void = () => undefined;
@@ -284,6 +284,8 @@ describe.each([
     const editor = mount(workspaceId, start, language);
     await enterEditMode(editor.host);
     await waitFor(() => canvasBody(editor.host) !== null, "the call to action body on the canvas");
+    // The canvas has its own window. It goes with the editor after the test.
+    canvasOf(editor.host).defaultView?.addEventListener("error", recordUncaught);
     return { route, editor, workspaceId, shown: shown! };
   }
 
