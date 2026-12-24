@@ -19,6 +19,13 @@ import {
 import { ContentEditor } from "../../components/content-editor";
 import { installedPageComponentRegistry } from "../../foundry/page-components";
 import { listEditorPages } from "../editor-page-selection";
+import {
+  applySaveCompositions,
+  countCompositions,
+  noCompositionCount,
+  type CompositionCount,
+  type FakeSaveBody,
+} from "./fake-revision-save";
 import { waitForSavesInFlight } from "./wait-for-saves-in-flight";
 
 /**
@@ -102,12 +109,21 @@ function revisionOf(workspaceId: string, definition: SiteDefinition, revision: n
   };
 }
 
-/** A fake save route. It keeps one stored draft and applies each save's field edits. */
+/**
+ * A fake save route. It keeps one stored draft and applies each save as the
+ * real route does: the page compositions first, then the field edits.
+ */
 export function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
   // The body of every save that reached the route, in order.
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
+  // For each save in `bodies`, at the same index: the field paths whose
+  // default-language text its compositions change, compared with the stored
+  // draft just before the route applies the save, or the errors when the
+  // route could not apply its compositions. A save that the route did not
+  // apply (a conflict) changes nothing.
+  const compositionCounts: Array<CompositionCount> = [];
   // How many saves the route refused with field errors (422).
   let fieldRefusals = 0;
   let refuseNextWithConflict = false;
@@ -127,22 +143,32 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
         init?.method === "POST" &&
         typeof init.body === "string"
       ) {
-        const body = JSON.parse(init.body) as {
+        const body = JSON.parse(init.body) as FakeSaveBody & {
           workspaceId: string;
           operation?: string;
-          edits: ReadonlyArray<SiteDefinitionEdit>;
         };
         if (body.operation !== undefined) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
+        const index = compositionCounts.length;
+        compositionCounts.push(noCompositionCount);
         if (hold !== null) await hold;
         if (refuseNextWithConflict) {
           refuseNextWithConflict = false;
           return Response.json({ error: "revision_conflict" }, { status: 409 });
         }
+        // The compositions are applied once, here, on the stored draft as it
+        // is now, after any hold. The count of this save comes from the same
+        // apply.
+        const composed = applySaveCompositions(stored, body, registry);
+        compositionCounts[index] = countCompositions(stored, body, composed, registry);
+        if (!composed.ok) {
+          fieldRefusals += 1;
+          return Response.json({ fields: composed.errors }, { status: 422 });
+        }
         const edited = applySiteDefinitionEdits(
-          stored,
+          composed.definition,
           body.edits,
           (value): value is SiteDefinition =>
             isSiteDefinitionWithPageComponents(value, registry),
@@ -166,6 +192,12 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
     stored: () => stored,
     /** The edits of every save that reached the route, in order. */
     bodies: () => bodies,
+    /**
+     * For each save in `bodies`, at the same index: the field paths whose
+     * default-language text its compositions change, or the errors when the
+     * route refused its compositions.
+     */
+    compositionCounts: () => compositionCounts,
     /** How many saves the route refused with field errors (422). */
     fieldRefusals: () => fieldRefusals,
     /** Another tab saves: the stored draft moves on by one revision. */
@@ -292,12 +324,38 @@ export function otherNavLabelInput(host: HTMLElement): HTMLInputElement {
 }
 
 /**
+ * The text control of a side-panel field of the selected section. The side
+ * panel shows these fields only while a section is selected.
+ */
+export function sidePanelTextControl(
+  host: HTMLElement,
+  path: string,
+): HTMLInputElement | HTMLTextAreaElement {
+  const control = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `.editor-side [data-field-path="${path}"] input, .editor-side [data-field-path="${path}"] textarea`,
+  );
+  if (control === null) throw new Error(`no side panel field ${path}`);
+  return control;
+}
+
+/**
  * Counts the saves of `path` since `mark` (an index into the route's save
  * bodies). Autosave sends every unsaved change of the draft in one save, so
  * a count is only sure when no save can still come. So this first makes one
  * save that the test can see: it types "?" in the second navigation label
  * and waits until the route stores it. Any change to `path` that was not
  * sent yet goes in that same save, and is counted.
+ *
+ * A save counts for `path` when one of its field edits names `path`, or when
+ * its compositions change the default-language text of `path` from the
+ * stored draft. A registered section's default-language text travels in a
+ * composition, not in a field edit (#488). It throws when the route refused
+ * a composition of any save since `mark`.
+ *
+ * `controlField` is optional. When a test gives it, the control save types
+ * in that side-panel field of the selected section, in place of the second
+ * navigation label. The navigation label is in the page field list, which
+ * shows only while no section is selected (#488).
  */
 export async function savesOfPathSince(
   host: HTMLElement,
@@ -305,21 +363,40 @@ export async function savesOfPathSince(
   language: Language,
   mark: number,
   path: string,
+  controlField?: string,
 ): Promise<number> {
-  const input = otherNavLabelInput(host);
+  const input =
+    controlField === undefined
+      ? otherNavLabelInput(host)
+      : sidePanelTextControl(host, controlField);
   await userEvent.click(input);
   input.setSelectionRange(input.value.length, input.value.length);
   await userEvent.keyboard("?");
   const typed = input.value;
   expect(typed.endsWith("?")).toBe(true);
   await waitFor(
-    () => fieldText(route.stored(), otherNavLabel, language) === typed,
-    "the control save of the second navigation label",
+    () => fieldText(route.stored(), controlField ?? otherNavLabel, language) === typed,
+    controlField === undefined
+      ? "the control save of the second navigation label"
+      : `the control save of ${controlField}`,
   );
-  return route
+  const counts = route.compositionCounts();
+  const saves = route
     .bodies()
-    .slice(mark)
-    .filter((edits) => edits.some((edit) => edit.path === path)).length;
+    .map((edits, index) => ({ edits, composition: counts[index] }))
+    .slice(mark);
+  // A refused composition may hold the text this counts, so it can never
+  // count as "no save of this path".
+  const refused = saves.find(({ composition }) => composition?.refused != null);
+  if (refused !== undefined) {
+    throw new Error(
+      `the route refused a save's composition: ${JSON.stringify(refused.composition!.refused)}`,
+    );
+  }
+  return saves.filter(
+    ({ edits, composition }) =>
+      edits.some((edit) => edit.path === path) || composition?.paths.has(path) === true,
+  ).length;
 }
 
 export async function enterEditMode(host: HTMLElement): Promise<void> {
