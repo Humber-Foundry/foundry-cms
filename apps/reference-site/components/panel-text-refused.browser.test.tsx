@@ -525,28 +525,42 @@ describe.each([
       "the new title to be saved",
     );
     expectNoReload(editor.host);
-    const titleSaves = await savesOfPathSince(
-      editor.host,
-      route,
-      language,
-      mark,
-      invitationTitle,
-      invitationNote,
-    );
-    // A wrong count shows each counted save (when it came, its texts, and the
-    // time from each input event to it), and, as separate lists, the input
-    // events, the blur events and the times the key commands came back.
+    // The control save sends any change of the title that was not sent yet.
+    await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote);
+    // The number of saves depends on the gaps between keys: a gap longer
+    // than the autosave delay saves the text typed so far (#531). So the
+    // test checks the saved values, not their number.
     const saves = savesOfPathDetails(route, mark, invitationTitle).map((save) => ({
       ...save,
       msAfterEachInput: typing.inputs.map(({ ms }) => (save.ms === undefined ? null : save.ms - ms)),
     }));
-    expect(
-      titleSaves,
+    // A default-language title is saved in a composition. A translation is
+    // saved as a field edit in its language.
+    const titles = saves.map(
+      ({ edits, compositionText }) =>
+        (edits as Array<{ language: string; value: unknown }>).find((edit) => edit.language === language)
+          ?.value ?? compositionText,
+    );
+    // A failed check shows each saved title, each save (when it came, its
+    // texts, and the time from each input event to it), and, as separate
+    // lists, the input events, the blur events and the times the key
+    // commands came back.
+    const details =
+      `the saved titles: ${JSON.stringify(titles)}; ` +
       `the saves of the title: ${JSON.stringify(saves)}; ` +
-        `the input events: ${JSON.stringify(typing.inputs)}; ` +
-        `the blur events: ${JSON.stringify(typing.blurs)}; ` +
-        `the key commands came back: ${JSON.stringify(typing.commands)}`,
-    ).toBe(1);
+      `the input events: ${JSON.stringify(typing.inputs)}; ` +
+      `the blur events: ${JSON.stringify(typing.blurs)}; ` +
+      `the key commands came back: ${JSON.stringify(typing.commands)}`;
+    expect(titles.length, `at least one save of the title; ${details}`).toBeGreaterThan(0);
+    expect(
+      titles.every((title) => typeof title === "string" && title !== "" && "Join us".startsWith(title)),
+      `each saved title is a non-empty beginning of "Join us"; ${details}`,
+    ).toBe(true);
+    expect(
+      titles.every((title, index) => index === 0 || String(title).length > String(titles[index - 1]).length),
+      `each saved title is longer than the one before it; ${details}`,
+    ).toBe(true);
+    expect(titles.at(-1), `the last saved title; ${details}`).toBe("Join us");
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
