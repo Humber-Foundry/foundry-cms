@@ -120,6 +120,9 @@ describe("a merge with a local value that no longer fits (#525)", () => {
         path: "page_b.slug",
         text: "about",
         reason: "Another page already sits at /about.",
+        label: "Web address",
+        pageId: "page_b",
+        pageName: "page_b",
       },
     ]);
     expect(slugOf(merged.workingDefinition, "page_a")).toBe("about");
@@ -301,6 +304,49 @@ describe("a merge with a local value that no longer fits (#525)", () => {
     expect(mergedAfterUndo.historyNotice).toBe(
       "Another tab saved changes to your draft. Some changes you undid cannot be redone, because the other tab changed the same part of the page.",
     );
+  });
+
+  it("keeps a left-out value through a later merge that leaves nothing out", () => {
+    const base = site([["page_a", "alpha"], ["page_b", "beta"], ["page_c", "gamma"]]);
+    const firstSave = saved(base, "page_a.slug", "about");
+    const first = merge(edited(base, [{ path: "page_b.slug", value: "about" }]), firstSave);
+    const second = contentEditorReducer(first, {
+      type: "externalRevision",
+      definition: saved(firstSave, "page_c.slug", "delta"),
+      revision: 3,
+    });
+
+    expect(slugOf(second.workingDefinition, "page_c")).toBe("delta");
+    expect(second.refusedByMerge).toEqual(first.refusedByMerge);
+    expect(second.refusedByMerge?.map(({ path }) => path)).toEqual(["page_b.slug"]);
+  });
+
+  it("keeps the values that two merges left out, in field order", () => {
+    const base = site([
+      ["page_a", "alpha"],
+      ["page_b", "beta"],
+      ["page_c", "gamma"],
+      ["page_d", "delta"],
+    ]);
+    const owner = edited(base, [
+      { path: "page_b.slug", value: "about" },
+      { path: "page_c.slug", value: "contact" },
+    ]);
+    // The first merge leaves out C's address, and the second leaves out B's.
+    const firstSave = saved(base, "page_d.slug", "contact");
+    const first = merge(owner, firstSave);
+    expect(first.refusedByMerge?.map(({ path }) => path)).toEqual(["page_c.slug"]);
+    const second = contentEditorReducer(first, {
+      type: "externalRevision",
+      definition: saved(firstSave, "page_a.slug", "about"),
+      revision: 3,
+    });
+
+    expect(second.refusedByMerge?.map(({ path, text }) => [path, text])).toEqual([
+      ["page_b.slug", "about"],
+      ["page_c.slug", "contact"],
+    ]);
+    expect(passesFinalCheck(second.workingDefinition)).toBe(true);
   });
 
   it("takes a left-out value off the list when the owner edits the field again", () => {

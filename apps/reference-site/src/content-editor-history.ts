@@ -833,7 +833,10 @@ function mergeExternalRevision(
   if (
     !breaksFinalCheck(incoming, first, [], installedPageComponentRegistry)
   ) {
-    return { definition: first, leftOut: leftOutValues(first, refusedFirst) };
+    return {
+      definition: first,
+      leftOut: leftOutValues(first, refusedFirst, state.workingDefinition),
+    };
   }
   // A local value no longer fits beside the other tab's save. Start again
   // from the other tab's draft and put each local value back with the rule
@@ -855,7 +858,34 @@ function mergeExternalRevision(
     pending = refused;
     if (!progressed || pending.length === 0) break;
   }
-  return { definition: current, leftOut: leftOutValues(current, pending) };
+  return {
+    definition: current,
+    leftOut: leftOutValues(current, pending, state.workingDefinition),
+  };
+}
+
+/**
+ * The left-out values after a merge, in field order (#525). An entry from
+ * an earlier merge stays, unless this merge has a new entry with its key or
+ * its field is gone: its message was shown at the earlier merge. An entry
+ * from this merge is always kept, so its message is shown once.
+ */
+function keptRefusals(
+  earlier: ReadonlyArray<MergeRefusal>,
+  leftOut: ReadonlyArray<MergeRefusal>,
+  merged: SiteDefinition,
+): ReadonlyArray<MergeRefusal> {
+  const fields = editableFields(merged);
+  const order = new Map(fields.map(({ path }, index) => [path, index]));
+  const languages = merged.site.languages.available;
+  const fresh = new Set(leftOut.map(({ key }) => key));
+  const rank = ({ path, language }: MergeRefusal) =>
+    (order.get(path) ?? fields.length) * (languages.length + 1) +
+    (language === undefined ? 0 : languages.indexOf(language) + 1);
+  return [
+    ...earlier.filter(({ key, path }) => !fresh.has(key) && order.has(path)),
+    ...leftOut,
+  ].sort((first, second) => rank(first) - rank(second));
 }
 
 /** One unsaved local value that a merge writes onto another tab's save. */
@@ -890,6 +920,14 @@ export type MergeRefusal = Readonly<{
   language?: string;
   text: string;
   reason: string;
+  /**
+   * The field's label, its page and the page's name, from the draft before
+   * the merge. They are kept, so the editor can still name a field that a
+   * later change takes away.
+   */
+  label: string;
+  pageId?: string;
+  pageName?: string;
 }>;
 
 function serializedText(value: string | RichTextDocument): string {
@@ -915,7 +953,9 @@ function localEdit(
 function leftOutValues(
   definition: SiteDefinition,
   refused: ReadonlyArray<LocalValue>,
+  before: SiteDefinition,
 ): ReadonlyArray<MergeRefusal> {
+  const fieldsBefore = editableFields(before);
   return refused.map((local) => {
     // A cleared translation shows the default-language text, so its reason
     // is the one that text gets in that language. The owner sees an empty
@@ -928,10 +968,16 @@ function leftOutValues(
         : localEdit(local);
     const language = local.kind === "field" ? undefined : local.language;
     const path = local.kind === "field" ? local.field.path : local.path;
+    const field = fieldsBefore.find((candidate) => candidate.path === path);
+    const pageId = field?.pageId;
+    const pageName = before.pages.find(({ id }) => id === pageId)?.title;
     return {
       key: recoveryEditKey({ language, path }),
       path,
       ...(language === undefined ? {} : { language }),
+      label: field?.label ?? path,
+      ...(pageId === undefined ? {} : { pageId }),
+      ...(pageName === undefined ? {} : { pageName }),
       text: local.kind === "cleared" ? "" : (edit?.value ?? ""),
       reason:
         (edit === undefined
@@ -1064,10 +1110,12 @@ export type ContentEditorState = Readonly<{
    */
   historyNotice?: string;
   /**
-   * The local values the last merge of another tab's save left out, because
+   * The local values that merges of another tab's save left out, because
    * they do not fit beside it (#525). Each one is shown, with its reason,
-   * and goes into no save. The owner's next edit of the field takes it out,
-   * and the next merge replaces the list.
+   * and goes into no save. A later merge keeps the earlier entries, and a
+   * new entry replaces the one with the same key. An entry ends when the
+   * owner edits its field, when a later merge finds its field gone, or on
+   * "Reload latest", which starts a new editor state.
    */
   refusedByMerge?: ReadonlyArray<MergeRefusal>;
 }>;
@@ -1508,7 +1556,11 @@ export function contentEditorReducer(
         past: history.past,
         future: history.future,
         historyNotice: history.notice,
-        refusedByMerge: merged.leftOut,
+        refusedByMerge: keptRefusals(
+          state.refusedByMerge ?? [],
+          merged.leftOut,
+          workingDefinition,
+        ),
         status,
         errors: {
           // Keyed by the slot of the page that actually changed, so the
