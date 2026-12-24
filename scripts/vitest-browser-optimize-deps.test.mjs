@@ -10,11 +10,16 @@ import browserConfig from "../vitest.browser.config.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 
-// The browser tests import these two Vitest packages. Vitest excludes them
-// from dependency optimization, so the scan below excludes them too. Vitest
+// The browser tests import these Vitest packages. Vitest excludes them from
+// dependency optimization, so the scan below excludes them too. Vitest
 // excludes more of its own packages. If a browser test imports one of those,
-// add it here.
-const vitestPackagesImportedByBrowserTests = ["vitest", "vitest/browser"];
+// add it here. The browser test setup imports `@vitest/runner` through
+// apps/reference-site/src/test-support/wait-for.ts (#509).
+const vitestPackagesImportedByBrowserTests = [
+  "vitest",
+  "vitest/browser",
+  "@vitest/runner",
+];
 
 let cacheDir;
 
