@@ -6,8 +6,16 @@
 // Page options inside that menu opens the side panel as a bottom sheet, and
 // Done closes it. It asserts the sheets actually move on and off screen, not
 // merely that the markup exists.
+//
+// It also proves the owner's most basic canvas action (#510): a real click on
+// a canvas text, then typing with the keyboard. The typed text must show in
+// that canvas text and be in the saved draft, in English and in French. The
+// Vitest browser tests cannot prove this: there, a click into the canvas frame
+// does not move the focus, so their helper sets it.
 
+import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
+import { resolve } from "node:path";
 
 import { chromium } from "playwright";
 
@@ -75,6 +83,87 @@ async function settledRect(page, selector, predicate, failure, timeoutMs = 4000)
   }
 }
 
+const screenshotDir = resolve(import.meta.dirname, "..", ".shots/verify-mobile-editor");
+
+// The canvas text the owner types into: the home page hero title (#510).
+const heroTitlePath = "section_hero.title";
+const heroTitleSelector = `[data-inline-edit][data-field-path="${heroTitlePath}"]`;
+// Each typed text replaces the whole title. The English one still starts
+// with "Turn a good idea", so the later steps find the heading by that name.
+const typedEnglishTitle = "Turn a good idea into a page (typed on the phone)";
+const typedFrenchTitle = "Une bonne idée devient une page utile.";
+
+/**
+ * What a canvas text shows, whether it has the focus, and which element in
+ * the canvas has the focus. It only reads; it moves no focus.
+ */
+function canvasTextState(field) {
+  return field.evaluate((element) => {
+    const active = element.ownerDocument.activeElement;
+    const activePath = active?.getAttribute("data-field-path");
+    return {
+      shown: element.innerText,
+      focused: active === element,
+      // For example "span section_hero.eyebrow", or "body" when no text has
+      // the focus.
+      active: active === null
+        ? null
+        : [active.tagName.toLowerCase(), activePath].filter(Boolean).join(" "),
+    };
+  });
+}
+
+/**
+ * The answer to the next save of the draft that carries an edit to `path`.
+ * Call it before the key that leaves the text, so the answer cannot be an
+ * earlier save.
+ */
+function nextSaveOf(page, origin, path) {
+  return page.waitForResponse((response) => {
+    const request = response.request();
+    if (
+      request.method() !== "POST" ||
+      request.url() !== `${origin}/api/foundry-cms/revisions`
+    ) {
+      return false;
+    }
+    try {
+      const body = JSON.parse(request.postData() ?? "{}");
+      return Array.isArray(body.edits) &&
+        body.edits.some((edit) => edit.path === path);
+    } catch {
+      return false;
+    }
+  }, { timeout: 15_000 });
+}
+
+/** The hero section in a saved draft, or undefined. */
+function savedHero(definition) {
+  for (const sitePage of definition?.pages ?? []) {
+    const section = sitePage.sections?.find(({ id }) => id === "section_hero");
+    if (section !== undefined) return { sitePage, section };
+  }
+  return undefined;
+}
+
+/**
+ * Selects the whole text the caret is in and types `text` over it, with the
+ * keyboard only. When the focus is not in a canvas text, select-all selects
+ * the frame and the keys change no text, so the check after it fails.
+ */
+async function typeOverWithKeyboard(page, field, text, failure) {
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(text);
+  const state = await canvasTextState(field);
+  if (state.shown !== text) {
+    await mkdir(screenshotDir, { recursive: true });
+    await page.screenshot({ path: resolve(screenshotDir, `${failure}.png`) });
+    throw new Error(
+      `mobile_editor_canvas_typing_not_in_text:${JSON.stringify({ step: failure, expected: text, ...state })}`,
+    );
+  }
+}
+
 const port = await availablePort();
 if (port === 3000) throw new Error("mobile_editor_origin_not_distinct");
 const origin = `http://127.0.0.1:${port}`;
@@ -115,6 +204,8 @@ try {
     /\/dash\/pages\?workspace=workspace_[a-f0-9]{24}&page=[A-Za-z0-9_-]+$/u,
   );
   await page.getByRole("heading", { name: "Pages" }).waitFor();
+  // The address of this page in the editor. The French step opens it again.
+  const editorAddress = new URL(page.url());
 
   // The floating Menu button is the only chrome on screen; the top bar controls
   // are off screen until it is tapped.
@@ -180,12 +271,42 @@ try {
   // The owner edits the words by typing on the page, so a sheet must never
   // cover the text they just tapped. The section's controls stay one tap away
   // behind Menu -> Page options.
+  // The title is the heading's only content, so this real click lands on the
+  // title text. The focus is not in the title before the click, so the click
+  // is what puts the caret there (#510).
+  const heroTitle = editorFrame.locator(heroTitleSelector);
+  if ((await canvasTextState(heroTitle)).focused) {
+    throw new Error("mobile_editor_canvas_text_focused_before_click");
+  }
   await editorFrame.getByRole("heading", { name: "Turn a good idea" }).click();
   await settledRect(
     page, ".editor-side",
     (r) => r.top >= VIEWPORT.height - 4,
     "mobile_editor_sheet_covered_canvas_on_selection",
   );
+
+  // The owner types a new title on the page with the keyboard, then leaves
+  // the text, which saves it (#510). No script sets the focus: the click
+  // above must have put it in the title.
+  await typeOverWithKeyboard(page, heroTitle, typedEnglishTitle, "english");
+  const englishSave = nextSaveOf(page, origin, heroTitlePath);
+  await page.keyboard.press("Tab");
+  const englishAnswer = await englishSave;
+  if (englishAnswer.status() !== 201) {
+    throw new Error(`mobile_editor_canvas_typing_save_refused:${englishAnswer.status()}`);
+  }
+  const englishSaved = savedHero((await englishAnswer.json()).definition)?.section.title;
+  if (englishSaved !== typedEnglishTitle) {
+    throw new Error(
+      `mobile_editor_canvas_typing_not_saved:${JSON.stringify({ expected: typedEnglishTitle, saved: englishSaved ?? null })}`,
+    );
+  }
+  const englishShown = (await canvasTextState(heroTitle)).shown;
+  if (englishShown !== typedEnglishTitle) {
+    throw new Error(
+      `mobile_editor_canvas_typing_lost_after_save:${JSON.stringify({ expected: typedEnglishTitle, shown: englishShown })}`,
+    );
+  }
 
   // The selected section's controls are reachable, on demand, from the menu.
   await openPageOptions(page);
@@ -275,11 +396,81 @@ try {
   }
   await page.setViewportSize(VIEWPORT);
 
+  // The same canvas typing in French (#510). The owner turns on French in
+  // Settings > Languages. This dev server keeps the draft in its own memory,
+  // so French is on for this run only.
+  await page.locator(".editor-side-done").click();
+  await page.goto(`${origin}/dash/settings/languages`);
+  await page.getByLabel("Add a language").selectOption("fr");
+  const frenchAdded = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url() === `${origin}/api/foundry-cms/revisions`,
+  );
+  await page.getByRole("button", { name: "Add language" }).click();
+  const frenchAddedAnswer = await frenchAdded;
+  if (frenchAddedAnswer.status() !== 201) {
+    throw new Error(`mobile_editor_french_not_added:${frenchAddedAnswer.status()}`);
+  }
+  // The control reloads the page after a saved change.
+  await page.waitForLoadState("load");
+  await page.getByRole("button", { name: "Remove French" }).waitFor({ state: "visible" });
+
+  // The same page in the editor, in French, in Edit.
+  const frenchAddress = new URL(editorAddress);
+  frenchAddress.searchParams.set("lang", "fr");
+  await page.goto(frenchAddress.toString());
+  await page.locator(".editor-mobile-menu").click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await heroTitle.waitFor({ state: "visible" });
+  // The title has no French yet: it shows the English title, marked.
+  const frenchBefore = await heroTitle.evaluate((element) => ({
+    shown: element.innerText,
+    missing: element.classList.contains("inline-text-missing"),
+  }));
+  if (frenchBefore.shown !== typedEnglishTitle || !frenchBefore.missing) {
+    throw new Error(`mobile_editor_french_title_not_missing:${JSON.stringify(frenchBefore)}`);
+  }
+  if ((await canvasTextState(heroTitle)).focused) {
+    throw new Error("mobile_editor_canvas_french_text_focused_before_click");
+  }
+  await heroTitle.click();
+  await typeOverWithKeyboard(page, heroTitle, typedFrenchTitle, "french");
+  const frenchSave = nextSaveOf(page, origin, heroTitlePath);
+  await page.keyboard.press("Tab");
+  const frenchAnswer = await frenchSave;
+  if (frenchAnswer.status() !== 201) {
+    throw new Error(`mobile_editor_canvas_french_save_refused:${frenchAnswer.status()}`);
+  }
+  const frenchHero = savedHero((await frenchAnswer.json()).definition);
+  const frenchSaved = frenchHero?.sitePage.translations?.fr?.[heroTitlePath]?.value;
+  if (frenchSaved !== typedFrenchTitle) {
+    throw new Error(
+      `mobile_editor_canvas_french_not_saved:${JSON.stringify({ expected: typedFrenchTitle, saved: frenchSaved ?? null })}`,
+    );
+  }
+  if (frenchHero.section.title !== typedEnglishTitle) {
+    throw new Error(
+      `mobile_editor_canvas_french_changed_english:${JSON.stringify({ expected: typedEnglishTitle, saved: frenchHero.section.title })}`,
+    );
+  }
+  const frenchAfter = await heroTitle.evaluate((element) => ({
+    shown: element.innerText,
+    missing: element.classList.contains("inline-text-missing"),
+  }));
+  if (frenchAfter.shown !== typedFrenchTitle || frenchAfter.missing) {
+    throw new Error(
+      `mobile_editor_canvas_french_lost_after_save:${JSON.stringify({ expected: typedFrenchTitle, ...frenchAfter })}`,
+    );
+  }
+
   console.log(
     `Mobile editor browser acceptance passed at ${origin}: the page fills a ${VIEWPORT.width}px screen, ` +
     "the Menu button opens the top controls sheet, selecting a section leaves the canvas clear, and " +
     "Page options in that one menu opens the selected section's controls as a bottom sheet that Done dismisses. "
-    + "A panel taller than the sheet scrolls, and Add section at its foot stays reachable.",
+    + "A panel taller than the sheet scrolls, and Add section at its foot stays reachable. "
+    + "A real click on the hero title puts the caret in it: the typed title shows in that canvas text "
+    + "and the saved draft holds it, in English and in French.",
   );
 } catch (error) {
   console.error("MOBILE EDITOR ACCEPTANCE FAILED:", error?.message);
