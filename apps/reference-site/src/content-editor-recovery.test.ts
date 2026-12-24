@@ -9,17 +9,21 @@ import {
   setTranslation,
   homePage,
   referenceSiteDefinition,
+  createSerializedRichTextDocument,
   remapPageSectionNestedIds,
   serializeRichTextDocument,
   toPageComposition,
   translationSaveChanges,
   toPageCompositionIdentity,
+  type SerializedRichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import {
   addRecoveryConflicts,
   applyRecoveryEdit,
+  isBlankRichTextRecoveryEdit,
+  removeStaleRecoveryEdits,
   applyStructuralRecovery,
   noTranslation,
   recoveryEditKey,
@@ -40,6 +44,7 @@ import {
   upgradeLegacyRichTextRecoveryEdit,
   withFieldCheckedBasis,
   withFieldRecordsFromStructure,
+  type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -1073,6 +1078,36 @@ describe("stale edit recovery", () => {
       ).toBeNull();
     });
 
+    // A browser recovery record written before #516 can hold a call to
+    // action body with no visible text. It never goes back into the draft,
+    // in either language: the page cannot draw the section, and every save
+    // refuses it.
+    it.each([
+      { languageName: "English", languageTag: undefined },
+      { languageName: "French", languageTag: "fr" },
+    ])("does not put a blank $languageName call to action body back into the draft (#516)", ({ languageTag }) => {
+      const callToAction = homePage(twoLanguages).sections.find(
+        (section) => section.type === "callToAction",
+      );
+      if (callToAction?.type !== "callToAction") {
+        throw new Error("expected_call_to_action_fixture");
+      }
+      const body = serializeRichTextDocument(callToAction.body);
+      const blank = serializeRichTextDocument({
+        ...callToAction.body,
+        children: [{ type: "paragraph", children: [] }],
+      });
+      expect(
+        applyRecoveryEdit(twoLanguages, {
+          path: `${callToAction.id}.body`,
+          format: "richText",
+          ...(languageTag === undefined ? {} : { language: languageTag }),
+          baseValue: languageTag === undefined ? body : noTranslation,
+          value: blank,
+        }),
+      ).toBeNull();
+    });
+
     it("keeps a French edit to a section the structural record adds", () => {
       const section = createDefaultPageSection(
         "proof",
@@ -1557,3 +1592,115 @@ describe("a stored recovery record at the size limit (#343)", () => {
   });
 });
 
+
+/**
+ * Issue #516: a recovered rich text with no visible text is not a conflict.
+ * The editor keeps it out of the draft and out of the record.
+ */
+describe("a blank recovered rich text (#516)", () => {
+  const path = "section_contact.body";
+  const document = (children: unknown[]) =>
+    createSerializedRichTextDocument(JSON.stringify({ version: "1.0.0", type: "document", children }));
+  const paragraph = (text: string) => ({
+    type: "paragraph",
+    children: text === "" ? [] : [{ type: "text", text, marks: [] }],
+  });
+  const richText = (value: SerializedRichTextDocument): StaleRecoveryEdit => ({
+    path,
+    format: "richText",
+    baseValue: "",
+    value,
+  });
+  // A stored record is read with no check of its rich text, so a rich-text
+  // edit can hold a value that is not a rich text document. Such an edit
+  // comes only from storage, so the test reads it from a stored record.
+  const stored = (value: string, language?: string): StaleRecoveryEdit => {
+    const storage = createStorage();
+    storage.setItem(
+      "foundry-cms:stale-edit-recovery:workspace-blank:recovery-blank",
+      JSON.stringify({
+        sourceWorkspaceId: "workspace-blank",
+        edits: [{ path, format: "richText", ...(language === undefined ? {} : { language }), baseValue: "", value }],
+      }),
+    );
+    const key = recoveryEditKey({ path, ...(language === undefined ? {} : { language }) });
+    const { recovered } = recoverStaleEdits(storage, "recovery-blank", "workspace-blank", new Map([[key, ""]]));
+    if (recovered.length !== 1) throw new Error("the stored rich-text edit was not read");
+    return recovered[0]!;
+  };
+  const rows: { name: string; edit: StaleRecoveryEdit; blank: boolean }[] = [
+    { name: "an empty rich text", edit: richText(document([])), blank: true },
+    { name: "an empty paragraph", edit: richText(document([paragraph("")])), blank: true },
+    { name: "a paragraph of spaces", edit: richText(document([paragraph("  ")])), blank: true },
+    {
+      name: "a picture and no words",
+      edit: richText(document([{ type: "image", src: "/api/media/asset_516", alt: "" }])),
+      blank: true,
+    },
+    { name: "a rich text with words", edit: richText(document([paragraph("Words")])), blank: false },
+    { name: "no translation", edit: stored(noTranslation, "fr"), blank: false },
+    { name: "a rich text that does not parse", edit: stored("{"), blank: false },
+    { name: "a blank plain text", edit: { path, format: "plainText", baseValue: "", value: "" }, blank: false },
+  ];
+  it.each(rows)("says $name is blank: $blank", ({ edit, blank }) => {
+    expect(isBlankRichTextRecoveryEdit(edit)).toBe(blank);
+  });
+});
+
+/**
+ * Issue #516: a blank recovered rich text leaves a stale-workspace record at
+ * once. The editor's record sync does not run again when nothing else
+ * changes, so the record would keep it and show it again on every load.
+ */
+describe("taking blank texts out of a stale-workspace record (#516)", () => {
+  function storageWithKeys() {
+    const values = new Map<string, string>();
+    return {
+      values,
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => void values.delete(key),
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+  }
+  const blankBody = {
+    path: "section_contact.body",
+    format: "richText" as const,
+    baseValue: JSON.stringify({ version: "1.0.0", type: "document", children: [] }),
+    value: createSerializedRichTextDocument(
+      JSON.stringify({
+        version: "1.0.0",
+        type: "document",
+        children: [{ type: "paragraph", children: [] }],
+      }),
+    ),
+  };
+
+  it("removes the record when the blank body was its only edit", () => {
+    const storage = storageWithKeys();
+    expect(preserveStaleEdits(storage, "blank-only", "workspace-old", [blankBody])).toBe(true);
+    expect(storage.values.size).toBe(1);
+    expect(
+      removeStaleRecoveryEdits(storage, "blank-only", "workspace-old", [blankBody], [blankBody]),
+    ).toEqual([]);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("keeps the record's other edits", () => {
+    const storage = storageWithKeys();
+    expect(
+      preserveStaleEdits(storage, "blank-and-title", "workspace-old", [blankBody, edit]),
+    ).toBe(true);
+    expect(
+      removeStaleRecoveryEdits(
+        storage,
+        "blank-and-title",
+        "workspace-old",
+        [blankBody, edit],
+        [blankBody],
+      ),
+    ).toEqual([edit]);
+    const [stored] = [...storage.values.values()];
+    expect(stored).toContain(edit.value);
+    expect(stored).not.toContain("section_contact.body");
+  });
+});

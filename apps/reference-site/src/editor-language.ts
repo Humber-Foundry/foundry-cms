@@ -12,6 +12,7 @@ import {
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { parseRecoveryEditKey } from "./content-editor-recovery";
+import { recoveredBlankTextMessage } from "./refused-text-messages";
 
 /**
  * The editor's rules for working in a site language (spec #291 sections 4.1,
@@ -42,6 +43,31 @@ export function recoveredLanguagesNote(
   return languages.length === 0
     ? ""
     : ` Some are in ${listOfLanguageNames(languages)}.`;
+}
+
+/**
+ * The sentence a recovery message adds when recovered rich texts with no
+ * visible text were not saved (#516), or "" when there are none. A field
+ * says it only in its own language view. So when any of the texts is in
+ * another language, the sentence names every language that has one, the
+ * default language too. The browser recovery record no longer holds these
+ * texts, so this is the only place the Owner learns of a text in another
+ * language.
+ */
+export function recoveredBlankTextsNote(
+  blank: ReadonlyArray<Readonly<{ edit: Readonly<{ language?: string }> }>>,
+  defaultLanguage: string,
+): string {
+  if (blank.length === 0) return "";
+  const inAnotherLanguage = blank.some(({ edit }) => edit.language !== undefined);
+  const languages = [
+    ...new Set(blank.map(({ edit }) => edit.language ?? defaultLanguage)),
+  ].sort((first, second) =>
+    first === defaultLanguage ? -1 : second === defaultLanguage ? 1 : 0,
+  );
+  return ` ${recoveredBlankTextMessage(
+    inAnotherLanguage ? listOfLanguageNames(languages) : "",
+  )}`;
 }
 
 /**
