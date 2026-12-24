@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { waitFor } from "./wait-for";
+
+/**
+ * `waitFor` ends by the clock, not by a count of tries (#509). Each case uses
+ * a fake clock, so no case takes real time. The fake clock moves
+ * `setTimeout`, `performance.now` and `Date` together.
+ *
+ * Under load, one try took about 57 ms in the browser run: the 20 ms pause
+ * plus about 37 ms of other work. A check here makes that cost by moving
+ * the fake clock 37 ms each time it runs.
+ */
+
+const fakeClock: Parameters<typeof vi.useFakeTimers>[0] = {
+  toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+};
+
+/** A check that never passes, and that costs `ms` of fake time on each try. */
+function slowCheckThatCannotPass(ms: number): () => boolean {
+  return () => {
+    vi.advanceTimersByTime(ms);
+    return false;
+  };
+}
+
+/** Runs the wait on the fake clock, and returns how it ended and the fake time it used. */
+async function runWait(
+  check: () => boolean,
+  what: string,
+): Promise<{ error: Error | undefined; ms: number }> {
+  const start = performance.now();
+  let error: Error | undefined;
+  const done = waitFor(check, what).catch((caught: unknown) => {
+    error = caught as Error;
+  });
+  await vi.runAllTimersAsync();
+  await done;
+  return { error, ms: performance.now() - start };
+}
+
+describe("waitFor in a test body (#509)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers(fakeClock);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("ends a check that cannot pass with the named error, the time and the tries, before 10 s and one slow try", async () => {
+    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the impossible thing");
+
+    expect(error?.message).toMatch(
+      /^timed out waiting for the impossible thing: \d+ ms, \d+ tries \(the limit of 10000 ms for one wait\)$/u,
+    );
+    expect(ms).toBeGreaterThanOrEqual(10_000);
+    expect(ms).toBeLessThanOrEqual(10_000 + 57);
+  }, 15_000);
+
+  it("lets a check that passes after 9.9 s pass", async () => {
+    const start = performance.now();
+    const { error } = await runWait(() => performance.now() - start >= 9_900, "the late thing");
+
+    expect(error).toBeUndefined();
+  }, 15_000);
+
+  it("returns at once, with no pause, when the check passes on the first try", async () => {
+    let tries = 0;
+    const { error, ms } = await runWait(() => {
+      tries += 1;
+      return true;
+    }, "the ready thing");
+
+    expect(error).toBeUndefined();
+    expect(tries).toBe(1);
+    expect(ms).toBe(0);
+  }, 15_000);
+
+  it("ends a wait that starts 8 s into a 15 s test at the test's budget, 1.5 s before its limit, and says so", async () => {
+    vi.advanceTimersByTime(8_000);
+    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the thing after the setup");
+
+    expect(error?.message).toMatch(
+      /^timed out waiting for the thing after the setup: \d+ ms, \d+ tries \(the test's budget: its 15000 ms limit less 1500 ms\)$/u,
+    );
+    // 15 s - 1.5 s - 8 s, less the real time between the test's start and
+    // the fake clock's start, which is a few ms at most.
+    expect(ms).toBeGreaterThanOrEqual(5_500 - 250);
+    expect(ms).toBeLessThanOrEqual(5_500 + 57);
+  }, 15_000);
+
+  it("takes the budget from the test's own limit, not from a fixed 15 s", async () => {
+    vi.advanceTimersByTime(20_000);
+    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the thing in a longer test");
+
+    expect(error?.message).toMatch(
+      /\(the test's budget: its 30000 ms limit less 1500 ms\)$/u,
+    );
+    // 30 s - 1.5 s - 20 s.
+    expect(ms).toBeGreaterThanOrEqual(8_500 - 250);
+    expect(ms).toBeLessThanOrEqual(8_500 + 57);
+  }, 30_000);
+});
+
+describe("waitFor in an afterEach hook (#509)", () => {
+  let hookWait: { error: Error | undefined; ms: number } | undefined;
+
+  afterEach(async () => {
+    try {
+      const start = performance.now();
+      hookWait = await runWait(() => performance.now() - start >= 2_000, "the cleanup");
+    } finally {
+      vi.useRealTimers();
+    }
+    // The test used all of its budget, but a wait in a hook has the 10 s
+    // limit only. So the cleanup still passes, and adds no error.
+    expect(hookWait.error).toBeUndefined();
+    expect(hookWait.ms).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it("gives a wait after the test body the 10 s limit only, even when the test's budget is used", () => {
+    vi.useFakeTimers(fakeClock);
+    vi.advanceTimersByTime(14_900);
+  }, 15_000);
+});
