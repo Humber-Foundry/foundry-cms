@@ -174,7 +174,12 @@ describe("a value a merge left out, on a phone (#525)", () => {
     await userEvent.click(menu());
     await waitFor(() => onScreen(one(host, "[data-merge-not-saved]")), "the status line on screen after Menu opens");
     expect(timesHeard()).toBe(1);
-    // A field in the closed panel sheet cannot take the focus.
+    // A field in the closed panel sheet cannot take the focus. The sheet
+    // is hidden only when its slide ends, so wait for that first.
+    await waitFor(
+      () => getComputedStyle(one(host, ".editor-stage .editor-side")).visibility === "hidden",
+      "the closed panel sheet hidden",
+    );
     input().focus();
     expect(document.activeElement).not.toBe(input());
 
