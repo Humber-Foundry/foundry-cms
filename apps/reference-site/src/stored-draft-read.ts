@@ -88,7 +88,7 @@ export type StoredDraftPhotos =
 
 /**
  * The photos a stored draft uses, read inside the gate, for photo access
- * and the photo delete check (#493, Codex round 2). Give the stored text
+ * and the photo delete check. Give the stored text
  * (`json`) when the caller holds the row, so a decode failure is counted
  * here too.
  *

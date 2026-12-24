@@ -133,6 +133,13 @@ give the missing page. One such draft is a `home` object stored with the
 current version. No release writes it, so the projection refuses it as
 `site_definition_invalid` instead of passing it through.
 
+The photo paths read a draft's photos through the same projection. Photo
+access widens its token with the draft's photos; for a draft that cannot be
+read, it uses the published site's photos. The photo delete check reads every
+open draft the same way. An open draft that cannot be read counts as using
+every photo, so the delete is refused: Foundry cannot show that the photo is
+unused.
+
 ## Alternatives considered
 
 **Keep `home` and add `pages` beside it.** Two places would hold the same page.
