@@ -25,6 +25,7 @@ import {
 } from "@puckeditor/core";
 
 import {
+  hasImplicitItemId,
   languageName,
   newEditorSectionId,
   parseSerializedRichTextDocument,
@@ -47,11 +48,7 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { canvasTextRefusal } from "../src/canvas-text-refusal";
 import { panelTextErrorKey, panelTextPath } from "../src/panel-text-path";
-import {
-  hasImplicitItemId,
-  registeredFieldOf,
-  withNewListItemIds,
-} from "../src/new-list-item-ids";
+import { registeredFieldOf, withNewListItemIds } from "../src/new-list-item-ids";
 import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
   fieldCannotStoreTextMessage,
@@ -344,6 +341,7 @@ function PanelListField({
     selectedItem === null ||
     selectedItem === undefined ||
     props?.type !== "registered" ||
+    field === undefined ||
     !hasImplicitItemId(field) ||
     !isValidElement<{ onChange?(value: unknown, ui?: unknown): void }>(children)
   ) {

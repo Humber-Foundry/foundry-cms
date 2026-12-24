@@ -1,4 +1,5 @@
 import {
+  hasImplicitItemId,
   projectedItemIdPattern,
   type PageComponentRegistration,
 } from "@humber-foundry/site-definition";
@@ -41,14 +42,6 @@ export function newListItemId(
   }
 }
 
-/**
- * True for a list whose items get the id the list does not declare. A list
- * that declares its own `id` keeps its own rule.
- */
-export function hasImplicitItemId(field: Field | undefined): field is Field & Readonly<{ control: "array"; fields: Fields }> {
-  return field?.control === "array" && !Object.hasOwn(field.fields, "id");
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -73,6 +66,7 @@ export function withNewListItemIds(
   value: unknown,
   randomPart: () => string = randomItemIdPart,
 ): unknown {
+  // The registry's own rule: only a list whose items do not declare `id`.
   if (!hasImplicitItemId(field) || !Array.isArray(value)) return value;
   const seen = new Set<string>();
   let changed = false;
