@@ -478,6 +478,16 @@ function focusStayedOn(button: HTMLElement): boolean {
   );
 }
 
+/** The page's missing French texts, in the field list's order. */
+function missingFrenchInOrder(site: SiteDefinition): string[] {
+  return pageTranslationTexts(
+    site,
+    editorLanguageView(site, "fr", registry),
+    homePage(site).id,
+    registry,
+  ).missing;
+}
+
 /**
  * Presses "Next missing text" once for each missing text in the field list's
  * order, up to and with `fieldPath`. Each press waits until that text is
@@ -488,12 +498,7 @@ async function walkTo(
   site: SiteDefinition,
   fieldPath: string,
 ): Promise<void> {
-  const order = pageTranslationTexts(
-    site,
-    editorLanguageView(site, "fr", registry),
-    homePage(site).id,
-    registry,
-  ).missing;
+  const order = missingFrenchInOrder(site);
   const stop = order.indexOf(fieldPath);
   expect(stop, `${fieldPath} in the missing texts`).toBeGreaterThanOrEqual(0);
   const next = buttonNamed(host, "Next missing text →")!;
@@ -779,12 +784,7 @@ describe("editing a two-language site (#299)", () => {
    * text added to the page goes into one of the halves.
    */
   function missingTextHalves(site: SiteDefinition) {
-    const missingInOrder = pageTranslationTexts(
-      site,
-      editorLanguageView(site, "fr", registry),
-      homePage(site).id,
-      registry,
-    ).missing;
+    const missingInOrder = missingFrenchInOrder(site);
     const cut = Math.ceil(missingInOrder.length / 2);
     return {
       missingInOrder,
@@ -814,11 +814,9 @@ describe("editing a two-language site (#299)", () => {
     expect(missingInOrder).toContain(walkPanelField);
     expect(missingInOrder).toContain("action_start.label");
     expect(missingInOrder).toContain("service_shape.title");
-    // Together the two halves are the full list, in order, and each half
-    // has about half of the texts.
+    // Together the two halves are the full list, in order, and neither is
+    // empty.
     expect([...firstHalf, ...secondHalf]).toEqual(missingInOrder);
-    expect(firstHalf.length - secondHalf.length).toBeGreaterThanOrEqual(0);
-    expect(firstHalf.length - secondHalf.length).toBeLessThanOrEqual(1);
     expect(secondHalf.length).toBeGreaterThan(0);
     // The full list is the list the page counts.
     await waitFor(
@@ -904,7 +902,7 @@ describe("editing a two-language site (#299)", () => {
    * walk visited them, and the walk stored no French for them otherwise.
    * The English text did not change.
    */
-  function expectWalkStored(
+  function expectSameInFrenchStoredForWalked(
     route: ReturnType<typeof fakeRevisionsRoute>,
     site: SiteDefinition,
     walked: ReadonlyArray<string>,
@@ -927,23 +925,23 @@ describe("editing a two-language site (#299)", () => {
   // The two walk tests below each visit about half of the page's missing
   // texts with the browser slowed ten times. Each needs more than the
   // default 15 seconds.
-  it("marks every missing text, rich-text body and panel fields too, and shows each with 'Next missing text': the first half", async () => {
+  it("marks each missing text of the first half of the page's list, and shows each with 'Next missing text'", async () => {
     const workspaceId = "workspace_languages_every_missing_first";
     const { host, route, site, next, firstHalf } =
       await mountMissingTextWalk(workspaceId);
     await walkMissingTextsSlowed(host, route, next, firstHalf);
-    expectWalkStored(route, site, firstHalf);
+    expectSameInFrenchStoredForWalked(route, site, firstHalf);
     await clearContentEditorOutbox(workspaceId);
   }, 60_000);
 
-  it("marks every missing text, rich-text body and panel fields too, and shows each with 'Next missing text': the second half", async () => {
+  it("marks each missing text of the second half of the page's list, and shows each with 'Next missing text'", async () => {
     const workspaceId = "workspace_languages_every_missing_second";
     const { host, route, site, next, firstHalf, secondHalf } =
       await mountMissingTextWalk(workspaceId);
     // The first half at full speed. The first test checks it slowed.
     await walkTo(host, site, firstHalf[firstHalf.length - 1]!);
     await walkMissingTextsSlowed(host, route, next, secondHalf);
-    expectWalkStored(route, site, secondHalf);
+    expectSameInFrenchStoredForWalked(route, site, secondHalf);
     await clearContentEditorOutbox(workspaceId);
   }, 60_000);
 
