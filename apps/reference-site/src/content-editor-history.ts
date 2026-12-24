@@ -1,4 +1,6 @@
 import {
+  applyEditableSiteFieldStep,
+  breaksFinalCheck,
   languageName,
   clearTranslation,
   findPageById,
@@ -1116,13 +1118,29 @@ export function contentEditorReducer(
       }
       let workingDefinition: SiteDefinition = state.workingDefinition;
       for (const edit of action.edits) {
-        const updated = updateEditableSiteField(workingDefinition, edit);
+        // Each edit by its field's own rules. The batch's result is judged
+        // once, below, as the save judges it (#525).
+        const updated = applyEditableSiteFieldStep(
+          workingDefinition,
+          edit,
+          installedPageComponentRegistry,
+        );
         // All of the batch or none of it. A half-applied preset look would
         // leave the site in a design the owner never chose.
         if (updated === null) {
           return state;
         }
         workingDefinition = updated;
+      }
+      if (
+        breaksFinalCheck(
+          state.workingDefinition,
+          workingDefinition,
+          action.edits,
+          installedPageComponentRegistry,
+        )
+      ) {
+        return state;
       }
       // A batch can land exactly back on the persisted design — choosing the
       // preset the draft already came from — so the status is computed the way

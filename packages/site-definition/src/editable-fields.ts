@@ -2307,6 +2307,30 @@ export function applyEditableSiteFieldStep(
   return fieldEditStepOutcome(definition, edit, pageComponents).definition;
 }
 
+/**
+ * Whether a batch of edits breaks the save's final check: `before` passed
+ * it and `after`, the batch's result, fails it (#525). A batch folded with
+ * `applyEditableSiteFieldStep` is judged by this once, at the end, the way
+ * the shared rule judges one edit. A `before` that already failed keeps
+ * the field rules only.
+ */
+export function breaksFinalCheck(
+  before: SiteDefinition,
+  after: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  pageComponents?: PageComponentRegistry,
+): boolean {
+  if (!passesFinalCheckOnce(before, pageComponents)) return false;
+  const passed = passesFinalCheck(
+    after,
+    edits,
+    definitionCheck(pageComponents),
+    pageComponents,
+  );
+  if (passed) finalCheckResultsFor(pageComponents).set(after, true);
+  return !passed;
+}
+
 export function updateEditableSiteField(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
