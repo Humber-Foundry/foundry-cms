@@ -834,9 +834,9 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // The orchestrator kept #462's rule for every side-panel field: another
-  // tab's message stays for as long as a lock lasts, also on a field with
-  // no refused text. A behaviour change for the side panel.
+  // #462's rule holds for every side-panel field: another tab's message
+  // stays for as long as a lock lasts, also on a field with no refused
+  // text. This is a behaviour change for the side panel.
   it("keeps another tab's message on a side-panel field with no refused text when a conflict locks the editor", async () => {
     const { route, editor, workspaceId } = await open("conflict_other_tab_no_refusal");
     await selectInvitation(editor.host);
@@ -925,7 +925,8 @@ describe.each([
 
   // A fail-first test: on main, the refused text is put back with no
   // message, so the messages this test waits for never show. After Undo,
-  // the editor is built again, and the messages end (a known limit, P2).
+  // the editor is built again, and the messages end. This is a known limit:
+  // Undo, Redo and a recovery end the messages.
   it("undoes the Owner's last accepted edit with Undo after a refused text, and leaves the refused text out", async () => {
     const { route, editor, workspaceId } = await open("undo");
     await selectInvitation(editor.host);
