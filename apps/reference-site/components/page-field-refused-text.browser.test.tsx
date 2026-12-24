@@ -32,6 +32,7 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
+import { afterRichTextClick, clickRichText } from "../src/test-support/rich-text-focus";
 import { secondPageId, secondPageSectionId, withSecondPage } from "../src/test-support/two-page-site-definition";
 
 /**
@@ -679,7 +680,7 @@ describe.each([
     const field = bodyEditor(editor.host);
     const shownText = field.textContent ?? "";
     expect(shownText, "the words of the call to action body").not.toBe("");
-    await userEvent.click(field);
+    await clickRichText(field);
     return { route, editor, field, workspaceId, shown: shown!, shownText };
   }
 
@@ -769,6 +770,7 @@ describe.each([
     const picture = field.querySelector("img");
     expect(picture, "the picture of the body").not.toBeNull();
     await userEvent.click(words!);
+    await afterRichTextClick(field);
     await selectAll();
     await userEvent.keyboard("{ArrowRight}");
     await actOrCrash("the Owner removes the last word next to the picture", () =>

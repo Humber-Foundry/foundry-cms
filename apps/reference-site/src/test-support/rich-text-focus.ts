@@ -60,7 +60,13 @@ function selectionsAgree(body: HTMLElement): boolean {
   );
 }
 
-async function untilProseMirrorTookTheFocus(body: HTMLElement): Promise<void> {
+/**
+ * Waits until ProseMirror has taken the focus that a click or a focus just
+ * gave `body`. Call it at once after the click, before any key. Use it when
+ * the click cannot go through `clickRichText`, for example a click on the
+ * canvas frame at a point where the canvas shows the body.
+ */
+export async function afterRichTextClick(body: HTMLElement): Promise<void> {
   // Set after the focus, so it runs after ProseMirror's focus timer.
   await new Promise<void>((resolve) => globalThis.setTimeout(resolve, focusTimerDelay));
   await waitFor(() => selectionsAgree(body), "ProseMirror's selection to be the page's selection");
@@ -69,11 +75,11 @@ async function untilProseMirrorTookTheFocus(body: HTMLElement): Promise<void> {
 /** Clicks a rich-text body, as the Owner does, and waits until ProseMirror has taken the click. */
 export async function clickRichText(body: HTMLElement): Promise<void> {
   await userEvent.click(body);
-  await untilProseMirrorTookTheFocus(body);
+  await afterRichTextClick(body);
 }
 
 /** Focuses a rich-text body by script, and waits until ProseMirror has taken the focus. */
 export async function focusRichText(body: HTMLElement): Promise<void> {
   body.focus();
-  await untilProseMirrorTookTheFocus(body);
+  await afterRichTextClick(body);
 }

@@ -15,6 +15,8 @@ import {
 
 import type { PageFieldEditResult } from "./page-field-changed-elsewhere";
 import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
+import { clickRichText } from "../src/test-support/rich-text-focus";
+import { waitFor } from "../src/test-support/wait-for";
 
 /**
  * A lock of the rich-text editor is not a change the Owner made (#516). It
@@ -30,14 +32,6 @@ afterEach(() => {
     entry.host.remove();
   }
 });
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let index = 0; index < 250; index += 1) {
-    if (check()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 async function selectAll(): Promise<void> {
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
@@ -90,7 +84,7 @@ describe("a lock of the rich-text editor (#516)", () => {
   it("keeps the not-saved state of an emptied text through a lock and after it, until the Owner types", async () => {
     const { refusals, draw, field } = mountEditor(value);
     await waitFor(() => field() !== null, "the editor");
-    await userEvent.click(field()!);
+    await clickRichText(field()!);
     await selectAll();
     await userEvent.keyboard("{Backspace}");
     await waitFor(() => refusals.at(-1)?.state === "typing", "the refused empty text");
@@ -109,7 +103,7 @@ describe("a lock of the rich-text editor (#516)", () => {
     expect(refusals.at(-1)?.state, "the refusal state after the lock").toBe("left");
     expect(field()!.textContent, "the draft's text in the editor").toBe("Bring your notes");
 
-    await userEvent.click(field()!);
+    await clickRichText(field()!);
     await userEvent.keyboard("!");
     await waitFor(() => refusals.at(-1) === null, "the end of the not-saved state when the Owner types");
   });
@@ -120,7 +114,7 @@ describe("a lock of the rich-text editor (#516)", () => {
     expect(changes, "the texts sent at the first draw").toEqual([]);
 
     // A stored key: the editor's text is now not the value it was given.
-    await userEvent.click(field()!);
+    await clickRichText(field()!);
     await selectAll();
     await userEvent.keyboard("{ArrowRight}");
     await userEvent.keyboard("!");

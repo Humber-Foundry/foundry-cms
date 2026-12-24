@@ -33,6 +33,7 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
+import { afterRichTextClick, clickRichText } from "../src/test-support/rich-text-focus";
 
 /**
  * Issue #516 in a real browser, on the canvas and in the side panel: the
@@ -166,8 +167,17 @@ function canvasFrame(host: HTMLElement): HTMLIFrameElement {
  * find no element or a different element, such as a side-panel field with
  * the same label. So the click goes to the canvas frame element, which is in
  * the test document, at a point where the canvas shows `target`.
+ *
+ * When the click goes into a rich-text body, give it as `richTextBody`.
+ * Then the click also waits until ProseMirror has taken the focus, before
+ * the test presses a key (#505).
  */
-async function clickInCanvas(host: HTMLElement, target: HTMLElement, what: string): Promise<void> {
+async function clickInCanvas(
+  host: HTMLElement,
+  target: HTMLElement,
+  what: string,
+  richTextBody?: HTMLElement,
+): Promise<void> {
   const frame = canvasFrame(host);
   const canvas = frame.contentDocument;
   const view = canvas?.defaultView;
@@ -211,6 +221,7 @@ async function clickInCanvas(host: HTMLElement, target: HTMLElement, what: strin
   expect(point, `a point of ${what} that a click reaches`).toBeDefined();
   const [x, y] = outer(point![0], point![1]);
   await userEvent.click(frame, { position: { x, y } });
+  if (richTextBody !== undefined) await afterRichTextClick(richTextBody);
 }
 
 /**
@@ -369,7 +380,7 @@ describe.each([
   /** Puts the caret in the canvas body, with a real click. */
   async function clickIntoCanvasBody(host: HTMLElement): Promise<HTMLElement> {
     const field = canvasBody(host)!;
-    await clickInCanvas(host, field, "the canvas body");
+    await clickInCanvas(host, field, "the canvas body", field);
     expectCaretOnCanvas(host, field, "the canvas body");
     return field;
   }
@@ -379,7 +390,7 @@ describe.each([
     await selectSectionByClick(host, ctaId, body, () => panelBody(host) !== null);
     const field = panelBody(host)!;
     field.scrollIntoView({ block: "center" });
-    await userEvent.click(field);
+    await clickRichText(field);
     expect(document.activeElement, "the side-panel body with the caret").toBe(field);
     return field;
   }
@@ -467,7 +478,7 @@ describe.each([
       // The Owner clicks the words and puts the caret after the "x" with
       // keys: select all, then the right arrow (End does not move the caret
       // on macOS).
-      await clickInCanvas(editor.host, words!, "the words of the canvas body");
+      await clickInCanvas(editor.host, words!, "the words of the canvas body", field);
       expectCaretOnCanvas(editor.host, field, "the canvas body");
       await selectAll();
       await userEvent.keyboard("{ArrowRight}");
@@ -542,6 +553,7 @@ describe.each([
       const words = [...field.querySelectorAll("p")].find((paragraph) => paragraph.textContent === "x");
       expect(words, "the paragraph of the body").toBeDefined();
       await userEvent.click(words!);
+      await afterRichTextClick(field);
       await selectAll();
       await userEvent.keyboard("{ArrowRight}");
       await actOrCrash("the Owner removes the last word next to the picture", () =>

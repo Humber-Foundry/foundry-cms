@@ -1248,7 +1248,8 @@ describe.each([
  * not locked.
  */
 describe("a recovery record with only an empty call to action body (#516)", () => {
-  it("removes the record, keeps the editor unlocked, and says the body was not saved in the load message and at the body", async () => {
+  it("removes the record, keeps the editor unlocked, and says the body was not saved in the load message and at the body", async ({ task }) => {
+    const note = waitTimesOf(task);
     const workspaceId = "workspace_registered_only_blank_body";
     await clearContentEditorOutbox(workspaceId);
     const startDraft = installedSiteDefinition;
@@ -1292,11 +1293,7 @@ describe("a recovery record with only an empty call to action body (#516)", () =
     expect(editorMessages(reopened.host), "the load message").toContain(blankTextNotSaved);
     expect(reopened.host.textContent).not.toContain("Unsaved browser edits were");
     expect(reopened.host.textContent).not.toContain("already in this draft");
-    for (let index = 0; index < 250; index += 1) {
-      if ((await readContentEditorOutbox(workspaceId)) === null) break;
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    }
-    expect(await readContentEditorOutbox(workspaceId), "the recovery record").toBeNull();
+    await expectRecordRemoved(note, workspaceId);
     await clearContentEditorOutbox(workspaceId);
   });
 });
