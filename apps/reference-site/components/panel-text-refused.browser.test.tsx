@@ -8,6 +8,7 @@ import "../app/dash/dashboard.css";
 import "@puckeditor/core/no-external.css";
 
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { connectorCardsComponent } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   editorStatus,
@@ -52,6 +53,8 @@ import {
  *   the same page.
  * - The status line never says "Reload the page and try again." for a
  *   reason the Owner can fix by typing.
+ * - A new list item starts with example text, so the Owner can change its
+ *   texts one at a time, and the rest of the page still saves.
  *
  * Each case runs in English and in French page content. The dashboard's own
  * text is English (spec #291, decision 10), so every message is English.
@@ -95,6 +98,41 @@ const proofQuote = "section_proof.quote";
 const proofAttribution = "section_proof.attribution";
 const heroId = "section_hero";
 const heroTitle = "section_hero.title";
+// A registered section with a list: the Owner adds a card with "Add item".
+const cardsId = "section_cards";
+const cardsTitle = "section_cards.props.title";
+/** The path of a card's text, by the card's id. */
+function cardPath(cardId: string, key: "title" | "body"): string {
+  return `${cardsId}.props.cards.${cardId}.${key}`;
+}
+const firstCardId = `${cardsId}_item_1`;
+const exampleCard = {
+  title: "A thoughtful connection",
+  body: "Name who should meet and why the conversation matters.",
+};
+
+/** The installed site with a connector cards section at the end of the home page. */
+function withCards(site: SiteDefinition): SiteDefinition {
+  const home = homePage(site);
+  return {
+    ...site,
+    pages: site.pages.map((candidate) =>
+      candidate.id === home.id
+        ? { ...candidate, sections: [...candidate.sections, connectorCardsComponent.createDefault(cardsId)] }
+        : candidate,
+    ),
+  };
+}
+
+/** The cards of the stored connector cards section. */
+function storedCards(
+  site: SiteDefinition,
+): ReadonlyArray<Readonly<{ id: string; title: string; body: string }>> {
+  const section = homePage(site).sections.find(({ id }) => id === cardsId) as
+    | { props: { cards: ReadonlyArray<Readonly<{ id: string; title: string; body: string }>> } }
+    | undefined;
+  return section?.props.cards ?? [];
+}
 
 /** The installed site with a registered invitation section after the hero. */
 function withInvitation(site: SiteDefinition): SiteDefinition {
@@ -126,12 +164,17 @@ function withInvitation(site: SiteDefinition): SiteDefinition {
 }
 
 /**
- * The installed site with the invitation section. In French, or when
- * `bilingual` is true, the site is in English and French, and every text a
- * test edits has French text.
+ * The installed site with the invitation section, and with `cards`, a
+ * connector cards section at the end. In French, or when `bilingual` is
+ * true, the site is in English and French, and every text a test edits has
+ * French text. The cards have no French text.
  */
-function startSite(language: Language, { bilingual = false } = {}): SiteDefinition {
-  const site = withInvitation(installedSiteDefinition);
+function startSite(
+  language: Language,
+  { bilingual = false, cards = false } = {},
+): SiteDefinition {
+  const withSections = withInvitation(installedSiteDefinition);
+  const site = cards ? withCards(withSections) : withSections;
   if (language === "en" && !bilingual) return site;
   const french: ReadonlyArray<readonly [string, string]> = [
     [heroTitle, "Un site qui évolue avec vous"],
@@ -331,7 +374,7 @@ describe.each([
   /** Opens the editor on the home page, in edit mode, with the canvas drawn. */
   async function open(
     name: string,
-    { bilingual = false } = {},
+    { bilingual = false, cards = false } = {},
   ): Promise<{
     route: FakeRevisionsRoute;
     editor: MountedEditor;
@@ -339,7 +382,7 @@ describe.each([
   }> {
     const workspaceId = `workspace_panel_text_refused_${name}_${language}`;
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite(language, { bilingual });
+    const start = startSite(language, { bilingual, cards });
     const route = fakeRevisionsRoute(start);
     const editor = mount(workspaceId, start, language);
     const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
@@ -1013,6 +1056,161 @@ describe.each([
     expectNoReload(editor.host);
     expect(route.fieldRefusals()).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  /** The summary buttons of the cards in the side panel, in order. */
+  function cardSummaries(host: HTMLElement): HTMLElement[] {
+    return [...host.querySelectorAll<HTMLElement>('.editor-side [class*="ArrayFieldItem-summary"]')];
+  }
+
+  /** Clicks "Add item" under the cards in the side panel. */
+  async function addCard(host: HTMLElement): Promise<void> {
+    const add = host.querySelector<HTMLButtonElement>('.editor-side [class*="ArrayField-addButton"]');
+    if (add === null) throw new Error("no Add item button");
+    add.scrollIntoView({ block: "center" });
+    await userEvent.click(add);
+    step("added a card");
+  }
+
+  /** Opens a card in the side panel, so its texts show, and waits for `path`. */
+  async function openCard(host: HTMLElement, index: number, path: string): Promise<void> {
+    if (panelField(host, path) !== null) return;
+    const summary = cardSummaries(host)[index];
+    if (summary === undefined) throw new Error(`no card ${index} in the side panel`);
+    summary.scrollIntoView({ block: "center" });
+    await userEvent.click(summary);
+    await waitFor(() => panelField(host, path) !== null, `the field ${path}`);
+  }
+
+  /** Selects the cards section, adds a card, and waits until it is saved. */
+  async function addSavedCard(
+    editor: MountedEditor,
+    route: FakeRevisionsRoute,
+  ): Promise<string> {
+    await selectSectionByClick(editor.host, cardsId, cardsTitle);
+    await waitFor(() => cardSummaries(editor.host).length === 3, "the three cards in the side panel");
+    await addCard(editor.host);
+    await waitFor(() => storedCards(route.stored()).length === 4, "the new card to be saved");
+    const card = storedCards(route.stored())[3]!;
+    step("new card saved", { card });
+    return card.id;
+  }
+
+  /** Checks that the status line says no page change failed. */
+  function expectNoCompositionFailure(host: HTMLElement): void {
+    expect(statusLine(host).some((text) => text.includes("could not be saved"))).toBe(false);
+    expectNoReload(host);
+  }
+
+  // Before #506, "Add item" made an empty card. The check refused the page
+  // while the card had an empty text, so every change on the page failed.
+  it("starts a new card with example text, saves it, and then saves each change of its texts by itself", async () => {
+    const { route, editor, workspaceId } = await open("add_card", { cards: true });
+    const mark = route.bodies().length;
+    const cardId = await addSavedCard(editor, route);
+    expect(storedCards(route.stored())[3]).toEqual({ id: cardId, ...exampleCard });
+    // The new card came in a page composition.
+    expect(
+      route
+        .arrivedCounts()
+        .slice(mark)
+        .some((count) => count.paths.has(cardPath(cardId, "title"))),
+    ).toBe(true);
+    expectNoCompositionFailure(editor.host);
+
+    await openCard(editor.host, 3, cardPath(cardId, "title"));
+    expect(shown(editor.host, cardPath(cardId, "title"))).toBe(exampleCard.title);
+    expect(shown(editor.host, cardPath(cardId, "body"))).toBe(exampleCard.body);
+
+    await clickInto(editor.host, cardPath(cardId, "title"));
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), cardPath(cardId, "title"), language) === `${exampleCard.title}!`,
+      "the card title to be saved",
+    );
+    const bodyNow = fieldText(route.stored(), cardPath(cardId, "body"), language);
+    step("title saved", { body: bodyNow });
+    expect(bodyNow).toBe(language === "en" ? exampleCard.body : undefined);
+
+    await clickInto(editor.host, cardPath(cardId, "body"));
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), cardPath(cardId, "body"), language) === `${exampleCard.body}!`,
+      "the card body to be saved",
+    );
+    expect(fieldText(route.stored(), cardPath(cardId, "title"), language)).toBe(`${exampleCard.title}!`);
+    expectNoMessage(editor.host, cardPath(cardId, "title"));
+    expectNoMessage(editor.host, cardPath(cardId, "body"));
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("refuses an emptied text of a new card with the field's own sentence, and shows the draft's text again on leaving", async () => {
+    const { route, editor, workspaceId } = await open("add_card_empty", { cards: true });
+    const cardId = await addSavedCard(editor, route);
+    const mark = route.bodies().length;
+    await openCard(editor.host, 3, cardPath(cardId, "title"));
+
+    await clickInto(editor.host, cardPath(cardId, "title"));
+    await emptyText();
+    await expectMessage(editor.host, cardPath(cardId, "title"), whileTyping(blankText));
+
+    await clickInto(editor.host, cardPath(cardId, "body"));
+    await waitFor(
+      () => shown(editor.host, cardPath(cardId, "title")) === exampleCard.title,
+      "the draft's title in the field",
+    );
+    await expectMessage(editor.host, cardPath(cardId, "title"), afterLeaving("", blankText));
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, cardPath(cardId, "title"), cardsTitle),
+    ).toBe(0);
+    expect(storedCards(route.stored())[3]).toEqual({ id: cardId, ...exampleCard });
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, cardPath(cardId, "title"))).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves a change to another section after the Owner adds a card", async () => {
+    const { route, editor, workspaceId } = await open("add_card_other_section", { cards: true });
+    await addSavedCard(editor, route);
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationNote)!;
+    await clickInto(editor.host, invitationNote);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), invitationNote, language) === `${before}!`,
+      "the note to be saved",
+    );
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("still refuses an emptied text of a card the page already had", async () => {
+    const { route, editor, workspaceId } = await open("existing_card", { cards: true });
+    await selectSectionByClick(editor.host, cardsId, cardsTitle);
+    await waitFor(() => cardSummaries(editor.host).length === 3, "the three cards in the side panel");
+    await openCard(editor.host, 0, cardPath(firstCardId, "title"));
+    const before = shown(editor.host, cardPath(firstCardId, "title"))!;
+    const mark = route.bodies().length;
+
+    await clickInto(editor.host, cardPath(firstCardId, "title"));
+    await emptyText();
+    await expectMessage(editor.host, cardPath(firstCardId, "title"), whileTyping(blankText));
+    await clickInto(editor.host, cardPath(firstCardId, "body"));
+    await waitFor(
+      () => shown(editor.host, cardPath(firstCardId, "title")) === before,
+      "the draft's title in the field",
+    );
+    await expectMessage(editor.host, cardPath(firstCardId, "title"), afterLeaving("", blankText));
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, cardPath(firstCardId, "title"), cardsTitle),
+    ).toBe(0);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, cardPath(firstCardId, "title"))).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 });

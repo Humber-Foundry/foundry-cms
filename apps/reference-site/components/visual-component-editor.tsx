@@ -47,6 +47,7 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { canvasTextRefusal } from "../src/canvas-text-refusal";
 import { panelTextErrorKey, panelTextPath } from "../src/panel-text-path";
+import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
   fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
@@ -313,8 +314,8 @@ const framesToWaitForPuck = 10;
 
 /**
  * The selected section with one side-panel text changed (#506). It is
- * built the way the canvas builds a section from Puck's props, so the check
- * sees what `accept` would see.
+ * built the way `accept` builds a section from Puck's props, so the check
+ * sees what the save would see. A new list item gets its id there too.
  */
 function sectionWithPanelText(
   registration: InstalledPageComponentRegistration,
@@ -326,7 +327,10 @@ function sectionWithPanelText(
   const nextProps = setAtPath(props, path.split("."), next) as Record<string, unknown>;
   // `puckPropsToSection` reads only the `type` of the section it is given.
   // The props carry it: "registered", or the typed section's own type.
-  return puckPropsToSection(registration, props as unknown as PageSection, nextProps, pageId);
+  return sectionAsSaveBuildsIt(
+    registration,
+    puckPropsToSection(registration, props as unknown as PageSection, nextProps, pageId),
+  );
 }
 
 /**

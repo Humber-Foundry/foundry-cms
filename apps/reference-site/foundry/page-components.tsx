@@ -659,6 +659,24 @@ export const installedPageComponentRegistry =
     installedRegistrations,
   ) as InstalledPageComponentRegistry;
 
+/**
+ * The props of a new list item: the default value of each field the item
+ * declares, and inside an object field, the default value of each of its
+ * fields. Each call gives new objects.
+ */
+function newItemProps(
+  fields: Readonly<Record<string, PageComponentField>>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, nested]) => [
+      key,
+      nested.control === "object"
+        ? newItemProps(nested.fields)
+        : structuredClone(nested.defaultValue),
+    ]),
+  );
+}
+
 export function createPuckField(field: PageComponentField): Record<string, unknown> {
   if (field.editable === false) {
     return { type: "custom", visible: false, render: () => null };
@@ -681,6 +699,11 @@ export function createPuckField(field: PageComponentField): Record<string, unkno
       arrayFields: Object.fromEntries(
         Object.entries(field.fields).map(([key, nested]) => [key, createPuckField(nested)]),
       ),
+      // A new item starts with example text, as a new section does. An
+      // item with an empty field would make every change on the page fail
+      // its check (#506). Puck calls this for each new item, so two items
+      // never share one object. The save gives the item its id.
+      defaultItemProps: () => newItemProps(field.fields),
       getItemSummary: (item: Record<string, unknown>) =>
         typeof item.title === "string"
           ? item.title
