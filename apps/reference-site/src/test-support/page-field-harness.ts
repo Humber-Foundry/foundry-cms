@@ -339,6 +339,62 @@ export function sidePanelTextControl(
 }
 
 /**
+ * Selects a section the way the Owner does: a real click on a part of the
+ * section that is not a canvas text. Then it waits until the side panel
+ * shows the field `panelPath` of that section.
+ *
+ * In the canvas, Puck turns off pointer events inside a section, except for
+ * canvas texts and other controls. So the click point must hit the section
+ * element itself, and nothing in it (#488).
+ */
+export async function selectSectionByClick(
+  host: HTMLElement,
+  sectionId: string,
+  panelPath: string,
+): Promise<void> {
+  const canvas = host.querySelector("iframe")?.contentDocument;
+  const section = canvas?.querySelector<HTMLElement>(`[data-puck-component="${sectionId}"]`);
+  if (canvas === null || canvas === undefined || section === null || section === undefined) {
+    throw new Error(`no section ${sectionId} in the canvas`);
+  }
+  section.scrollIntoView({ block: "center" });
+  const view = canvas.defaultView;
+  if (view === null) throw new Error("no canvas window");
+  const box = section.getBoundingClientRect();
+  const top = Math.max(box.top, 0);
+  const bottom = Math.min(box.bottom, view.innerHeight);
+  const left = Math.max(box.left, 0);
+  const right = Math.min(box.right, view.innerWidth);
+  // Points on a grid inside the part of the section that shows.
+  const points: Array<readonly [number, number]> = [];
+  for (let row = 1; row < 10; row += 1) {
+    for (let column = 1; column < 10; column += 1) {
+      points.push([
+        left + ((right - left) * column) / 10,
+        top + ((bottom - top) * row) / 10,
+      ]);
+    }
+  }
+  const point = points.find(([x, y]) => {
+    const hit = canvas.elementFromPoint(x, y);
+    return (
+      hit === section &&
+      hit.closest("[data-puck-overlay-portal], [data-inline-edit]") === null
+    );
+  });
+  if (point === undefined) throw new Error(`no part of ${sectionId} to click`);
+  const [x, y] = point;
+  await userEvent.click(section, { position: { x: x - box.left, y: y - box.top } });
+  await waitFor(
+    () =>
+      host.querySelector(
+        `.editor-side [data-field-path="${panelPath}"] input, .editor-side [data-field-path="${panelPath}"] textarea`,
+      ) !== null,
+    `the side panel field ${panelPath}`,
+  );
+}
+
+/**
  * Counts the saves of `path` since `mark` (an index into the route's save
  * bodies). Autosave sends every unsaved change of the draft in one save, so
  * a count is only sure when no save can still come. So this first makes one

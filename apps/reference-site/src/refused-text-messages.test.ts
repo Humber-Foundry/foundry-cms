@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { siteFieldEditRefusal } from "@humber-foundry/site-definition";
+
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   canvasCannotStoreTextMessage,
   canvasRefusedAfterLeavingMessage,
   canvasRefusedWhileTypingMessage,
+  fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
+  refusedInFieldStatusMessage,
   refusedWhileTypingMessage,
 } from "./refused-text-messages";
 
@@ -36,6 +42,24 @@ describe("the messages for a refused text", () => {
       expected: "Not saved: “about-”. Enter at least one visible character.",
     },
     {
+      name: "side-panel field, the reason that names no other sentence (#506)",
+      message: fieldCannotStoreTextMessage,
+      expected: "This text cannot be stored in this field.",
+    },
+    {
+      name: "status line, a side-panel field left with an empty text (#506)",
+      message: refusedInFieldStatusMessage("Title", { text: "", reason }),
+      expected: "Not saved in Title: the field was empty. Enter at least one visible character.",
+    },
+    {
+      name: "status line, a side-panel field left with a text (#506)",
+      message: refusedInFieldStatusMessage("Action URL", {
+        text: "mailto:",
+        reason: "Use a safe page, email, or HTTPS URL.",
+      }),
+      expected: "Not saved in Action URL: “mailto:”. Use a safe page, email, or HTTPS URL.",
+    },
+    {
       name: "canvas text, the reason that names no other sentence (#488)",
       message: canvasCannotStoreTextMessage,
       expected: "This text cannot be stored here.",
@@ -58,5 +82,20 @@ describe("the messages for a refused text", () => {
     },
   ])("$name", ({ message, expected }) => {
     expect(message).toBe(expected);
+  });
+});
+
+// The side panel keeps an app-local copy of #485's sentence (the
+// orchestrator's ruling on #506, Q2). The site definition package gives that
+// sentence for a field path that does not exist, so the two stay equal.
+describe("the side panel's reason that names no other sentence (#506)", () => {
+  it("is the sentence the site definition gives for a field path that does not exist", () => {
+    expect(
+      siteFieldEditRefusal(
+        installedSiteDefinition,
+        { path: "section_does_not_exist.title", value: "A text" },
+        installedPageComponentRegistry,
+      ),
+    ).toBe(fieldCannotStoreTextMessage);
   });
 });

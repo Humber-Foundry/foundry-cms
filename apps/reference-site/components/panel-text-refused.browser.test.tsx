@@ -1,0 +1,907 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
+
+import "../app/globals.css";
+import "../app/dash/dashboard.css";
+import "@puckeditor/core/no-external.css";
+
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { installedSiteDefinition } from "../foundry/site-definition";
+import {
+  editorStatus,
+  fakeRevisionsRoute,
+  fieldText,
+  mount,
+  savesOfPathSince,
+  selectSectionByClick,
+  sidePanelTextControl,
+  unmountAll,
+  waitFor,
+  withFieldText,
+  withFrench,
+  type FakeRevisionsRoute,
+  type Language,
+  type MountedEditor,
+} from "../src/test-support/page-field-harness";
+import {
+  isBlank,
+  observeRecoveryWrites,
+  recoveryHolds,
+  recoveryHoldsBlank,
+} from "../src/test-support/recovery-writes";
+
+/**
+ * Issue #506 in a real browser: a side-panel text of a section that the
+ * section's check refuses is never put back with no message.
+ *
+ * - While the Owner types a refused text, a message at the field says why,
+ *   the field has `aria-invalid`, and a polite status region reads the
+ *   message once. Nothing is sent: the text never goes into the draft, a
+ *   save or the recovery record.
+ * - When the Owner leaves the field, or the editor locks, the field shows
+ *   the draft's text, and a message at the field says what was not saved.
+ *   It stays until the Owner's next keystroke in the field, also across a
+ *   language switch.
+ * - When the field goes away (the Owner selects another section, or closes
+ *   the phone sheet), the editor's status line says which field did not
+ *   save what.
+ * - A refused text in the side panel does not stop a later valid change on
+ *   the same page.
+ * - The status line never says "Reload the page and try again." for a
+ *   reason the Owner can fix by typing.
+ *
+ * Each case runs in English and in French page content. The dashboard's own
+ * text is English (spec #291, decision 10), so every message is English.
+ */
+
+const blankText = "Enter at least one visible character.";
+const badAddress = "Use a safe page, email, or HTTPS URL.";
+const changedElsewhere = "Another tab changed this text.";
+const useOtherTabText = "Use the other tab's text";
+const reloadSentence = "Reload the page and try again.";
+
+/** The message at the field while typing (#485's field sentence). */
+function whileTyping(reason: string): string {
+  return `${reason} Not saved yet. If you leave this field now, it shows your draft's text again.`;
+}
+
+/** The message at the field after leaving (#485's field sentence). */
+function afterLeaving(typed: string, reason: string): string {
+  return typed === ""
+    ? `Not saved: an empty field. ${reason}`
+    : `Not saved: “${typed}”. ${reason}`;
+}
+
+/** The status line's message when the field is gone from view (#506, Q4). */
+function inStatusLine(label: string, typed: string, reason: string): string {
+  return typed === ""
+    ? `Not saved in ${label}: the field was empty. ${reason}`
+    : `Not saved in ${label}: “${typed}”. ${reason}`;
+}
+
+// A registered section that the canvas does not edit in place: every text
+// is a side-panel field (foundry/page-components.tsx, inlineEditedTextFields).
+const invitationId = "section_invitation";
+const invitationTitle = "section_invitation.props.title";
+const invitationNote = "section_invitation.props.note";
+const invitationHref = "section_invitation.props.actionHref";
+// A typed section. Its quote is also a canvas text; its attribution is a
+// side-panel field only.
+const proofId = "section_proof";
+const proofQuote = "section_proof.quote";
+const proofAttribution = "section_proof.attribution";
+const heroId = "section_hero";
+const heroTitle = "section_hero.title";
+
+/** The installed site with a registered invitation section after the hero. */
+function withInvitation(site: SiteDefinition): SiteDefinition {
+  const invitation = {
+    id: invitationId,
+    type: "registered",
+    component: "invitationNewsletter",
+    props: {
+      eyebrow: "An invitation",
+      title: "Stay close to the useful questions",
+      body: "Occasional notes about gathering people.",
+      actionLabel: "Join the list",
+      actionHref: "mailto:hello@example.com",
+      note: "A thoughtful note now and then.",
+    },
+  } as unknown as SiteDefinition["pages"][number]["sections"][number];
+  const home = homePage(site);
+  return {
+    ...site,
+    pages: site.pages.map((candidate) =>
+      candidate.id === home.id
+        ? {
+            ...candidate,
+            sections: [candidate.sections[0]!, invitation, ...candidate.sections.slice(1)],
+          }
+        : candidate,
+    ),
+  };
+}
+
+/**
+ * The installed site with the invitation section. In French, the site is in
+ * English and French, and every text a test edits has French text.
+ */
+function startSite(language: Language): SiteDefinition {
+  const site = withInvitation(installedSiteDefinition);
+  if (language === "en") return site;
+  const french: ReadonlyArray<readonly [string, string]> = [
+    [heroTitle, "Un site qui évolue avec vous"],
+    [invitationTitle, "Restez près des bonnes questions"],
+    [invitationNote, "Un mot de temps en temps."],
+    [proofQuote, "Le meilleur relais est un système que l'on comprend."],
+    [proofAttribution, "Le principe de la fonderie"],
+  ];
+  return french.reduce(
+    (draft, [path, text]) => withFieldText(draft, path, "fr", text),
+    withFrench(site),
+  );
+}
+
+/**
+ * Writes one step of the test to the console, with the test's name and the
+ * time since the page loaded, as evidence. Browser mode shows the console
+ * only for a failed test, so a test that times out shows the last step it
+ * reached.
+ */
+function step(name: string, detail: Readonly<Record<string, unknown>> = {}): void {
+  console.log(
+    `#506 step ${JSON.stringify({
+      test: expect.getState().currentTestName,
+      step: name,
+      ms: Math.round(performance.now()),
+      ...detail,
+    })}`,
+  );
+}
+
+function canvasOf(host: HTMLElement): Document | null | undefined {
+  return host.querySelector("iframe")?.contentDocument;
+}
+
+function canvasText(host: HTMLElement, fieldPath: string): HTMLElement | null {
+  return (
+    canvasOf(host)?.querySelector<HTMLElement>(
+      `[data-field-path="${fieldPath}"][data-inline-edit]`,
+    ) ?? null
+  );
+}
+
+/** The side-panel field, or null when the panel does not show it. */
+function panelField(host: HTMLElement, path: string): HTMLInputElement | HTMLTextAreaElement | null {
+  try {
+    return sidePanelTextControl(host, path);
+  } catch {
+    return null;
+  }
+}
+
+/** The text the side-panel field shows. */
+function shown(host: HTMLElement, path: string): string | undefined {
+  return panelField(host, path)?.value;
+}
+
+/** The message that describes a side-panel field, read through `aria-describedby`. */
+function describedBy(host: HTMLElement, path: string): string {
+  const field = panelField(host, path);
+  const ids = field?.getAttribute("aria-describedby")?.split(/\s+/u) ?? [];
+  return ids
+    .map((id) => (id === "" ? "" : (field!.ownerDocument.getElementById(id)?.textContent ?? "")))
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+/** The polite status regions in the dashboard that say `text`. */
+function announcements(text: string): HTMLElement[] {
+  return [
+    ...document.querySelectorAll<HTMLElement>('[role="status"][aria-live="polite"]'),
+  ].filter((element) => element.textContent === text);
+}
+
+/** The editor's status line: every message above the canvas that shows. */
+function statusLine(host: HTMLElement): string[] {
+  return [
+    ...host.querySelectorAll<HTMLElement>(".visual-component-editor > .editor-message"),
+  ].map((element) => element.textContent ?? "");
+}
+
+/** Checks that the status line does not tell the Owner to reload. */
+function expectNoReload(host: HTMLElement): void {
+  expect(statusLine(host).some((text) => text.includes(reloadSentence))).toBe(false);
+}
+
+/** Checks that the field shows `message` and that one status region reads it. */
+async function expectMessage(host: HTMLElement, path: string, message: string): Promise<void> {
+  step("message wait starts", { path, message, describedBy: describedBy(host, path) });
+  await waitFor(() => describedBy(host, path) === message, `"${message}" at ${path}`);
+  expect(panelField(host, path)!.getAttribute("aria-invalid")).toBe("true");
+  expect(announcements(message)).toHaveLength(1);
+  expectNoReload(host);
+}
+
+/** Checks that the field shows no message about a refused text. */
+function expectNoMessage(host: HTMLElement, path: string): void {
+  expect(describedBy(host, path)).toBe("");
+  expect(panelField(host, path)!.getAttribute("aria-invalid")).not.toBe("true");
+}
+
+/** The "changed in another tab" message on a side-panel field, if it shows. */
+function changedMessage(host: HTMLElement, path: string): HTMLElement | null {
+  return (
+    [
+      ...host.querySelectorAll<HTMLElement>(
+        `.editor-side [data-field-path="${path}"] [data-changed-elsewhere]`,
+      ),
+    ].find((element) => element.textContent?.includes(changedElsewhere) === true) ?? null
+  );
+}
+
+/** Puts the caret at the end of a side-panel field, with a real click. */
+async function clickInto(host: HTMLElement, path: string): Promise<HTMLInputElement | HTMLTextAreaElement> {
+  const field = sidePanelTextControl(host, path);
+  field.scrollIntoView({ block: "center" });
+  await userEvent.click(field);
+  field.setSelectionRange(field.value.length, field.value.length);
+  expect(document.activeElement).toBe(field);
+  step("clicked", { path });
+  return field;
+}
+
+/** Selects all of the text in the field with the caret, and deletes it. */
+async function emptyText(): Promise<void> {
+  // ControlOrMeta is Meta on macOS and Control elsewhere.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await userEvent.keyboard("{Backspace}");
+  step("emptied", { value: (document.activeElement as HTMLInputElement | null)?.value ?? null });
+}
+
+/** Types `text` one key at a time, 50 ms apart, as a person types. */
+async function typeKeyByKey(text: string): Promise<void> {
+  for (const key of text) {
+    await userEvent.keyboard(key);
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+}
+
+/** Puts the caret at the end of a canvas text, with a real click. */
+async function clickIntoCanvasText(host: HTMLElement, fieldPath: string): Promise<HTMLElement> {
+  const target = canvasText(host, fieldPath);
+  if (target === null) throw new Error(`no canvas text ${fieldPath}`);
+  target.scrollIntoView({ block: "center" });
+  await userEvent.click(target);
+  // A click in the canvas frame does not always leave the focus on the
+  // text, so the text takes it here, as the #427 and #488 tests do.
+  if (target.ownerDocument.activeElement !== target) target.focus();
+  const selection = target.ownerDocument.getSelection();
+  selection?.selectAllChildren(target);
+  selection?.collapseToEnd();
+  expect(target.ownerDocument.activeElement).toBe(target);
+  return target;
+}
+
+/** The values of every save of `path` as a field edit, in order. */
+function savedValues(route: FakeRevisionsRoute, path: string): string[] {
+  return route
+    .bodies()
+    .flatMap((edits) => edits.filter((edit) => edit.path === path).map((edit) => edit.value));
+}
+
+function undoButton(host: HTMLElement): HTMLButtonElement {
+  const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.trim() === "Undo",
+  );
+  if (button === undefined) throw new Error("no Undo button");
+  return button;
+}
+
+function languageButton(host: HTMLElement, name: string): HTMLButtonElement {
+  const button = host.querySelector<HTMLButtonElement>(
+    `.language-switch button[aria-label="${name}"]`,
+  );
+  if (button === null) throw new Error(`no ${name} button`);
+  return button;
+}
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+  observeRecoveryWrites();
+});
+
+afterEach(async () => {
+  try {
+    await unmountAll();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a side-panel text the check refuses, in $name (#506)", ({ language }) => {
+  /** Opens the editor on the home page, in edit mode, with the canvas drawn. */
+  async function open(name: string): Promise<{
+    route: FakeRevisionsRoute;
+    editor: MountedEditor;
+    workspaceId: string;
+  }> {
+    const workspaceId = `workspace_panel_text_refused_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    expect(edit).toBeDefined();
+    await userEvent.click(edit!);
+    await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
+    step("opened", { workspaceId });
+    return { route, editor, workspaceId };
+  }
+
+  /** Selects the invitation section, so the side panel shows its texts. */
+  async function selectInvitation(host: HTMLElement): Promise<void> {
+    await selectSectionByClick(host, invitationId, invitationTitle);
+  }
+
+  /** Selects the proof section, so the side panel shows its texts. */
+  async function selectProof(host: HTMLElement): Promise<void> {
+    await selectSectionByClick(host, proofId, proofAttribution);
+  }
+
+  /** Another tab saves a new invitation title, and the editor gets the new head. */
+  function otherTabSaves(
+    route: FakeRevisionsRoute,
+    editor: MountedEditor,
+    path: string,
+    text: string,
+  ): void {
+    const next = withFieldText(route.stored(), path, language, text);
+    editor.receive(next, route.saveElsewhere(next));
+  }
+
+  const otherTitle = language === "en" ? "Another tab's title" : "Le titre d'un autre onglet";
+
+  it("says why an empty text is not saved while the Owner types, and saves the new text the Owner then types", async () => {
+    const { route, editor, workspaceId } = await open("retype");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    const field = await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    expect(field.value).toBe("");
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await typeKeyByKey("Join us");
+    expect(field.value).toBe("Join us");
+    expectNoMessage(editor.host, invitationTitle);
+    await waitFor(
+      () => fieldText(route.stored(), invitationTitle, language) === "Join us",
+      "the new title to be saved",
+    );
+    expectNoReload(editor.host);
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(1);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  describe.each([
+    { kind: "a registered section's text", select: "invitation" as const, path: invitationTitle, control: invitationNote },
+    { kind: "a typed section's text", select: "proof" as const, path: proofAttribution, control: proofQuote },
+  ])("in $kind", ({ select, path, control }) => {
+    it("shows the draft's text and says the empty text was not saved when the Owner leaves the field, keeps that message until the next keystroke, and makes zero saves", async () => {
+      const { route, editor, workspaceId } = await open(`leave_${path.replace(/\W/gu, "_")}`);
+      if (select === "invitation") await selectInvitation(editor.host);
+      else await selectProof(editor.host);
+      const before = shown(editor.host, path)!;
+      expect(before).not.toBe("");
+      const mark = route.bodies().length;
+
+      await clickInto(editor.host, path);
+      await emptyText();
+      await expectMessage(editor.host, path, whileTyping(blankText));
+
+      // The Owner leaves for the next field of the same section.
+      await clickInto(editor.host, control);
+      await waitFor(() => shown(editor.host, path) === before, "the draft's text in the field");
+      await expectMessage(editor.host, path, afterLeaving("", blankText));
+
+      // Back in the field with no keystroke: the message stays.
+      await clickInto(editor.host, path);
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      expect(describedBy(editor.host, path)).toBe(afterLeaving("", blankText));
+
+      // The next keystroke ends it. The text it makes is valid.
+      await userEvent.keyboard("!");
+      await waitFor(() => describedBy(editor.host, path) === "", "the message to go");
+      expectNoMessage(editor.host, path);
+      await waitFor(
+        () => fieldText(route.stored(), path, language) === `${before}!`,
+        "the text with the keystroke to be saved",
+      );
+
+      // One save: the keystroke. The empty text made none.
+      expect(await savesOfPathSince(editor.host, route, language, mark, path, control)).toBe(1);
+      expect(savedValues(route, path).some(isBlank)).toBe(false);
+      expect(await recoveryHoldsBlank(workspaceId, path)).toBe(false);
+      await clearContentEditorOutbox(workspaceId);
+    });
+  });
+
+  it("quotes a text of only spaces when the Owner leaves the field, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("spaces");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await userEvent.keyboard("   ");
+    expect(shown(editor.host, invitationTitle)).toBe("   ");
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await userEvent.keyboard("{Tab}");
+    await waitFor(() => shown(editor.host, invitationTitle) === before, "the draft's text in the field");
+    await expectMessage(editor.host, invitationTitle, afterLeaving("   ", blankText));
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // The core of #506: on main, a refused side-panel text stays in the
+  // canvas's data, and the editor refuses every later change on the page.
+  it("saves a valid change in another side-panel field of the same section while the Owner's last text there was refused", async () => {
+    const { route, editor, workspaceId } = await open("later_panel_change");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    const noteBefore = shown(editor.host, invitationNote)!;
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await clickInto(editor.host, invitationNote);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), invitationNote, language) === `${noteBefore}!`,
+      "the note to be saved",
+    );
+    expectNoReload(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves a valid canvas text of the same section while the Owner's last text in its side panel was refused", async () => {
+    const { route, editor, workspaceId } = await open("later_canvas_change");
+    await selectProof(editor.host);
+    const before = shown(editor.host, proofAttribution)!;
+    await clickInto(editor.host, proofAttribution);
+    await emptyText();
+    await expectMessage(editor.host, proofAttribution, whileTyping(blankText));
+
+    const quote = await clickIntoCanvasText(editor.host, proofQuote);
+    await userEvent.keyboard("!");
+    const typed = quote.textContent ?? "";
+    expect(typed.endsWith("!")).toBe(true);
+    quote.blur();
+    await waitFor(
+      () => fieldText(route.stored(), proofQuote, language) === typed,
+      "the canvas quote to be saved",
+    );
+    expectNoReload(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(fieldText(route.stored(), proofAttribution, language)).toBe(before);
+    expect(savedValues(route, proofAttribution).some(isBlank)).toBe(false);
+    expect(await recoveryHoldsBlank(workspaceId, proofAttribution)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the refused text and the message while typing when another tab changes another text", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_other_text");
+    await selectInvitation(editor.host);
+    const otherNote = language === "en" ? "Another tab's note" : "La note d'un autre onglet";
+    const field = await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    otherTabSaves(route, editor, invitationNote, otherNote);
+    await waitFor(() => shown(editor.host, invitationNote) === otherNote, "the other tab's note");
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(field);
+    expect(changedMessage(editor.host, invitationTitle)).toBeNull();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps both messages when another tab changes the field that shows a refused text, and the button loads the other tab's text with no message about the refused text", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_button");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    otherTabSaves(route, editor, invitationTitle, otherTitle);
+    await waitFor(() => changedMessage(editor.host, invitationTitle) !== null, "the other tab's message");
+    expect(shown(editor.host, invitationTitle)).toBe("");
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    const button = [...changedMessage(editor.host, invitationTitle)!.querySelectorAll("button")].find(
+      (candidate) => candidate.textContent === useOtherTabText,
+    );
+    expect(button).toBeDefined();
+    await userEvent.click(button!);
+    await waitFor(() => shown(editor.host, invitationTitle) === otherTitle, "the other tab's title");
+    expect(changedMessage(editor.host, invitationTitle)).toBeNull();
+    expectNoMessage(editor.host, invitationTitle);
+    expect(announcements(afterLeaving("", blankText))).toHaveLength(0);
+    expect(statusLine(editor.host)).toEqual([]);
+
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(otherTitle);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the other tab's text and quotes the refused text when the Owner leaves after the other tab's message, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_leave");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    otherTabSaves(route, editor, invitationTitle, otherTitle);
+    await waitFor(() => changedMessage(editor.host, invitationTitle) !== null, "the other tab's message");
+
+    await clickInto(editor.host, invitationNote);
+    await waitFor(() => shown(editor.host, invitationTitle) === otherTitle, "the other tab's title");
+    await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+    expect(changedMessage(editor.host, invitationTitle)).toBeNull();
+
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(otherTitle);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's text and quotes the refused text when a conflict locks the editor, and sends no save with the refused text", async () => {
+    const { route, editor, workspaceId } = await open("conflict");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    route.holdAnswers();
+    route.refuseNextWithConflict();
+    try {
+      // An accepted edit of the note starts a save. Its answer, a conflict,
+      // waits.
+      const bodiesBefore = route.bodies().length;
+      await clickInto(editor.host, invitationNote);
+      await userEvent.keyboard("!");
+      await waitFor(() => route.bodies().length > bodiesBefore, "the save of the note");
+
+      await clickInto(editor.host, invitationTitle);
+      await emptyText();
+      await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+      route.release();
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await waitFor(() => shown(editor.host, invitationTitle) === before, "the draft's title in the locked field");
+      await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+      expect(savedValues(route, invitationTitle)).toEqual([]);
+      expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
+      expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    } finally {
+      route.release();
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps another tab's message beside the message after leaving when a conflict locks the field", async () => {
+    const { route, editor, workspaceId } = await open("conflict_other_tab");
+    await selectInvitation(editor.host);
+    // The answer of every save waits until the end of the test. So the
+    // Owner's note is not saved when the other tab's note arrives.
+    route.holdAnswers();
+    try {
+      const bodiesBefore = route.bodies().length;
+      await clickInto(editor.host, invitationNote);
+      await userEvent.keyboard("!");
+      await waitFor(() => route.bodies().length > bodiesBefore, "the save of the note");
+      step("note save sent");
+
+      await clickInto(editor.host, invitationTitle);
+      await emptyText();
+      await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+      // Another tab changes the title: its message shows (#427). The title
+      // has no edit of the Owner's, so this is no conflict.
+      otherTabSaves(route, editor, invitationTitle, otherTitle);
+      await waitFor(() => changedMessage(editor.host, invitationTitle) !== null, "the other tab's message");
+      expect(editorStatus(editor.host)).not.toBe("conflict");
+
+      // Another tab then changes the note too. The Owner's note is not saved
+      // yet, so this is a conflict, and the editor locks (#462).
+      const otherNote = language === "en" ? "Another tab's note" : "La note d'un autre onglet";
+      otherTabSaves(route, editor, invitationNote, otherNote);
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      step("conflict");
+      await waitFor(() => shown(editor.host, invitationTitle) === otherTitle, "the draft's title in the locked field");
+      await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+      expect(changedMessage(editor.host, invitationTitle)?.textContent).toContain(changedElsewhere);
+      expect(savedValues(route, invitationTitle)).toEqual([]);
+      expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    } finally {
+      route.release();
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the message after leaving across a language switch, until the Owner's next keystroke in the field, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("language_switch");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    // The click on the other language is the leave.
+    const otherLanguage = language === "en" ? "French" : "English";
+    await userEvent.click(languageButton(editor.host, otherLanguage));
+    const otherLanguageTitle =
+      language === "en" ? "Restez près des bonnes questions" : "Stay close to the useful questions";
+    step("language switched", { otherLanguage });
+    await waitFor(
+      () => shown(editor.host, invitationTitle) === otherLanguageTitle,
+      "the other language's title in the field",
+    );
+    await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
+    // The control save types in the note, in the language shown now.
+    const shownLanguage: Language = language === "en" ? "fr" : "en";
+    expect(
+      await savesOfPathSince(editor.host, route, shownLanguage, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(describedBy(editor.host, invitationTitle)).toBe(afterLeaving("", blankText));
+
+    // The next keystroke in the field ends it.
+    await clickInto(editor.host, invitationTitle);
+    await userEvent.keyboard("!");
+    await waitFor(() => describedBy(editor.host, invitationTitle) === "", "the message to go");
+    expectNoMessage(editor.host, invitationTitle);
+
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A guard, not a fail-first test: on main too, a refused text makes no
+  // undo step.
+  it("undoes the Owner's last accepted edit with Undo after a refused text, and leaves the refused text out", async () => {
+    const { route, editor, workspaceId } = await open("undo");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+
+    await clickInto(editor.host, invitationTitle);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), invitationTitle, language) === `${before}!`,
+      "the title with the keystroke to be saved",
+    );
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+    await clickInto(editor.host, invitationNote);
+    await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+
+    await userEvent.click(undoButton(editor.host));
+    await waitFor(
+      () => fieldText(route.stored(), invitationTitle, language) === before,
+      "the title after Undo to be saved",
+    );
+    expectNoReload(editor.host);
+    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the refused text and the message while typing when the Owner presses Escape", async () => {
+    const { route, editor, workspaceId } = await open("escape");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    const field = await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await userEvent.keyboard("{Escape}");
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(field.value).toBe("");
+    expect(describedBy(editor.host, invitationTitle)).toBe(whileTyping(blankText));
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says in the status line which field did not save what when the Owner selects another section, and keeps it when the Owner selects again", async () => {
+    const { route, editor, workspaceId } = await open("select_other_section");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await selectProof(editor.host);
+    expect(panelField(editor.host, invitationTitle)).toBeNull();
+    const message = inStatusLine("Title", "", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expect(announcements(message)).toHaveLength(1);
+    expectNoReload(editor.host);
+
+    // Selecting a section, by itself, does not clear it.
+    await selectInvitation(editor.host);
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(statusLine(editor.host)).toContain(message);
+    expect(shown(editor.host, invitationTitle)).toBe(before);
+
+    // The next keystroke in that field ends it.
+    await clickInto(editor.host, invitationTitle);
+    await userEvent.keyboard("!");
+    await waitFor(() => !statusLine(editor.host).includes(message), "the status line message to go");
+    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("names the field and quotes the text in the status line when the Owner leaves a refused text of only spaces by selecting another section", async () => {
+    const { editor, workspaceId } = await open("select_other_section_text");
+    await selectProof(editor.host);
+    await clickInto(editor.host, proofAttribution);
+    await emptyText();
+    await userEvent.keyboard("  ");
+    await expectMessage(editor.host, proofAttribution, whileTyping(blankText));
+
+    await selectInvitation(editor.host);
+    const message = inStatusLine("Attribution", "  ", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expectNoReload(editor.host);
+    expect(await recoveryHoldsBlank(workspaceId, proofAttribution)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+// A web address field has no text in another language: it is the same in
+// every language. So this case runs in English only.
+describe("a side-panel web address the check refuses (#506)", () => {
+  it("says why an address is not saved while the Owner types, and saves the valid address the Owner then types", async () => {
+    const workspaceId = "workspace_panel_text_refused_address_en";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite("en");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "en");
+    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    await userEvent.click(edit!);
+    await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
+    await selectSectionByClick(editor.host, invitationId, invitationHref);
+
+    const field = await clickInto(editor.host, invitationHref);
+    await emptyText();
+    await userEvent.keyboard("mailto:");
+    expect(field.value).toBe("mailto:");
+    await expectMessage(editor.host, invitationHref, whileTyping(badAddress));
+
+    await typeKeyByKey("team@example.org");
+    await waitFor(
+      () => fieldText(route.stored(), invitationHref, "en") === "mailto:team@example.org",
+      "the new address to be saved",
+    );
+    expectNoMessage(editor.host, invitationHref);
+    const refusedAddress = (value: unknown) =>
+      typeof value === "string" && !/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value);
+    expect(await recoveryHolds(workspaceId, invitationHref, refusedAddress)).toBe(false);
+    expect(savedValues(route, invitationHref).some(refusedAddress)).toBe(false);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+// On a phone the side panel is a sheet. Closing it hides the field, so the
+// status line says what was not saved (#506, Q4).
+describe.each([
+  { name: "English", language: "en" as const },
+  { name: "French", language: "fr" as const },
+])("a refused side-panel text when the Owner closes the phone sheet, in $name (#506)", ({ language }) => {
+  async function openOnPhone(name: string): Promise<{
+    route: FakeRevisionsRoute;
+    editor: MountedEditor;
+    workspaceId: string;
+  }> {
+    await page.viewport(390, 844);
+    const workspaceId = `workspace_panel_text_refused_phone_${name}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite(language);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    edit!.click();
+    await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
+    // A tap on the section selects it. The sheet stays closed.
+    await selectSectionByClick(editor.host, invitationId, invitationTitle);
+    // Menu, then Page options, opens the sheet with the section's fields.
+    await userEvent.click(page.getByRole("button", { name: "Menu" }));
+    const options = [...editor.host.querySelectorAll<HTMLButtonElement>(".editor-menu-page-options")][0];
+    if (options === undefined) throw new Error("no Page options button");
+    await userEvent.click(options);
+    await waitFor(
+      () =>
+        editor.host.querySelector('.visual-component-editor[data-panel-open="true"]') !== null,
+      "the open sheet",
+    );
+    return { route, editor, workspaceId };
+  }
+
+  it("says in the status line which field did not save an empty text when the Owner taps outside the sheet", async () => {
+    const { route, editor, workspaceId } = await openOnPhone("scrim");
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    const scrim = editor.host.querySelector<HTMLElement>(".editor-side-scrim");
+    if (scrim === null) throw new Error("no sheet backdrop");
+    await userEvent.click(scrim, { position: { x: 20, y: 20 } });
+    await waitFor(
+      () => editor.host.querySelector('.visual-component-editor[data-panel-open="false"]') !== null,
+      "the closed sheet",
+    );
+    const message = inStatusLine("Title", "", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expectNoReload(editor.host);
+    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("names the field and quotes the text in the status line when the Owner closes the sheet with Done", async () => {
+    const { route, editor, workspaceId } = await openOnPhone("done");
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await userEvent.keyboard(" ");
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    const done = editor.host.querySelector<HTMLButtonElement>(".editor-side-done");
+    if (done === null) throw new Error("no Done button");
+    await userEvent.click(done);
+    const message = inStatusLine("Title", " ", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expectNoReload(editor.host);
+    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
