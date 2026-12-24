@@ -6,6 +6,7 @@ import {
   homePage,
   listEditableSiteFields,
   referenceSiteDefinition,
+  siteFieldEditRefusal,
   updateEditableSiteField,
 } from "./index";
 
@@ -146,20 +147,26 @@ describe("controlled design tokens", () => {
     ).toBeNull();
   });
 
-  it("allows a transient blank in ordinary copy until save validation", () => {
-    expect(
-      updateEditableSiteField(referenceSiteDefinition, {
-        path: "section_hero.title",
-        value: "",
-      }),
-    ).toEqual(
-      expect.objectContaining({
-        pages: [expect.objectContaining({
-          sections: expect.arrayContaining([
-            expect.objectContaining({ id: "section_hero", title: "" }),
-          ]),
-        })],
-      }),
+  // The draft never takes a blank required text, because every save refuses
+  // it (#487). The field list keeps the typed text and says why (#485), and
+  // a refused recovery edit becomes a conflict the Owner sees.
+  it("refuses a blank required text in ordinary copy, as the save does (#487)", () => {
+    const blank = { path: "section_hero.title", value: "" };
+    expect(updateEditableSiteField(referenceSiteDefinition, blank)).toBeNull();
+    expect(siteFieldEditRefusal(referenceSiteDefinition, blank)).toBe(
+      "Enter at least one visible character.",
     );
+
+    // An optional text may still be blank.
+    const seoTitle = `${homePage(referenceSiteDefinition).id}.seo.title`;
+    const withoutSeoTitle = updateEditableSiteField(referenceSiteDefinition, {
+      path: seoTitle,
+      value: "",
+    });
+    expect(withoutSeoTitle).not.toBeNull();
+    expect(homePage(withoutSeoTitle!).seo.title).toBe("");
+    expect(
+      siteFieldEditRefusal(referenceSiteDefinition, { path: seoTitle, value: "" }),
+    ).toBeNull();
   });
 });
