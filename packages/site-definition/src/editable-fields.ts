@@ -279,6 +279,69 @@ function definitionCheck(
 }
 
 /**
+ * The save's final check of a whole draft (#525): the draft itself, and the
+ * copy with each translation basis that `edits` carry written as the
+ * translation's text (`withBasesAsTexts`). The copy is the draft itself
+ * when no edit carries a basis, and is then not checked twice.
+ * `applySiteDefinitionEdits` and the field check both call it, so they
+ * judge a draft by the same rules.
+ */
+function passesFinalCheck(
+  draft: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  isDefinition: (value: unknown) => value is SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): boolean {
+  if (!isDefinition(draft)) return false;
+  const withBases = withBasesAsTexts(draft, edits, pageComponents);
+  return withBases === draft || isDefinition(withBases);
+}
+
+/** The key for "no page components" in `finalCheckResults`. */
+const noPageComponents = {};
+
+/**
+ * The final check's result for each definition object, by page components
+ * (#525). A definition is never changed in place: each edit makes a new
+ * object. So while the owner types, the field check reads the result for
+ * the definition before the edit from here, and does not check it again.
+ */
+const finalCheckResults = new WeakMap<
+  object,
+  WeakMap<SiteDefinition, boolean>
+>();
+
+function finalCheckResultsFor(
+  pageComponents: PageComponentRegistry | undefined,
+): WeakMap<SiteDefinition, boolean> {
+  const key = pageComponents ?? noPageComponents;
+  let results = finalCheckResults.get(key);
+  if (results === undefined) {
+    results = new WeakMap();
+    finalCheckResults.set(key, results);
+  }
+  return results;
+}
+
+/** Whether `definition` passes the final check, read from the cache. */
+function passesFinalCheckOnce(
+  definition: SiteDefinition,
+  pageComponents: PageComponentRegistry | undefined,
+): boolean {
+  const results = finalCheckResultsFor(pageComponents);
+  const known = results.get(definition);
+  if (known !== undefined) return known;
+  const passed = passesFinalCheck(
+    definition,
+    [],
+    definitionCheck(pageComponents),
+    pageComponents,
+  );
+  results.set(definition, passed);
+  return passed;
+}
+
+/**
  * `definition` with each stored `basis` that the field would refuse taken
  * out (#391). The translation text is never changed or taken out. A
  * translation with no basis is out of date, so the editor and the Publish
@@ -1921,11 +1984,12 @@ export function serializedRichTextHasNoVisibleText(value: string): boolean {
 }
 
 /**
- * One field edit: the new definition, or the sentence that says why the
- * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
- * both read this, so they refuse the same edits.
+ * One field edit by the field's own rules only: the format, the list of
+ * values, the field's `validate`, the basis, a blank text, a text the
+ * write step empties, and the write. No rule for the whole site runs here
+ * (#525).
  */
-function fieldEditOutcome(
+function fieldEditStepOutcome(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
   pageComponents?: PageComponentRegistry,
@@ -2033,6 +2097,55 @@ function fieldEditOutcome(
   return { definition: draft as unknown as SiteDefinition, refusal: null };
 }
 
+/**
+ * One field edit: the new definition, or the sentence that says why the
+ * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
+ * both read this, so they refuse the same edits.
+ *
+ * After the field's own rules, the shared rule runs (#525): an edit is
+ * refused when the definition passed the save's final check before the
+ * edit and fails it after. So the field takes no text that the save would
+ * refuse. A definition that already failed before the edit keeps the
+ * field's own rules only, so the owner can still change the other fields.
+ */
+function fieldEditOutcome(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): FieldEditOutcome {
+  const outcome = fieldEditStepOutcome(definition, edit, pageComponents);
+  if (outcome.definition === null) return outcome;
+  if (!passesFinalCheckOnce(definition, pageComponents)) return outcome;
+  if (
+    !passesFinalCheck(
+      outcome.definition,
+      [edit],
+      definitionCheck(pageComponents),
+      pageComponents,
+    )
+  ) {
+    return { definition: null, refusal: cannotStoreText };
+  }
+  finalCheckResultsFor(pageComponents).set(outcome.definition, true);
+  return outcome;
+}
+
+/**
+ * One field edit by the field's own rules only, with no rule for the whole
+ * site: the new definition, or `null` when a rule of the field refuses it
+ * (#525). A batch (a patch, a design preset, a merge of another tab's save)
+ * folds its edits with this, and then judges its result once, as the save
+ * does. A single edit that the owner types goes through
+ * `updateEditableSiteField`.
+ */
+export function applyEditableSiteFieldStep(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition | null {
+  return fieldEditStepOutcome(definition, edit, pageComponents).definition;
+}
+
 export function updateEditableSiteField(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
@@ -2064,6 +2177,12 @@ export function siteFieldEditRefusal(
 ): string | null {
   return fieldEditOutcome(definition, edit, pageComponents).refusal;
 }
+
+/**
+ * The save's sentence for a batch whose result fails the final check when
+ * not every edit is a blog post edit (#525). It names no field.
+ */
+export const draftRefusal = "One of these changes does not fit the site's rules.";
 
 /**
  * Apply a batch of field edits, or refuse the whole batch with one message
@@ -2195,21 +2314,24 @@ export function applySiteDefinitionEdits(
     draft as unknown as SiteDefinition,
     pageComponents,
   );
-  // The copy with each basis as a text is the definition itself when no
-  // edit carries a basis, and is then not checked twice.
-  const withBases = withBasesAsTexts(
-    draft as unknown as SiteDefinition,
-    edits,
-    pageComponents,
-  );
   if (
-    !isDefinition(draft) ||
-    (withBases !== (draft as unknown as SiteDefinition) &&
-      !isDefinition(withBases))
+    !passesFinalCheck(
+      draft as unknown as SiteDefinition,
+      edits,
+      isDefinition,
+      pageComponents,
+    )
   ) {
+    // A batch of blog post edits only keeps the blog sentence, which the
+    // blog's refusal record reads. Any other batch names no field (#525).
+    const onlyBlogPosts =
+      edits.length > 0 &&
+      edits.every((edit) => bindings.get(edit.path)?.blogPostId !== undefined);
     return {
       ok: false,
-      errors: { blog: "The blog post does not match the current schema." },
+      errors: onlyBlogPosts
+        ? { blog: "The blog post does not match the current schema." }
+        : { draft: draftRefusal },
     };
   }
   return {
