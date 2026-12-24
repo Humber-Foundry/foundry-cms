@@ -171,10 +171,10 @@ export function isBlankRichTextRecoveryEdit(edit: StaleRecoveryEdit): boolean {
  * Why the draft refuses a recovered rich text with no visible text, when
  * the field rule refuses it as a blank required text (#516), or `null` for
  * every other edit. The page cannot draw such a text. A browser recovery
- * record written before #516 can hold one. Nobody changed that text elsewhere, so
- * the editor does not offer it as a conflict: it leaves the record, and
- * the field says that it was not saved. Every other edit that does not
- * apply stays a conflict.
+ * record written before #516 can hold one. Nobody changed that text
+ * elsewhere, so the editor does not offer it as a conflict: it leaves the
+ * record, and the field says that it was not saved. Every other edit that
+ * does not apply stays a conflict.
  */
 export function blankRichTextRecoveryRefusal(
   definition: SiteDefinition,
@@ -1322,8 +1322,8 @@ export function synchronizeStaleEdits(
 
 /**
  * Takes recovered edits out of a stale workspace's browser recovery record
- * at once, such as a rich text with no visible text (#516). The record's other edits
- * stay. An empty record is removed. The editor's own record sync does not
+ * at once, such as a rich text with no visible text (#516). The record's
+ * other edits stay. An empty record is removed. The editor's own record sync does not
  * run again when nothing else changes, so without this the edits would
  * come back on every load. Returns the edits left, or `null` when the
  * storage could not be written.

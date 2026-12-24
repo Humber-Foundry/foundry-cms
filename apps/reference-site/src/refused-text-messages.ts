@@ -46,8 +46,10 @@ export type RefusedRichText = Readonly<{
 
 /**
  * The words and pictures of a serialized rich text, and the reason the
- * draft did not take it. The package's parser reads the text. A text that
- * does not parse reads as no words and no picture.
+ * draft did not take it. The package's parser reads the text. Every text
+ * here comes from the editor's serializer, which checks it, or is a
+ * recovered blank text that parsed, so it parses. A text that does not
+ * parse reads as no words and no picture.
  */
 export function refusedRichText(value: string, reason: string): RefusedRichText {
   let parsed: RichTextDocument;
@@ -80,8 +82,10 @@ export function refusedRichText(value: string, reason: string): RefusedRichText 
 
 /**
  * The first words after a rich text with a picture and no words was not
- * saved (#516). The field list, the side-panel field and the canvas all
- * use it, because "an empty field" and "the text was empty" would be false.
+ * saved (#516). The message after leaving a page field or a side-panel
+ * field, and the message after leaving a canvas text, use it, because
+ * "an empty field" and "the text was empty" would be false. The status
+ * line has its own sentence.
  */
 const notSavedPictureWithNoWords = "Not saved: the text had a picture but no words.";
 
