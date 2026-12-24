@@ -26,6 +26,7 @@ import { AccessIdentityError } from "./access-identity";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
 import { HumanAccessConfigurationError } from "./human-access-configuration";
 import { loadMcpPreviewForHuman } from "./mcp-preview-review-runtime";
+import { isStoredDraftShapeReadable } from "./stored-draft-read";
 import {
   authorizeAuthenticatedHumanIdentity,
   loadHumanIdentityRequestContext,
@@ -116,7 +117,10 @@ const loadSelectedRevision = cache(async function loadSelectedRevision(
     if (
       revision === null ||
       revision.workspaceId !== workspaceId ||
-      !(await application.queries.isRevisionCurrent(revision))
+      !(await application.queries.isRevisionCurrent(revision)) ||
+      // A revision in the installed schema with the wrong shape cannot be
+      // drawn. It is a missing page, as any other unusable revision (#493).
+      !isStoredDraftShapeReadable(revision.definition)
     ) {
       notFound();
     }

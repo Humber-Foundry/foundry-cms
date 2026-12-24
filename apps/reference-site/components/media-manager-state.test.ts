@@ -22,6 +22,53 @@ describe("media library state", () => {
     );
   });
 
+  describe("a delete refused because a draft cannot be read (#493)", () => {
+    const ownLine =
+      "This photo could not be deleted. Your draft was written for an older version of your site, so Foundry cannot check whether it uses this photo. Open Pages and start a fresh draft, then try again.";
+    const anotherMembersLine =
+      "This photo could not be deleted. Another member's draft was written for an older version of your site, so Foundry cannot check whether it uses this photo. Ask them to start a fresh draft, then try again.";
+
+    it("tells the Owner to start a fresh draft when the draft is their own", () => {
+      expect(
+        mediaDeleteFailureMessage(
+          {
+            error: "media_asset_referenced",
+            usages: ["your_unreadable_draft"],
+          },
+          null,
+        ),
+      ).toBe(ownLine);
+    });
+
+    it("tells the Owner to ask the member when the draft is another member's", () => {
+      expect(
+        mediaDeleteFailureMessage(
+          {
+            error: "media_asset_referenced",
+            usages: ["another_members_unreadable_draft"],
+          },
+          null,
+        ),
+      ).toBe(anotherMembersLine);
+    });
+
+    it("shows the line for the Owner's own draft when both drafts cannot be read", () => {
+      expect(
+        mediaDeleteFailureMessage(
+          {
+            error: "media_asset_referenced",
+            usages: [
+              "another_members_unreadable_draft",
+              "published_site",
+              "your_unreadable_draft",
+            ],
+          },
+          null,
+        ),
+      ).toBe(ownLine);
+    });
+  });
+
   it("clears asset-scoped retry state when the selected asset changes", () => {
     expect(mediaAssetSelection("asset_replacement")).toEqual({
       assetId: "asset_replacement",

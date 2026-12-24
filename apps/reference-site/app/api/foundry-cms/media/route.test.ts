@@ -67,6 +67,7 @@ vi.mock("../../../../src/content-workspace-ids", () => ({
 
 import { GET, POST } from "./route";
 import { siteWithPages } from "../../../../src/test-support/site-with-pages";
+import { referenceSiteDefinition } from "@humber-foundry/site-definition";
 
 describe("media endpoint", () => {
   beforeEach(() => {
@@ -127,6 +128,8 @@ describe("media endpoint", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
+      // A stored revision always carries its schema version (#493).
+      inputs: { schemaVersion: referenceSiteDefinition.schemaVersion },
       definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.getContentRevision.mockResolvedValue({
@@ -1187,6 +1190,8 @@ describe("media endpoint", () => {
   it("limits media capabilities to assets used by current occurrences", async () => {
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
+      // A stored revision always carries its schema version (#493).
+      inputs: { schemaVersion: referenceSiteDefinition.schemaVersion },
       definition: siteWithPages({
         pages: [
           {
@@ -1594,6 +1599,8 @@ describe("media capability scope", () => {
     mocks.contentWorkspaceIdForActor.mockResolvedValue("workspace_editor");
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
+      // A stored revision always carries its schema version (#493).
+      inputs: { schemaVersion: referenceSiteDefinition.schemaVersion },
       definition: siteWithPages({ pages: [{ slug: "", media: [] }] }),
     });
     mocks.loadApplication.mockResolvedValue({
@@ -1652,6 +1659,8 @@ describe("media capability scope", () => {
     });
     mocks.getCurrentContent.mockResolvedValue({
       revision: 3,
+      // A stored revision always carries its schema version (#493).
+      inputs: { schemaVersion: referenceSiteDefinition.schemaVersion },
       definition: siteWithPages({
         pages: [
           { slug: "", media: [{ asset: { assetId: "asset_published" } }] },

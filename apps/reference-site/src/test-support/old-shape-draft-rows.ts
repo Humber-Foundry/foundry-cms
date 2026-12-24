@@ -5,8 +5,14 @@ import { withLegacyHomeShape } from "./legacy-site-definition-shape";
 import type { TestD1Database } from "./migrated-test-database";
 
 /**
- * Writes a draft in the pre-1.7.0 home shape as revision 0 of a workspace,
- * with the current schema version, as an older release left it (#481).
+ * Writes a draft in the pre-1.7.0 home shape as revision 0 of a workspace.
+ *
+ * By default the draft carries the current schema version. No release writes
+ * that: a release before 1.7.0 stamps its own older version on the rows, and
+ * this release writes only the `pages` shape. Only a hand-made or edited row
+ * can hold the old shape with the current version (#481, #493). Give
+ * `schemaVersion` and `definition` to write what an older release does
+ * write: the old shape with its own older version.
  *
  * The D1 store cannot create a workspace from the old shape: its initialize
  * reads the photos of every page in the `pages` list, and the old shape has
@@ -22,6 +28,9 @@ export async function insertOldShapeDraftRows(
     productionBase,
     rendererVersion,
     createdAt,
+    definition = withLegacyHomeShape(referenceSiteDefinition),
+    schemaVersion = referenceSiteDefinition.schemaVersion,
+    definitionJson = JSON.stringify(definition),
   }: Readonly<{
     workspaceId: string;
     siteId: string;
@@ -29,11 +38,18 @@ export async function insertOldShapeDraftRows(
     productionBase: string;
     rendererVersion: string;
     createdAt: string;
+    /** The stored definition JSON. The pre-1.7.0 reference site by default. */
+    definition?: unknown;
+    /** The version in both rows. The current version by default. */
+    schemaVersion?: string;
+    /**
+     * The exact text of the stored definition. The JSON of `definition` by
+     * default. Give it to store text that is not valid JSON.
+     */
+    definitionJson?: string;
   }>,
 ): Promise<void> {
-  const definition = withLegacyHomeShape(referenceSiteDefinition);
   const contentHash = await sha256CanonicalJson(definition);
-  const schemaVersion = referenceSiteDefinition.schemaVersion;
   await database.batch([
     database
       .prepare(
@@ -63,7 +79,7 @@ export async function insertOldShapeDraftRows(
       )
       .bind(
         workspaceId,
-        JSON.stringify(definition),
+        definitionJson,
         contentHash,
         schemaVersion,
         rendererVersion,

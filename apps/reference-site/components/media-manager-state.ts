@@ -21,6 +21,19 @@ export function mediaDeleteFailureMessage(
     return `Another media change is still finishing. Retry in ${seconds} seconds.`;
   }
   if (error === "media_asset_referenced") {
+    // A draft that cannot be read counts as using every photo (#493). The
+    // Owner's own draft comes first, because the Owner can act on it.
+    const usages =
+      typeof body === "object" && body !== null && "usages" in body &&
+      Array.isArray(body.usages)
+        ? body.usages
+        : [];
+    if (usages.includes("your_unreadable_draft")) {
+      return "This photo could not be deleted. Your draft was written for an older version of your site, so Foundry cannot check whether it uses this photo. Open Pages and start a fresh draft, then try again.";
+    }
+    if (usages.includes("another_members_unreadable_draft")) {
+      return "This photo could not be deleted. Another member's draft was written for an older version of your site, so Foundry cannot check whether it uses this photo. Ask them to start a fresh draft, then try again.";
+    }
     // The screen refuses a photo the site uses before it sends anything, so
     // this is the answer when the screen's own list was out of date.
     return "This photo could not be deleted. Your site still uses it. Open the page that shows it, change the photo there, then try again.";

@@ -13,13 +13,13 @@ import {
 } from "@humber-foundry/application";
 
 import { installedSiteDefinition } from "../foundry/site-definition";
-import { siteDefinitionReferencedMediaAssetIds, type SiteDefinition } from "@humber-foundry/site-definition";
 
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import {
   createMediaAssetApplicationForEnvironment,
   publishedMediaAssetUsage,
 } from "./media-asset-environment-runtime";
+import { readStoredDraftPhotos } from "./stored-draft-read";
 
 export { MediaAssetConfigurationError } from "./media-asset-environment-runtime";
 
@@ -59,10 +59,25 @@ export async function loadMediaAssetApplication(actorId: ContentActorId) {
       findAssetUsages: async (assetId) => {
         const usages = publishedMediaAssetUsage(assetId);
         const contentRuntime = globalThis as typeof globalThis & {
-          __foundryContentRevisionStores?: Map<string, { getCurrent(): Promise<{ definition: SiteDefinition }> }>;
+          __foundryContentRevisionStores?: Map<string, {
+            getCurrent(): Promise<{
+              definition: unknown;
+              inputs: { schemaVersion: string };
+            }>;
+          }>;
         };
+        // The same rule as D1: each draft is read through the stored-draft
+        // gate, and a draft that cannot be read counts as using the photo
+        // (#493). Every local draft belongs to the one local Owner.
         for (const [workspaceId, store] of contentRuntime.__foundryContentRevisionStores ?? []) {
-          if (siteDefinitionReferencedMediaAssetIds((await store.getCurrent()).definition).has(assetId)) {
+          const current = await store.getCurrent();
+          const draft = readStoredDraftPhotos(
+            { definition: current.definition },
+            current.inputs.schemaVersion,
+          );
+          if (!draft.readable) {
+            usages.push({ kind: "unreadable_draft", owner: "you" });
+          } else if (draft.photos.has(assetId)) {
             usages.push({ kind: "draft", workspaceId: createContentWorkspaceId(workspaceId) });
           }
         }

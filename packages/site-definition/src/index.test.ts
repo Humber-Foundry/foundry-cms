@@ -1194,6 +1194,27 @@ describe("the 1.6.0 to 1.7.0 projection", () => {
   });
 });
 
+describe("a home object stored with the current version (#493)", () => {
+  // No release writes one `home` object with the current version, so only a
+  // hand-made value holds it. The projection cannot tell which steps it
+  // missed, so it refuses the value with its one typed error.
+  function handMade(): Record<string, any> {
+    return withLegacyHomeShape(referenceSiteDefinition);
+  }
+
+  it("is refused by the projection, not passed through", () => {
+    expect(() => projectPublishedSiteDefinition(handMade())).toThrow(
+      new TypeError("site_definition_invalid"),
+    );
+  });
+
+  it("is refused by the upgrade with the same error", () => {
+    expect(() => upgradeSiteDefinition(handMade())).toThrow(
+      new TypeError("site_definition_invalid"),
+    );
+  });
+});
+
 describe("the 1.7.0 to 1.8.0 projection", () => {
   /**
    * The reference definition as it was stored at 1.7.0: no language settings,

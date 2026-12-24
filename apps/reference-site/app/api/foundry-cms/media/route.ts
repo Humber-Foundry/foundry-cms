@@ -49,6 +49,7 @@ import {
   verifyHumanMutation,
 } from "../../../../src/human-mutation-runtime";
 import { HumanRequestIntegrityError } from "../../../../src/human-request-integrity";
+import { readCurrentDraftPhotos } from "../../../../src/stored-draft-read";
 import {
   MediaAssetConfigurationError,
   loadMediaAssetApplication,
@@ -551,11 +552,20 @@ export async function POST(request: Request) {
       let draftReferencedAssetIds: ReadonlyArray<string>;
       try {
         await requireExistingContentWorkspaceAccess(workspaceId, actorId);
-        const currentContent = await (
-          await loadContentRevisionApplication(workspaceId, actorId)
-        ).queries.getCurrent();
+        const contentApplication = await loadContentRevisionApplication(
+          workspaceId,
+          actorId,
+        );
+        // The draft's photos are read inside the stored-draft gate (#493). A
+        // draft that cannot be read gives the published site's photos, as
+        // the Photos page itself does.
+        const draft = await readCurrentDraftPhotos(() =>
+          contentApplication.queries.getCurrent(),
+        );
         draftReferencedAssetIds = [
-          ...siteDefinitionReferencedMediaAssetIds(currentContent.definition),
+          ...(draft.readable
+            ? draft.photos
+            : siteDefinitionReferencedMediaAssetIds(installedSiteDefinition)),
         ];
       } catch (error) {
         if (!isContentWorkspaceAccessError(error)) throw error;
@@ -728,6 +738,11 @@ function mediaError(error: unknown) {
     const usages = [...new Set(error.usages.map((usage) => {
       if (usage.kind === "published") return "published_site";
       if (usage.kind === "occurrence") return "draft_photo_placement";
+      if (usage.kind === "unreadable_draft") {
+        return usage.owner === "another_member"
+          ? "another_members_unreadable_draft"
+          : "your_unreadable_draft";
+      }
       if (usage.owner === "you") return "your_draft";
       if (usage.owner === "another_member") return "another_members_draft";
       return "open_draft";
