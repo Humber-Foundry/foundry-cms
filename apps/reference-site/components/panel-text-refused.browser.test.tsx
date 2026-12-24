@@ -1141,6 +1141,13 @@ describe.each([
       "the card body to be saved",
     );
     expect(fieldText(route.stored(), cardPath(cardId, "title"), language)).toBe(`${exampleCard.title}!`);
+    if (language === "fr") {
+      // In French, the typed texts are stored as French translations, and
+      // the English page keeps the example text (the orchestrator's Q2
+      // ruling; #518 adds a message for the Owner).
+      expect(fieldText(route.stored(), cardPath(cardId, "body"), "fr")).toBe(`${exampleCard.body}!`);
+      expect(storedCards(route.stored())[3]).toEqual({ id: cardId, ...exampleCard });
+    }
     expectNoMessage(editor.host, cardPath(cardId, "title"));
     expectNoMessage(editor.host, cardPath(cardId, "body"));
     expectNoCompositionFailure(editor.host);
