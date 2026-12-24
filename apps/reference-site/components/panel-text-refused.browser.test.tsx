@@ -1103,8 +1103,9 @@ describe.each([
     expectNoReload(host);
   }
 
-  // Before #506, "Add item" made an empty card. The check refused the page
-  // while the card had an empty text, so every change on the page failed.
+  // Before #506, "Add item" made an empty card. By a reading of the code,
+  // the check then refused the page while the card had an empty text, so
+  // every change on the page failed. The fail-first run tests this reading.
   it("starts a new card with example text, saves it, and then saves each change of its texts by itself", async () => {
     const { route, editor, workspaceId } = await open("add_card", { cards: true });
     const mark = route.bodies().length;
