@@ -1052,3 +1052,62 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+/**
+ * Issue #516: a recovery record whose only edit is an empty call to action
+ * body. Nothing is recovered, so the editor does not say so. The record is
+ * removed, the editor is not locked, and the body says that it was not
+ * saved.
+ */
+describe("a recovery record with only an empty call to action body (#516)", () => {
+  it("removes the record, keeps the editor unlocked, and says nothing was recovered only at the body", async () => {
+    const workspaceId = "workspace_registered_only_blank_body";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = installedSiteDefinition;
+    const home = homePage(startDraft);
+    const callToAction = home.sections.find((section) => section.type === "callToAction");
+    if (callToAction?.type !== "callToAction") {
+      throw new Error("no call to action section on the home page");
+    }
+    const bodyPath = `${callToAction.id}.body`;
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        {
+          path: bodyPath,
+          format: "richText",
+          baseValue: serializeRichTextDocument(callToAction.body),
+          value: serializeRichTextDocument({
+            ...callToAction.body,
+            children: [{ type: "paragraph", children: [] }],
+          }),
+        },
+      ],
+    });
+
+    fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    await enterEditMode(reopened.host);
+    // Before #516 the restored empty body stopped the editor here.
+    await waitFor(
+      () =>
+        document.getElementById(`${bodyPath}-error`)?.textContent ===
+        "Not saved: an empty field. Enter at least one visible character.",
+      "the message at the call to action body",
+    );
+    const pageNameInput = reopened.host.querySelector<HTMLInputElement>(
+      `.editor-side-page [data-field-path="${home.id}.title"] input`,
+    );
+    await waitFor(() => pageNameInput?.disabled === false, "the unlocked page name field");
+    expect(reopened.host.querySelector(".editor-recovery-conflicts li")).toBeNull();
+    expect(reopened.host.textContent).not.toContain("Unsaved browser edits were");
+    expect(reopened.host.textContent).not.toContain("already in this draft");
+    for (let index = 0; index < 250; index += 1) {
+      if ((await readContentEditorOutbox(workspaceId)) === null) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    expect(await readContentEditorOutbox(workspaceId), "the recovery record").toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
