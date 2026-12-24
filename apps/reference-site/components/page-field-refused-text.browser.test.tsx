@@ -588,6 +588,20 @@ describe.each([
   const body = pageFieldPath(home, `${callToAction.id}.body`);
   const newWords = { en: "Write to us", fr: "Écrivez-nous" }[language];
 
+  // The errors that reach the window uncaught during one test. Before #516
+  // the page threw one when the body became empty.
+  let uncaught: unknown[] = [];
+  const recordUncaught = (event: ErrorEvent) => {
+    uncaught.push(event.error ?? event.message);
+  };
+  beforeEach(() => {
+    uncaught = [];
+    window.addEventListener("error", recordUncaught);
+  });
+  afterEach(() => {
+    window.removeEventListener("error", recordUncaught);
+  });
+
   /** The site, with the call to action body set to `document` in the content language. */
   function siteWithBody(document?: RichTextDocument): SiteDefinition {
     let site = withSecondPage();
@@ -683,6 +697,7 @@ describe.each([
   it("lets the Owner empty the body and type new words, keeps the caret, and says why the empty body is not saved", async () => {
     const { route, editor, field, workspaceId } = await open("retype");
     await emptyBody();
+    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -706,6 +721,7 @@ describe.each([
     const { route, editor, field, workspaceId, shown, shownText } = await open("leave");
     const mark = route.bodies().length;
     await emptyBody();
+    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -733,6 +749,7 @@ describe.each([
     expect(words, "the paragraph of the body").toBeDefined();
     window.getSelection()!.collapse(words!.firstChild!, 1);
     await userEvent.keyboard("{Backspace}");
+    expect(uncaught, "uncaught errors after the Owner removes the last word next to the picture").toEqual([]);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -766,6 +783,7 @@ describe.each([
     const accepted = field.textContent ?? "";
     expect(accepted).not.toBe(shownText);
     await emptyBody();
+    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
