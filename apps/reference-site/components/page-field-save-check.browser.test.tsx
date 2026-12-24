@@ -638,6 +638,8 @@ describe("two values that one merge leaves out, in field order and heard once (#
     route.refuseNextWithConflict();
     route.release();
     await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
+    // The late answer does not remove the values the merge left out.
+    expect(statusSentences(editor.host)).toEqual([englishSentence, frenchSentence]);
     await clearContentEditorOutbox(workspaceId);
   });
 });
