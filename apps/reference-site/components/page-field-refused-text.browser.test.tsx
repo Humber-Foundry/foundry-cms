@@ -28,7 +28,7 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
-import { secondPageId, withSecondPage } from "../src/test-support/two-page-site-definition";
+import { secondPageId, secondPageSectionId, withSecondPage } from "../src/test-support/two-page-site-definition";
 
 /**
  * Issue #485 in a real browser: a page field beside the canvas never undoes
@@ -78,6 +78,7 @@ const shareImageAlt = `${secondPageId}.seo.shareImage.alt`;
 const navLabel = "nav_work.label";
 const footer = "site_foundry_reference.footer";
 const siteName = "site_foundry_reference.name";
+const proofQuote = `${secondPageId}.${secondPageSectionId}.quote`;
 const siteAddress = "site_foundry_reference.canonicalOrigin";
 const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`).join(", ");
 
@@ -90,7 +91,8 @@ const texts = {
 /**
  * The site with a second page, "About". In French, the site is in English
  * and French, and the second page's name and web address, a navigation
- * label, the site name and the footer have French text.
+ * label, the site name, the footer and the proof quote of the second
+ * page's section have French text.
  */
 function startSite(language: Language): SiteDefinition {
   let site = withDefaultValue(withSecondPage(), keywords, twelve);
@@ -101,6 +103,7 @@ function startSite(language: Language): SiteDefinition {
     site = withFieldText(site, navLabel, "fr", "Nos projets");
     site = withFieldText(site, footer, "fr", "Fait avec soin");
     site = withFieldText(site, siteName, "fr", "Référence Foundry");
+    site = withFieldText(site, proofQuote, "fr", "Cette page prouve le banc d’essai.");
     site = withFieldText(site, keywords, "fr", twelve);
   }
   return site;
@@ -477,6 +480,8 @@ describe.each([
     { name: "a navigation label", path: navLabel, retype: { en: "Projects", fr: "Projets" } },
     { name: "the site name", path: siteName, retype: { en: "The Studio", fr: "Le Studio" } },
     { name: "the footer", path: footer, retype: { en: "Made by hand", fr: "Fait main" } },
+    // A section text in the field list (#487).
+    { name: "a section's quote", path: proofQuote, retype: { en: "Good work", fr: "Du bon travail" } },
   ];
 
   describe.each(fields)("in $name", ({ name, path, retype }) => {
