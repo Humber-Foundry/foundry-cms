@@ -10,6 +10,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { SiteSection } from "./site-renderer";
+import { waitFor } from "../src/test-support/wait-for";
 
 /**
  * Issue #522 in a real browser: on an editing surface, an error that a
@@ -138,15 +139,14 @@ describe("a section renderer that throws on an editing surface", () => {
     // The section beside it is drawn.
     expect(target.host.querySelector(`[id="${neighbour.id}"]`)).not.toBeNull();
     // The technical reason goes to the console only.
-    await vi.waitFor(() =>
-      expect(
-        consoleError.mock.calls.some(([first]) =>
-          String(first instanceof Error ? first.message : first).includes(
-            "hero_renderer_failed_in_test",
-          ),
+    const reasonLogged = () =>
+      consoleError.mock.calls.some(([first]) =>
+        String(first instanceof Error ? first.message : first).includes(
+          "hero_renderer_failed_in_test",
         ),
-      ).toBe(true),
-    );
+      );
+    await waitFor(reasonLogged, "the renderer's error in the console");
+    expect(reasonLogged()).toBe(true);
     expect(target.host.textContent).not.toContain("hero_renderer_failed_in_test");
 
     // The same root draws the changed section. Nothing is loaded again.

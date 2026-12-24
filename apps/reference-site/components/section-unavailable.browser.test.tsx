@@ -10,6 +10,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { SiteSection } from "./site-renderer";
+import { waitFor } from "../src/test-support/wait-for";
 
 /**
  * Issue #522 in a real browser: on an editing surface, a section that fails
@@ -114,11 +115,13 @@ describe("a section that fails its check on an editing surface", () => {
     // The placeholder keeps the section id, so the canvas still finds it.
     expect(placeholder!.id).toBe("section_hero");
     // The technical reason goes to the console only.
-    await vi.waitFor(() =>
-      expect(consoleError).toHaveBeenCalledWith(
-        'page_component_renderer_unregistered:{"section_hero.title":"Enter at least one visible character."}',
-      ),
+    const heroReason =
+      'page_component_renderer_unregistered:{"section_hero.title":"Enter at least one visible character."}';
+    await waitFor(
+      () => consoleError.mock.calls.some(([first]) => first === heroReason),
+      "the hero's reason in the console",
     );
+    expect(consoleError).toHaveBeenCalledWith(heroReason);
     expect(target.host.textContent).not.toContain("Enter at least one visible character.");
 
     // The same root draws the valid section. Nothing is loaded again.
@@ -142,7 +145,7 @@ describe("a section that fails its check on an editing surface", () => {
       consoleError.mock.calls.filter(([first]) =>
         String(first).startsWith("page_component_renderer_unregistered:"),
       );
-    await vi.waitFor(() => expect(reasons()).toHaveLength(2));
+    await waitFor(() => reasons().length >= 2, "two reasons in the console");
     expect(reasons().map(([first]) => first)).toEqual([
       'page_component_renderer_unregistered:{"section_hero.title":"Enter at least one visible character."}',
       'page_component_renderer_unregistered:{"section_hero_other.title":"Enter at least one visible character."}',

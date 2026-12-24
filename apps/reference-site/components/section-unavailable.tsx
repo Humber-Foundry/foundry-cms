@@ -29,7 +29,9 @@ export function SectionUnavailable({
   }, [sectionId, reason]);
   return (
     <div id={sectionId} data-section-unavailable={sectionId}>
-      <p>{unavailableSentence}</p>
+      {/* The sentence is English on every canvas language, as all dashboard
+          text is. The mark lets a screen reader read it as English. */}
+      <p lang="en">{unavailableSentence}</p>
     </div>
   );
 }

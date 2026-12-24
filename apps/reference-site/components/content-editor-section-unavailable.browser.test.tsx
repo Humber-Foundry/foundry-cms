@@ -382,6 +382,10 @@ describe("a section that fails its check in the page editor (#522)", () => {
     fakeRevisionsRoute(draft, 2);
     const editor = await openEditor(workspaceId, draft, "section_hero", "fr");
     await enterEditMode(editor, "section_hero");
+    // The sentence is English, and it is marked so on the French canvas.
+    expect(
+      canvasPlaceholder(editor.host, "section_hero")?.querySelector("p")?.getAttribute("lang"),
+    ).toBe("en");
   });
 
   it("draws a call-to-action with a blank body as a placeholder, and other edits still send a save", async () => {
