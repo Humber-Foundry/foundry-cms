@@ -1061,6 +1061,10 @@ describe.each([
           `${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount. ` +
           `Page name field: ${input === null ? "none" : JSON.stringify(input.value)}; ` +
           `page name field disabled: ${input === null ? "none" : String(input.disabled)}; ` +
+          // The recovery read ends before the editor unlocks, so an enabled
+          // field means it has finished. No product hook says it.
+          `recovery read finished (the page name field is enabled): ${input === null ? "unknown" : String(!input.disabled)}; ` +
+          `body message: ${JSON.stringify(bodyMessage())}; ` +
           `body editable: ${bodyEditor(host)?.getAttribute("contenteditable") ?? "none"}; ` +
           `editor status: ${host.querySelector("[data-status]")?.getAttribute("data-status") ?? "none"}; ` +
           `messages: ${JSON.stringify([...new Set(messages)])}; ` +
@@ -1093,9 +1097,10 @@ describe.each([
       "the recovered page name in the draft (first load)",
     );
     expect(bodyEditor(first.host)?.textContent).toBe(draftWords);
-    await waitFor(
+    await waitWithin(
+      firstLoad,
       () => bodyMessage() === "Not saved: an empty field. Enter at least one visible character.",
-      "the message at the call to action body",
+      "the message at the call to action body (first load)",
     );
     expect(bodyConflict(first.host), "a conflict on the call to action body").toBeUndefined();
 
