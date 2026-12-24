@@ -71,3 +71,15 @@ addresses in one save, although the field took both edits.
 - Two recovered edits that fit only together can give a recovery conflict,
   because recovery puts edits back one at a time. The value is kept and
   shown in the conflict.
+- A value that a merge leaves out goes into no save and no recovery
+  record. "Reload latest" ends it, and so does opening another page,
+  because that loads the editor again (`leaveEditorFor` in
+  `content-editor.tsx`). The sentence quotes the whole value, so the Owner
+  can copy it first. This is a known limit. It is accepted because only a
+  page or blog post web address can be left out: no other field can pass
+  its own rules and still fail the final check because of another field.
+  A web address is short, and it cannot be stored beside the other save
+  anyway.
+- A left-out value whose field is on screen is shown at the field. On a
+  phone, a field in a closed group counts as on screen, so its message
+  shows when the Owner opens the group.

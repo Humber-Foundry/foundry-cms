@@ -349,6 +349,40 @@ describe("a merge with a local value that no longer fits (#525)", () => {
     expect(passesFinalCheck(second.workingDefinition)).toBe(true);
   });
 
+  it("keeps a left-out value through Undo and Redo", () => {
+    const base = site([["page_a", "alpha"], ["page_b", "beta"], ["page_c", "gamma"]]);
+    const owner = edited(base, [
+      { path: "page_c.slug", value: "delta" },
+      { path: "page_b.slug", value: "about" },
+    ]);
+    const merged = merge(owner, saved(base, "page_a.slug", "about"));
+    expect(merged.refusedByMerge).toHaveLength(1);
+
+    const undone = contentEditorReducer(merged, { type: "undo" });
+    expect(undone.workingDefinition).not.toBe(merged.workingDefinition);
+    expect(undone.refusedByMerge).toEqual(merged.refusedByMerge);
+    const redone = contentEditorReducer(undone, { type: "redo" });
+    expect(redone.refusedByMerge).toEqual(merged.refusedByMerge);
+  });
+
+  it("keeps a left-out value beside a conflict on another field", () => {
+    const base = site([["page_a", "alpha"], ["page_b", "beta"], ["page_c", "gamma"]]);
+    const owner = edited(base, [
+      { path: "page_b.slug", value: "about" },
+      { path: "page_c.slug", value: "mine" },
+    ]);
+    const incoming = saved(saved(base, "page_a.slug", "about"), "page_c.slug", "theirs");
+    const merged = merge(owner, incoming);
+
+    expect(merged.status).toBe("conflict");
+    expect(merged.errors["page_c.slug"]).toBe(
+      "This field changed elsewhere. Reload latest to reconcile your unsaved value.",
+    );
+    expect(merged.refusedByMerge?.map(({ path, text }) => [path, text])).toEqual([
+      ["page_b.slug", "about"],
+    ]);
+  });
+
   it("takes a left-out value off the list when the owner edits the field again", () => {
     const base = site([["page_a", "alpha"], ["page_b", "beta"]]);
     const merged = merge(

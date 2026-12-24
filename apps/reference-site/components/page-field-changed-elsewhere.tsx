@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  createContext,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,6 +30,16 @@ import {
 export type PageFieldEditResult =
   | Readonly<{ stored: string }>
   | Readonly<{ refused: string | null }>;
+
+/**
+ * Marks a left-out value of a merge as on screen (#525). A field that shows
+ * one calls it with the value's key while it is mounted, and calls the
+ * function it gets back when it stops. The editor's status line names only
+ * the left-out values that no field shows.
+ */
+export const MergeRefusalShown = createContext<
+  ((key: string) => () => void) | null
+>(null);
 
 /**
  * A text field in the page field list beside the canvas: a plain text
@@ -75,10 +87,17 @@ export function PageFieldChangedElsewhere({
   locked,
   onChange,
   quote,
+  refusedByMerge,
   children,
 }: {
   value: string;
   locked: boolean;
+  /**
+   * This field's value that a merge of another tab's save left out (#525).
+   * With the caret in the field, the field keeps the text with the typing
+   * message. Otherwise it shows the draft's text and quotes the value.
+   */
+  refusedByMerge?: Readonly<{ key: string }> & RefusedText;
   /**
    * The words the "Not saved" message quotes for a refused text, when they
    * are not the text itself. A link field quotes an email address without
@@ -214,6 +233,20 @@ export function PageFieldChangedElsewhere({
     stored.current = null;
     showDraftText();
   };
+
+  const showRefusal = useContext(MergeRefusalShown);
+  useLayoutEffect(() => {
+    if (refusedByMerge === undefined) return;
+    const left = { text: refusedByMerge.text, reason: refusedByMerge.reason };
+    // The other tab did not change this field, so it is not "changed
+    // elsewhere".
+    setChangedElsewhere(false);
+    setRefused(ownerIsHere() && !locked ? left : null);
+    setNotSaved(ownerIsHere() && !locked ? null : left);
+    return showRefusal?.(refusedByMerge.key);
+    // ownerIsHere reads the element only. A new entry is a new object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refusedByMerge, showRefusal]);
 
   // A lock (a conflict, a stale draft, a publication) counts as leaving: a
   // refused text never stays in a field the owner cannot change (#485).
