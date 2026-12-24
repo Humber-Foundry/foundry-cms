@@ -1,5 +1,9 @@
 import { TestRunner } from "vitest";
 
+const waitLimitMs = 10_000;
+const budgetMarginMs = 1_500;
+const pauseMs = 20;
+
 /**
  * Waits until `check` passes, and fails with an error that names `what`
  * (#509).
@@ -12,18 +16,30 @@ import { TestRunner } from "vitest";
  * Two limits apply, and the first one reached ends the wait:
  * - one wait has 10 s;
  * - while the test body runs, all its waits end 1.5 s before the test's own
- *   limit (its budget). So a failed wait reports its name before the test
- *   limit, even after slow steps earlier in the test.
+ *   limit. This is the test's budget. So a failed wait reports its name
+ *   before the test limit, even after slow steps earlier in the test.
  *
- * The budget does not apply after the body ends. Vitest marks the test
- * "pass" or "fail" when its body ends and before it runs the afterEach
- * hooks. A wait in an afterEach hook, for example the cleanup after a slow
- * test, so has the 10 s limit only, and does not add an error at once to a
- * test that already failed.
+ * The budget applies only while the test body runs. Vitest marks the test
+ * "pass" or "fail" when its body ends, and before it runs the afterEach
+ * hooks. So a wait in an afterEach hook has the 10 s limit only. An example
+ * is the cleanup after a slow test. That wait does not add an error at once
+ * to a test that already failed.
  *
- * The budget is measured from the test's start, which is before its
- * beforeEach hooks. Vitest starts the test's own limit after those hooks, so
- * the budget can end a little early, never late.
+ * Limits of the budget:
+ * - It is measured from the test's start, which is before its beforeEach
+ *   hooks. Vitest starts the test's own limit after those hooks. So the
+ *   budget can end a little early, never late.
+ * - Vitest keeps the first attempt's start time for a retry or a repeat. So
+ *   the budget applies only to the first attempt. A retry or a repeat has
+ *   the 10 s limit only.
+ * - After an `expect.soft` failure, the test is already marked "fail". Its
+ *   later waits have the 10 s limit only.
+ *
+ * The pause between tries uses `setTimeout`. A test that fakes `setTimeout`
+ * must move the fake clock, or the wait does not end.
+ *
+ * This reads the running test from Vitest (checked on Vitest 4.1.10). The
+ * unit tests in wait-for.test.ts show that the budget applies.
  */
 export async function waitFor(check: () => boolean, what: string): Promise<void> {
   const start = performance.now();
@@ -31,7 +47,7 @@ export async function waitFor(check: () => boolean, what: string): Promise<void>
   const budget = testBudget(start);
   const useBudget = budget !== undefined && budget.end < waitEnd;
   const end = useBudget ? budget.end : waitEnd;
-  const limit = useBudget
+  const endedBy = useBudget
     ? `the test's budget: its ${budget.testLimitMs} ms limit less ${budgetMarginMs} ms`
     : `the limit of ${waitLimitMs} ms for one wait`;
   for (let tries = 1; ; tries += 1) {
@@ -39,25 +55,28 @@ export async function waitFor(check: () => boolean, what: string): Promise<void>
     const now = performance.now();
     if (now >= end) {
       throw new Error(
-        `timed out waiting for ${what}: ${Math.round(now - start)} ms, ${tries} tries (${limit})`,
+        `timed out waiting for ${what}: ${Math.round(now - start)} ms, ${tries} tries (${endedBy})`,
       );
     }
     await new Promise((resolve) => globalThis.setTimeout(resolve, pauseMs));
   }
 }
 
-const waitLimitMs = 10_000;
-const budgetMarginMs = 1_500;
-const pauseMs = 20;
-
 /**
  * The end of the running test's budget, on the `performance.now` clock. It
- * is undefined outside a test body, or when the test has no time limit.
+ * is undefined outside the body of a test's first attempt, or when the test
+ * has no time limit.
  */
 function testBudget(now: number): { end: number; testLimitMs: number } | undefined {
   const test = TestRunner.getCurrentTest();
   const result = test?.result;
-  if (test === undefined || result?.state !== "run" || result.startTime === undefined) {
+  if (
+    test === undefined ||
+    result?.state !== "run" ||
+    result.startTime === undefined ||
+    (result.retryCount ?? 0) > 0 ||
+    (result.repeatCount ?? 0) > 0
+  ) {
     return undefined;
   }
   // Vitest sets no limit for a timeout of 0 or less, or of Infinity.

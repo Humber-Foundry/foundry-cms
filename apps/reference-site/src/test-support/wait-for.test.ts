@@ -8,8 +8,8 @@ import { waitFor } from "./wait-for";
  * `setTimeout`, `performance.now` and `Date` together.
  *
  * Under load, one try took about 57 ms in the browser run: the 20 ms pause
- * plus about 37 ms of other work. A check here makes that cost by moving
- * the fake clock 37 ms each time it runs.
+ * plus about 37 ms of other work. To copy that cost, a check here moves the
+ * fake clock 37 ms each time it runs.
  */
 
 const fakeClock: Parameters<typeof vi.useFakeTimers>[0] = {
@@ -123,4 +123,36 @@ describe("waitFor in an afterEach hook (#509)", () => {
     vi.useFakeTimers(fakeClock);
     vi.advanceTimersByTime(14_900);
   }, 15_000);
+});
+
+describe("waitFor in a retried test (#509)", () => {
+  let attempt = 0;
+
+  // The first attempt uses up the budget and fails on purpose. Vitest keeps
+  // the first attempt's start time for the retry. The fake clock is not
+  // reset between the attempts, so the retry starts 14.9 s after that time.
+  it(
+    "gives a wait in a retry the 10 s limit only, because the retry keeps the first attempt's start time",
+    { retry: 1, timeout: 15_000 },
+    async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        vi.useFakeTimers(fakeClock);
+        vi.advanceTimersByTime(14_900);
+        throw new Error("the first attempt fails on purpose");
+      }
+      try {
+        const start = performance.now();
+        const { error, ms } = await runWait(
+          () => performance.now() - start >= 2_000,
+          "the thing in the retry",
+        );
+
+        expect(error).toBeUndefined();
+        expect(ms).toBeGreaterThanOrEqual(2_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
