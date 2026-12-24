@@ -1,0 +1,83 @@
+import {
+  applyPageComposition,
+  clearTranslation,
+  findPageByCompositionSlotId,
+  listEditableSiteFields,
+  pruneTranslations,
+  type PageComponentRegistry,
+  type PageComposition,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+  type TranslationClear,
+} from "@humber-foundry/site-definition";
+
+/** The parts of a save body that change the stored draft. */
+export type FakeSaveBody = Readonly<{
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  compositions?: ReadonlyArray<PageComposition>;
+  clearedTranslations?: ReadonlyArray<TranslationClear>;
+}>;
+
+export type FakeCompositionResult =
+  | Readonly<{ ok: true; definition: SiteDefinition }>
+  | Readonly<{ ok: false; errors: Readonly<Record<string, string>> }>;
+
+/**
+ * A save body's page compositions and cleared translations, put on the
+ * stored draft in the order the real save command uses: the compositions,
+ * then the translations that no longer have a field are taken out, then the
+ * cleared translations. The field edits come after this; the caller applies
+ * them.
+ *
+ * A save sends the default-language text of a registered section in its
+ * composition, not in its field edits, because the composition carries the
+ * whole section (`pageCompositionChanged`). A fake route that reads only the
+ * field edits loses that text (#488).
+ */
+export function applySaveCompositions(
+  stored: SiteDefinition,
+  body: FakeSaveBody,
+  registry: PageComponentRegistry,
+): FakeCompositionResult {
+  let next = stored;
+  for (const composition of body.compositions ?? []) {
+    const target = findPageByCompositionSlotId(next, composition.slotId);
+    if (target === undefined) {
+      return { ok: false, errors: { [composition.slotId]: "No page has this slot." } };
+    }
+    const composed = applyPageComposition(next, target, composition, registry);
+    if (!composed.ok) return { ok: false, errors: composed.errors };
+    next = composed.definition;
+  }
+  if ((body.compositions ?? []).length > 0) {
+    next = pruneTranslations(next, registry);
+  }
+  for (const { language, path } of body.clearedTranslations ?? []) {
+    next = clearTranslation(next, language, path);
+  }
+  return { ok: true, definition: next };
+}
+
+/**
+ * The field paths whose default-language text a save's compositions change,
+ * compared with the stored draft just before the save. A composition carries
+ * the whole page, so a path it carries with the same text is not in the set.
+ * Translations are not compared: a save sends them as field edits.
+ */
+export function pathsChangedByCompositions(
+  stored: SiteDefinition,
+  body: FakeSaveBody,
+  registry: PageComponentRegistry,
+): ReadonlySet<string> {
+  if ((body.compositions ?? []).length === 0) return new Set();
+  const composed = applySaveCompositions(stored, { edits: [], compositions: body.compositions }, registry);
+  if (!composed.ok) return new Set();
+  const before = new Map(
+    listEditableSiteFields(stored, registry).map((field) => [field.path, field.value]),
+  );
+  return new Set(
+    listEditableSiteFields(composed.definition, registry)
+      .filter((field) => before.get(field.path) !== field.value)
+      .map((field) => field.path),
+  );
+}
