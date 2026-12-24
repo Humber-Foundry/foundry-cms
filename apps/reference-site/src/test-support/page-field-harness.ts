@@ -389,9 +389,22 @@ export async function selectSectionByClick(
   if (canvas === null || canvas === undefined || section === null || section === undefined) {
     throw new Error(`no section ${sectionId} in the canvas`);
   }
-  section.scrollIntoView({ block: "center" });
   const view = canvas.defaultView;
   if (view === null) throw new Error("no canvas window");
+  // The canvas page scrolls smoothly (globals.css), so a plain scroll is
+  // still moving when the box is read. Scroll the canvas's own document at
+  // once, then wait until the section's box is inside the canvas's view.
+  section.scrollIntoView({ block: "center", behavior: "instant" });
+  await waitFor(() => {
+    const shown = section.getBoundingClientRect();
+    return (
+      view.innerHeight > 0 &&
+      shown.top < view.innerHeight &&
+      shown.bottom > 0 &&
+      shown.left < view.innerWidth &&
+      shown.right > 0
+    );
+  }, `the section ${sectionId} inside the canvas's view`);
   const box = section.getBoundingClientRect();
   const top = Math.max(box.top, 0);
   const bottom = Math.min(box.bottom, view.innerHeight);
