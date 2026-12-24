@@ -30,9 +30,20 @@ import {
 } from "./design-tokens";
 import {
   imageDescriptionHint,
+  canonicalOriginMaxLength,
+  canonicalOriginPattern,
+  isOverMaxLength,
+  maxLengthRefusal,
   normalizeCanonicalOrigin,
+  seoDescriptionMaxLength,
   seoFieldHints,
+  seoFieldRefusals,
   seoKeywordLimit,
+  seoKeywordMaxLength,
+  seoShareImageAltMaxLength,
+  seoShareImageUrlMaxLength,
+  seoShareImageUrlPattern,
+  seoTitleMaxLength,
 } from "./seo";
 import {
   findPageById,
@@ -47,7 +58,7 @@ import type {
   PageComponentRegistration,
   PageComponentRegistry,
 } from "./page-component-registry";
-import { parseSiteHref } from "./site-href";
+import { parseSiteHref, siteHrefMailtoRefusal } from "./site-href";
 import {
   isTranslationLanguage,
   setTranslation,
@@ -1133,6 +1144,10 @@ function buildEditableFieldBindings(
         multiline: false,
         optional: true,
         hint: titleHint,
+        validate: (value) =>
+          isOverMaxLength(value, seoTitleMaxLength)
+            ? maxLengthRefusal(seoTitleMaxLength)
+            : null,
         write: (draft, value) => {
           select(draft).title = value;
         },
@@ -1145,6 +1160,10 @@ function buildEditableFieldBindings(
         multiline: true,
         optional: true,
         hint: descriptionHint,
+        validate: (value) =>
+          isOverMaxLength(value, seoDescriptionMaxLength)
+            ? maxLengthRefusal(seoDescriptionMaxLength)
+            : null,
         write: (draft, value) => {
           select(draft).description = value;
         },
@@ -1160,10 +1179,17 @@ function buildEditableFieldBindings(
         // The schema caps the list too, but a schema failure reads as "the
         // field value format does not match its schema". An owner who typed
         // one keyword too many deserves to be told that.
-        validate: (value) =>
-          parseSeoKeywords(value).length > seoKeywordLimit
-            ? seoFieldHints.tooManyKeywords
-            : null,
+        validate: (value) => {
+          const keywords = parseSeoKeywords(value);
+          if (keywords.length > seoKeywordLimit) {
+            return seoFieldHints.tooManyKeywords;
+          }
+          return keywords.some((keyword) =>
+            isOverMaxLength(keyword, seoKeywordMaxLength),
+          )
+            ? seoFieldRefusals.keywordTooLong
+            : null;
+        },
         write: (draft, value) => {
           select(draft).keywords = parseSeoKeywords(value);
         },
@@ -1176,6 +1202,18 @@ function buildEditableFieldBindings(
         multiline: false,
         optional: true,
         hint: seoFieldHints.shareImageUrl,
+        // The write step trims the address, so the rules read it trimmed.
+        // A blank address is no share image, which is allowed (#525).
+        validate: (value) => {
+          const address = value.trim();
+          if (address === "") return null;
+          if (!new RegExp(seoShareImageUrlPattern, "u").test(address)) {
+            return seoFieldRefusals.shareImageUrl;
+          }
+          return isOverMaxLength(address, seoShareImageUrlMaxLength)
+            ? maxLengthRefusal(seoShareImageUrlMaxLength)
+            : null;
+        },
         write: (draft, value) => {
           writeShareImage(draft, "url", value);
         },
@@ -1191,6 +1229,12 @@ function buildEditableFieldBindings(
         // With no share image address, the pair is stored as no share
         // image, so a typed description is stored as an empty text.
         emptiedReason: "Add the share image address first.",
+        // The write step trims the description, so the limit reads it
+        // trimmed (#525).
+        validate: (value) =>
+          isOverMaxLength(value.trim(), seoShareImageAltMaxLength)
+            ? maxLengthRefusal(seoShareImageAltMaxLength)
+            : null,
         write: (draft, value) => {
           writeShareImage(draft, "alt", value);
         },
@@ -1305,6 +1349,16 @@ function buildEditableFieldBindings(
       multiline: false,
       optional: true,
       hint: seoFieldHints.siteAddress,
+      // The rules read the address as it is stored (#525).
+      validate: (value) => {
+        const origin = normalizeCanonicalOrigin(value);
+        if (!new RegExp(canonicalOriginPattern, "u").test(origin)) {
+          return seoFieldRefusals.siteAddress;
+        }
+        return isOverMaxLength(origin, canonicalOriginMaxLength)
+          ? maxLengthRefusal(canonicalOriginMaxLength)
+          : null;
+      },
       write: (draft, value) => {
         draft.site.canonicalOrigin = normalizeCanonicalOrigin(value);
       },
@@ -1356,18 +1410,19 @@ function buildEditableFieldBindings(
         value: item.href,
         multiline: false,
         siteHrefTargets: navigationHrefTargets,
-        // Only a dangling page reference is rejected here, live. An email
-        // address is not: the owner types it one character at a time, and
-        // rejecting every incomplete address would revert the field on every
-        // keystroke but the last. A malformed address still cannot be saved
-        // as a finished edit — `isBaseSiteDefinition`'s schema check refuses
-        // it before publish, the same gate every other field answers to.
+        // A page that no longer exists is refused, and so is an email
+        // link whose address is not complete. While the owner types, a
+        // refused text stays in the field with its message, and only a
+        // complete address is stored (#485, #525).
         validate: (value) => {
           const parsed = parseSiteHref(value);
-          return parsed.kind === "page" &&
+          if (
+            parsed.kind === "page" &&
             findPageById(definition, parsed.pageId) === undefined
-            ? "Choose a page that still exists."
-            : null;
+          ) {
+            return "Choose a page that still exists.";
+          }
+          return siteHrefMailtoRefusal(value);
         },
         write: (draft, value) => {
           draft.site.navigation[index]!.href = value as SiteHref;

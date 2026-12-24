@@ -34,8 +34,64 @@ function firstFilled(...candidates: ReadonlyArray<string>): string {
 /** The most keywords one piece of content may carry. Matches the schema. */
 export const seoKeywordLimit = 12;
 
-/** The longest share image address any surface accepts. Matches the schema. */
+/** The longest share image address any surface accepts. The schema reads it. */
 export const seoShareImageUrlMaxLength = 2_000;
+
+/**
+ * A share image address, as a JSON Schema pattern: a path on this site that
+ * starts with one "/", or an https address. A leading "//" is a
+ * protocol-relative address that names another host, so it is refused. The
+ * schema reads it (#525).
+ */
+export const seoShareImageUrlPattern =
+  "^(?:/(?!/)[^\\s]*|https://[^\\s/?#]+[^\\s]*)$";
+
+/** The longest SEO title. The schema reads it (#525). */
+export const seoTitleMaxLength = 300;
+
+/** The longest SEO description. The schema reads it (#525). */
+export const seoDescriptionMaxLength = 1_000;
+
+/** The longest single SEO keyword. The schema reads it (#525). */
+export const seoKeywordMaxLength = 60;
+
+/** The longest share image description. The schema reads it (#525). */
+export const seoShareImageAltMaxLength = 300;
+
+/** The longest site address. The schema reads it (#525). */
+export const canonicalOriginMaxLength = 2_000;
+
+/**
+ * A stored site address, as a JSON Schema pattern: empty, or only the start
+ * of an address, with no path. The schema reads it (#525).
+ */
+export const canonicalOriginPattern = "^$|^https?://[^\\s/?#]+$";
+
+/**
+ * Whether a text is over a schema `maxLength`. The schema counts code
+ * points, not UTF-16 units, so 300 emoji fit in 300 (#525).
+ */
+export function isOverMaxLength(value: string, maxLength: number): boolean {
+  return [...value].length > maxLength;
+}
+
+/** The sentence for a text over a length limit (#525). */
+export function maxLengthRefusal(maxLength: number): string {
+  return `Use at most ${maxLength} characters.`;
+}
+
+/**
+ * What a field says when a value does not fit an SEO limit (#525). Each one
+ * names the rule, so the owner does not read the general sentence.
+ */
+export const seoFieldRefusals = {
+  shareImageUrl:
+    "Enter a complete address that starts with https://, or a path on this " +
+    "site that starts with /.",
+  siteAddress:
+    "Enter only the start of the address, for example https://example.com.",
+  keywordTooLong: `Use at most ${seoKeywordMaxLength} characters in each keyword.`,
+} as const;
 
 /**
  * The only share image address a campaign accepts, as a JSON Schema pattern.
