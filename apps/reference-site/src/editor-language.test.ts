@@ -27,6 +27,7 @@ import {
   conflictNote,
   errorsInLanguage,
   inlineFieldPath,
+  recoveredBlankTextsNote,
   recoveredLanguagesNote,
   nextMissingTranslation,
   hideOutsideLanguage,
@@ -46,6 +47,32 @@ function twoLanguages(definition: SiteDefinition = referenceSiteDefinition): Sit
     },
   };
 }
+
+describe("recoveredBlankTextsNote (#516)", () => {
+  const blank = (language?: string) => ({ edit: language === undefined ? {} : { language } });
+
+  it("says nothing when no recovered text was blank", () => {
+    expect(recoveredBlankTextsNote([], "en")).toBe("");
+  });
+
+  it("names no language when every blank text is in the default language", () => {
+    expect(recoveredBlankTextsNote([blank(), blank()], "en")).toBe(
+      " Not saved: recovered text with no visible characters. It replaced nothing in your draft.",
+    );
+  });
+
+  it("names the other language when every blank text is in it", () => {
+    expect(recoveredBlankTextsNote([blank("fr")], "en")).toBe(
+      " Not saved: recovered text in French with no visible characters. It replaced nothing in your draft.",
+    );
+  });
+
+  it("names every language, the default first, when one of them is another language", () => {
+    expect(recoveredBlankTextsNote([blank("fr"), blank(), blank("fr")], "en")).toBe(
+      " Not saved: recovered text in English and French with no visible characters. It replaced nothing in your draft.",
+    );
+  });
+});
 
 describe("recoveredLanguagesNote", () => {
   it("says nothing when every recovered text is in the default language", () => {

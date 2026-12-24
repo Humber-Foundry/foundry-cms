@@ -16,6 +16,10 @@ import {
   setTranslation,
   siteFieldEditRefusal,
   updateEditableSiteField,
+  createBlogPostId,
+  createRichTextDocumentFromPlainText,
+  createSerializedRichTextDocument,
+  RICH_TEXT_VERSION,
   type SiteDefinition,
   type SitePage,
 } from "./index";
@@ -454,5 +458,97 @@ describe("the reason a field edit is refused (#485)", () => {
     expect(
       siteFieldEditRefusal(withAddress!, { path: "page_about.seo.shareImage.alt", value: "Boat" }),
     ).toBeNull();
+  });
+});
+
+/**
+ * Issue #516: a required rich text with no visible text is refused at the
+ * field, in every language, with the sentence the save gives. Before #516
+ * the field took it, and the page could not draw the section. A rich text
+ * with no visible text is empty, holds only empty paragraphs or spaces, or
+ * holds only a picture.
+ */
+describe("a required rich text with no visible text (#516)", () => {
+  const blank = "Enter at least one visible character.";
+  const postId = createBlogPostId("51651651-6516-4516-8516-516516516516");
+  const home = homePage(referenceSiteDefinition);
+  const callToAction = home.sections.find(({ type }) => type === "callToAction");
+  if (callToAction === undefined) {
+    throw new Error("The reference home page needs a call to action section.");
+  }
+  const callToActionBody = pageFieldPath(home, `${callToAction.id}.body`);
+  const postBody = `${postId}.body`;
+
+  /** The reference site in English and French, with one post. */
+  function site(): SiteDefinition {
+    return {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      blog: {
+        ...referenceSiteDefinition.blog,
+        posts: [
+          {
+            id: postId,
+            revision: 1,
+            collectionState: "active",
+            targetVisibility: "public",
+            slug: "first-post",
+            title: "First post",
+            excerpt: "A first post.",
+            seo: { title: "First post", description: "A first post.", keywords: [], shareImage: null },
+            mainImage: null,
+            body: createRichTextDocumentFromPlainText("A first post."),
+          },
+        ],
+      },
+    };
+  }
+
+  // A serialized rich text, checked by the package, as the editor sends it.
+  const document = (children: unknown[]) =>
+    createSerializedRichTextDocument(
+      JSON.stringify({ version: RICH_TEXT_VERSION, type: "document", children }),
+    );
+  const paragraph = (text: string) => ({
+    type: "paragraph",
+    children: text === "" ? [] : [{ type: "text", text, marks: [] }],
+  });
+  const picture = { type: "image", src: "/api/media/asset_516", alt: "A boat" };
+  const texts = [
+    { name: "an empty rich text", value: document([]), reason: blank },
+    { name: "a rich text of one empty paragraph", value: document([paragraph("")]), reason: blank },
+    { name: "a rich text of two empty paragraphs", value: document([paragraph(""), paragraph("")]), reason: blank },
+    { name: "a rich text of only spaces", value: document([paragraph("   ")]), reason: blank },
+    { name: "a rich text with a picture and no words", value: document([picture]), reason: blank },
+    { name: "a rich text with words", value: document([paragraph("New words")]), reason: null },
+    { name: "a rich text with a picture and words", value: document([picture, paragraph("New words")]), reason: null },
+  ];
+  const rows = [
+    { field: "the call to action body", path: callToActionBody },
+    { field: "the post body", path: postBody },
+  ].flatMap(({ field, path }) =>
+    [undefined, "fr"].flatMap((language) =>
+      texts.map((text) => ({
+        ...text,
+        name: `${text.name} in ${field}, ${language === undefined ? "in English" : "in French"}`,
+        edit: {
+          path,
+          format: "richText" as const,
+          value: text.value,
+          ...(language === undefined ? {} : { language }),
+        },
+      })),
+    ),
+  );
+
+  it.each(rows)("gives the reason for $name", ({ edit, reason }) => {
+    expect(siteFieldEditRefusal(site(), edit)).toBe(reason);
+  });
+
+  it.each(rows)("refuses $name exactly when updateEditableSiteField does", ({ edit, reason }) => {
+    expect(updateEditableSiteField(site(), edit) === null).toBe(reason !== null);
   });
 });

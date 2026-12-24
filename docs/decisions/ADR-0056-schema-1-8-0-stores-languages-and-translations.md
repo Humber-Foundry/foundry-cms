@@ -9,7 +9,10 @@
   (a translation's `basis` is optional, in place at 1.8.0); and 2026-12-15 by
   [ADR-0070](ADR-0070-one-language-tag-check-and-input-is-normalized-first.md)
   (one check of the tag form in section 4, and public input is normalized
-  before it)
+  before it); and 2026-12-24 by
+  [#506](https://github.com/Humber-Foundry/foundry-cms/issues/506) (an item
+  that the Owner makes in the side panel gets a random id, a note in
+  section 2)
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
@@ -88,6 +91,14 @@ for their nested items (`remapPageSectionNestedIds`). One function,
 - A new registered section, a page copy and a save from the visual editor use
   the same rule. The editor keeps the id an item was submitted with, so a
   reordered card keeps its id.
+- Note (#506): an item that the Owner makes in the visual editor's side
+  panel ("Add item", or "Duplicate") gets its id when it is made, before the
+  editor holds it. The id is `<sectionId>_item_r` and 16 random lowercase hex
+  characters. The letter `r` keeps it apart from every numbered id, and an
+  id is never used again. So a new item cannot take the id of a deleted
+  item whose translations are still in the draft. The rule above keeps this
+  id, because it is well formed. It applies only to arrays whose items do
+  not declare their own `id`.
 
 The validator and the component registry require the id. The renderer never
 draws it, so an upgraded page renders the same HTML.

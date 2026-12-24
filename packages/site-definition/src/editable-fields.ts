@@ -1898,6 +1898,29 @@ function emptiedByWriteStep(
 }
 
 /**
+ * Why a required text that is blank is refused: plain text that is empty
+ * or only spaces (#487), and rich text with no visible text (#516).
+ */
+export const blankTextRefusal = "Enter at least one visible character.";
+
+/**
+ * Whether a serialized rich text parses and has no visible text (#516).
+ * This is the one rule for a blank rich text: the field check and the
+ * page editor's recovery both use it. A text that does not parse is not
+ * called blank here: the field's write step refuses it with its own
+ * sentence.
+ */
+export function serializedRichTextHasNoVisibleText(value: string): boolean {
+  try {
+    return !richTextDocumentHasVisibleText(
+      parseSerializedRichTextDocument(value),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * One field edit: the new definition, or the sentence that says why the
  * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
  * both read this, so they refuse the same edits.
@@ -1956,7 +1979,17 @@ function fieldEditOutcome(
     !binding.field.optional &&
     edit.value.trim() === ""
   ) {
-    return refuse("Enter at least one visible character.");
+    return refuse(blankTextRefusal);
+  }
+  // A required rich text needs a visible character too, in any language.
+  // The save refuses a rich text with none (`textRefusal`), and the page
+  // cannot draw a section whose required rich text has none (#516).
+  if (
+    edit.format === "richText" &&
+    !binding.field.optional &&
+    serializedRichTextHasNoVisibleText(edit.value)
+  ) {
+    return refuse(blankTextRefusal);
   }
   if (emptiedByWriteStep(definition, edit, binding, pageComponents)) {
     return refuse(binding.emptiedReason ?? cannotStoreText);
@@ -2014,7 +2047,9 @@ export function updateEditableSiteField(
  * shows the sentence at the field while the owner types.
  *
  * A required plain text that is blank, or only spaces, is refused in every
- * language, as the save refuses it (#487).
+ * language, as the save refuses it (#487). A required rich text with no
+ * visible text (empty, only spaces, or only pictures) is refused in every
+ * language too (#516).
  *
  * A text that the field's write step stores as an empty text is refused
  * when the typed text holds a letter or a number, so no typed word goes

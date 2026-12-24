@@ -3,10 +3,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 
-import {
-  clearContentEditorOutbox,
-  listContentEditorOutboxRecords,
-} from "../src/content-editor-outbox";
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   editorStatus,
@@ -22,6 +19,10 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
+import {
+  observeRecoveryWrites,
+  recoveryHoldsBlank,
+} from "../src/test-support/recovery-writes";
 
 /**
  * Issue #488 in a real browser: a canvas text that the check refuses is
@@ -337,123 +338,6 @@ async function typeKeyByKey(text: string, afterEachKey?: (sofar: string) => void
     afterEachKey?.(sofar);
     await new Promise((resolve) => window.setTimeout(resolve, 50));
   }
-}
-
-/**
- * Every record the editor wrote to the recovery store in this test, as it
- * was written. The recovery store is the IndexedDB object store
- * "workspace-outbox" (src/content-editor-outbox.ts). Each test starts with
- * an empty list (see `beforeEach`).
- */
-const recoveryWrites: unknown[] = [];
-
-/** Records each write to the recovery store, then does the write. */
-function observeRecoveryWrites(): void {
-  recoveryWrites.length = 0;
-  const put = IDBObjectStore.prototype.put;
-  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
-    this: IDBObjectStore,
-    value: unknown,
-    key?: IDBValidKey,
-  ) {
-    if (this.name === "workspace-outbox") recoveryWrites.push(structuredClone(value));
-    return key === undefined ? put.call(this, value) : put.call(this, value, key);
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isBlank(value: unknown): boolean {
-  return typeof value === "string" && value.trim() === "";
-}
-
-/**
- * The value at a field path in a composition's sections. The first segment
- * is the section's id. A segment in a list is the id of an item.
- */
-function valueInSections(sections: unknown, path: string): unknown {
-  let current: unknown = sections;
-  for (const segment of path.split(".")) {
-    if (Array.isArray(current)) {
-      current = current.find((item) => isRecord(item) && item.id === segment);
-    } else if (isRecord(current)) {
-      current = current[segment];
-    } else {
-      return undefined;
-    }
-  }
-  return current;
-}
-
-/** Whether a page composition holds a blank text at `path`. */
-function compositionHoldsBlank(composition: unknown, path: string): boolean {
-  return isRecord(composition) && isBlank(valueInSections(composition.components, path));
-}
-
-/** A recovery edit's value read as a page composition, if it is one. */
-function compositionIn(value: unknown): unknown {
-  if (typeof value !== "string" || !value.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Whether a list of edits holds a blank text for `path`: as the edit's own
- * value, or inside a page composition. A recovery record keeps a change to
- * a page's sections as one edit whose path is the page's slot id and whose
- * value is the composition, so in the default language a registered
- * section's text travels there (src/content-editor-recovery.ts).
- */
-function editsHoldBlank(edits: unknown, path: string): boolean {
-  if (!Array.isArray(edits)) return false;
-  return edits.some(
-    (edit) =>
-      isRecord(edit) &&
-      ((edit.path === path && isBlank(edit.value)) ||
-        compositionHoldsBlank(compositionIn(edit.value), path)),
-  );
-}
-
-/**
- * Whether one recovery record holds a blank text for `path`: in its edits,
- * in its newer edits, or in the save body of its attempt (the field edits
- * and the page compositions).
- */
-function recordHoldsBlank(record: Record<string, unknown>, path: string): boolean {
-  if (editsHoldBlank(record.edits, path) || editsHoldBlank(record.newerEdits, path)) {
-    return true;
-  }
-  const attempt = record.attempt;
-  if (!isRecord(attempt) || typeof attempt.body !== "string") return false;
-  const body = JSON.parse(attempt.body) as unknown;
-  if (!isRecord(body)) return false;
-  return (
-    editsHoldBlank(body.edits, path) ||
-    (Array.isArray(body.compositions) &&
-      body.compositions.some((composition) => compositionHoldsBlank(composition, path)))
-  );
-}
-
-/**
- * Whether the recovery store ever held a blank text for `path` in this
- * test: in any record written since the test started, or in a record
- * stored now. A check of the last record only would miss a blank text that
- * a later write replaced.
- */
-async function recoveryHoldsBlank(workspaceId: string, path: string): Promise<boolean> {
-  const stored = await listContentEditorOutboxRecords(workspaceId);
-  return [...recoveryWrites, ...stored].some(
-    (record) =>
-      isRecord(record) &&
-      typeof record.workspaceId === "string" &&
-      (record.workspaceId === workspaceId || record.workspaceId.startsWith(`${workspaceId}::`)) &&
-      recordHoldsBlank(record, path),
-  );
 }
 
 /** The values of every save of `path`, in order. */

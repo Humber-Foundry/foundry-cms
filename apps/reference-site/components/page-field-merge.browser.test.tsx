@@ -10,6 +10,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { clickRichText } from "../src/test-support/rich-text-focus";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
@@ -228,16 +229,17 @@ function caretIn(control: HTMLElement): number | null {
  * Puts the caret in a control, two characters into its text. An input or a
  * text area takes it at once. In the rich-text body the keyboard moves it,
  * so the editor reads the move the way it reads the owner's keys: select
- * all, a left arrow to the start, and two right arrows. An email input has
- * no caret offset to read, so it only takes the click.
+ * all, a left arrow to the start, and two right arrows. The keys wait until
+ * the editor has taken the click (#505). An email input has no caret offset
+ * to read, so it only takes the click.
  */
 async function putCaret(control: HTMLElement): Promise<void> {
-  await userEvent.click(control);
-  if (!hasCaretOffset(control)) return;
   if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    control.setSelectionRange(2, 2);
+    await userEvent.click(control);
+    if (hasCaretOffset(control)) control.setSelectionRange(2, 2);
     return;
   }
+  await clickRichText(control);
   // ControlOrMeta is Meta on macOS and Control elsewhere.
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{ArrowLeft}{ArrowRight}{ArrowRight}");
   await waitFor(() => caretIn(control) === 2, "the caret two characters into the field");
