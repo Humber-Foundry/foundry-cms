@@ -1294,15 +1294,20 @@ describe.each([
 
   describe("the id of a list item the Owner makes", () => {
     // A crash of the canvas is an uncaught error. Each test checks for one
-    // right after each action that can crash it, so a crash fails at a
-    // named check and not at the test's time limit.
+    // right after each action that can crash it, and in each round of each
+    // wait after it, so a crash fails at a named check and not at the
+    // test's time limit. A crash can also stop the action's own await from
+    // returning, so each action races `firstUncaught`.
     const uncaught: unknown[] = [];
     const listening: Array<Readonly<{ target: Window; listener: (event: ErrorEvent) => void }>> = [];
+    let firstUncaught: Promise<void> = Promise.resolve();
+    let crashed: () => void = () => undefined;
 
     /** Records each uncaught error of `target`, until the test ends. */
     function listen(target: Window): void {
       const listener = (event: ErrorEvent) => {
         uncaught.push(event.error ?? event.message);
+        crashed();
       };
       target.addEventListener("error", listener);
       listening.push({ target, listener });
@@ -1321,19 +1326,35 @@ describe.each([
     }
 
     /**
+     * Runs an action that can crash the canvas. It ends when the action
+     * ends, or at the first uncaught error, and then checks for one.
+     */
+    async function actOrCrash(name: string, action: () => Promise<unknown>): Promise<void> {
+      await Promise.race([action(), firstUncaught]);
+      expectNoUncaught(name);
+    }
+
+    /**
      * `waitFor`, with a check for uncaught errors at the start of each round.
      * A crash can come in a later task than the action, so a wait fails at
      * once, with a name, when one comes.
      */
     async function waitWithNoCrash(check: () => boolean, what: string): Promise<void> {
-      await waitFor(() => {
+      const failIfCrashed = () => {
         if (uncaught.length > 0) {
           throw new Error(
             `uncaught errors while waiting for ${what}: ${uncaught.map(String).join("; ")}`,
           );
         }
-        return check();
-      }, what);
+      };
+      await Promise.race([
+        waitFor(() => {
+          failIfCrashed();
+          return check();
+        }, what),
+        firstUncaught,
+      ]);
+      failIfCrashed();
     }
 
     /**
@@ -1362,6 +1383,9 @@ describe.each([
 
     beforeEach(() => {
       uncaught.length = 0;
+      firstUncaught = new Promise<void>((resolve) => {
+        crashed = resolve;
+      });
       listen(window);
     });
 
@@ -1378,8 +1402,7 @@ describe.each([
       const { route, editor, workspaceId } = await open("add_card_id", { cards: true });
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
-      await addCard(editor.host);
-      expectNoUncaught("Add item");
+      await actOrCrash("Add item", () => addCard(editor.host));
       const ids = await canvasIdsOfCount(editor.host, 4);
       expect(ids.slice(0, 3)).toEqual(startIds);
       const newId = ids[3]!;
@@ -1402,8 +1425,7 @@ describe.each([
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
       const thirdTitle = storedCards(route.stored())[2]!.title;
-      await cardAction(editor.host, 2, "Duplicate");
-      expectNoUncaught("Duplicate");
+      await actOrCrash("Duplicate", () => cardAction(editor.host, 2, "Duplicate"));
       const ids = await canvasIdsOfCount(editor.host, 4);
       expect(ids.slice(0, 3)).toEqual(startIds);
       const newId = ids[3]!;
@@ -1422,14 +1444,12 @@ describe.each([
       expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
-      await addCard(editor.host);
-      expectNoUncaught("Add item");
+      await actOrCrash("Add item", () => addCard(editor.host));
       const added = await canvasIdsOfCount(editor.host, 4);
       const newId = added[3]!;
       await storedIdsBecome(route, added);
 
-      await cardAction(editor.host, 2, "Delete");
-      expectNoUncaught("Delete");
+      await actOrCrash("Delete", () => cardAction(editor.host, 2, "Delete"));
       const ids = await canvasIdsOfCount(editor.host, 3);
       expect(ids).toEqual([firstCardId, `${cardsId}_item_2`, newId]);
       await storedIdsBecome(route, ids);
@@ -1444,12 +1464,10 @@ describe.each([
       const { route, editor, workspaceId } = await open("delete_then_add", { cards: true, thirdCardFrench: true });
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
-      await cardAction(editor.host, 2, "Delete");
-      expectNoUncaught("Delete");
+      await actOrCrash("Delete", () => cardAction(editor.host, 2, "Delete"));
       await storedIdsBecome(route, startIds.slice(0, 2));
 
-      await addCard(editor.host);
-      expectNoUncaught("Add item");
+      await actOrCrash("Add item", () => addCard(editor.host));
       const ids = await canvasIdsOfCount(editor.host, 3);
       const newId = ids[2]!;
       expect(newId).not.toBe(thirdCardId);
@@ -1465,17 +1483,16 @@ describe.each([
       const { route, editor, workspaceId } = await open("reorder_new_cards", { cards: true });
       watchCanvasErrors(editor.host);
       await selectCards(editor.host);
-      await addCard(editor.host);
-      expectNoUncaught("the first Add item");
-      await addCard(editor.host);
-      expectNoUncaught("the second Add item");
+      await actOrCrash("the first Add item", () => addCard(editor.host));
+      await actOrCrash("the second Add item", () => addCard(editor.host));
       const added = await canvasIdsOfCount(editor.host, 5);
       const [first, second] = [added[3]!, added[4]!];
       expect(first).not.toBe(second);
 
       // Drag the first new card below the second, by its handle, with the mouse.
-      await commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4);
-      expectNoUncaught("the drag");
+      await actOrCrash("the drag", () =>
+        commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4),
+      );
       await waitWithNoCrash(
         () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
         "the two new cards in their new order on the canvas",
