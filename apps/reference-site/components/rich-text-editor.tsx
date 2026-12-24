@@ -25,10 +25,23 @@ import {
   focusStaysIn,
 } from "./changed-elsewhere-notice";
 import type { EditorMediaContext } from "./change-photo-field";
+import type { PageFieldEditResult } from "./page-field-changed-elsewhere";
 import {
   serializeSupportedTipTapDocument,
   supportedRichTextStarterKitOptions,
 } from "../src/rich-text-editor-state";
+
+/**
+ * A text the draft refused, as a page field shows it (#516): "typing" while
+ * the Owner is still in the text, "left" after the Owner left it or the
+ * editor locked. `value` is the refused text, `reason` the sentence that
+ * says why.
+ */
+export type RichTextRefusal = Readonly<{
+  state: "typing" | "left";
+  value: SerializedRichTextDocument;
+  reason: string;
+}>;
 
 type RichTextEditorAccessibleName =
   | Readonly<{ label: string; labelledBy?: never }>
@@ -54,6 +67,7 @@ export function RichTextEditor({
   media,
   onChange,
   onValidationChange = () => undefined,
+  onRefusalChange = () => undefined,
 }: {
   id: string;
   value: SerializedRichTextDocument;
@@ -66,8 +80,20 @@ export function RichTextEditor({
    * editor still draws any image already in the body, but offers no button.
    */
   media?: EditorMediaContext;
-  onChange(value: SerializedRichTextDocument): void;
+  /**
+   * Sends the text. A page field returns what the draft did with it
+   * (#516): the stored text, or why the draft refused it. Other callers
+   * return nothing.
+   */
+  onChange(value: SerializedRichTextDocument): PageFieldEditResult | void;
   onValidationChange?(invalid: boolean): void;
+  /**
+   * Called when the text the draft refused changes, with `null` when there
+   * is none (#516). The caller says it at the field. While the Owner is in
+   * the text, the editor keeps the refused text and is not drawn again.
+   * When the Owner leaves, or the editor locks, it shows the draft's text.
+   */
+  onRefusalChange?(refusal: RichTextRefusal | null): void;
 } & RichTextEditorAccessibleName) {
   const [validationMessage, setValidationMessage] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -77,6 +103,10 @@ export function RichTextEditor({
   // The other tab's text, which the message's button puts back.
   const otherTabValue = useRef(value);
   const noticeRef = useRef<HTMLSpanElement>(null);
+  // The whole field: the toolbar, the text and its messages. A refused
+  // text ends when the focus leaves it (#516). A toolbar button is still
+  // in the field.
+  const rootRef = useRef<HTMLDivElement>(null);
   const validationMessageId = `${id}-validation`;
   const editorDescribedBy =
     validationMessage === ""
@@ -86,6 +116,29 @@ export function RichTextEditor({
   latestValue.current = value;
   const latestOnValidationChange = useRef(onValidationChange);
   latestOnValidationChange.current = onValidationChange;
+  const latestOnChange = useRef(onChange);
+  latestOnChange.current = onChange;
+  const latestOnRefusalChange = useRef(onRefusalChange);
+  latestOnRefusalChange.current = onRefusalChange;
+  // The text the draft refused (#516). It is reported to the caller each
+  // time it changes, and set back to `null` when the editor goes.
+  const [refusal, setRefusal] = useState<RichTextRefusal | null>(null);
+  const refusalRef = useRef(refusal);
+  refusalRef.current = refusal;
+  const reportedRefusal = useRef<RichTextRefusal | null>(null);
+  useEffect(() => {
+    if (reportedRefusal.current === refusal) return;
+    reportedRefusal.current = refusal;
+    latestOnRefusalChange.current(refusal);
+  }, [refusal]);
+  useEffect(
+    () => () => {
+      if (reportedRefusal.current !== null) {
+        latestOnRefusalChange.current(null);
+      }
+    },
+    [],
+  );
   const locallyInvalid = useRef(false);
   function reportLocalValidation(invalid: boolean) {
     if (locallyInvalid.current === invalid) {
@@ -139,9 +192,19 @@ export function RichTextEditor({
       setValidationMessage("");
       reportLocalValidation(false);
       if (serialized === latestValue.current) {
+        // The Owner typed the draft's text again: nothing is refused.
+        setRefusal(null);
         return;
       }
-      onChange(serialized);
+      const result = latestOnChange.current(serialized);
+      // A caller that is not a page field returns nothing.
+      if (typeof result !== "object") return;
+      if ("stored" in result) {
+        setRefusal(null);
+      } else if (result.refused !== null) {
+        // The editor keeps the Owner's text and is not drawn again (#490).
+        setRefusal({ state: "typing", value: serialized, reason: result.refused });
+      }
     },
   });
 
@@ -154,11 +217,17 @@ export function RichTextEditor({
     [],
   );
 
+  // A lock or an unlock is not a change the Owner made, so it sends no
+  // update: TipTap's default would run `onUpdate`, which can send the text
+  // and clears a refused text's state (#516).
   useEffect(() => {
-    editor?.setEditable(!disabled);
+    editor?.setEditable(!disabled, false);
   }, [disabled, editor]);
 
-  useEffect(() => {
+  // A layout effect, so that aria-invalid and the field's message reach the
+  // page in the same step (#516). TipTap's own option update runs later in
+  // the same commit with the same values, so it does not undo this.
+  useLayoutEffect(() => {
     if (editor === null) {
       return;
     }
@@ -223,7 +292,16 @@ export function RichTextEditor({
    */
   function leave() {
     setChangedElsewhere(false);
+    showDraftAfterRefusal();
     showValue();
+  }
+
+  /** A refused text the Owner leaves is said as not saved (#516). */
+  function showDraftAfterRefusal() {
+    const left = refusalRef.current;
+    if (left?.state === "typing") {
+      setRefusal({ ...left, state: "left" });
+    }
   }
 
   /**
@@ -293,6 +371,16 @@ export function RichTextEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changedElsewhere, editor]);
 
+  // A lock (a conflict, a stale draft, a publication) counts as leaving: a
+  // refused text never stays in a text the Owner cannot change (#485, #516).
+  useLayoutEffect(() => {
+    if (!disabled || refusalRef.current?.state !== "typing") return;
+    showDraftAfterRefusal();
+    showValue();
+    // The two functions read the latest values through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
+
   function setLink() {
     if (editor === null) {
       return;
@@ -330,8 +418,15 @@ export function RichTextEditor({
 
   return (
     <div
+      ref={rootRef}
       className="rich-text-editor rendered-rich-text"
       data-invalid={invalid || validationMessage !== ""}
+      onBlur={(event) => {
+        if (refusalRef.current?.state !== "typing") return;
+        if (focusStaysIn(event.relatedTarget, rootRef.current)) return;
+        showDraftAfterRefusal();
+        showValue();
+      }}
     >
       <div
         className="rich-text-toolbar"

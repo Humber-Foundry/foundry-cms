@@ -4,6 +4,9 @@ import {
   findTranslation,
   listTranslatableSiteFields,
   parseSerializedRichTextDocument,
+  blankTextRefusal,
+  serializedRichTextHasNoVisibleText,
+  siteFieldEditRefusal,
   translationBasisRefusal,
   translationChanges,
   updateEditableSiteField,
@@ -20,6 +23,7 @@ import {
   serializeRichTextDocument,
   toPageCompositionIdentity,
   type PageSection,
+  type SerializedRichTextDocument,
   type SiteDefinition,
   type SitePage,
   type SiteDefinitionEdit,
@@ -153,6 +157,137 @@ export function applyRecoveryEdit(
     edit,
     installedPageComponentRegistry,
   );
+}
+
+/** Whether a recovery edit is a rich text with no visible text (#516). */
+export function isBlankRichTextRecoveryEdit(edit: StaleRecoveryEdit): boolean {
+  return (
+    edit.format === "richText" &&
+    edit.value !== noTranslation &&
+    serializedRichTextHasNoVisibleText(edit.value)
+  );
+}
+
+/**
+ * Why the draft refuses a recovered rich text with no visible text, when
+ * the field rule refuses it as a blank required text (#516), or `null` for
+ * every other edit. The page cannot draw such a text. A browser recovery
+ * record written before #516 can hold one. Nobody changed that text
+ * elsewhere, so the editor does not offer it as a conflict: it leaves the
+ * record, and the field says that it was not saved. Every other edit that
+ * does not apply stays a conflict.
+ */
+export function blankRichTextRecoveryRefusal(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): string | null {
+  if (!isBlankRichTextRecoveryEdit(edit)) return null;
+  const refusal = siteFieldEditRefusal(
+    definition,
+    edit,
+    installedPageComponentRegistry,
+  );
+  return refusal === blankTextRefusal ? refusal : null;
+}
+
+/**
+ * Whether a stored save attempt sends a text that the blank rule refuses
+ * (#516): the same rule that sets recovered blank texts aside
+ * (`blankRichTextRecoveryRefusal`). A browser recovery record written
+ * before records kept a list of newer edits can hold an attempt whose own
+ * edits differ from the record's edits, so the editor reads the attempt's
+ * edits too. Such an attempt is not sent again, because the server would
+ * refuse it. The recovered draft is then saved as a new attempt.
+ */
+export function attemptSendsBlankText(
+  definition: SiteDefinition,
+  attemptBody: string,
+): boolean {
+  let body: unknown;
+  try {
+    body = JSON.parse(attemptBody);
+  } catch {
+    return false;
+  }
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("edits" in body) ||
+    !Array.isArray(body.edits)
+  ) {
+    return false;
+  }
+  return body.edits.some((edit: unknown) => {
+    if (
+      typeof edit !== "object" ||
+      edit === null ||
+      !("path" in edit) ||
+      typeof edit.path !== "string" ||
+      !("value" in edit) ||
+      typeof edit.value !== "string" ||
+      !("format" in edit) ||
+      edit.format !== "richText"
+    ) {
+      return false;
+    }
+    let value: SerializedRichTextDocument;
+    try {
+      value = createSerializedRichTextDocument(edit.value);
+    } catch {
+      // A text that does not parse is not a blank text, as in the blank
+      // rule.
+      return false;
+    }
+    return (
+      blankRichTextRecoveryRefusal(definition, {
+        path: edit.path,
+        format: "richText",
+        value,
+        // The attempt keeps no base value. The blank rule does not read it.
+        baseValue: "",
+        ...("language" in edit && typeof edit.language === "string"
+          ? { language: edit.language }
+          : {}),
+      }) !== null
+    );
+  });
+}
+
+/**
+ * A recovered rich text with no visible text that the draft refused, and
+ * why (#516). It is not a conflict, and it leaves the browser recovery
+ * record.
+ */
+export type BlankRecoveredText = Readonly<{
+  edit: StaleRecoveryEdit;
+  reason: string;
+}>;
+
+/**
+ * What happened to one recovered field edit (not a page composition) when
+ * it went into the draft: the draft took it, or it is a blank rich text
+ * that the editor sets aside (#516), or it is a conflict.
+ */
+export type RecoveredFieldEditOutcome =
+  | Readonly<{ kind: "applied"; definition: SiteDefinition }>
+  | Readonly<{ kind: "blank"; blank: BlankRecoveredText }>
+  | Readonly<{ kind: "conflict" }>;
+
+/**
+ * Puts one recovered field edit into the draft. Both recovery paths use
+ * it: the browser recovery record of this workspace, and that of a stale
+ * workspace.
+ */
+export function applyRecoveredFieldEdit(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): RecoveredFieldEditOutcome {
+  const updated = applyRecoveryEdit(definition, edit);
+  if (updated !== null) return { kind: "applied", definition: updated };
+  const reason = blankRichTextRecoveryRefusal(definition, edit);
+  return reason === null
+    ? { kind: "conflict" }
+    : { kind: "blank", blank: { edit, reason } };
 }
 
 function translationText(value: unknown): string {
@@ -1247,4 +1382,26 @@ export function synchronizeStaleEdits(
   return edits.length === 0
     ? clearStaleEdits(storage, recoveryId, sourceWorkspaceId)
     : preserveStaleEdits(storage, recoveryId, sourceWorkspaceId, edits);
+}
+
+/**
+ * Takes recovered edits out of a stale workspace's browser recovery record
+ * at once, such as a rich text with no visible text (#516). The record's
+ * other edits stay. An empty record is removed. The editor's own record sync does not
+ * run again when nothing else changes, so without this the edits would
+ * come back on every load. Returns the edits left, or `null` when the
+ * storage could not be written.
+ */
+export function removeStaleRecoveryEdits(
+  storage: RecoveryStorage,
+  recoveryId: string,
+  sourceWorkspaceId: string,
+  pending: ReadonlyArray<StaleRecoveryEdit>,
+  removed: ReadonlyArray<StaleRecoveryEdit>,
+): StaleRecoveryEdit[] | null {
+  const keys = new Set(removed.map((edit) => recoveryEditKey(edit)));
+  const left = pending.filter((edit) => !keys.has(recoveryEditKey(edit)));
+  return synchronizeStaleEdits(storage, recoveryId, sourceWorkspaceId, left)
+    ? left
+    : null;
 }

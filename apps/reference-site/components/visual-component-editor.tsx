@@ -35,6 +35,7 @@ import {
   type CallToActionSection,
   type PageComponentField,
   type PageSection,
+  type SerializedRichTextDocument,
   type SiteDefinition,
   type SiteLanguages,
   type SitePage,
@@ -57,9 +58,14 @@ import {
 } from "../src/new-list-item-ids";
 import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
+  canvasRefusedRichTextAfterLeavingMessage,
+  canvasRefusedWhileTypingMessage,
   fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
   refusedInFieldStatusMessage,
+  refusedRichText,
+  refusedRichTextAfterLeavingMessage,
+  refusedRichTextInFieldStatusMessage,
   refusedWhileTypingMessage,
   type RefusedText,
 } from "../src/refused-text-messages";
@@ -84,7 +90,7 @@ import type {
   InlineTextRenderer,
   MissingTranslationTextRenderer,
 } from "../foundry/page-component-renderers";
-import { RichTextEditor } from "./rich-text-editor";
+import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
 import { SiteSection } from "./site-renderer";
 import {
   asRegisteredPageSection,
@@ -405,15 +411,16 @@ function PanelListField({
 const framesToWaitForPuck = 10;
 
 /**
- * The selected section with one side-panel text changed (#506). It is
- * built the way `accept` builds a section from Puck's props, so the check
- * sees what the save would see. A new list item gets its id there too.
+ * The selected section with one side-panel value changed: a text (#506), or
+ * a rich-text document (#516). It is built the way `accept` builds a section
+ * from Puck's props, so the check sees what the save would see. A new list
+ * item gets its id there too.
  */
 function sectionWithPanelText(
   registration: InstalledPageComponentRegistration,
   props: Record<string, unknown>,
   path: string,
-  next: string,
+  next: unknown,
   pageId: string,
 ): PageSection {
   const nextProps = setAtPath(props, path.split("."), next) as Record<string, unknown>;
@@ -431,7 +438,13 @@ function sectionWithPanelText(
  * drop the message when the Owner removes the section.
  */
 type PanelNotSaved = RefusedText &
-  Readonly<{ key: string; sectionId: string; label: string }>;
+  Readonly<{
+    key: string;
+    sectionId: string;
+    label: string;
+    /** A rich text with a picture and no words has its own sentence (#516). */
+    hasPicture?: boolean;
+  }>;
 
 /** One side-panel field: its section and its path in that section. */
 function panelFieldKey(sectionId: string, path: string): string {
@@ -847,7 +860,7 @@ function EditableTypedSection({
 function setAtPath(
   value: unknown,
   segments: ReadonlyArray<string>,
-  next: string,
+  next: unknown,
 ): unknown {
   if (segments.length === 0) return next;
   const [head, ...rest] = segments;
@@ -1057,6 +1070,19 @@ function RenderedCallToActionSection({
   const textProps = useCanvasTextProps(section);
   const bodyText = textProps("body");
   const portalRef = useRef<HTMLDivElement>(null);
+  // A body that the section's check refused (#516). It is not sent to Puck,
+  // so the canvas never draws a section that fails its check. The body says
+  // why with the canvas sentences (#488), and a lock counts as leaving.
+  const [bodyRefusal, setBodyRefusal] = useState<RichTextRefusal | null>(null);
+  const bodyMessageId = `${section.id}-rendered-body-refused`;
+  const bodyMessage =
+    bodyRefusal === null
+      ? undefined
+      : bodyRefusal.state === "typing"
+        ? canvasRefusedWhileTypingMessage(bodyRefusal.reason)
+        : canvasRefusedRichTextAfterLeavingMessage(
+            refusedRichText(bodyRefusal.value, bodyRefusal.reason),
+          );
 
   useEffect(() => {
     if (portalRef.current === null) return;
@@ -1158,30 +1184,51 @@ function RenderedCallToActionSection({
                 // so `disabled` can be out of date. The lock also comes from
                 // the canvas context, which every lock change reaches (#462).
                 disabled={disabled || bodyText.lock.locked}
-                invalid={false}
-                describedBy={`${section.id}_title`}
+                invalid={bodyMessage !== undefined}
+                describedBy={
+                  bodyMessage === undefined
+                    ? `${section.id}_title`
+                    : `${section.id}_title ${bodyMessageId}`
+                }
                 label="Body"
                 onChange={(nextValue) => {
                   const selector = getSelectorForId(section.id);
                   if (selector === undefined) return;
+                  const nextSection: CallToActionSection = {
+                    ...section,
+                    body: parseSerializedRichTextDocument(nextValue),
+                  };
+                  // The section's own check, the same one the save makes. A
+                  // refused body is not sent (#516).
+                  const refused = canvasTextRefusal(
+                    installedPageComponentRegistry.validate(nextSection),
+                    `${section.id}.body`,
+                  );
+                  if (refused !== null) return { refused };
                   dispatch({
                     type: "replace",
                     destinationIndex: selector.index,
                     destinationZone: selector.zone,
-                    data: {
-                      type: "callToAction",
-                      props: {
-                        ...section,
-                        body: parseSerializedRichTextDocument(nextValue),
-                      },
-                    },
+                    data: { type: "callToAction", props: { ...nextSection } },
                     recordHistory: true,
                   });
+                  return { stored: nextValue };
                 }}
                 onValidationChange={(invalid) =>
                   onValidationChange(`${section.id}.body.rendered`, invalid)
                 }
+                onRefusalChange={setBodyRefusal}
               />
+              <FieldAnnouncer text={bodyMessage ?? ""} />
+              {bodyMessage === undefined ? null : (
+                <small
+                  id={bodyMessageId}
+                  className="canvas-text-refused"
+                  data-refused-text=""
+                >
+                  {bodyMessage}
+                </small>
+              )}
             </div>
           </TranslatableTextHolder>
         }
@@ -1559,19 +1606,158 @@ function editorField(
       value: CallToActionSection["body"];
     }) => (
       <PanelTextField name={name}>
-        <RichTextEditor
-          id={`${name}-editor`}
-          value={serializeRichTextDocument(value)}
-          disabled={false}
-          invalid={false}
-          describedBy={`${name}-help`}
+        <PanelRichTextField
+          name={name}
           label={field.label}
-          onChange={(nextValue) => onChange(parseSerializedRichTextDocument(nextValue))}
+          value={value}
+          onChange={onChange}
           onValidationChange={(invalid) => onValidationChange(name, invalid)}
         />
       </PanelTextField>
     ),
   };
+}
+
+/**
+ * A side-panel rich text of the selected section, such as the call to
+ * action body (#516). Each change goes through the section's own check
+ * before it goes to Puck, as a side-panel text does (#506). A refused text
+ * is not sent, so the canvas never draws a section that fails its check.
+ * The field says why with the page field sentences (#485). When the field
+ * goes from view, the status line says what was not saved (#506). A lock
+ * counts as leaving: the rich-text editor shows the draft's text again.
+ */
+function PanelRichTextField({
+  name,
+  label,
+  value,
+  onChange,
+  onValidationChange,
+}: {
+  name: string;
+  label: string;
+  value: CallToActionSection["body"];
+  onChange(value: unknown): void;
+  onValidationChange(invalid: boolean): void;
+}) {
+  const { page, locked } = useContext(CanvasText);
+  const report = useContext(PanelRefusals);
+  const selectedItem = useVisualPuck((state) => state.selectedItem);
+  const path = panelTextPath(name);
+  const sectionId =
+    typeof selectedItem?.props.id === "string" ? selectedItem.props.id : "";
+  // The values a change, a refusal or the unmount read.
+  const panelState = useRef({ selectedItem, pageId: "", sectionId, label, report });
+  panelState.current = { selectedItem, pageId: page?.id ?? "", sectionId, label, report };
+  const [refusal, setRefusal] = useState<RichTextRefusal | null>(null);
+  const refusalRef = useRef(refusal);
+  const messageId = useId();
+  // The rich-text editor ends its refused text when it goes. The field
+  // reports that text as gone in its own clean-up, so that end is ignored.
+  const unmounting = useRef(false);
+  useLayoutEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
+
+  const fieldKey = () => panelFieldKey(panelState.current.sectionId, path);
+  const entry = (shown: RichTextRefusal): PanelNotSaved => {
+    const left = refusedRichText(shown.value, shown.reason);
+    return {
+      text: left.words,
+      reason: left.reason,
+      hasPicture: left.hasPicture,
+      key: fieldKey(),
+      sectionId: panelState.current.sectionId,
+      label: panelState.current.label,
+    };
+  };
+
+  /**
+   * Why the section's check refuses `next` in this field, or `null`. It is
+   * the check of a side-panel text (#506), with the page field's sentence
+   * for a reason that names no other sentence.
+   */
+  const refusalOf = (next: SerializedRichTextDocument): string | null => {
+    const { selectedItem: item, pageId } = panelState.current;
+    if (item === null || item === undefined) return null;
+    const registration = installedPageComponentRegistry.components[item.type];
+    if (registration === undefined) return null;
+    const props = item.props as Record<string, unknown>;
+    return canvasTextRefusal(
+      installedPageComponentRegistry.validate(
+        sectionWithPanelText(
+          registration,
+          props,
+          path,
+          parseSerializedRichTextDocument(next),
+          pageId,
+        ),
+      ),
+      panelTextErrorKey(String(props.id), props.type === "registered", path),
+      fieldCannotStoreTextMessage,
+    );
+  };
+
+  const changeRefusal = (next: RichTextRefusal | null) => {
+    if (unmounting.current) return;
+    refusalRef.current = next;
+    setRefusal(next);
+    // While the Owner is in the field, it shows its own message. After the
+    // Owner left it, the editor notes it for the status line (#506).
+    if (next?.state === "left") panelState.current.report.left(entry(next));
+    else panelState.current.report.cleared(fieldKey());
+  };
+
+  // A field that goes from view with a text that was not saved tells the
+  // editor, so the status line says it (#506).
+  useEffect(
+    () => () => {
+      const pending = refusalRef.current;
+      if (pending !== null) panelState.current.report.gone(entry(pending));
+    },
+    // entry and the refs are read when the field goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const message =
+    refusal === null
+      ? undefined
+      : refusal.state === "typing"
+        ? refusedWhileTypingMessage(refusal.reason)
+        : refusedRichTextAfterLeavingMessage(
+            refusedRichText(refusal.value, refusal.reason),
+          );
+
+  return (
+    <>
+      <FieldAnnouncer text={message ?? ""} />
+      <RichTextEditor
+        id={`${name}-editor`}
+        value={serializeRichTextDocument(value)}
+        disabled={locked}
+        invalid={message !== undefined}
+        describedBy={message === undefined ? `${name}-help` : `${name}-help ${messageId}`}
+        label={label}
+        onChange={(nextValue) => {
+          const refused = refusalOf(nextValue);
+          if (refused !== null) return { refused };
+          onChange(parseSerializedRichTextDocument(nextValue));
+          return { stored: nextValue };
+        }}
+        onValidationChange={onValidationChange}
+        onRefusalChange={changeRefusal}
+      />
+      {message === undefined ? null : (
+        <small id={messageId} className="panel-field-refused" data-refused-text="">
+          {message}
+        </small>
+      )}
+    </>
+  );
 }
 
 function puckPropsToSection(
@@ -2408,7 +2594,15 @@ export function VisualComponentEditor({
   // with the section, so no message is needed.
   const panelMessage = panelGone
     .filter(({ sectionId }) => page.sections.some(({ id }) => id === sectionId))
-    .map((entry) => refusedInFieldStatusMessage(entry.label, entry))
+    .map((entry) =>
+      entry.hasPicture === true
+        ? refusedRichTextInFieldStatusMessage(entry.label, {
+            words: entry.text,
+            hasPicture: true,
+            reason: entry.reason,
+          })
+        : refusedInFieldStatusMessage(entry.label, entry),
+    )
     .join(" ");
 
   function accept(data: Data) {

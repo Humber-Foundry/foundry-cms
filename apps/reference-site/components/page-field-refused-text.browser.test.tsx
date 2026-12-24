@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
+  createRichTextDocumentFromPlainText,
   editorLanguageView,
   homePage,
   listEditableSiteFields,
+  pageFieldPath,
+  setTranslation,
+  type RichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -28,6 +32,7 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
+import { afterRichTextClick, clickRichText } from "../src/test-support/rich-text-focus";
 import { secondPageId, secondPageSectionId, withSecondPage } from "../src/test-support/two-page-site-definition";
 
 /**
@@ -562,6 +567,257 @@ describe.each([
     expect(await savesOfPathSince(editor.host, route, language, mark, title)).toBe(0);
     expect(route.fieldRefusals()).toBe(0);
     expect(shownInDraft(route.stored(), title, language)).toBe(shown);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Issue #516: a required rich text made blank, in the page field list. The
+ * rule is the one of #485 and #487: the draft never takes a rich text with
+ * no visible text, the field says why at once, and the Owner's other
+ * changes keep saving. Before #516 the draft took the blank body, the page
+ * could not draw the call to action section, and the whole editor stopped
+ * with "This page couldn't load".
+ */
+describe.each([
+  { languageName: "English", language: "en" as const },
+  { languageName: "French", language: "fr" as const },
+])("the call to action body made blank, in $languageName (#516)", ({ language }) => {
+  const home = homePage(withSecondPage());
+  const callToAction = home.sections.find((section) => section.type === "callToAction");
+  if (callToAction === undefined) throw new Error("no call to action section on the home page");
+  const body = pageFieldPath(home, `${callToAction.id}.body`);
+  const newWords = { en: "Write to us", fr: "Écrivez-nous" }[language];
+
+  // The errors that reach the window uncaught during one test. Before #516
+  // the page threw one when the body became empty. `firstUncaught` resolves
+  // at the first of them.
+  let uncaught: unknown[] = [];
+  let firstUncaught: Promise<void> = Promise.resolve();
+  let resolveFirstUncaught: () => void = () => undefined;
+  const recordUncaught = (event: ErrorEvent) => {
+    uncaught.push(event.error ?? event.message);
+    resolveFirstUncaught();
+  };
+  beforeEach(() => {
+    uncaught = [];
+    firstUncaught = new Promise<void>((resolve) => {
+      resolveFirstUncaught = () => resolve();
+    });
+    window.addEventListener("error", recordUncaught);
+  });
+  afterEach(() => {
+    window.removeEventListener("error", recordUncaught);
+  });
+
+  /**
+   * Does `action`, and then checks that no error reached the window
+   * uncaught. Before #516 the key that made the body empty could stop the
+   * page and not return. An uncaught error ends the wait at once, so the
+   * test fails at this check.
+   */
+  async function actOrCrash(name: string, action: () => Promise<unknown>): Promise<void> {
+    await Promise.race([action(), firstUncaught]);
+    expect(uncaught, `uncaught errors after ${name}`).toEqual([]);
+  }
+
+  /** The site, with the call to action body set to `document` in the content language. */
+  function siteWithBody(document?: RichTextDocument): SiteDefinition {
+    let site = withSecondPage();
+    if (language === "fr") {
+      site = withFrench(site);
+      site = setTranslation(
+        site,
+        "fr",
+        body,
+        document ?? createRichTextDocumentFromPlainText("Apportez vos notes."),
+        installedPageComponentRegistry,
+      );
+    } else if (document !== undefined) {
+      site = {
+        ...site,
+        pages: site.pages.map((page) =>
+          page.id !== home.id
+            ? page
+            : {
+                ...page,
+                sections: page.sections.map((section) =>
+                  section.id === callToAction!.id && section.type === "callToAction"
+                    ? { ...section, body: document }
+                    : section,
+                ),
+              },
+        ),
+      };
+    }
+    return site;
+  }
+
+  /** The body's editable text in the page field list. */
+  function bodyEditor(host: HTMLElement): HTMLElement {
+    const found = inField<HTMLElement>(host, body, '[contenteditable]');
+    if (found === null) throw new Error("no call to action body editor");
+    return found;
+  }
+
+  /** Checks that the body shows `message` and that one status region reads it. */
+  async function expectBodyMessage(host: HTMLElement, message: string): Promise<void> {
+    await waitFor(() => errorText(body) === message, `"${message}" at the call to action body`);
+    expect(bodyEditor(host).getAttribute("aria-invalid")).toBe("true");
+    expect(announcements(host, message)).toHaveLength(1);
+  }
+
+  async function open(suffix: string, document?: RichTextDocument) {
+    const workspaceId = `workspace_page_field_blank_body_${suffix}_${language}`;
+    await clearContentEditorOutbox(workspaceId);
+    const start = siteWithBody(document);
+    const shown = shownInDraft(start, body, language);
+    expect(shown, "the start text of the call to action body").toBeTruthy();
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, language);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, body, "[contenteditable]") !== null, "the call to action body");
+    const field = bodyEditor(editor.host);
+    const shownText = field.textContent ?? "";
+    expect(shownText, "the words of the call to action body").not.toBe("");
+    await clickRichText(field);
+    return { route, editor, field, workspaceId, shown: shown!, shownText };
+  }
+
+  /** Empties the body that has the caret, as the Owner does. */
+  async function emptyBody(): Promise<void> {
+    await selectAll();
+    await userEvent.keyboard("{Backspace}");
+  }
+
+  /**
+   * Checks at once that the body editor is still on the page, as the same
+   * element. Before #516 the editor stopped when the body became empty, so
+   * a test that then waited for a message waited until the test time limit.
+   */
+  function expectBodyEditorStays(field: HTMLElement): void {
+    expect(field.isConnected, "the call to action body editor after the body is emptied").toBe(true);
+  }
+
+  it("saves another field after the Owner empties the body, with no refused save", async () => {
+    const { route, editor, workspaceId, shown } = await open("other_field");
+    await emptyBody();
+
+    // `savesOfPathSince` makes a control save in another field. Before #516
+    // the draft took the empty body, and the editor stopped, so that save
+    // never came.
+    const mark = route.bodies().length;
+    expect(await savesOfPathSince(editor.host, route, language, mark, body)).toBe(0);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(shownInDraft(route.stored(), body, language)).toBe(shown);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("lets the Owner empty the body and type new words, keeps the caret, and says why the empty body is not saved", async () => {
+    const { route, editor, field, workspaceId } = await open("retype");
+    await actOrCrash("the Owner empties the body", emptyBody);
+    expectBodyEditorStays(field);
+    await expectBodyMessage(editor.host, whileTyping(blankText));
+
+    // The refusal does not draw the editor again: the caret stays, and each
+    // key shows (#490).
+    await typeKeyByKey(newWords, (sofar) => {
+      expect(field.textContent).toBe(sofar);
+      expect(hasCaret(field)).toBe(true);
+    });
+    await waitFor(() => errorText(body) === "", "the message to clear");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    await waitFor(
+      () => (shownInDraft(route.stored(), body, language) ?? "").includes(newWords),
+      "the new words to be saved",
+    );
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's body again and says an empty field was not saved when the Owner leaves it empty, and makes zero saves of the body", async () => {
+    const { route, editor, field, workspaceId, shown, shownText } = await open("leave");
+    const mark = route.bodies().length;
+    await actOrCrash("the Owner empties the body", emptyBody);
+    expectBodyEditorStays(field);
+    await expectBodyMessage(editor.host, whileTyping(blankText));
+
+    field.blur();
+    await waitFor(() => field.textContent === shownText, "the draft's body in the field");
+    await expectBodyMessage(editor.host, afterLeaving("", blankText));
+    expect(await savesOfPathSince(editor.host, route, language, mark, body)).toBe(0);
+    expect(shownInDraft(route.stored(), body, language)).toBe(shown);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says the text had a picture but no words when the Owner leaves a body with a picture and no words", async () => {
+    const withPicture: RichTextDocument = {
+      ...createRichTextDocumentFromPlainText("x"),
+      children: [
+        { type: "image", src: "/api/media/asset_516_picture", alt: "A boat" },
+        { type: "paragraph", children: [{ type: "text", text: "x", marks: [] }] },
+      ],
+    };
+    const { route, editor, field, workspaceId, shown } = await open("picture", withPicture);
+    // The Owner clicks the words, puts the caret after the "x" with keys,
+    // and deletes it: a picture and no words are left. The keys put the
+    // caret, so the editor has it before the Backspace. The "x" is the end
+    // of the body: select all, then the right arrow, puts the caret there
+    // on every platform (End does not move the caret on macOS).
+    const words = [...field.querySelectorAll("p")].find((paragraph) => paragraph.textContent === "x");
+    expect(words, "the paragraph of the body").toBeDefined();
+    const picture = field.querySelector("img");
+    expect(picture, "the picture of the body").not.toBeNull();
+    await userEvent.click(words!);
+    await afterRichTextClick(field);
+    await selectAll();
+    await userEvent.keyboard("{ArrowRight}");
+    await actOrCrash("the Owner removes the last word next to the picture", () =>
+      userEvent.keyboard("{Backspace}"),
+    );
+    expectBodyEditorStays(field);
+    expect(field.textContent, "the words of the body after the Owner removes the last one").toBe("");
+    expect(picture!.isConnected, "the picture of the body after the Owner removes the last word").toBe(true);
+    await expectBodyMessage(editor.host, whileTyping(blankText));
+
+    field.blur();
+    await waitFor(() => field.textContent === "x", "the draft's body in the field");
+    await expectBodyMessage(
+      editor.host,
+      "Not saved: the text had a picture but no words. Enter at least one visible character.",
+    );
+    expect(shownInDraft(route.stored(), body, language)).toBe(shown);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the draft's body and says an empty field was not saved when a conflict locks the editor", async () => {
+    const { route, editor, field, workspaceId, shownText } = await open("conflict");
+    route.holdAnswers();
+    route.refuseNextWithConflict();
+
+    // An accepted key at the end of the body starts a save. Its answer, a
+    // conflict, waits.
+    const bodiesBefore = route.bodies().length;
+    // The caret goes to the end of the body's last words, with keys: select
+    // all, then the right arrow.
+    await selectAll();
+    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("!");
+    await waitFor(() => route.bodies().length > bodiesBefore, "the save of the accepted key");
+    const accepted = field.textContent ?? "";
+    expect(accepted).not.toBe(shownText);
+    await actOrCrash("the Owner empties the body", emptyBody);
+    expectBodyEditorStays(field);
+    await expectBodyMessage(editor.host, whileTyping(blankText));
+
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+    await waitFor(() => field.getAttribute("contenteditable") === "false", "the locked body");
+    await waitFor(() => field.textContent === accepted, "the draft's body in the field");
+    await expectBodyMessage(editor.host, afterLeaving("", blankText));
+    expect(route.fieldRefusals()).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 });

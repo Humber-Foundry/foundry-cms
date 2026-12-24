@@ -7,10 +7,14 @@ import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   canvasCannotStoreTextMessage,
   canvasRefusedAfterLeavingMessage,
+  canvasRefusedRichTextAfterLeavingMessage,
   canvasRefusedWhileTypingMessage,
   fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
   refusedInFieldStatusMessage,
+  refusedRichText,
+  refusedRichTextAfterLeavingMessage,
+  refusedRichTextInFieldStatusMessage,
   refusedWhileTypingMessage,
 } from "./refused-text-messages";
 
@@ -82,6 +86,88 @@ describe("the messages for a refused text", () => {
     },
   ])("$name", ({ message, expected }) => {
     expect(message).toBe(expected);
+  });
+});
+
+/** A serialized rich text with these blocks. */
+function richText(children: unknown[]): string {
+  return JSON.stringify({ version: "1.0.0", type: "document", children });
+}
+const paragraph = (text: string) => ({
+  type: "paragraph",
+  children: text === "" ? [] : [{ type: "text", text, marks: [] }],
+});
+const picture = { type: "image", src: "/api/media/asset_516", alt: "A boat" };
+
+/**
+ * The message after the Owner left a page rich-text field the draft refused
+ * (#516). A text with no words is an empty field. A text with a picture and
+ * no words has its own sentence.
+ */
+describe("the message for a refused rich text (#516)", () => {
+  it.each([
+    {
+      name: "an empty rich text",
+      value: richText([]),
+      expected: "Not saved: an empty field. Enter at least one visible character.",
+    },
+    {
+      name: "empty paragraphs",
+      value: richText([paragraph(""), paragraph("")]),
+      expected: "Not saved: an empty field. Enter at least one visible character.",
+    },
+    {
+      name: "a paragraph of only spaces",
+      value: richText([paragraph("   ")]),
+      expected: "Not saved: an empty field. Enter at least one visible character.",
+    },
+    {
+      name: "a picture and no words",
+      value: richText([picture, paragraph("")]),
+      expected:
+        "Not saved: the text had a picture but no words. Enter at least one visible character.",
+    },
+    {
+      name: "two paragraphs of words",
+      value: richText([paragraph("First"), paragraph("second")]),
+      expected: "Not saved: “First second”. Enter at least one visible character.",
+    },
+  ])("after leaving $name", ({ value, expected }) => {
+    expect(refusedRichTextAfterLeavingMessage(refusedRichText(value, reason))).toBe(expected);
+  });
+});
+
+/**
+ * The same refused rich texts on the canvas, and in the status line for a
+ * side-panel body that is gone from view (#516). A text with a picture and
+ * no words has its own sentence in each.
+ */
+describe("the canvas and status line messages for a refused rich text (#516)", () => {
+  it.each([
+    {
+      name: "an empty rich text",
+      value: richText([]),
+      canvas: "Not saved: the text was empty. Enter at least one visible character.",
+      status: "Not saved in Body: the field was empty. Enter at least one visible character.",
+    },
+    {
+      name: "a picture and no words",
+      value: richText([picture, paragraph("")]),
+      canvas:
+        "Not saved: the text had a picture but no words. Enter at least one visible character.",
+      status:
+        "Not saved in Body: the field had a picture but no words. Enter at least one visible character.",
+    },
+    {
+      name: "two paragraphs of words",
+      value: richText([paragraph("First"), paragraph("second")]),
+      canvas: "Not saved: “First second”. Enter at least one visible character.",
+      status: "Not saved in Body: “First second”. Enter at least one visible character.",
+    },
+  ])("after leaving $name", ({ value, canvas, status }) => {
+    const left = refusedRichText(value, reason);
+    expect(canvasRefusedRichTextAfterLeavingMessage(left)).toBe(canvas);
+    expect(refusedRichTextInFieldStatusMessage("Body", left)).toBe(status);
   });
 });
 
