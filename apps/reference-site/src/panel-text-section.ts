@@ -17,6 +17,19 @@ import {
  *
  * It works on a copy. `assignRegisteredItemIds` changes the object it is
  * given, and Puck's own props must not change.
+ *
+ * It differs from `accept`'s build in two ways:
+ *
+ * - The base. `accept` merges Puck's props over the stored section. This
+ *   function merges Puck's props over themselves. So only a field the Owner
+ *   cannot edit (`editable: false`) can get another value here, for example
+ *   a hidden field of a list item after a move that is not saved yet. No
+ *   list the Owner can edit in the installed components has such a field.
+ * - Two steps of `accept` are not here: the check of the rich-text body of
+ *   a call to action, and the copy of a duplicated section's fixed fields.
+ *   A keystroke in a plain side-panel text needs neither.
+ *
+ * A unit test builds sections both ways and checks that they are the same.
  */
 export function sectionAsSaveBuildsIt(
   registration: Pick<PageComponentRegistration, "fields" | "editableFields">,

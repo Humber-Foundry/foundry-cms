@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { PageSection } from "@humber-foundry/site-definition";
+import { homePage, type PageSection, type SiteDefinition } from "@humber-foundry/site-definition";
 
-import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  asRegisteredPageSection,
+  attentionStoryComponent,
+  connectorCardsComponent,
+  createPuckField,
+  installedPageComponentRegistry,
+} from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
+import { definitionToPuckData, puckDataToDefinition } from "./page-composition-puck";
 import { sectionAsSaveBuildsIt } from "./panel-text-section";
 
 /**
@@ -69,5 +77,53 @@ describe("sectionAsSaveBuildsIt (#506)", () => {
     const copy = structuredClone(section);
     sectionAsSaveBuildsIt(cards, section);
     expect(section).toEqual(copy);
+  });
+});
+
+/** The installed site with `section` at the end of the home page. */
+function withSection(section: PageSection): SiteDefinition {
+  const home = homePage(installedSiteDefinition);
+  return {
+    ...installedSiteDefinition,
+    pages: installedSiteDefinition.pages.map((candidate) =>
+      candidate.id === home.id
+        ? { ...candidate, sections: [...candidate.sections, section] }
+        : candidate,
+    ),
+  };
+}
+
+describe("sectionAsSaveBuildsIt and the save's build (#506)", () => {
+  it.each([
+    { name: "connector cards", section: connectorCardsComponent.createDefault("section_cards"), list: "cards" },
+    { name: "attention story notes", section: attentionStoryComponent.createDefault("section_story"), list: "notes" },
+  ])("give the same section for $name with a new item from Add item", ({ section, list }) => {
+    const site = withSection(section);
+    const page = homePage(site);
+    const data = definitionToPuckData(page, installedPageComponentRegistry);
+    const item = data.content.find(({ props }) => props.id === section.id);
+    if (item === undefined) throw new Error(`no ${section.id} in the Puck data`);
+    const registration = installedPageComponentRegistry.components[item.type]!;
+    // The item Puck's "Add item" makes, with one of its texts changed.
+    const addItem = (createPuckField(registration.fields[list]!) as {
+      defaultItemProps: (index: number) => Record<string, unknown>;
+    }).defaultItemProps;
+    const items = item.props[list] as ReadonlyArray<Record<string, unknown>>;
+    const newItem = addItem(items.length);
+    const firstText = Object.keys(newItem).find((key) => typeof newItem[key] === "string")!;
+    item.props = {
+      ...item.props,
+      [list]: [...items, { ...newItem, [firstText]: "A text the Owner typed" }],
+    };
+
+    const saved = puckDataToDefinition(site, page, data, installedPageComponentRegistry);
+    if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
+    const savedSection = homePage(saved.definition).sections.find(({ id }) => id === section.id);
+    const checked = sectionAsSaveBuildsIt(
+      registration,
+      asRegisteredPageSection(item.type, item.props, page.id),
+    );
+    expect(checked).toEqual(savedSection);
+    expect(installedPageComponentRegistry.validate(checked)).toEqual({ ok: true });
   });
 });
