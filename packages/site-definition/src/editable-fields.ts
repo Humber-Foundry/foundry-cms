@@ -1948,10 +1948,10 @@ function fieldEditOutcome(
     );
     if (translationBasis !== null) return refuse(translationBasis);
   }
-  // A translation is checked like the field's own text: a required text
-  // may not be blank.
+  // A required text may not be blank, in any language. The save refuses a
+  // blank required text (`textRefusal`), so a draft that took one would
+  // have every save refused (#487).
   if (
-    isTranslationEdit(definition, edit) &&
     edit.format !== "richText" &&
     !binding.field.optional &&
     edit.value.trim() === ""
@@ -2012,6 +2012,9 @@ export function updateEditableSiteField(
  * Why one field edit is refused, as a sentence the owner reads, or `null`
  * when `updateEditableSiteField` accepts it (#485). The editor's field list
  * shows the sentence at the field while the owner types.
+ *
+ * A required plain text that is blank, or only spaces, is refused in every
+ * language, as the save refuses it (#487).
  *
  * A text that the field's write step stores as an empty text is refused
  * when the typed text holds a letter or a number, so no typed word goes
