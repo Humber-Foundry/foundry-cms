@@ -1291,9 +1291,10 @@ function buildEditableFieldBindings(
     ...designTokenBindings,
     // A page's own name and web address are fields like any other, so renaming
     // a page is an edit the draft records, the review summary reports and the
-    // editor can show. The refusal rules live in `pageSlugRefusal`, so an
-    // owner reads the same sentence whether they retype the address here or
-    // use Rename on the Pages list. See ADR-0033.
+    // editor can show. The refusal rules live in `pageSlugValueRefusal` and
+    // `pageSlugSiteRefusal`, the two parts of `pageSlugRefusal`, so an owner
+    // reads the same sentence whether they retype the address here or use
+    // Rename on the Pages list. See ADR-0033.
     ...pagesInFieldOrder.flatMap(({ page, pageIndex }) => [
       fieldBinding({
         path: `${page.id}.title`,

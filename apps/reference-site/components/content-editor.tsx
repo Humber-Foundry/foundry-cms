@@ -183,11 +183,6 @@ import {
 import type { SiteImageTile } from "../src/site-used-photos";
 
 /**
- * Reading mode: in-page anchors work; any click that would leave the editor —
- * including a middle-click opening a new tab — is stopped. Switching to Edit
- * is the way to change where a link goes.
- */
-/**
  * A refused link as the "Not saved" message quotes it: an email address
  * without "mailto:", which the picker adds, so the message quotes what the
  * owner typed (#525).
@@ -196,6 +191,11 @@ function emailAddressAsTyped(href: string): string {
   return href.startsWith("mailto:") ? href.slice("mailto:".length) : href;
 }
 
+/**
+ * Reading mode: in-page anchors work; any click that would leave the editor —
+ * including a middle-click opening a new tab — is stopped. Switching to Edit
+ * is the way to change where a link goes.
+ */
 function blockedNavigationHref(event: React.MouseEvent): string | undefined {
   const anchor = (event.target as HTMLElement).closest?.("a");
   if (anchor === null || anchor === undefined) return undefined;
