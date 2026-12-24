@@ -118,6 +118,9 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   let revision = 2;
   // The body of every save that reached the route, in order.
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
+  // For each save in `bodies`, at the same index: when it reached the
+  // route, in milliseconds since the page loaded (`performance.now()`).
+  const arrivedAt: number[] = [];
   // For each save in `bodies`, at the same index: the field paths whose
   // default-language text its compositions change, compared with the stored
   // draft just before the route applies the save, or the errors when the
@@ -156,6 +159,7 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
+        arrivedAt.push(Math.round(performance.now()));
         arrivedCounts.push(
           countCompositions(stored, body, applySaveCompositions(stored, body, registry), registry),
         );
@@ -211,6 +215,11 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
      * when the save reached the route. A held save and a conflict have one.
      */
     arrivedCounts: () => arrivedCounts,
+    /**
+     * For each save in `bodies`, at the same index: when it reached the
+     * route, in milliseconds since the page loaded.
+     */
+    arrivedAt: () => arrivedAt,
     /** How many saves the route refused with field errors (422). */
     fieldRefusals: () => fieldRefusals,
     /** Another tab saves: the stored draft moves on by one revision. */
@@ -499,6 +508,35 @@ export async function savesOfPathSince(
       : `the control save of ${controlField}`,
   );
   return savesOfPathSoFar(route, mark, path);
+}
+
+/**
+ * The saves of `path` since `mark` that `savesOfPathSoFar` counts, each with
+ * its place in the route's list, when it reached the route, and its edits of
+ * `path` (the language and the text). A save that counts only through its
+ * compositions has no edit of `path`. A test puts this in the message of a
+ * count's assert, so a wrong count shows what was saved, and when.
+ */
+export function savesOfPathDetails(
+  route: FakeRevisionsRoute,
+  mark: number,
+  path: string,
+  { when = "applied" }: Readonly<{ when?: "applied" | "arrived" }> = {},
+): Array<Readonly<{ save: number; ms: number | undefined; edits: unknown[]; byComposition: boolean }>> {
+  const counts = when === "applied" ? route.compositionCounts() : route.arrivedCounts();
+  const arrivedAt = route.arrivedAt();
+  return route
+    .bodies()
+    .map((edits, index) => ({
+      save: index,
+      ms: arrivedAt[index],
+      edits: edits
+        .filter((edit) => edit.path === path)
+        .map((edit) => ({ language: edit.language, value: edit.value })),
+      byComposition: counts[index]?.paths.has(path) === true,
+    }))
+    .slice(mark)
+    .filter(({ edits, byComposition }) => edits.length > 0 || byComposition);
 }
 
 /**

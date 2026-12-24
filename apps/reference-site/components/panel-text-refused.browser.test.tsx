@@ -15,6 +15,7 @@ import {
   fakeRevisionsRoute,
   fieldText,
   mount,
+  savesOfPathDetails,
   savesOfPathSince,
   savesOfPathSoFar,
   selectSectionByClick,
@@ -326,10 +327,14 @@ async function emptyText(): Promise<void> {
   step("emptied", { value: (document.activeElement as HTMLInputElement | null)?.value ?? null });
 }
 
-/** Types `text` one key at a time, 50 ms apart, as a person types. */
+/**
+ * Types `text` one key at a time, 50 ms apart, as a person types. Each key
+ * is a step with its time, so a failed test shows the gaps between keys.
+ */
 async function typeKeyByKey(text: string): Promise<void> {
   for (const key of text) {
     await userEvent.keyboard(key);
+    step("key", { key });
     await new Promise((resolve) => window.setTimeout(resolve, 50));
   }
 }
@@ -455,8 +460,18 @@ describe.each([
       "the new title to be saved",
     );
     expectNoReload(editor.host);
+    const titleSaves = await savesOfPathSince(
+      editor.host,
+      route,
+      language,
+      mark,
+      invitationTitle,
+      invitationNote,
+    );
+    // A wrong count shows each counted save: when it came, and its text.
     expect(
-      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+      titleSaves,
+      `the saves of the title: ${JSON.stringify(savesOfPathDetails(route, mark, invitationTitle))}`,
     ).toBe(1);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
