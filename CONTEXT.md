@@ -38,8 +38,8 @@ one service, one metric or one card of an installation-registered section. It
 never changes when the list is reordered, so a translation stays with its
 item. A new item gets the first free `<sectionId>_item_<n>`. An item that the
 Owner makes in the visual editor's side panel ("Add item" or "Duplicate")
-gets `<sectionId>_item_r` and 16 random hex characters instead, and that id
-is never used again (ADR-0056 section 2). Schema 1.8.0 gives every stored
+gets `<sectionId>_item_r` and 16 random lowercase hex characters instead.
+That id is never used again (ADR-0056 section 2). Schema 1.8.0 gives every stored
 registered item one (ADR-0056).
 
 **Reserved slug** — A word a page may not take as its web address, because a
