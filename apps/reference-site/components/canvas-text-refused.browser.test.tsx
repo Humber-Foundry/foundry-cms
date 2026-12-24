@@ -740,33 +740,50 @@ describe.each([
 
   it("keeps another tab's message beside the message after leaving when a conflict locks the text", async () => {
     const { route, editor, workspaceId } = await open("conflict_other_tab");
+    // The answer of every save waits until the end of the test. So the
+    // Owner's eyebrow is not saved when the other tab's eyebrow arrives.
     route.holdAnswers();
-    route.refuseNextWithConflict();
 
-    // An accepted edit of the eyebrow starts a save. Its answer, a
-    // conflict, waits.
-    const bodiesBefore = route.bodies().length;
-    const eyebrow = await clickInto(editor.host, heroEyebrow);
-    await userEvent.keyboard("!");
-    eyebrow.blur();
-    await waitFor(() => route.bodies().length > bodiesBefore, "the save of the eyebrow");
+    // The hold ends also when a check fails, so the next test and the
+    // unmount do not wait for it.
+    try {
+      // An accepted edit of the eyebrow starts a save. Its answer waits.
+      const bodiesBefore = route.bodies().length;
+      const eyebrow = await clickInto(editor.host, heroEyebrow);
+      await userEvent.keyboard("!");
+      eyebrow.blur();
+      await waitFor(() => route.bodies().length > bodiesBefore, "the save of the eyebrow");
+      step("eyebrow save sent");
 
-    await clickInto(editor.host, heroTitle);
-    await emptyText();
-    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+      await clickInto(editor.host, heroTitle);
+      await emptyText();
+      await expectMessage(editor.host, heroTitle, whileTyping(blankText));
 
-    // Another tab changes the title: its message shows (#462).
-    const otherTitle = otherTabSavesTitle(route, editor);
-    await waitFor(() => changedMessage(editor.host, heroTitle) !== null, "the other tab's message");
+      // Another tab changes the title: its message shows (#462). The title
+      // has no edit of the Owner's, so this is no conflict.
+      const otherTitle = otherTabSavesTitle(route, editor);
+      await waitFor(() => changedMessage(editor.host, heroTitle) !== null, "the other tab's message");
+      step("other tab's title message", { status: editorStatus(editor.host) });
+      expect(editorStatus(editor.host)).not.toBe("conflict");
 
-    route.release();
-    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
-    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the draft's title in the locked text");
-    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
-    expect(changedMessage(editor.host, heroTitle)?.textContent).toContain(changedElsewhere);
-    expect(requireCanvasText(editor.host, heroTitle).isContentEditable).toBe(false);
-    expect(savedValues(route, heroTitle)).toEqual([]);
-    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+      // Another tab then changes the eyebrow too. The Owner's eyebrow is not
+      // saved yet, so this is a conflict, and the editor locks (#462).
+      const otherEyebrow = language === "en" ? "Another tab's eyebrow" : "Le surtitre d'un autre onglet";
+      const next = withFieldText(route.stored(), heroEyebrow, language, otherEyebrow);
+      editor.receive(next, route.saveElsewhere(next));
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      step("conflict");
+      await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the draft's title in the locked text");
+      step("locked title shows the draft's title");
+      await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+      step("message after leaving");
+      expect(changedMessage(editor.host, heroTitle)?.textContent).toContain(changedElsewhere);
+      expect(requireCanvasText(editor.host, heroTitle).isContentEditable).toBe(false);
+      expect(savedValues(route, heroTitle)).toEqual([]);
+      expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    } finally {
+      route.release();
+    }
     await clearContentEditorOutbox(workspaceId);
   });
 
