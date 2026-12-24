@@ -21,9 +21,9 @@ const pauseMs = 20;
  *
  * The budget applies only while the test body runs. Vitest marks the test
  * "pass" or "fail" when its body ends, and before it runs the afterEach
- * hooks. So a wait in an afterEach hook has the 10 s limit only. An example
- * is the cleanup after a slow test. So a slow cleanup after a failed test
- * does not add a second error.
+ * hooks. So a wait in an afterEach hook has the 10 s limit only. For
+ * example, a wait in the cleanup after a slow, failed test does not end at
+ * once because the budget is used. So it does not add a second error.
  *
  * Limits of the budget:
  * - It is measured from the test's start, which is before its beforeEach
@@ -55,7 +55,7 @@ export async function waitFor(check: () => boolean, what: string): Promise<void>
     const now = performance.now();
     if (now >= end) {
       throw new Error(
-        `timed out waiting for ${what}: ${Math.round(now - start)} ms, ${tries} tries (${endedBy})`,
+        `timed out waiting for ${what}: ${Math.round(now - start)} ms, ${tries} ${tries === 1 ? "try" : "tries"} (${endedBy})`,
       );
     }
     await new Promise((resolve) => globalThis.setTimeout(resolve, pauseMs));

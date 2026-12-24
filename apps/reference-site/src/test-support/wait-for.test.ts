@@ -20,7 +20,7 @@ const fakeClock: Parameters<typeof vi.useFakeTimers>[0] = {
 const checkCostMs = 37;
 
 /** One slow try: the 20 ms pause and the check's cost. */
-const slowTryMs = 20 + checkCostMs;
+const slowTryMs = 20 + checkCostMs; // 20 ms: the wait's pause between tries
 
 /** A check that never passes, and that costs `checkCostMs` of fake time on each try. */
 function slowCheckThatCannotPass(): () => boolean {
@@ -61,7 +61,7 @@ describe("waitFor in a test body (#509)", () => {
     const { error, ms } = await runWait(slowCheckThatCannotPass(), "the impossible thing");
 
     expect(error?.message).toMatch(
-      /^timed out waiting for the impossible thing: \d+ ms, \d+ tries \(the limit of 10000 ms for one wait\)$/u,
+      /^timed out waiting for the impossible thing: \d+ ms, \d+ (?:try|tries) \(the limit of 10000 ms for one wait\)$/u,
     );
     expect(ms).toBeGreaterThanOrEqual(10_000);
     expect(ms).toBeLessThanOrEqual(10_000 + slowTryMs);
@@ -91,10 +91,11 @@ describe("waitFor in a test body (#509)", () => {
     const { error, ms } = await runWait(slowCheckThatCannotPass(), "the thing after the setup");
 
     expect(error?.message).toMatch(
-      /^timed out waiting for the thing after the setup: \d+ ms, \d+ tries \(the test's budget: its 15000 ms limit less 1500 ms\)$/u,
+      /^timed out waiting for the thing after the setup: \d+ ms, \d+ (?:try|tries) \(the test's budget: its 15000 ms limit less 1500 ms\)$/u,
     );
     // 15 s - 1.5 s - 8 s, less the real time between the test's start and
-    // the fake clock's start, which is a few ms at most.
+    // the fake clock's start. That time is a few ms. The check allows up to
+    // 250 ms, for a slow machine.
     expect(ms).toBeGreaterThanOrEqual(5_500 - 250);
     expect(ms).toBeLessThanOrEqual(5_500 + slowTryMs);
   }, 15_000);
@@ -113,9 +114,8 @@ describe("waitFor in a test body (#509)", () => {
 });
 
 describe("waitFor in an afterEach hook (#509)", () => {
-  let hookWait: WaitResult | undefined;
-
   afterEach(async () => {
+    let hookWait: WaitResult;
     try {
       const start = performance.now();
       hookWait = await runWait(() => performance.now() - start >= 2_000, "the cleanup");
