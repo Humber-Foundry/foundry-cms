@@ -47,6 +47,15 @@ import { clickRichText } from "../src/test-support/rich-text-focus";
  * Each case then asserts the order it got: the old sequence sends a key
  * before the release, and `clickRichText` sends none.
  *
+ * Case 2 also needs one condition before it can prove anything: when the
+ * click ends, ProseMirror must already have the focus and the page's
+ * selection. The test notes this at the end of `userEvent.click`, before
+ * any other task runs. If the selection did not match then, the helper's
+ * own selection check would retry, and that retry is a held timer too. It
+ * would hold the keys until the release even with no focus-timer wait, so
+ * the case could not tell the two apart. Then case 2 fails at its own
+ * check, and does not pass by chance.
+ *
  * The first case asserts the fault of the OLD sequence (a click, then the
  * keys at once) on purpose: it proves that the holds make the condition
  * happen. No test helper uses that sequence; the second
@@ -62,12 +71,36 @@ const start = serializeRichTextDocument(createRichTextDocumentFromPlainText(star
 
 type BodyEditor = {
   state: { selection: { toJSON(): { type: string }; from: number; to: number } };
+  view: {
+    hasFocus(): boolean;
+    posAtDOM(node: Node, offset: number): number;
+    state: { selection: { anchor: number; head: number } };
+  };
 };
 
 function editorOf(body: HTMLElement): BodyEditor {
   const editor = (body as HTMLElement & { editor?: unknown }).editor;
   if (editor === undefined || editor === null) throw new Error("no editor on the rich-text body");
   return editor as BodyEditor;
+}
+
+/**
+ * Whether ProseMirror has the focus and the same selection as the page.
+ * This is the test's own copy of the check that `clickRichText` makes.
+ */
+function selectionsMatch(body: HTMLElement): boolean {
+  const view = editorOf(body).view;
+  if (!view.hasFocus()) return false;
+  const selection = body.ownerDocument.getSelection();
+  if (selection === null || selection.anchorNode === null || selection.focusNode === null) {
+    return false;
+  }
+  if (!body.contains(selection.anchorNode) || !body.contains(selection.focusNode)) return false;
+  const { anchor, head } = view.state.selection;
+  return (
+    view.posAtDOM(selection.anchorNode, selection.anchorOffset) === anchor &&
+    view.posAtDOM(selection.focusNode, selection.focusOffset) === head
+  );
 }
 
 /** ProseMirror's selection, as "type from..to". */
@@ -126,8 +159,10 @@ type HeldTimer = { id: number; setAt: number; delay: number; run: () => void };
 /**
  * Holds every timer that this page sets until `release`. Then each runs at
  * the time it was set for, or at once when that time has passed, in the
- * order it was set. No held timer is dropped, and `clearTimeout` on a held
- * timer removes it, as it would remove a real one.
+ * order it was set. No held timer is dropped before `restore`, and
+ * `clearTimeout` on a held timer removes it, as it would remove a real one.
+ * `restore` cancels every timer that has not run, held or released, so no
+ * timer of this test runs in the next one.
  */
 function holdTimers() {
   const realSetTimeout = globalThis.setTimeout;
@@ -193,9 +228,20 @@ function holdTimers() {
     /** How many released timers have not run yet. */
     waiting: () => waiting,
     release,
-    /** Releases the timers, and puts the page's own clearTimeout back. */
+    /**
+     * Cancels every timer that has not run: the held ones, and the released
+     * ones that wait for their due time. Only then puts the page's own
+     * setTimeout and clearTimeout back, so the ids of the hold work until
+     * the end. After a pass nothing is left to cancel: the sequence waits
+     * until every released timer has run.
+     */
     restore(): void {
-      release();
+      held.splice(0);
+      for (const real of released.values()) realClearTimeout(real);
+      waiting -= released.size;
+      released.clear();
+      isReleased = true;
+      globalThis.setTimeout = realSetTimeout;
       globalThis.clearTimeout = realClearTimeout;
     },
   };
@@ -296,6 +342,9 @@ type SequenceRecord = {
   releasedAt: number | undefined;
   /** "keys": the caret reached its target first; "no key": 1 s with no key. */
   releasedBy: "keys" | "no key" | undefined;
+  /** When the first `userEvent.click` ended, and whether the selections matched then. */
+  clickEndedAt: number | undefined;
+  selectionsMatchedAtClickEnd: boolean | undefined;
   /** ProseMirror's selection at the end. */
   selection: string;
 };
@@ -304,7 +353,9 @@ function describeRecord(record: Omit<SequenceRecord, "selection">): string {
   const at = (value: number | undefined) => (value === undefined ? "never" : `${value.toFixed(1)} ms`);
   return (
     `focus at ${at(record.focusAt)}, first key at ${at(record.firstKeyAt)}, ` +
-    `release at ${at(record.releasedAt)} by ${record.releasedBy ?? "nothing"}`
+    `release at ${at(record.releasedAt)} by ${record.releasedBy ?? "nothing"}, ` +
+    `click end at ${at(record.clickEndedAt)} with selections ` +
+    `${record.selectionsMatchedAtClickEnd === undefined ? "not checked" : record.selectionsMatchedAtClickEnd ? "matching" : "not matching"}`
   );
 }
 
@@ -327,7 +378,22 @@ async function keysWithLateFocusTimer(
     firstKeyAt: undefined,
     releasedAt: undefined,
     releasedBy: undefined,
+    clickEndedAt: undefined,
+    selectionsMatchedAtClickEnd: undefined,
   };
+  // Notes, at the end of the first click, whether ProseMirror already has
+  // the page's selection. The check runs in the same task as the click's
+  // end, before any timer or event, so it sees what a check by the code
+  // after the click would see. The spy only observes; vi.restoreAllMocks
+  // in afterEach removes it.
+  const click = userEvent.click.bind(userEvent);
+  vi.spyOn(userEvent, "click").mockImplementation(async (...args: Parameters<typeof userEvent.click>) => {
+    await click(...args);
+    if (record.clickEndedAt === undefined) {
+      record.clickEndedAt = performance.now();
+      record.selectionsMatchedAtClickEnd = selectionsMatch(body);
+    }
+  });
   const timers = holdTimers();
   const releaseBy = (reason: "keys" | "no key") => {
     if (timers.isReleased()) return;
@@ -421,6 +487,11 @@ describe("keys right after a click in a rich-text body, when ProseMirror's focus
   it("clickRichText waits for the focus timer, so the arrow keys move the caret", async () => {
     const body = await openBody();
     const record = await keysWithLateFocusTimer(body, clickRichText);
+    expect(
+      record.selectionsMatchedAtClickEnd,
+      "the selection already matched at the end of the click, so only the focus-timer wait can hold " +
+        `the keys (${describeRecord(record)})`,
+    ).toBe(true);
     expect(
       record.releasedBy === "no key" &&
         (record.firstKeyAt === undefined || record.firstKeyAt > record.releasedAt!),
