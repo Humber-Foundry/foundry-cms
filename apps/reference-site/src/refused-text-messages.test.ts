@@ -14,6 +14,7 @@ import {
   refusedInFieldStatusMessage,
   refusedRichText,
   refusedRichTextAfterLeavingMessage,
+  refusedRichTextInFieldStatusMessage,
   refusedWhileTypingMessage,
 } from "./refused-text-messages";
 
@@ -137,29 +138,36 @@ describe("the message for a refused rich text (#516)", () => {
 });
 
 /**
- * The same refused rich texts on the canvas (#516). A text with a picture
- * and no words has its own sentence.
+ * The same refused rich texts on the canvas, and in the status line for a
+ * side-panel body that is gone from view (#516). A text with a picture and
+ * no words has its own sentence in each.
  */
-describe("the canvas message for a refused rich text (#516)", () => {
+describe("the canvas and status line messages for a refused rich text (#516)", () => {
   it.each([
     {
       name: "an empty rich text",
       value: richText([]),
       canvas: "Not saved: the text was empty. Enter at least one visible character.",
+      status: "Not saved in Body: the field was empty. Enter at least one visible character.",
     },
     {
       name: "a picture and no words",
       value: richText([picture, paragraph("")]),
       canvas:
         "Not saved: the text had a picture but no words. Enter at least one visible character.",
+      status:
+        "Not saved in Body: the field had a picture but no words. Enter at least one visible character.",
     },
     {
       name: "two paragraphs of words",
       value: richText([paragraph("First"), paragraph("second")]),
       canvas: "Not saved: “First second”. Enter at least one visible character.",
+      status: "Not saved in Body: “First second”. Enter at least one visible character.",
     },
-  ])("after leaving $name", ({ value, canvas }) => {
-    expect(canvasRefusedRichTextAfterLeavingMessage(refusedRichText(value, reason))).toBe(canvas);
+  ])("after leaving $name", ({ value, canvas, status }) => {
+    const left = refusedRichText(value, reason);
+    expect(canvasRefusedRichTextAfterLeavingMessage(left)).toBe(canvas);
+    expect(refusedRichTextInFieldStatusMessage("Body", left)).toBe(status);
   });
 });
 

@@ -433,4 +433,95 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
   });
+
+  describe("in the side panel", () => {
+    it("shows the draft's body again and says an empty field was not saved when the Owner leaves it, makes zero saves of the body, and saves another field", async () => {
+      const { route, editor, workspaceId, shown } = await open("panel_leave");
+      const field = await clickIntoPanelBody(editor.host);
+      const shownText = field.textContent ?? "";
+      const mark = route.bodies().length;
+      await actOrCrash("the Owner empties the body", emptyBody);
+      expectBodyEditorStays(field);
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
+
+      field.blur();
+      await waitFor(() => field.textContent === shownText, "the draft's body in the side panel");
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldEmptyAfterLeaving);
+      await saveTitleOnCanvas(editor.host, route);
+      expect(savesOfPathSoFar(route, mark, body)).toBe(0);
+      expect(storedBody(route)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("says the field had a picture but no words in the status line when the Owner selects another section", async () => {
+      const { route, editor, workspaceId, shown } = await open("panel_picture", pictureAndWord);
+      await selectSectionByClick(editor.host, ctaId, body, () => panelBody(editor.host) !== null);
+      const field = panelBody(editor.host)!;
+      const words = [...field.querySelectorAll("p")].find((paragraph) => paragraph.textContent === "x");
+      expect(words, "the paragraph of the body").toBeDefined();
+      await userEvent.click(words!);
+      await selectAll();
+      await userEvent.keyboard("{ArrowRight}");
+      await actOrCrash("the Owner removes the last word next to the picture", () =>
+        userEvent.keyboard("{Backspace}"),
+      );
+      expectBodyEditorStays(field);
+      expect(field.textContent, "the words of the body after the Owner removes the last one").toBe("");
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
+
+      field.blur();
+      await waitFor(() => field.textContent === "x", "the draft's body in the side panel");
+      await expectMessage(editor.host, () => panelBody(editor.host), pictureAfterLeaving);
+
+      // The Owner selects the hero: the side-panel body goes from view, and
+      // the status line says what was not saved, by the field's label.
+      await selectSectionByClick(editor.host, otherSectionId, otherSectionField);
+      const message = `Not saved in Body: the field had a picture but no words. ${blankText}`;
+      await waitFor(() => statusLine(editor.host).some((text) => text.includes(message)), "the status line's message");
+      expect(storedBody(route)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("says the field was empty in the status line when the Owner selects another section", async () => {
+      const { route, editor, workspaceId, shown } = await open("panel_gone");
+      const field = await clickIntoPanelBody(editor.host);
+      await actOrCrash("the Owner empties the body", emptyBody);
+      expectBodyEditorStays(field);
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
+
+      await selectSectionByClick(editor.host, otherSectionId, otherSectionField);
+      const message = `Not saved in Body: the field was empty. ${blankText}`;
+      await waitFor(() => statusLine(editor.host).some((text) => text.includes(message)), "the status line's message");
+      expect(storedBody(route)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("shows the draft's body and says an empty field was not saved when a conflict locks the editor", async () => {
+      const { route, editor, workspaceId } = await open("panel_conflict");
+      const field = await clickIntoPanelBody(editor.host);
+      route.holdAnswers();
+      route.refuseNextWithConflict();
+
+      const bodiesBefore = route.bodies().length;
+      await selectAll();
+      await userEvent.keyboard("{ArrowRight}");
+      await userEvent.keyboard("!");
+      await waitFor(() => route.bodies().length > bodiesBefore, "the save of the accepted key");
+      const accepted = field.textContent ?? "";
+      await actOrCrash("the Owner empties the body", emptyBody);
+      expectBodyEditorStays(field);
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
+
+      route.release();
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await waitFor(() => field.getAttribute("contenteditable") === "false", "the locked body");
+      await waitFor(() => field.textContent === accepted, "the draft's body in the side panel");
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldEmptyAfterLeaving);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+  });
 });

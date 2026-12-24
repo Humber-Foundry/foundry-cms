@@ -97,6 +97,18 @@ export function refusedInFieldStatusMessage(label: string, { text, reason }: Ref
 }
 
 /**
+ * The status line's message when a side-panel rich text with a refused text
+ * is gone from view (#516). A text with a picture and no words has its own
+ * sentence, as at the field.
+ */
+export function refusedRichTextInFieldStatusMessage(label: string, left: RefusedRichText): string {
+  if (left.words === "" && left.hasPicture) {
+    return `Not saved in ${label}: the field had a picture but no words. ${left.reason}`;
+  }
+  return refusedInFieldStatusMessage(label, { text: left.words, reason: left.reason });
+}
+
+/**
  * The reason on a canvas text when the section's check refuses it for a
  * reason that names no other sentence (#488). The page field sentence
  * says "field"; a canvas text is not a field.
