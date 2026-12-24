@@ -1,4 +1,7 @@
-import { requireUniqueSectionIds } from "./section-ids";
+import {
+  installedSiteDefinitionError,
+  requireUniqueSectionIds,
+} from "./section-ids";
 import {
   RICH_TEXT_VERSION,
   SAFE_RICH_TEXT_LINK_PATTERN,
@@ -1360,13 +1363,24 @@ export function createReferenceSiteDefinition(
     projectPublishedSiteDefinition(published),
     pageComponents,
   );
-  return {
+  const loaded = {
     ...current,
     site: {
       ...current.site,
       id: createSiteId(current.site.id),
     },
   };
+  // With the installation's registry, a definition that fails the component
+  // check stops the module load here, with a message that names the section
+  // and its fields. So an installation gets that message with no change to
+  // its own files (#546).
+  if (
+    pageComponents !== undefined &&
+    !isSiteDefinitionWithPageComponents(loaded, pageComponents)
+  ) {
+    throw installedSiteDefinitionError(loaded, pageComponents);
+  }
+  return loaded;
 }
 
 export const referenceSiteDefinition = createReferenceSiteDefinition(

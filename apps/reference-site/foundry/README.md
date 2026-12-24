@@ -70,3 +70,32 @@ Foundation runtime modules obtain site identity and published content through
 these files. An adopted repository can therefore change its installation
 without modifying published `@humber-foundry/*` packages or synchronized
 foundation source.
+
+## Change a component that a site already uses
+
+A change to a component's fields in `page-components.tsx` applies to every
+section of that component that is already stored: in the published site, in
+drafts and in earlier revisions. Nothing rewrites them.
+
+- **The build checks the published site.** It loads `published-site.json`
+  with this registry. If a stored section no longer passes its component's
+  check, the build stops. The message names the section, its component, its
+  page by address and page id, and the fields that fail. For example:
+  `Section "section_cards" (component cardGrid) on page / (page_home) fails its check. Fields that are not registered: note.`
+  A translation stored at a field the component no longer has stops the
+  build too. The live site stays as it is until a build passes.
+- **Add a field:** each stored section of that component needs a value for
+  it, or the build stops. Give the value in `published-site.json` in the same
+  change.
+- **Remove a field:** take its key, and its translations, out of
+  `published-site.json` in the same change. This is not a delete. The old text
+  stays in earlier draft revisions, in other drafts that are not saved
+  again, in the published files of earlier publications in Git history, on
+  the public site until the next publication, and in a browser's unsaved
+  edits.
+- **Make a rule stricter** (a shorter choice list, a list size, a stricter
+  control): correct each stored value that the new rule refuses.
+- **Drafts:** a deploy makes every stored draft out of date, so the Owner
+  starts a fresh draft from the published site. An old draft still opens.
+  In the editor, a section that fails its check shows a placeholder, and the
+  rest of the page still works.

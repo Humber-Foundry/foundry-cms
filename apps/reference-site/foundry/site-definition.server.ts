@@ -25,7 +25,7 @@ export function createSiteInstallation(
   pageComponents: PageComponentRegistry = installedPageComponentRegistry,
 ) {
   if (!isSiteDefinitionWithPageComponents(definition, pageComponents)) {
-    throw installedSiteDefinitionError(definition);
+    throw installedSiteDefinitionError(definition, pageComponents);
   }
   return Object.freeze({
     definition,

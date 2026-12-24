@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createPageComponentRegistry,
+  createReferenceSiteDefinition,
+  createRegisteredPageComponent,
+  foundationPageComponentRegistry,
+  homePage,
+  installedSiteDefinitionError,
+  referenceSiteDefinition,
+  type PageSection,
+  type SiteDefinition,
+} from "./index";
+
+/**
+ * The build message when a developer's change to a component makes the
+ * installed site definition fail the component check (#546). The message
+ * names the section, its component, its page by address and id, and the
+ * fields that fail. It never names a page by its title.
+ */
+const cardGridComponent = createRegisteredPageComponent({
+  type: "cardGrid",
+  label: "Card grid",
+  fields: {
+    title: { control: "text", label: "Title", defaultValue: "Our work" },
+    summary: { control: "textarea", label: "Summary", defaultValue: "What we do." },
+    tone: {
+      control: "select",
+      label: "Tone",
+      defaultValue: "calm",
+      options: [{ label: "Calm", value: "calm" }],
+    },
+  },
+});
+
+const registry = createPageComponentRegistry(foundationPageComponentRegistry, [
+  cardGridComponent,
+]);
+
+const homeId = homePage(referenceSiteDefinition).id;
+const fix = "Fix the installed site definition before you deploy.";
+
+/** The reference site with card grids on its home page, each changed by `props`. */
+function siteWithCards(
+  ...cards: ReadonlyArray<(props: Record<string, unknown>) => Record<string, unknown>>
+): SiteDefinition {
+  const home = homePage(referenceSiteDefinition);
+  const sections = cards.map((change, index) => {
+    const section = cardGridComponent.createDefault(`section_cards_${index + 1}`);
+    return { ...section, props: change({ ...section.props }) } as PageSection;
+  });
+  return {
+    ...referenceSiteDefinition,
+    pages: [{ ...home, sections: [...home.sections, ...sections] }],
+  };
+}
+
+function withoutKey(key: string) {
+  return (props: Record<string, unknown>) => {
+    const { [key]: _removed, ...rest } = props;
+    return rest;
+  };
+}
+
+function loadError(definition: SiteDefinition): string {
+  try {
+    createReferenceSiteDefinition(JSON.parse(JSON.stringify(definition)), registry);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error("the load did not stop");
+}
+
+describe("the build message for a component change (#546)", () => {
+  it("names a field the component no longer registers", () => {
+    expect(loadError(siteWithCards((props) => ({ ...props, note: "Old text" })))).toBe(
+      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. Fields that are not registered: note. ${fix}`,
+    );
+  });
+
+  it("names a registered field the section does not hold", () => {
+    expect(loadError(siteWithCards(withoutKey("summary")))).toBe(
+      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. Registered fields that are missing: summary. props.summary: Enter at least one visible character. ${fix}`,
+    );
+  });
+
+  it("names a value that a stricter rule refuses, with the check's own sentence", () => {
+    expect(loadError(siteWithCards((props) => ({ ...props, tone: "bright" })))).toBe(
+      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. props.tone: Choose a value registered for this component. ${fix}`,
+    );
+  });
+
+  it("names the first failing section and counts the others", () => {
+    const note = (props: Record<string, unknown>) => ({ ...props, note: "Old text" });
+    expect(loadError(siteWithCards(note, (props) => props, note, note))).toBe(
+      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}), and 2 more sections, fail their check. Fields that are not registered: note. ${fix}`,
+    );
+  });
+
+  it("names a translation stored at a field the component no longer has", () => {
+    const site = siteWithCards((props) => props);
+    const home = homePage(site);
+    const translated: SiteDefinition = {
+      ...site,
+      site: {
+        ...site.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "prefixed" },
+      },
+      pages: [
+        {
+          ...home,
+          translations: {
+            fr: { "section_cards_1.props.note": { value: "Ancien texte" } },
+          },
+        },
+      ],
+    };
+    expect(loadError(translated)).toBe(
+      `installed_site_definition_invalid: The fr translation at section_cards_1.props.note on page / (${homeId}) is not at a registered text field. ${fix}`,
+    );
+  });
+
+  it("never names a page by its title", () => {
+    const message = loadError(siteWithCards((props) => ({ ...props, note: "Old text" })));
+    expect(message).not.toContain(homePage(referenceSiteDefinition).title);
+  });
+
+  it("loads a site that passes the check, with or without the registry", () => {
+    const site = siteWithCards((props) => props);
+    expect(createReferenceSiteDefinition(JSON.parse(JSON.stringify(site)), registry)).toEqual(
+      createReferenceSiteDefinition(JSON.parse(JSON.stringify(site))),
+    );
+  });
+
+  it("does not check components when no registry is given, as before", () => {
+    const site = siteWithCards((props) => ({ ...props, note: "Old text" }));
+    expect(() => createReferenceSiteDefinition(JSON.parse(JSON.stringify(site)))).not.toThrow();
+  });
+
+  it("names only a repeated section id, as before, when no registry is given", () => {
+    expect(
+      installedSiteDefinitionError(siteWithCards((props) => ({ ...props, note: "Old text" })))
+        .message,
+    ).toBe("installed_site_definition_invalid");
+  });
+});
