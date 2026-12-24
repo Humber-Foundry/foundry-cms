@@ -664,6 +664,12 @@ describe.each([
       await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
       await waitFor(() => shown(editor.host, invitationTitle) === before, "the draft's title in the locked field");
       await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+      // The locked field has given up the focus, so a key does not go into
+      // it, and Puck shows the draft's text there.
+      expect(document.activeElement).not.toBe(panelField(editor.host, invitationTitle));
+      await userEvent.keyboard("x");
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      expect(shown(editor.host, invitationTitle)).toBe(before);
       // A locked editor sends no save, so this count is sure.
       expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
       expect(route.fieldRefusals()).toBe(0);
@@ -711,6 +717,128 @@ describe.each([
       expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
       expect(route.fieldRefusals()).toBe(0);
       expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    } finally {
+      route.release();
+    }
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A conflict lock ends only with "Reload latest", which loads the page
+  // again. A publish attempt locks the editor and then unlocks it in place,
+  // so it shows what a panel field does after a lock (#462).
+  it("shows the draft's text after a publish attempt locks and unlocks the editor, and a key goes into the field only after the Owner clicks it", async () => {
+    const { route, editor, workspaceId } = await open("publish_attempt");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
+    const routeFetch = globalThis.fetch;
+    let approvals = 0;
+    let answerApproval: () => void = () => undefined;
+    const approvalAnswered = new Promise<void>((resolve) => {
+      answerApproval = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body =
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : {};
+        if (url.endsWith("/api/foundry-cms/revisions") && body.operation === "open_preview") {
+          return Response.json({ previewUrl: "/preview/panel-text-refused" });
+        }
+        if (url.endsWith("/api/foundry-cms/publications") && body.operation === "approve") {
+          approvals += 1;
+          // The answer waits, so the test sees the lock. A refused approval
+          // then ends the publish attempt.
+          await approvalAnswered;
+          return Response.json({ error: "approval_failed" }, { status: 500 });
+        }
+        return routeFetch(input, init);
+      }),
+    );
+    vi.stubGlobal(
+      "open",
+      vi.fn().mockReturnValue({ opener: null, location: { href: "" }, close: vi.fn() }),
+    );
+
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    // The click on Preview is the leave.
+    const buttons = () => [...editor.host.querySelectorAll<HTMLButtonElement>("button")];
+    await userEvent.click(buttons().find((button) => button.textContent === "Preview ↗")!);
+    await waitFor(
+      () => editor.host.textContent?.includes("Previewed. Ready to publish.") === true,
+      "the preview",
+    );
+    await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
+    await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+    const publish = buttons().find((button) => button.textContent === "Publish now")!;
+    await waitFor(() => !publish.disabled, "Publish now to turn on");
+    await userEvent.click(publish);
+    await waitFor(() => approvals === 1, "the publish attempt");
+    answerApproval();
+    await waitFor(
+      () => buttons().find((button) => button.textContent === "Publish now")?.disabled === false,
+      "the publish attempt to end",
+    );
+    await userEvent.click(editor.host.querySelector<HTMLElement>(".publish-menu > summary")!);
+    step("lock ended");
+
+    // After the lock: the draft's text and the message, and a key the
+    // Owner types without a click does not go into the field.
+    expect(shown(editor.host, invitationTitle)).toBe(before);
+    expect(describedBy(editor.host, invitationTitle)).toBe(afterLeaving("", blankText));
+    expect(document.activeElement).not.toBe(panelField(editor.host, invitationTitle));
+    await userEvent.keyboard("x");
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(shown(editor.host, invitationTitle)).toBe(before);
+
+    // After a click, the key goes into the field, and it is saved.
+    await clickInto(editor.host, invitationTitle);
+    await userEvent.keyboard("!");
+    await waitFor(
+      () => fieldText(route.stored(), invitationTitle, language) === `${before}!`,
+      "the title with the keystroke to be saved",
+    );
+    expectNoMessage(editor.host, invitationTitle);
+    expect(savesSoFar(route, mark, invitationTitle)).toBe(1);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // The orchestrator kept #462's rule for every side-panel field: another
+  // tab's message stays for as long as a lock lasts, also on a field with
+  // no refused text. A behaviour change for the side panel.
+  it("keeps another tab's message on a side-panel field with no refused text when a conflict locks the editor", async () => {
+    const { route, editor, workspaceId } = await open("conflict_other_tab_no_refusal");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    route.holdAnswers();
+    try {
+      const bodiesBefore = route.bodies().length;
+      await clickInto(editor.host, invitationNote);
+      await userEvent.keyboard("!");
+      await waitFor(() => route.bodies().length > bodiesBefore, "the save of the note");
+
+      // The Owner is in the title and types nothing.
+      await clickInto(editor.host, invitationTitle);
+      otherTabSaves(route, editor, invitationTitle, otherTitle);
+      await waitFor(() => changedMessage(editor.host, invitationTitle) !== null, "the other tab's message");
+      expect(editorStatus(editor.host)).not.toBe("conflict");
+
+      const otherNote = language === "en" ? "Another tab's note" : "La note d'un autre onglet";
+      otherTabSaves(route, editor, invitationNote, otherNote);
+      await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      expect(changedMessage(editor.host, invitationTitle)?.textContent).toContain(changedElsewhere);
+      expectNoMessage(editor.host, invitationTitle);
+      expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
+      expect(route.fieldRefusals()).toBe(0);
     } finally {
       route.release();
     }

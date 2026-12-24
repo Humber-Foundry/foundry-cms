@@ -497,13 +497,18 @@ function PanelChangedElsewhere({
 
   // A lock counts as leaving for a refused text: a refused text never stays
   // in a field the Owner cannot change (#506, as #485 and #488 do). Puck
-  // loads the page's value only into a field with no focus, so Puck is told
-  // the field has none. Another tab's message stays (#462).
+  // loads the page's value only into a field with no focus. So the field
+  // gives up the focus, and Puck is told it has none. After the lock, a key
+  // then goes into the field only when the Owner clicks it again. Another
+  // tab's message stays (#462).
   useLayoutEffect(() => {
     if (!locked || refusedRef.current === null) return;
     leaveRefused();
     dispatch({ type: "setUi", ui: { field: { focus: null } } });
-    // leaveRefused reads refs only, and dispatch does not change.
+    const input = panelInput();
+    if (input !== null && input.ownerDocument.activeElement === input) input.blur();
+    // leaveRefused and panelInput read refs and elements only, and dispatch
+    // does not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locked]);
 
@@ -2249,7 +2254,9 @@ export function VisualComponentEditor({
   // Side-panel texts that were not saved (#506). `panelLeft` holds the ones
   // whose field still shows its own message. `panelGone` holds the ones
   // whose field is gone from view: the status line says those, with the
-  // field's label. Each ends at the Owner's next keystroke in its field.
+  // field's label. Each ends at the Owner's next keystroke in its field, or
+  // when the editor is built again (Undo, Redo, recovery): the message was
+  // on screen before the Owner chose that.
   const panelLeft = useRef(new Map<string, PanelNotSaved>());
   const [panelGone, setPanelGone] = useState<ReadonlyArray<PanelNotSaved>>([]);
   const panelGoneRef = useRef(panelGone);
