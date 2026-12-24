@@ -28,8 +28,8 @@ export function refusedAfterLeavingMessage({ text, reason }: RefusedText): strin
 /**
  * The reason at a side-panel field when the section's check refuses it for
  * a reason that names no other sentence (#506). It is #485's sentence. The
- * site definition package keeps its own copy, and a unit test keeps the two
- * equal (the orchestrator's ruling on #506, Q2).
+ * site definition package keeps its own copy for a page field, and a unit
+ * test keeps the two equal.
  */
 export const fieldCannotStoreTextMessage = "This text cannot be stored in this field.";
 

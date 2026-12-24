@@ -85,9 +85,9 @@ describe("the messages for a refused text", () => {
   });
 });
 
-// The side panel keeps an app-local copy of #485's sentence (the
-// orchestrator's ruling on #506, Q2). The site definition package gives that
-// sentence for a field path that does not exist, so the two stay equal.
+// The side panel keeps an app-local copy of #485's sentence (#506). The
+// site definition package gives that sentence for a field path that does
+// not exist. This test keeps the two copies equal.
 describe("the side panel's reason that names no other sentence (#506)", () => {
   it("is the sentence the site definition gives for a field path that does not exist", () => {
     expect(

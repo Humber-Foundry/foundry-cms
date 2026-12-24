@@ -74,7 +74,7 @@ function afterLeaving(typed: string, reason: string): string {
     : `Not saved: “${typed}”. ${reason}`;
 }
 
-/** The status line's message when the field is gone from view (#506, Q4). */
+/** The status line's message when the field is gone from view (#506). */
 function inStatusLine(label: string, typed: string, reason: string): string {
   return typed === ""
     ? `Not saved in ${label}: the field was empty. ${reason}`
@@ -292,6 +292,31 @@ function savedValues(route: FakeRevisionsRoute, path: string): string[] {
     .flatMap((edits) => edits.filter((edit) => edit.path === path).map((edit) => edit.value));
 }
 
+/**
+ * The saves of `path` since `mark` that reached the route: a field edit
+ * that names `path`, or a composition that changes the default-language
+ * text of `path`. A registered section's default-language text travels in
+ * a composition (#488). It throws when the route refused a composition.
+ *
+ * Use it only where no save can still come, such as in a locked editor.
+ * Elsewhere `savesOfPathSince` first makes a save the test can see.
+ */
+function savesSoFar(route: FakeRevisionsRoute, mark: number, path: string): number {
+  const counts = route.compositionCounts();
+  const saves = route
+    .bodies()
+    .map((edits, index) => ({ edits, composition: counts[index] }))
+    .slice(mark);
+  const refused = saves.find(({ composition }) => composition?.refused != null);
+  if (refused !== undefined) {
+    throw new Error(`the route refused a save's composition: ${JSON.stringify(refused.composition!.refused)}`);
+  }
+  return saves.filter(
+    ({ edits, composition }) =>
+      edits.some((edit) => edit.path === path) || composition?.paths.has(path) === true,
+  ).length;
+}
+
 function undoButton(host: HTMLElement): HTMLButtonElement {
   const button = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (candidate) => candidate.textContent?.trim() === "Undo",
@@ -431,7 +456,7 @@ describe.each([
 
       // One save: the keystroke. The empty text made none.
       expect(await savesOfPathSince(editor.host, route, language, mark, path, control)).toBe(1);
-      expect(savedValues(route, path).some(isBlank)).toBe(false);
+      expect(route.fieldRefusals()).toBe(0);
       expect(await recoveryHoldsBlank(workspaceId, path)).toBe(false);
       await clearContentEditorOutbox(workspaceId);
     });
@@ -512,10 +537,37 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("saves a valid canvas text of another section after the Owner leaves a refused side-panel text", async () => {
+    const { route, editor, workspaceId } = await open("later_other_section");
+    await selectInvitation(editor.host);
+    const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    const hero = await clickIntoCanvasText(editor.host, heroTitle);
+    await userEvent.keyboard("!");
+    const typed = hero.textContent ?? "";
+    expect(typed.endsWith("!")).toBe(true);
+    hero.blur();
+    await waitFor(
+      () => fieldText(route.stored(), heroTitle, language) === typed,
+      "the hero title to be saved",
+    );
+    expectNoReload(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
+    expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("keeps the refused text and the message while typing when another tab changes another text", async () => {
     const { route, editor, workspaceId } = await open("other_tab_other_text");
     await selectInvitation(editor.host);
     const otherNote = language === "en" ? "Another tab's note" : "La note d'un autre onglet";
+    const mark = route.bodies().length;
     const field = await clickInto(editor.host, invitationTitle);
     await emptyText();
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
@@ -526,6 +578,9 @@ describe.each([
     expect(document.activeElement).toBe(field);
     expect(changedMessage(editor.host, invitationTitle)).toBeNull();
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
@@ -590,6 +645,7 @@ describe.each([
     const { route, editor, workspaceId } = await open("conflict");
     await selectInvitation(editor.host);
     const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
     route.holdAnswers();
     route.refuseNextWithConflict();
     try {
@@ -608,7 +664,9 @@ describe.each([
       await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
       await waitFor(() => shown(editor.host, invitationTitle) === before, "the draft's title in the locked field");
       await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
-      expect(savedValues(route, invitationTitle)).toEqual([]);
+      // A locked editor sends no save, so this count is sure.
+      expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
+      expect(route.fieldRefusals()).toBe(0);
       expect(fieldText(route.stored(), invitationTitle, language)).toBe(before);
       expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     } finally {
@@ -622,6 +680,7 @@ describe.each([
     await selectInvitation(editor.host);
     // The answer of every save waits until the end of the test. So the
     // Owner's note is not saved when the other tab's note arrives.
+    const mark = route.bodies().length;
     route.holdAnswers();
     try {
       const bodiesBefore = route.bodies().length;
@@ -649,7 +708,8 @@ describe.each([
       await waitFor(() => shown(editor.host, invitationTitle) === otherTitle, "the draft's title in the locked field");
       await expectMessage(editor.host, invitationTitle, afterLeaving("", blankText));
       expect(changedMessage(editor.host, invitationTitle)?.textContent).toContain(changedElsewhere);
-      expect(savedValues(route, invitationTitle)).toEqual([]);
+      expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
+      expect(route.fieldRefusals()).toBe(0);
       expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     } finally {
       route.release();
@@ -702,6 +762,7 @@ describe.each([
     const { route, editor, workspaceId } = await open("undo");
     await selectInvitation(editor.host);
     const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
 
     await clickInto(editor.host, invitationTitle);
     await userEvent.keyboard("!");
@@ -720,7 +781,13 @@ describe.each([
       "the title after Undo to be saved",
     );
     expectNoReload(editor.host);
-    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    // Two saves: the keystroke, and Undo. The empty text made none. After
+    // Undo the editor is built again with no section selected, so the page
+    // field list shows the default control field (#490).
+    expect(await savesOfPathSince(editor.host, route, language, mark, invitationTitle)).toBe(2);
+    expect(route.fieldRefusals()).toBe(0);
+    await selectInvitation(editor.host);
+    expect(shown(editor.host, invitationTitle)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
@@ -748,6 +815,7 @@ describe.each([
     const { route, editor, workspaceId } = await open("select_other_section");
     await selectInvitation(editor.host);
     const before = shown(editor.host, invitationTitle)!;
+    const mark = route.bodies().length;
     await clickInto(editor.host, invitationTitle);
     await emptyText();
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
@@ -764,19 +832,25 @@ describe.each([
     await new Promise((resolve) => window.setTimeout(resolve, 100));
     expect(statusLine(editor.host)).toContain(message);
     expect(shown(editor.host, invitationTitle)).toBe(before);
+    // A keystroke in another field does not clear it either.
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, invitationTitle, invitationNote),
+    ).toBe(0);
+    expect(statusLine(editor.host)).toContain(message);
 
     // The next keystroke in that field ends it.
     await clickInto(editor.host, invitationTitle);
     await userEvent.keyboard("!");
     await waitFor(() => !statusLine(editor.host).includes(message), "the status line message to go");
-    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    expect(route.fieldRefusals()).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 
   it("names the field and quotes the text in the status line when the Owner leaves a refused text of only spaces by selecting another section", async () => {
-    const { editor, workspaceId } = await open("select_other_section_text");
+    const { route, editor, workspaceId } = await open("select_other_section_text");
     await selectProof(editor.host);
+    const mark = route.bodies().length;
     await clickInto(editor.host, proofAttribution);
     await emptyText();
     await userEvent.keyboard("  ");
@@ -786,7 +860,31 @@ describe.each([
     const message = inStatusLine("Attribution", "  ", blankText);
     await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
     expectNoReload(editor.host);
+    expect(
+      await savesOfPathSince(editor.host, route, language, mark, proofAttribution, invitationNote),
+    ).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, proofAttribution)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says nothing in the status line when the Owner removes the section that holds a refused text", async () => {
+    const { route, editor, workspaceId } = await open("remove_section");
+    await selectInvitation(editor.host);
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await userEvent.click(page.getByRole("button", { name: "Remove section" }));
+    await waitFor(
+      () => !homePage(route.stored()).sections.some(({ id }) => id === invitationId),
+      "the page without the invitation section to be saved",
+    );
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(statusLine(editor.host)).toEqual([]);
+    expect(announcements(inStatusLine("Title", "", blankText))).toHaveLength(0);
+    expectNoReload(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 });
@@ -821,15 +919,16 @@ describe("a side-panel web address the check refuses (#506)", () => {
     expectNoMessage(editor.host, invitationHref);
     const refusedAddress = (value: unknown) =>
       typeof value === "string" && !/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(value);
+    // The route checks each save. A refused address in a field edit or a
+    // composition would make it refuse the save.
     expect(await recoveryHolds(workspaceId, invitationHref, refusedAddress)).toBe(false);
-    expect(savedValues(route, invitationHref).some(refusedAddress)).toBe(false);
     expect(route.fieldRefusals()).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 });
 
 // On a phone the side panel is a sheet. Closing it hides the field, so the
-// status line says what was not saved (#506, Q4).
+// status line says what was not saved (#506).
 describe.each([
   { name: "English", language: "en" as const },
   { name: "French", language: "fr" as const },
@@ -867,6 +966,7 @@ describe.each([
 
   it("says in the status line which field did not save an empty text when the Owner taps outside the sheet", async () => {
     const { route, editor, workspaceId } = await openOnPhone("scrim");
+    const mark = route.bodies().length;
     await clickInto(editor.host, invitationTitle);
     await emptyText();
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
@@ -881,7 +981,9 @@ describe.each([
     const message = inStatusLine("Title", "", blankText);
     await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
     expectNoReload(editor.host);
-    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    // The Owner made no accepted change, so no save can come.
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+    expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
     expect(route.fieldRefusals()).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -889,6 +991,7 @@ describe.each([
 
   it("names the field and quotes the text in the status line when the Owner closes the sheet with Done", async () => {
     const { route, editor, workspaceId } = await openOnPhone("done");
+    const mark = route.bodies().length;
     await clickInto(editor.host, invitationTitle);
     await emptyText();
     await userEvent.keyboard(" ");
@@ -900,7 +1003,10 @@ describe.each([
     const message = inStatusLine("Title", " ", blankText);
     await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
     expectNoReload(editor.host);
-    expect(savedValues(route, invitationTitle).some(isBlank)).toBe(false);
+    // The Owner made no accepted change, so no save can come.
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+    expect(savesSoFar(route, mark, invitationTitle)).toBe(0);
+    expect(route.fieldRefusals()).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
