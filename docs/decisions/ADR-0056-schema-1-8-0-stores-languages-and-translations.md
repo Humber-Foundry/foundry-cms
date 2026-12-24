@@ -88,6 +88,14 @@ for their nested items (`remapPageSectionNestedIds`). One function,
 - A new registered section, a page copy and a save from the visual editor use
   the same rule. The editor keeps the id an item was submitted with, so a
   reordered card keeps its id.
+- Note (#506): an item that the Owner makes in the visual editor's side
+  panel ("Add item", or "Duplicate") gets its id when it is made, before the
+  editor holds it. The id is `<sectionId>_item_r` and 16 random lowercase hex
+  characters. The letter `r` keeps it apart from every numbered id, and an
+  id is never used again. So a new item cannot take the id of a deleted
+  item whose translations are still in the draft. The rule above keeps this
+  id, because it is well formed. It applies only to arrays whose items do
+  not declare their own `id`.
 
 The validator and the component registry require the id. The renderer never
 draws it, so an upgraded page renders the same HTML.

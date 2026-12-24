@@ -47,6 +47,11 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { canvasTextRefusal } from "../src/canvas-text-refusal";
 import { panelTextErrorKey, panelTextPath } from "../src/panel-text-path";
+import {
+  hasImplicitItemId,
+  registeredFieldOf,
+  withNewListItemIds,
+} from "../src/new-list-item-ids";
 import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
   fieldCannotStoreTextMessage,
@@ -302,6 +307,54 @@ function PanelTextField({
       )}
     </TranslatableTextHolder>
   );
+}
+
+/**
+ * A list field of the selected section, in the side panel (#506). Puck's own
+ * list field sends each change of the list with the `onChange` of its props:
+ * "Add item", "Duplicate", "Delete", a reorder, and a change of a text inside
+ * an item. The field gets a checked `onChange` in its place.
+ *
+ * In a registered section, an item of a list whose items get an id that the
+ * list does not declare gets its own id here, before the list goes to Puck:
+ * an item with no id, or with an id that an earlier item already has. So the
+ * canvas draws the item with its id, and the save stores the same id. A list
+ * with every id present and different goes to Puck unchanged.
+ */
+function PanelListField({
+  name,
+  onChange,
+  children,
+}: {
+  name: string;
+  onChange?(value: unknown, ui?: unknown): void;
+  children: ReactNode;
+}) {
+  const { page } = useContext(CanvasText);
+  const selectedItem = useVisualPuck((state) => state.selectedItem);
+  const registration =
+    selectedItem === null || selectedItem === undefined
+      ? undefined
+      : installedPageComponentRegistry.components[selectedItem.type];
+  const props = selectedItem?.props as Record<string, unknown> | undefined;
+  const field =
+    registration === undefined ? undefined : registeredFieldOf(registration.fields, name);
+  if (
+    onChange === undefined ||
+    selectedItem === null ||
+    selectedItem === undefined ||
+    props?.type !== "registered" ||
+    !hasImplicitItemId(field) ||
+    !isValidElement<{ onChange?(value: unknown, ui?: unknown): void }>(children)
+  ) {
+    return <>{children}</>;
+  }
+  // The id the section is stored under, as the canvas and the save name it.
+  const sectionId = asRegisteredPageSection(selectedItem.type, props, page?.id ?? "").id;
+  return cloneElement(children, {
+    onChange: (value: unknown, ui?: unknown) =>
+      onChange(withNewListItemIds(sectionId, field, value), ui),
+  });
 }
 
 /**
@@ -935,10 +988,11 @@ const ignoreSectionAdded = () => undefined;
 const noMissingPaths: ReadonlySet<string> = new Set();
 /**
  * Every plain text field in the side panel shows its translation state, the
- * same way a text on the canvas does (spec #291 section 4.2).
+ * same way a text on the canvas does (spec #291 section 4.2). A list item
+ * that the Owner makes in the side panel gets its own id (#506).
  */
 const panelFieldOverrides = {
-  fieldTypes: { text: PanelTextField, textarea: PanelTextField },
+  fieldTypes: { text: PanelTextField, textarea: PanelTextField, array: PanelListField },
   iframe: CanvasFrame,
 };
 const hiddenField = Object.freeze({
