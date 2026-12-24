@@ -345,6 +345,68 @@ async function waitForRecordWith(workspaceId: string, text: string) {
   throw new Error(`timed out waiting for "${text}" in browser recovery storage`);
 }
 
+/**
+ * How long one named wait of the #516 recovery tests waits before it fails.
+ * It is well inside each test's own 15 s limit.
+ */
+const recoveryWaitLimitMs = 4_000;
+
+/**
+ * Checks `check` every 20 ms and stops at `recoveryWaitLimitMs`. It notes
+ * the time of a wait that passes.
+ */
+async function waitWithinLimit(
+  annotate: (message: string) => Promise<unknown>,
+  check: () => boolean | Promise<boolean>,
+  what: string,
+): Promise<void> {
+  const start = performance.now();
+  while (performance.now() - start < recoveryWaitLimitMs) {
+    if (await check()) {
+      await annotate(`${what}: passed after ${Math.round(performance.now() - start)} ms`);
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out after ${recoveryWaitLimitMs} ms waiting for ${what}`);
+}
+
+/**
+ * Closes the first editor of a test after its save reached the hanging
+ * route, and waits until its tab lock is free. Each fake route replaces the
+ * global `fetch`. A save that is still writing its record when the editor
+ * closes would send its request to the next route, which a closed page
+ * never does. And a second editor that reads while the first editor's lock
+ * is held does not take the first editor's record (#516).
+ */
+async function closeAfterSaveReachedHangingRoute(
+  annotate: (message: string) => Promise<unknown>,
+  workspaceId: string,
+  entry: Mounted,
+  hangingRoute: Readonly<{ saves: ReadonlyArray<SaveBody> }>,
+): Promise<void> {
+  await waitWithinLimit(
+    annotate,
+    () => hangingRoute.saves.length === 1,
+    "the first editor's save has reached the hanging route",
+  );
+  const scoped = (await listContentEditorOutboxRecords(workspaceId)).filter(
+    ({ workspaceId: id }) => id.startsWith(`${workspaceId}::`),
+  );
+  expect(scoped.length, "the first editor's scoped record (before the unmount)").toBe(1);
+  const tabId = scoped[0]!.workspaceId.slice(`${workspaceId}::`.length);
+  const lockName = `foundry-cms:content-editor:${workspaceId}:scope:${tabId}`;
+  const lockHeld = async () =>
+    ((await navigator.locks.query()).held ?? []).some(({ name }) => name === lockName);
+  expect(await lockHeld(), "the first editor's lock is held (before the unmount)").toBe(true);
+  unmount(entry);
+  await waitWithinLimit(
+    annotate,
+    async () => !(await lockHeld()),
+    "the first editor's lock is free (after the first load)",
+  );
+}
+
 /** The conflict row for the newsletter title, if the editor shows one. */
 function titleConflict(host: HTMLElement): HTMLLIElement | undefined {
   return [
@@ -465,18 +527,18 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("restores the owner's title after a crash before the save, with no other tab", async () => {
+  it("restores the owner's title after a crash before the save, with no other tab", async ({ annotate }) => {
     const workspaceId = `workspace_registered_crash_${suffix}`;
     await clearContentEditorOutbox(workspaceId);
     const startDraft = startSite(french);
 
     // The save never answers: the tab closes with the owner's title unsaved.
-    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const hangingRoute = fakeRevisionsRoute(startDraft, 2, { hang: true });
     const first = mount(workspaceId, startDraft, 2);
     await enterEditMode(first.host);
     await typeTitle(first.host, ownerTitle);
     await waitForRecordWith(workspaceId, ownerTitle);
-    unmount(first);
+    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, hangingRoute);
     vi.unstubAllGlobals();
 
     // Reopen the same stored draft.
@@ -645,17 +707,17 @@ describe("recovering French text of a registered section (#343)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("restores the owner's French title after a crash before the save", async () => {
+  it("restores the owner's French title after a crash before the save", async ({ annotate }) => {
     const workspaceId = "workspace_registered_crash_french";
     await clearContentEditorOutbox(workspaceId);
     const startDraft = startSite(true);
 
-    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const hangingRoute = fakeRevisionsRoute(startDraft, 2, { hang: true });
     const first = mount(workspaceId, startDraft, 2, undefined, "fr");
     await enterEditMode(first.host);
     await typeTitle(first.host, ownerFrench);
     await waitForRecordWith(workspaceId, ownerFrench);
-    unmount(first);
+    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, hangingRoute);
     vi.unstubAllGlobals();
 
     const route = fakeRevisionsRoute(startDraft, 2);
@@ -933,17 +995,12 @@ describe("'Use my value' with an empty recovered page name (#487)", () => {
  * record. The other edits come back, and the body says that it was not
  * saved.
  */
-/**
- * How long one wait of the #516 recovery test waits before it fails with
- * what the page held. It is well inside the test's own 15 s limit.
- */
-const recoveryWaitLimitMs = 4_000;
 
 describe.each([
   { languageName: "English", language: undefined },
   { languageName: "French", language: "fr" },
 ])("a recovery record with an empty call to action body, in $languageName (#516)", ({ language }) => {
-  it("opens the editor with the other edit, says the empty body was not saved, and opens again after a second reload", async () => {
+  it("opens the editor with the other edit, says the empty body was not saved, and opens again after a second reload", async ({ annotate }) => {
     const workspaceId = `workspace_registered_blank_body_${language ?? "en"}`;
     await clearContentEditorOutbox(workspaceId);
     const english = installedSiteDefinition;
@@ -1029,10 +1086,11 @@ describe.each([
       const start = performance.now();
       while (performance.now() - start < recoveryWaitLimitMs) {
         if (await check()) {
-          console.log(
+          const passed =
             `[#516 R1 ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms ` +
-              `(${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount)`,
-          );
+            `(${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount)`;
+          console.log(passed);
+          await annotate(passed);
           return;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 20));
@@ -1124,7 +1182,7 @@ describe.each([
 
     // The second load opens the editor too, with the other edit, and the
     // message does not come back.
-    unmount(first);
+    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, firstRoute);
     const secondRoute = fakeRevisionsRoute(startDraft, 2);
     const secondMountedAt = performance.now();
     const second = mount(workspaceId, startDraft, 2, undefined, language);
