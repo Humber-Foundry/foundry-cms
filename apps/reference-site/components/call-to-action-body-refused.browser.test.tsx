@@ -423,7 +423,14 @@ describe.each([
       await typeKeyByKey(newWords, (sofar) => {
         expect(field.textContent).toBe(sofar);
       });
-      await waitFor(() => describedBy(field) === "", "the message to clear");
+      // With no message, only the call to action's title describes the body,
+      // and the message element is gone.
+      await waitFor(
+        () =>
+          field.getAttribute("aria-describedby") === `${ctaId}_title` &&
+          canvasOf(editor.host).getElementById(`${ctaId}-rendered-body-refused`) === null,
+        "the message to clear",
+      );
       expect(field.getAttribute("aria-invalid")).toBe("false");
       await waitFor(() => storedBody(route).includes(newWords), "the new words to be saved");
       expect(route.fieldRefusals()).toBe(0);
