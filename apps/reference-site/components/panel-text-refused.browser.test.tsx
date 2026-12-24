@@ -530,7 +530,22 @@ describe.each([
     // The number of saves depends on the gaps between keys: a gap longer
     // than the autosave delay saves the text typed so far (#531). So the
     // test checks the saved values, not their number.
-    const saves = savesOfPathDetails(route, mark, invitationTitle).map((save) => ({
+    // A save of the title is a request that changes the title. A request that
+    // repeats an earlier save of the title exactly is a save of the title
+    // too. The route does not count it, because it changes nothing, but the
+    // title is saved again. A request that carries the same title because
+    // another field changed is not a repeat: what it carries is different.
+    const changedTitle = savesOfPathDetails(route, mark, invitationTitle);
+    const sent = route.sentBodies().map((body) => JSON.stringify(body));
+    const titleSaves: Array<(typeof changedTitle)[number] & { repeats?: number }> = [];
+    for (let index = mark; index < sent.length; index += 1) {
+      const changed = changedTitle.find(({ save }) => save === index);
+      const repeated = titleSaves.find(({ save }) => sent[save] === sent[index]);
+      if (changed !== undefined) titleSaves.push(changed);
+      else if (repeated !== undefined)
+        titleSaves.push({ ...repeated, save: index, ms: route.arrivedAt()[index], repeats: repeated.save });
+    }
+    const saves = titleSaves.map((save) => ({
       ...save,
       msAfterEachInput: typing.inputs.map(({ ms }) => (save.ms === undefined ? null : save.ms - ms)),
     }));
