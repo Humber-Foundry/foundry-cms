@@ -26,6 +26,7 @@ import {
   type CompositionCount,
   type FakeSaveBody,
 } from "./fake-revision-save";
+import { waitFor } from "./wait-for";
 import { waitForSavesInFlight } from "./wait-for-saves-in-flight";
 
 /**
@@ -118,6 +119,11 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   let revision = 2;
   // The body of every save that reached the route, in order.
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
+  // For each save in `bodies`, at the same index: what the request carried,
+  // as it was sent: its field edits, page compositions and cleared
+  // translations. A test can compare two requests with it, whatever the
+  // stored draft was (#531).
+  const sentBodies: Array<FakeSaveBody> = [];
   // For each save in `bodies`, at the same index: when it reached the
   // route, in milliseconds since the page loaded (`performance.now()`).
   const arrivedAt: number[] = [];
@@ -159,6 +165,13 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
+        sentBodies.push({
+          edits: body.edits,
+          ...(body.compositions === undefined ? {} : { compositions: body.compositions }),
+          ...(body.clearedTranslations === undefined
+            ? {}
+            : { clearedTranslations: body.clearedTranslations }),
+        });
         arrivedAt.push(Math.round(performance.now()));
         arrivedCounts.push(
           countCompositions(stored, body, applySaveCompositions(stored, body, registry), registry),
@@ -204,6 +217,11 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
     stored: () => stored,
     /** The edits of every save that reached the route, in order. */
     bodies: () => bodies,
+    /**
+     * For each save in `bodies`, at the same index: what the request carried,
+     * as it was sent. It does not depend on the stored draft.
+     */
+    sentBodies: () => sentBodies,
     /**
      * For each save in `bodies`, at the same index: the field paths whose
      * default-language text its compositions change, or the errors when the
@@ -312,13 +330,7 @@ export async function unmountAll(): Promise<void> {
   await waitForSavesInFlight();
 }
 
-export async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let index = 0; index < 250; index += 1) {
-    if (check()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+export { waitFor };
 
 export function inField<T extends HTMLElement>(
   host: HTMLElement,

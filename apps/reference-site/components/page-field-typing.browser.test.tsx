@@ -22,6 +22,7 @@ import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { clickRichText } from "../src/test-support/rich-text-focus";
 import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
 
 /**
@@ -408,10 +409,12 @@ function canvasHeroTitle(host: HTMLElement): HTMLElement | null {
  * Puts the caret at the end of a control's text, the same way for every
  * control: select all, then a right arrow, which leaves the caret at the
  * end. (The End key is not used: on macOS it did not move the caret to the
- * end in these runs.)
+ * end in these runs.) In the rich-text body the keys wait until the editor
+ * has taken the click (#505).
  */
 async function caretAtEnd(control: HTMLElement): Promise<void> {
-  await userEvent.click(control);
+  if (control.classList.contains("ProseMirror")) await clickRichText(control);
+  else await userEvent.click(control);
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{ArrowRight}");
   await waitFor(() => caretIsAtEnd(control), "the caret at the end of the field, before the first key");
 }
