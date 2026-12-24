@@ -5352,6 +5352,41 @@ describe("MCP refusals in plain words", () => {
       latestRevision: 1,
     });
   });
+
+  // The editor's field check refuses a blank required English text (#487).
+  // The content patch keeps its own answer: the batch save refuses the
+  // whole patch, the MCP error is the general validation sentence
+  // (mcp-read.ts), and the draft does not change.
+  it("refuses a blank English site name in a content patch, with the other edit in it", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope]);
+    const workspaceId = await open(fixtureValue, "open-blank-name-0001");
+    const footer = `${referenceSiteDefinition.site.id}.footer`;
+
+    await expect(
+      fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-blank-name-0001",
+          operations: [
+            { op: "set", field: siteName, value: "" },
+            { op: "set", field: footer, value: "A new footer" },
+          ] as never,
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      message: "The draft command failed validation.",
+    });
+    const kept = await fixtureValue.workspaces
+      .get(workspaceId)!
+      .queries.getCurrent();
+    expect(kept.revision).toBe(0);
+    expect(kept.definition.site.name).toBe(referenceSiteDefinition.site.name);
+    expect(kept.definition.site.footer).toBe(referenceSiteDefinition.site.footer);
+  });
 });
 
 describe("an MCP write on a stored draft in the pre-1.7.0 home shape (#481)", () => {
