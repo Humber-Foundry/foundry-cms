@@ -96,7 +96,7 @@ export async function DashboardWorkspacePage({
         <ContentDraftRecovery
           csrfToken={mutationToken}
           staleRecovery={staleRecovery}
-          preservedRevision={preservedRevisionOf(contentRevision)}
+          preservedRevision={preservedRevisionOf(dashboardWorkspace)}
           durableRecoveryEdits={schemaRecovery}
           reason={recoveryReasonOf(dashboardWorkspace)}
         />

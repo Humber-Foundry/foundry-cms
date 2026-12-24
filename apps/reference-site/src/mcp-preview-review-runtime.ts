@@ -12,6 +12,7 @@ import { installedPageComponentRegistry } from "../foundry/page-components";
 import { loadContentRevisionApplication } from "./content-revision-runtime";
 import { loadHumanAccessEnvironment } from "./human-access-environment";
 import { mcpConnectionDisplayName } from "./mcp-connection-display";
+import { isStoredDraftShapeReadable } from "./stored-draft-read";
 
 import { previewsWaitingForReviewQuery } from "./mcp-preview-review-limits";
 
@@ -118,6 +119,9 @@ export async function loadMcpPreviewForHuman(input: {
   if (
     revision === null ||
     !(await application.queries.isRevisionCurrent(revision)) ||
+    // A revision in the installed schema with the wrong shape cannot be
+    // reviewed. It is a missing preview, as any other unusable one (#493).
+    !isStoredDraftShapeReadable(revision.definition) ||
     (await createCanonicalPreviewArtifactHash(revision)) !== row.artifact_hash
   ) {
     return null;

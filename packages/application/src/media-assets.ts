@@ -197,15 +197,20 @@ export const isMediaAssetReferencedError = brandErrorClass(
 export type MediaAssetUsage = Readonly<
   | { kind: "published" }
   | { kind: "draft"; workspaceId?: ContentWorkspaceId; owner?: "you" | "another_member" }
+  // A draft the delete check cannot read counts as using every photo, so a
+  // photo is never deleted because a draft could not be read (#493). It
+  // carries no workspace id.
+  | { kind: "unreadable_draft"; owner?: "you" | "another_member" }
   | { kind: "occurrence"; workspaceId?: ContentWorkspaceId; occurrenceId?: MediaOccurrenceId }
 >;
 
 function publicMediaUsages(usages: ReadonlyArray<MediaAssetUsage>): ReadonlyArray<MediaAssetUsage> {
   const categories = new Map<string, MediaAssetUsage>();
   for (const usage of usages) {
-    const safe: MediaAssetUsage = usage.kind === "draft"
-      ? { kind: "draft", ...(usage.owner === undefined ? {} : { owner: usage.owner }) }
-      : { kind: usage.kind };
+    const safe: MediaAssetUsage =
+      usage.kind === "draft" || usage.kind === "unreadable_draft"
+        ? { kind: usage.kind, ...(usage.owner === undefined ? {} : { owner: usage.owner }) }
+        : { kind: usage.kind };
     categories.set(JSON.stringify(safe), safe);
   }
   return [...categories.values()];
