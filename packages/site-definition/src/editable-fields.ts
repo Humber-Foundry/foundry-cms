@@ -51,7 +51,10 @@ import {
   homePageSlug,
   pageFieldPath,
 } from "./pages";
-import { pageSlugRefusal } from "./page-lifecycle";
+import {
+  pageSlugSiteRefusal,
+  pageSlugValueRefusal,
+} from "./page-lifecycle";
 import { projectedItemIdPattern } from "./site-definition-projection.mjs";
 import type {
   PageComponentField,
@@ -577,6 +580,13 @@ type EditableFieldBinding = Readonly<{
    */
   validate?(value: string): string | null;
   /**
+   * A rule that compares the value with the rest of the site. It is judged
+   * on a draft that holds every edit of the batch, so two edits that fit
+   * only together are both accepted (#525). `language` is the language of
+   * the edit, absent for the default language.
+   */
+  siteRule?(draft: SiteDefinition, value: string, language?: string): string | null;
+  /**
    * The sentence to show when the field's write step stores an empty text
    * for a typed text that holds a letter or a number (#485). Without it,
    * the owner reads the generic sentence.
@@ -608,6 +618,7 @@ type EditableFieldBindingInput = Readonly<{
   siteHrefTargets?: EditableSiteFieldBase["siteHrefTargets"];
   blogPostId?: BlogPostId;
   validate?(value: string): string | null;
+  siteRule?(draft: SiteDefinition, value: string, language?: string): string | null;
   emptiedReason?: string;
   write(definition: MutableSiteDefinition, value: string): void;
 }>;
@@ -635,6 +646,7 @@ function fieldBinding({
   siteHrefTargets,
   blogPostId,
   validate,
+  siteRule,
   emptiedReason,
   write,
 }: EditableFieldBindingInput &
@@ -659,6 +671,7 @@ function fieldBinding({
     } as EditableSiteField,
     ...(blogPostId === undefined ? {} : { blogPostId }),
     ...(validate === undefined ? {} : { validate }),
+    ...(siteRule === undefined ? {} : { siteRule }),
     ...(emptiedReason === undefined ? {} : { emptiedReason }),
     write,
   };
@@ -1313,7 +1326,13 @@ function buildEditableFieldBindings(
           page.slug === homePageSlug
             ? "The home page always sits at the top of the site."
             : "Visitors reach this page at this address. If the page is already on your site, changing this stops the old address working.",
-        validate: (value) => pageSlugRefusal(definition, value.trim(), page.id),
+        // The rules for the value alone run on each edit. The rules that
+        // compare it with the other pages run on the draft with every edit
+        // of the batch, so two pages can swap addresses in one save (#525).
+        validate: (value) =>
+          pageSlugValueRefusal(definition, value.trim(), page.id),
+        siteRule: (draft, value, language) =>
+          pageSlugSiteRefusal(draft, value.trim(), page.id, language),
         write: (draft, value) => {
           draft.pages[pageIndex]!.slug = value.trim();
         },
@@ -2251,6 +2270,12 @@ function checkedFieldEditOutcome(
 ): FieldEditOutcome {
   const outcome = fieldEditStepOutcome(definition, edit, pageComponents);
   if (outcome.definition === null) return outcome;
+  const siteRule = editableFieldBindings(definition, pageComponents).find(
+    ({ field }) => field.path === edit.path,
+  )?.siteRule;
+  const siteRefusal =
+    siteRule?.(outcome.definition, edit.value, edit.language) ?? null;
+  if (siteRefusal !== null) return { definition: null, refusal: siteRefusal };
   if (!passesFinalCheckOnce(definition, pageComponents)) return outcome;
   if (
     !passesFinalCheck(
@@ -2448,6 +2473,29 @@ export function applySiteDefinitionEdits(
   }
   if (Object.keys(duplicateSlugErrors).length > 0) {
     return { ok: false, errors: duplicateSlugErrors };
+  }
+  // The rules that compare a value with the rest of the site are judged on
+  // the draft with every edit of the batch (#525). Only the last edit of a
+  // field in a language is in the draft, so only that edit is judged.
+  const siteErrors = Object.create(null) as Record<string, string>;
+  const judged = new Set<string>();
+  for (const edit of [...edits].reverse()) {
+    const language = isTranslationEdit(definition, edit)
+      ? edit.language
+      : undefined;
+    const key = JSON.stringify([edit.path, language ?? null]);
+    if (judged.has(key)) continue;
+    judged.add(key);
+    if (siteErrors[edit.path] !== undefined) continue;
+    const siteRefusal =
+      bindings
+        .get(edit.path)
+        ?.siteRule?.(draft as unknown as SiteDefinition, edit.value, language) ??
+      null;
+    if (siteRefusal !== null) siteErrors[edit.path] = siteRefusal;
+  }
+  if (Object.keys(siteErrors).length > 0) {
+    return { ok: false, errors: siteErrors };
   }
   requireUniqueSiteFieldPaths(
     draft as unknown as SiteDefinition,

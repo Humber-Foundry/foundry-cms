@@ -17,7 +17,6 @@ import {
 } from "./component-composition";
 import {
   findPageById,
-  findPageBySlug,
   homePageSlug,
   pageMediaOccurrenceId,
   pageMediaSlots,
@@ -27,7 +26,14 @@ import {
 import { findPageHrefReferences, parseSiteHref } from "./site-href";
 import { pagePath } from "./seo";
 import { designContract } from "./design-tokens";
-import { withSectionHiddenIn } from "./languages";
+import { blogWordPageClash } from "./blog-words";
+import { languageName } from "./language-settings";
+import {
+  isShownInLanguage,
+  pageSlugInLanguage,
+  usesLanguageAddresses,
+  withSectionHiddenIn,
+} from "./languages";
 
 /**
  * Why a page operation was refused.
@@ -165,10 +171,29 @@ const pageSlugShape = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
  * `pageId` names the page the address is for, or `null` when the page does not
  * exist yet. This is the one place the page address rules are written as
  * sentences. The editable "Web address" field, the create operation and the
- * rename operation all call it, so an owner reads the same refusal wherever
+ * rename operation all read them, so an owner reads the same refusal wherever
  * they type the address.
+ *
+ * It is the rules for the value alone (`pageSlugValueRefusal`), then the
+ * rules that compare it with the rest of the site (`pageSlugSiteRefusal`).
  */
 export function pageSlugRefusal(
+  definition: SiteDefinition,
+  slug: string,
+  pageId: string | null,
+): string | null {
+  return (
+    pageSlugValueRefusal(definition, slug, pageId) ??
+    pageSlugSiteRefusal(definition, slug, pageId)
+  );
+}
+
+/**
+ * Why this web address cannot be used by its value alone, or `null` when it
+ * can: the home page, the length, the shape and the reserved words (#525).
+ * A field checks these on each edit, in any order of edits.
+ */
+export function pageSlugValueRefusal(
   definition: SiteDefinition,
   slug: string,
   pageId: string | null,
@@ -193,9 +218,69 @@ export function pageSlugRefusal(
   if ((reservedPageSlugs as ReadonlyArray<string>).includes(slug)) {
     return `The site already uses /${slug} for something else. Choose another web address.`;
   }
-  const taken = findPageBySlug(definition, slug);
-  if (taken !== undefined && taken.id !== pageId) {
-    return `Another page already sits at /${slug}.`;
+  return null;
+}
+
+/**
+ * Why this web address cannot be used beside the rest of the site, or
+ * `null` when it can (#525): another page at the same address, the blog's
+ * word, or a language tag. Each page's address is read from `definition` in
+ * each language, and the page itself is left out. So the answer is right on
+ * a draft that already holds the edit, and on a stored draft for a page that
+ * does not exist yet.
+ *
+ * `language` is the language of the edit. An address in another language
+ * than the default is compared with that language's addresses. A
+ * default-language address is compared with the default addresses, and with
+ * each other language in which the page has no address of its own, because
+ * there the page uses the default address.
+ *
+ * A save judges these rules on its draft with every edit of the batch, so
+ * two pages can swap addresses in one save.
+ */
+export function pageSlugSiteRefusal(
+  definition: SiteDefinition,
+  slug: string,
+  pageId: string | null,
+  language?: string,
+): string | null {
+  if (slug === homePageSlug) return null;
+  const { languages } = definition.site;
+  const page = pageId === null ? undefined : findPageById(definition, pageId);
+  const editLanguage = language ?? languages.default;
+  const compared =
+    editLanguage !== languages.default
+      ? [editLanguage]
+      : languages.available.filter(
+          (other) =>
+            other === languages.default ||
+            page === undefined ||
+            page.translations?.[other]?.[`${page.id}.slug`] === undefined,
+        );
+  const inLanguage = (other: string) =>
+    other === languages.default ? "" : ` in ${languageName(other)}`;
+  if (
+    usesLanguageAddresses(definition) &&
+    languages.available.some((tag) => tag.toLowerCase() === slug)
+  ) {
+    return `The site already uses /${slug} for a language. Choose another web address.`;
+  }
+  const blogClash = blogWordPageClash(definition, (other) =>
+    compared.includes(other) &&
+    (page === undefined || isShownInLanguage(page, other))
+      ? new Set([slug])
+      : new Set(),
+  );
+  if (blogClash !== null) {
+    return `The blog already uses /${slug} in ${languageName(blogClash.language)}. Choose another web address.`;
+  }
+  for (const other of compared) {
+    const taken = definition.pages.some(
+      (candidate) =>
+        candidate.id !== pageId &&
+        pageSlugInLanguage(definition, candidate, other) === slug,
+    );
+    if (taken) return `Another page already sits at /${slug}${inLanguage(other)}.`;
   }
   return null;
 }
