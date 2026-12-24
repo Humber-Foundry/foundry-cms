@@ -7,6 +7,7 @@ import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   canvasCannotStoreTextMessage,
   canvasRefusedAfterLeavingMessage,
+  canvasRefusedRichTextAfterLeavingMessage,
   canvasRefusedWhileTypingMessage,
   fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
@@ -132,6 +133,33 @@ describe("the message for a refused rich text (#516)", () => {
     },
   ])("after leaving $name", ({ value, expected }) => {
     expect(refusedRichTextAfterLeavingMessage(refusedRichText(value, reason))).toBe(expected);
+  });
+});
+
+/**
+ * The same refused rich texts on the canvas (#516). A text with a picture
+ * and no words has its own sentence.
+ */
+describe("the canvas message for a refused rich text (#516)", () => {
+  it.each([
+    {
+      name: "an empty rich text",
+      value: richText([]),
+      canvas: "Not saved: the text was empty. Enter at least one visible character.",
+    },
+    {
+      name: "a picture and no words",
+      value: richText([picture, paragraph("")]),
+      canvas:
+        "Not saved: the text had a picture but no words. Enter at least one visible character.",
+    },
+    {
+      name: "two paragraphs of words",
+      value: richText([paragraph("First"), paragraph("second")]),
+      canvas: "Not saved: “First second”. Enter at least one visible character.",
+    },
+  ])("after leaving $name", ({ value, canvas }) => {
+    expect(canvasRefusedRichTextAfterLeavingMessage(refusedRichText(value, reason))).toBe(canvas);
   });
 });
 

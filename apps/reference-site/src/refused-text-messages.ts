@@ -122,3 +122,15 @@ export function canvasRefusedAfterLeavingMessage({ text, reason }: RefusedText):
     ? `Not saved: the text was empty. ${reason}`
     : `Not saved: “${text}”. ${reason}`;
 }
+
+/**
+ * The message after the Owner left a canvas rich text with a text the check
+ * refused (#516). A text with a picture and no words has its own sentence,
+ * because "the text was empty" would be false.
+ */
+export function canvasRefusedRichTextAfterLeavingMessage(left: RefusedRichText): string {
+  if (left.words === "" && left.hasPicture) {
+    return `Not saved: the text had a picture but no words. ${left.reason}`;
+  }
+  return canvasRefusedAfterLeavingMessage({ text: left.words, reason: left.reason });
+}

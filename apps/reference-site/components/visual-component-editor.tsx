@@ -57,9 +57,12 @@ import {
 } from "../src/new-list-item-ids";
 import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
+  canvasRefusedRichTextAfterLeavingMessage,
+  canvasRefusedWhileTypingMessage,
   fieldCannotStoreTextMessage,
   refusedAfterLeavingMessage,
   refusedInFieldStatusMessage,
+  refusedRichText,
   refusedWhileTypingMessage,
   type RefusedText,
 } from "../src/refused-text-messages";
@@ -84,7 +87,7 @@ import type {
   InlineTextRenderer,
   MissingTranslationTextRenderer,
 } from "../foundry/page-component-renderers";
-import { RichTextEditor } from "./rich-text-editor";
+import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
 import { SiteSection } from "./site-renderer";
 import {
   asRegisteredPageSection,
@@ -1057,6 +1060,19 @@ function RenderedCallToActionSection({
   const textProps = useCanvasTextProps(section);
   const bodyText = textProps("body");
   const portalRef = useRef<HTMLDivElement>(null);
+  // A body that the section's check refused (#516). It is not sent to Puck,
+  // so the canvas never draws a section that fails its check. The body says
+  // why with the canvas sentences (#488), and a lock counts as leaving.
+  const [bodyRefusal, setBodyRefusal] = useState<RichTextRefusal | null>(null);
+  const bodyMessageId = `${section.id}-rendered-body-refused`;
+  const bodyMessage =
+    bodyRefusal === null
+      ? undefined
+      : bodyRefusal.state === "typing"
+        ? canvasRefusedWhileTypingMessage(bodyRefusal.reason)
+        : canvasRefusedRichTextAfterLeavingMessage(
+            refusedRichText(bodyRefusal.value, bodyRefusal.reason),
+          );
 
   useEffect(() => {
     if (portalRef.current === null) return;
@@ -1158,30 +1174,51 @@ function RenderedCallToActionSection({
                 // so `disabled` can be out of date. The lock also comes from
                 // the canvas context, which every lock change reaches (#462).
                 disabled={disabled || bodyText.lock.locked}
-                invalid={false}
-                describedBy={`${section.id}_title`}
+                invalid={bodyMessage !== undefined}
+                describedBy={
+                  bodyMessage === undefined
+                    ? `${section.id}_title`
+                    : `${section.id}_title ${bodyMessageId}`
+                }
                 label="Body"
                 onChange={(nextValue) => {
                   const selector = getSelectorForId(section.id);
                   if (selector === undefined) return;
+                  const nextSection: CallToActionSection = {
+                    ...section,
+                    body: parseSerializedRichTextDocument(nextValue),
+                  };
+                  // The section's own check, the same one the save makes. A
+                  // refused body is not sent (#516).
+                  const refused = canvasTextRefusal(
+                    installedPageComponentRegistry.validate(nextSection),
+                    `${section.id}.body`,
+                  );
+                  if (refused !== null) return { refused };
                   dispatch({
                     type: "replace",
                     destinationIndex: selector.index,
                     destinationZone: selector.zone,
-                    data: {
-                      type: "callToAction",
-                      props: {
-                        ...section,
-                        body: parseSerializedRichTextDocument(nextValue),
-                      },
-                    },
+                    data: { type: "callToAction", props: { ...nextSection } },
                     recordHistory: true,
                   });
+                  return { stored: nextValue };
                 }}
                 onValidationChange={(invalid) =>
                   onValidationChange(`${section.id}.body.rendered`, invalid)
                 }
+                onRefusalChange={setBodyRefusal}
               />
+              <FieldAnnouncer text={bodyMessage ?? ""} />
+              {bodyMessage === undefined ? null : (
+                <small
+                  id={bodyMessageId}
+                  className="canvas-text-refused"
+                  data-refused-text=""
+                >
+                  {bodyMessage}
+                </small>
+              )}
             </div>
           </TranslatableTextHolder>
         }
