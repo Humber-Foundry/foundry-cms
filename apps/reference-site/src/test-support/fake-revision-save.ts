@@ -59,25 +59,39 @@ export function applySaveCompositions(
 }
 
 /**
- * The field paths whose default-language text a save's compositions change,
- * compared with the stored draft just before the save. A composition carries
- * the whole page, so a path it carries with the same text is not in the set.
- * Translations are not compared: a save sends them as field edits.
+ * What a save's compositions do to the stored draft, for a save count.
+ *
+ * `paths` holds the field paths whose default-language text the compositions
+ * change, compared with the stored draft just before the save. A composition
+ * carries the whole page, so a path it carries with the same text is not in
+ * the set. Translations are not compared: a save sends them as field edits.
+ *
+ * `refused` holds the errors when the compositions cannot be applied. Such a
+ * save must never count as "no save of this path": the refused composition
+ * may hold the very text a test counts (#488).
  */
-export function pathsChangedByCompositions(
+export type CompositionCount = Readonly<{
+  paths: ReadonlySet<string>;
+  refused: Readonly<Record<string, string>> | null;
+}>;
+
+export function countCompositions(
   stored: SiteDefinition,
   body: FakeSaveBody,
   registry: PageComponentRegistry,
-): ReadonlySet<string> {
-  if ((body.compositions ?? []).length === 0) return new Set();
+): CompositionCount {
+  if ((body.compositions ?? []).length === 0) return { paths: new Set(), refused: null };
   const composed = applySaveCompositions(stored, { edits: [], compositions: body.compositions }, registry);
-  if (!composed.ok) return new Set();
+  if (!composed.ok) return { paths: new Set(), refused: composed.errors };
   const before = new Map(
     listEditableSiteFields(stored, registry).map((field) => [field.path, field.value]),
   );
-  return new Set(
-    listEditableSiteFields(composed.definition, registry)
-      .filter((field) => before.get(field.path) !== field.value)
-      .map((field) => field.path),
-  );
+  return {
+    paths: new Set(
+      listEditableSiteFields(composed.definition, registry)
+        .filter((field) => before.get(field.path) !== field.value)
+        .map((field) => field.path),
+    ),
+    refused: null,
+  };
 }

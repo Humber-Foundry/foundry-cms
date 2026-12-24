@@ -21,7 +21,8 @@ import { installedPageComponentRegistry } from "../../foundry/page-components";
 import { listEditorPages } from "../editor-page-selection";
 import {
   applySaveCompositions,
-  pathsChangedByCompositions,
+  countCompositions,
+  type CompositionCount,
   type FakeSaveBody,
 } from "./fake-revision-save";
 import { waitForSavesInFlight } from "./wait-for-saves-in-flight";
@@ -118,8 +119,9 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
   // For each save in `bodies`, at the same index: the field paths whose
   // default-language text its compositions change, compared with the stored
-  // draft when the save reached the route.
-  const composedPaths: Array<ReadonlySet<string>> = [];
+  // draft when the save reached the route, or the errors when the route
+  // could not apply its compositions.
+  const compositionCounts: Array<CompositionCount> = [];
   // How many saves the route refused with field errors (422).
   let fieldRefusals = 0;
   let refuseNextWithConflict = false;
@@ -147,7 +149,8 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
-        composedPaths.push(pathsChangedByCompositions(stored, body, registry));
+        const index = compositionCounts.length;
+        compositionCounts.push(countCompositions(stored, body, registry));
         if (hold !== null) await hold;
         if (refuseNextWithConflict) {
           refuseNextWithConflict = false;
@@ -156,6 +159,9 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
         const composed = applySaveCompositions(stored, body, registry);
         if (!composed.ok) {
           fieldRefusals += 1;
+          if (compositionCounts[index]!.refused === null) {
+            compositionCounts[index] = { paths: new Set(), refused: composed.errors };
+          }
           return Response.json({ fields: composed.errors }, { status: 422 });
         }
         const edited = applySiteDefinitionEdits(
@@ -185,9 +191,10 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
     bodies: () => bodies,
     /**
      * For each save in `bodies`, at the same index: the field paths whose
-     * default-language text its compositions change.
+     * default-language text its compositions change, or the errors when the
+     * route refused its compositions.
      */
-    composedPaths: () => composedPaths,
+    compositionCounts: () => compositionCounts,
     /** How many saves the route refused with field errors (422). */
     fieldRefusals: () => fieldRefusals,
     /** Another tab saves: the stored draft moves on by one revision. */
@@ -339,7 +346,8 @@ export function sidePanelTextControl(
  * A save counts for `path` when one of its field edits names `path`, or when
  * its compositions change the default-language text of `path` from the
  * stored draft. A registered section's default-language text travels in a
- * composition, not in a field edit (#488).
+ * composition, not in a field edit (#488). It throws when the route refused
+ * a composition of any save since `mark`.
  *
  * `controlField` is optional. When a test gives it, the control save types
  * in that side-panel field of the selected section, in place of the second
@@ -369,15 +377,23 @@ export async function savesOfPathSince(
       ? "the control save of the second navigation label"
       : `the control save of ${controlField}`,
   );
-  const composed = route.composedPaths();
-  return route
+  const counts = route.compositionCounts();
+  const saves = route
     .bodies()
-    .map((edits, index) => ({ edits, composed: composed[index] }))
-    .slice(mark)
-    .filter(
-      ({ edits, composed }) =>
-        edits.some((edit) => edit.path === path) || composed?.has(path) === true,
-    ).length;
+    .map((edits, index) => ({ edits, composition: counts[index] }))
+    .slice(mark);
+  // A refused composition may hold the text this counts, so it can never
+  // count as "no save of this path".
+  const refused = saves.find(({ composition }) => composition?.refused != null);
+  if (refused !== undefined) {
+    throw new Error(
+      `the route refused a save's composition: ${JSON.stringify(refused.composition!.refused)}`,
+    );
+  }
+  return saves.filter(
+    ({ edits, composition }) =>
+      edits.some((edit) => edit.path === path) || composition?.paths.has(path) === true,
+  ).length;
 }
 
 export async function enterEditMode(host: HTMLElement): Promise<void> {
