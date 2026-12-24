@@ -100,3 +100,30 @@ describe("canvasTextRefusal (#488)", () => {
     expect(canvasTextRefusal(registry.validate(section()), key)).toBe(expected);
   });
 });
+
+describe("canvasTextRefusal with the side panel's fallback reason (#506)", () => {
+  it("gives the fallback for a valid text in a section that another field makes invalid", () => {
+    const section = sectionWith("proof", "section_proof", (s) => {
+      s.attribution = "A source";
+      s.quote = "";
+    });
+    expect(
+      canvasTextRefusal(
+        registry.validate(section),
+        "section_proof.attribution",
+        "This text cannot be stored in this field.",
+      ),
+    ).toBe("This text cannot be stored in this field.");
+  });
+
+  it("gives the reason of the edited text, not the fallback, when that text is refused", () => {
+    const section = sectionWith("proof", "section_proof", (s) => { s.attribution = " "; });
+    expect(
+      canvasTextRefusal(
+        registry.validate(section),
+        "section_proof.attribution",
+        "This text cannot be stored in this field.",
+      ),
+    ).toBe(blank);
+  });
+});

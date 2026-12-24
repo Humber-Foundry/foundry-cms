@@ -2,7 +2,8 @@
  * The approved sentences for a text the draft does not take. A page field
  * beside the canvas (#485) and a canvas text (#488) each have their own
  * words: the Owner sees a canvas text as text on the page, not as a field.
- * Both sets are here, so each sentence has one source.
+ * A side-panel field of a section (#506) is a field, so it uses the page
+ * field sentences. All are here, so each sentence has one source.
  */
 
 /** A text that was not saved, and why. */
@@ -73,6 +74,26 @@ export function refusedRichTextAfterLeavingMessage(left: RefusedRichText): strin
     return `Not saved: the text had a picture but no words. ${left.reason}`;
   }
   return refusedAfterLeavingMessage({ text: left.words, reason: left.reason });
+}
+
+/**
+ * The reason at a side-panel field when the section's check refuses it for
+ * a reason that names no other sentence (#506). It is #485's sentence. The
+ * site definition package keeps its own copy for a page field, and a unit
+ * test keeps the two equal.
+ */
+export const fieldCannotStoreTextMessage = "This text cannot be stored in this field.";
+
+/**
+ * The status line's message when a side-panel field with a refused text is
+ * gone from view: the Owner selected another section, or closed the phone
+ * sheet (#506). Far from the field, the message names the field by the
+ * label the side panel shows for it.
+ */
+export function refusedInFieldStatusMessage(label: string, { text, reason }: RefusedText): string {
+  return text === ""
+    ? `Not saved in ${label}: the field was empty. ${reason}`
+    : `Not saved in ${label}: “${text}”. ${reason}`;
 }
 
 /**

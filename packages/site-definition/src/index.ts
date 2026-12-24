@@ -1392,5 +1392,6 @@ export * from "./blog-words";
 export * from "./language-settings";
 export {
   assignRegisteredItemIds,
+  projectedItemIdPattern,
   ReservedPageSlugError,
 } from "./site-definition-projection.mjs";

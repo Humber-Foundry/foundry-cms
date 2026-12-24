@@ -3245,6 +3245,9 @@ export function ContentEditor({
             definition={languageView.definition}
             page={viewPage}
             language={language}
+            // A copy that "Duplicate" makes in another language takes the
+            // default-language texts of the item it copies from here (#506).
+            workingDefinition={state.workingDefinition}
             missingPaths={languageView.missingPaths}
             missingLabel={missingLabel}
             outOfDatePaths={outOfDatePaths}
