@@ -1008,6 +1008,36 @@ describe.each([
       [...host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
         (row) => row.querySelector("code")?.textContent === bodyPath,
       );
+    /**
+     * Checks `check` every 20 ms and stops at a 4 s deadline, well inside the
+     * test's time limit. On failure it says what the page and the record held
+     * at that moment.
+     */
+    const waitWithin = async (
+      host: HTMLElement,
+      check: () => boolean | Promise<boolean>,
+      what: string,
+    ): Promise<void> => {
+      const start = performance.now();
+      while (performance.now() - start < 4000) {
+        if (await check()) return;
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+      }
+      const waited = Math.round(performance.now() - start);
+      const stored = await readContentEditorOutbox(workspaceId);
+      const storedEdits = [...(stored?.edits ?? []), ...(stored?.newerEdits ?? [])]
+        .map((edit) => `${edit.path}${edit.language === undefined ? "" : ` (${edit.language})`}`)
+        .join(", ");
+      const input = pageNameInput(host);
+      throw new Error(
+        `timed out after ${waited} ms waiting for ${what}. ` +
+          `Page name field: ${input === null ? "none" : JSON.stringify(input.value)}; ` +
+          `page name field disabled: ${input === null ? "none" : String(input.disabled)}; ` +
+          `body editable: ${bodyEditor(host)?.getAttribute("contenteditable") ?? "none"}; ` +
+          `editor status: ${host.querySelector("[data-status]")?.getAttribute("data-status") ?? "none"}; ` +
+          `record edits: ${stored === null ? "no record" : `[${storedEdits}]`}`,
+      );
+    };
 
     // The first load. The saves never end, so the record stays, as when
     // the tab closes before the save.
@@ -1015,9 +1045,10 @@ describe.each([
     const first = mount(workspaceId, startDraft, 2, undefined, language);
     await enterEditMode(first.host);
     // Before #516 the restored empty body stopped the editor here.
-    await waitFor(
+    await waitWithin(
+      first.host,
       () => pageNameInput(first.host)?.value === recoveredName,
-      "the recovered page name in the draft",
+      "the recovered page name in the draft (first load)",
     );
     expect(bodyEditor(first.host)?.textContent).toBe(draftWords);
     await waitFor(
@@ -1028,17 +1059,18 @@ describe.each([
 
     // The empty body leaves the record. The other edit stays.
     let record = await readContentEditorOutbox(workspaceId);
-    for (let index = 0; index < 250; index += 1) {
-      record = await readContentEditorOutbox(workspaceId);
-      const recordEdits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
-      if (
-        recordEdits.some(({ path }) => path === pageNamePath) &&
-        !recordEdits.some(({ path }) => path === bodyPath)
-      ) {
-        break;
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    }
+    await waitWithin(
+      first.host,
+      async () => {
+        record = await readContentEditorOutbox(workspaceId);
+        const edits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
+        return (
+          edits.some(({ path }) => path === pageNamePath) &&
+          !edits.some(({ path }) => path === bodyPath)
+        );
+      },
+      "the record without the body",
+    );
     const recordEdits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
     expect(recordEdits.some(({ path }) => path === pageNamePath), "the page name in the record").toBe(true);
     expect(recordEdits.some(({ path }) => path === bodyPath), "the body in the record").toBe(false);
@@ -1049,9 +1081,10 @@ describe.each([
     fakeRevisionsRoute(startDraft, 2);
     const second = mount(workspaceId, startDraft, 2, undefined, language);
     await enterEditMode(second.host);
-    await waitFor(
+    await waitWithin(
+      second.host,
       () => pageNameInput(second.host)?.value === recoveredName,
-      "the recovered page name after the second load",
+      "the recovered page name in the draft (second load)",
     );
     expect(bodyEditor(second.host)?.textContent).toBe(draftWords);
     expect(bodyMessage()).toBe("");
