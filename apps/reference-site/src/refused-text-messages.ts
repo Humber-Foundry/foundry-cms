@@ -90,6 +90,18 @@ export function refusedRichText(value: string, reason: string): RefusedRichText 
 const notSavedPictureWithNoWords = "Not saved: the text had a picture but no words.";
 
 /**
+ * The load message's sentence when recovered rich texts with no visible
+ * text were not saved (#516). `languages` names every language that has
+ * such a text, such as "French" or "English and French", or is empty when
+ * all of them are in the site's default language.
+ */
+export function recoveredBlankTextMessage(languages: string): string {
+  return languages === ""
+    ? "Not saved: recovered text with no visible characters. Your draft keeps the text it had."
+    : `Not saved: recovered text in ${languages} with no visible characters. Your draft keeps the text it had.`;
+}
+
+/**
  * The message after the Owner left a page rich-text field with a text the
  * draft refused (#516). A text with no words is an empty field, also when
  * it holds only spaces or empty paragraphs. A text with a picture and no

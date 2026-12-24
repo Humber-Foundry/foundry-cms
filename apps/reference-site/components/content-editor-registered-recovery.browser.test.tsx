@@ -8,6 +8,7 @@ import {
   applyPageComposition,
   applySiteDefinitionEdits,
   clearTranslation,
+  createRichTextDocumentFromPlainText,
   findPageByCompositionSlotId,
   findTranslation,
   homePage,
@@ -1225,13 +1226,14 @@ describe.each([
 });
 
 /**
- * Issue #516: a recovery record whose only edit is an empty call to action
- * body. Nothing is recovered, so the editor does not say so. The record is
- * removed, the editor is not locked, and the body says that it was not
- * saved.
+ * Issue #516: a browser recovery record whose only edit is an empty call to
+ * action body. No edit is recovered, so the editor does not say that edits
+ * were recovered. It says that the recovered text was not saved, in the
+ * load message and at the body. The record is removed, and the editor is
+ * not locked.
  */
 describe("a recovery record with only an empty call to action body (#516)", () => {
-  it("removes the record, keeps the editor unlocked, and says nothing was recovered only at the body", async () => {
+  it("removes the record, keeps the editor unlocked, and says the body was not saved in the load message and at the body", async () => {
     const workspaceId = "workspace_registered_only_blank_body";
     await clearContentEditorOutbox(workspaceId);
     const startDraft = installedSiteDefinition;
@@ -1272,6 +1274,7 @@ describe("a recovery record with only an empty call to action body (#516)", () =
     );
     await waitFor(() => pageNameInput?.disabled === false, "the unlocked page name field");
     expect(reopened.host.querySelector(".editor-recovery-conflicts li")).toBeNull();
+    expect(editorMessages(reopened.host), "the load message").toContain(blankTextNotSaved);
     expect(reopened.host.textContent).not.toContain("Unsaved browser edits were");
     expect(reopened.host.textContent).not.toContain("already in this draft");
     for (let index = 0; index < 250; index += 1) {
@@ -1279,6 +1282,229 @@ describe("a recovery record with only an empty call to action body (#516)", () =
       await new Promise((resolve) => window.setTimeout(resolve, 20));
     }
     expect(await readContentEditorOutbox(workspaceId), "the recovery record").toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** The texts of the editor's messages, such as the load message. */
+function editorMessages(host: HTMLElement): string[] {
+  return [...host.querySelectorAll<HTMLElement>(".editor-message")].map(
+    (element) => element.textContent ?? "",
+  );
+}
+
+/** The load message when recovered texts with no visible characters were not saved (#516). */
+const blankTextNotSaved =
+  "Not saved: recovered text with no visible characters. Your draft keeps the text it had.";
+const blankFrenchTextNotSaved =
+  "Not saved: recovered text in French with no visible characters. Your draft keeps the text it had.";
+const blankEnglishAndFrenchTextNotSaved =
+  "Not saved: recovered text in English and French with no visible characters. Your draft keeps the text it had.";
+
+/** The call to action section on the home page. */
+function callToActionOf(definition: SiteDefinition) {
+  const section = homePage(definition).sections.find((candidate) => candidate.type === "callToAction");
+  if (section?.type !== "callToAction") {
+    throw new Error("no call to action section on the home page");
+  }
+  return section;
+}
+
+/** The serialized form of `body` with one empty paragraph and no words. */
+function blankOf(body: ReturnType<typeof callToActionOf>["body"]): string {
+  return serializeRichTextDocument({ ...body, children: [{ type: "paragraph", children: [] }] });
+}
+
+const frenchBodyWords = "Apportez vos notes.";
+
+/** The installed site in English and French, with a French call to action body. */
+function siteWithFrenchBody(): SiteDefinition {
+  const english = installedSiteDefinition;
+  return setTranslation(
+    {
+      ...english,
+      site: {
+        ...english.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    },
+    "fr",
+    `${callToActionOf(english).id}.body`,
+    createRichTextDocumentFromPlainText(frenchBodyWords),
+    registry,
+  );
+}
+
+/** Waits until the browser recovery record for `workspaceId` is gone. */
+async function expectRecordRemoved(
+  note: (message: string) => Promise<unknown>,
+  workspaceId: string,
+): Promise<void> {
+  await waitWithinLimit(
+    note,
+    async () => (await readContentEditorOutbox(workspaceId)) === null,
+    "the browser recovery record to be removed",
+  );
+}
+
+/**
+ * Issue #516: the load message says when recovered texts with no visible
+ * characters were not saved. A field says it only in its own language
+ * view, and the record no longer holds the texts. So the load message
+ * names every language that has such a text when any of them is not the
+ * default language.
+ */
+describe("the load message for recovered texts with no visible characters (#516)", () => {
+  it("names French when the only blank text is French, in the English view", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = "workspace_registered_blank_french_only";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = siteWithFrenchBody();
+    const callToAction = callToActionOf(startDraft);
+    const bodyPath = `${callToAction.id}.body`;
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        {
+          path: bodyPath,
+          format: "richText",
+          language: "fr",
+          baseValue: serializeRichTextDocument(createRichTextDocumentFromPlainText(frenchBodyWords)),
+          value: blankOf(callToAction.body),
+        },
+      ],
+    });
+
+    fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    await waitWithinLimit(
+      note,
+      () => editorMessages(reopened.host).includes(blankFrenchTextNotSaved),
+      "the load message says the French text was not saved",
+    );
+    expect(reopened.host.textContent).not.toContain("Unsaved browser edits were");
+    await expectRecordRemoved(note, workspaceId);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("names English and French when both have a blank text", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = "workspace_registered_blank_both_languages";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = siteWithFrenchBody();
+    const callToAction = callToActionOf(startDraft);
+    const bodyPath = `${callToAction.id}.body`;
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        {
+          path: bodyPath,
+          format: "richText",
+          baseValue: serializeRichTextDocument(callToAction.body),
+          value: blankOf(callToAction.body),
+        },
+        {
+          path: bodyPath,
+          format: "richText",
+          language: "fr",
+          baseValue: serializeRichTextDocument(createRichTextDocumentFromPlainText(frenchBodyWords)),
+          value: blankOf(callToAction.body),
+        },
+      ],
+    });
+
+    fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    await waitWithinLimit(
+      note,
+      () => editorMessages(reopened.host).includes(blankEnglishAndFrenchTextNotSaved),
+      "the load message says the English and French texts were not saved",
+    );
+    await expectRecordRemoved(note, workspaceId);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("adds the sentence after the message for the recovered edits", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = "workspace_registered_blank_with_good_edit";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = installedSiteDefinition;
+    const home = homePage(startDraft);
+    const callToAction = callToActionOf(startDraft);
+    const recoveredName = "A recovered page name";
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        { path: `${home.id}.title`, baseValue: home.title, value: recoveredName },
+        {
+          path: `${callToAction.id}.body`,
+          format: "richText",
+          baseValue: serializeRichTextDocument(callToAction.body),
+          value: blankOf(callToAction.body),
+        },
+      ],
+    });
+
+    const route = fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2);
+    await waitWithinLimit(
+      note,
+      () =>
+        editorMessages(reopened.host).includes(
+          `Unsaved browser edits were recovered. Review and save them when ready. ${blankTextNotSaved}`,
+        ),
+      "the load message for the recovered edit, then the sentence for the blank text",
+    );
+    await waitWithinLimit(
+      note,
+      () => homePage(route.stored()).title === recoveredName,
+      "the recovered page name to be saved",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("adds the sentence after the message for a conflict", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = "workspace_registered_blank_with_conflict";
+    await clearContentEditorOutbox(workspaceId);
+    const english = installedSiteDefinition;
+    const home = homePage(english);
+    const callToAction = callToActionOf(english);
+    // Another tab saved a different page name, so the recovered page name
+    // is a conflict.
+    const startDraft: SiteDefinition = {
+      ...english,
+      pages: english.pages.map((candidate) =>
+        candidate.id === home.id ? { ...candidate, title: "A page name saved in another tab" } : candidate,
+      ),
+    };
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        { path: `${home.id}.title`, baseValue: home.title, value: "The owner's page name" },
+        {
+          path: `${callToAction.id}.body`,
+          format: "richText",
+          baseValue: serializeRichTextDocument(callToAction.body),
+          value: blankOf(callToAction.body),
+        },
+      ],
+    });
+
+    fakeRevisionsRoute(startDraft, 3);
+    const reopened = mount(workspaceId, startDraft, 3);
+    await waitWithinLimit(
+      note,
+      () =>
+        editorMessages(reopened.host).includes(
+          `Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving. ${blankTextNotSaved}`,
+        ),
+      "the load message for the conflict, then the sentence for the blank text",
+    );
     await clearContentEditorOutbox(workspaceId);
   });
 });

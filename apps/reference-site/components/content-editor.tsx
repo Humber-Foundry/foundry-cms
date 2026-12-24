@@ -119,6 +119,7 @@ import {
 import {
   conflictNote,
   errorsInLanguage,
+  recoveredBlankTextsNote,
   recoveredLanguagesNote,
   hideOutsideLanguage,
   listOfLanguageNames,
@@ -1066,9 +1067,15 @@ export function ContentEditor({
           }
           persistence.restoreAttempt(record.attempt!);
         }
+        // Blank recovered texts left the record, so the message says so,
+        // in every case (#516).
+        const blankNote = recoveredBlankTextsNote(
+          blank,
+          state.workingDefinition.site.languages.default,
+        );
         if (conflicts.length > 0) {
           setMessage(
-            "Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.",
+            `Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.${blankNote}`,
           );
         } else if (recovered.length > 0) {
           // The message names any other language, because the owner sees
@@ -1078,9 +1085,11 @@ export function ContentEditor({
             translationsToCheckNote(basisTakenOut);
           setMessage(
             record.baseRevision === state.persistedRevision
-              ? `Unsaved browser edits were recovered.${languages} Review and save them when ready.`
-              : `Unsaved browser edits were added to the latest revision.${languages} Review and save them when ready.`,
+              ? `Unsaved browser edits were recovered.${languages} Review and save them when ready.${blankNote}`
+              : `Unsaved browser edits were added to the latest revision.${languages} Review and save them when ready.${blankNote}`,
           );
+        } else if (blankNote !== "") {
+          setMessage(blankNote.trim());
         }
       })
       .catch(() => {
@@ -1313,6 +1322,27 @@ export function ContentEditor({
       [...applied, ...nextConflicts],
     );
     setAsideBlankRecoveredTexts(blankStale);
+    setRecoveryConflicts((current) =>
+      addRecoveryConflicts(current, nextConflicts),
+    );
+    // The message is set before the blank texts leave the record. If the
+    // record cannot be written, the storage message below replaces it
+    // (#516).
+    const blankNote = recoveredBlankTextsNote(
+      blankStale,
+      state.workingDefinition.site.languages.default,
+    );
+    if (nextConflicts.length > 0) {
+      setMessage(
+        `Some unsaved edits overlap newer values or changed field paths. Choose how to resolve each one.${blankNote}`,
+      );
+    } else if (applied.length > 0) {
+      setMessage(
+        `Unsaved edits were recovered in this fresh workspace.${recoveredLanguagesNote(applied)}${translationsToCheckNote(basisTakenOut)} Review and save them when ready.${blankNote}`,
+      );
+    } else if (blankNote !== "") {
+      setMessage(blankNote.trim());
+    }
     if (blankStale.length > 0) {
       // The stale workspace's browser recovery record loses the blank texts
       // now: the record sync below does not run again when nothing else
@@ -1335,18 +1365,6 @@ export function ContentEditor({
           window.history.replaceState(null, "", editorUrl);
         }
       }
-    }
-    setRecoveryConflicts((current) =>
-      addRecoveryConflicts(current, nextConflicts),
-    );
-    if (nextConflicts.length > 0) {
-      setMessage(
-        "Some unsaved edits overlap newer values or changed field paths. Choose how to resolve each one.",
-      );
-    } else if (applied.length > 0) {
-      setMessage(
-        `Unsaved edits were recovered in this fresh workspace.${recoveredLanguagesNote(applied)}${translationsToCheckNote(basisTakenOut)} Review and save them when ready.`,
-      );
     }
     setRecoverySourcesReady(true);
   }, [
