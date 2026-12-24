@@ -535,7 +535,7 @@ describe.each([
     });
   });
 
-  it("saves another field while the page name is empty, with no refused save", async () => {
+  it("saves another field after the Owner empties the page name, with no refused save", async () => {
     const workspaceId = `workspace_page_field_refused_blank_other_field_${language}`;
     await clearContentEditorOutbox(workspaceId);
     const start = startSite(language);
@@ -550,9 +550,9 @@ describe.each([
     await userEvent.keyboard("{Backspace}");
     await expectMessage(editor.host, title, whileTyping(blankText));
 
-    // The control save types "?" in the second navigation label and waits
-    // until the route stores it. Before #487, in English, that save also
-    // carried the empty page name, and the route refused it.
+    // `savesOfPathSince` makes a control save in another field. Before
+    // #487, in English, the draft held the empty page name, so that save
+    // carried it, and the route refused the save.
     const mark = route.bodies().length;
     expect(await savesOfPathSince(editor.host, route, language, mark, title)).toBe(0);
     expect(route.fieldRefusals()).toBe(0);

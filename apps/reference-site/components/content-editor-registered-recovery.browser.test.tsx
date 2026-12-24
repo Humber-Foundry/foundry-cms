@@ -38,6 +38,7 @@ import {
   translationRecoveryEdits,
 } from "../src/content-editor-recovery";
 import { listEditorPages } from "../src/editor-page-selection";
+import { otherNavLabel } from "../src/test-support/page-field-harness";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
@@ -839,8 +840,8 @@ describe("a browser recovery record at the size limit (#343)", () => {
 
 
 /**
- * Issue #487: a recovery record written before #487 can hold an empty
- * English page name. Every save refuses that text, so "Use my value" does
+ * Issue #487: a browser recovery record written before #487 can hold an
+ * empty English page name. Every save refuses that text, so "Use my value" does
  * not put it back into the draft. The conflict stays, and the editor says
  * why. Before #487 the draft took the empty name, the conflict closed, and
  * every later save was refused.
@@ -887,30 +888,35 @@ describe("'Use my value' with an empty recovered page name (#487)", () => {
       "the message that the recovered value is not used",
     );
     expect(pageNameConflict(), "the conflict on the page name").toBeDefined();
+    // The editor saves nothing while a conflict is open.
+    expect(route.saves).toHaveLength(0);
 
-    // A control save: the Owner types in a navigation label, and the route
-    // stores it. An empty page name in the draft would go in the same save,
-    // and the route would refuse it.
+    // "Keep latest" ends the conflict, and the editor saves again. Then a
+    // control save: the Owner types in a navigation label, and the route
+    // stores it. Before #487, "Use my value" put the empty page name into
+    // the draft, so this save carried it, and the route refused the save.
+    await userEvent.click(buttonNamed(pageNameConflict()!, "Keep latest")!);
+    await waitFor(() => pageNameConflict() === undefined, "the conflict to be settled");
     await enterEditMode(reopened.host);
-    const navLabel = "nav_approach.label";
     const navInput = () =>
       reopened.host.querySelector<HTMLInputElement>(
-        `.editor-side-page [data-field-path="${navLabel}"] input`,
+        `.editor-side-page [data-field-path="${otherNavLabel}"] input`,
       );
-    await waitFor(() => navInput() !== null, "the navigation label field");
+    await waitFor(() => navInput()?.disabled === false, "the navigation label field");
     await userEvent.click(navInput()!);
+    navInput()!.setSelectionRange(navInput()!.value.length, navInput()!.value.length);
     await userEvent.keyboard("?");
     const typed = navInput()!.value;
+    expect(typed.endsWith("?")).toBe(true);
     await waitFor(
       () =>
-        route.stored().site.navigation.find(({ id }) => `${id}.label` === navLabel)?.label === typed,
+        route.stored().site.navigation.find(({ id }) => `${id}.label` === otherNavLabel)?.label === typed,
       "the control save of the navigation label",
     );
     expect(
       route.saves.filter(({ edits }) => edits.some(({ path }) => path === pageNamePath)),
     ).toHaveLength(0);
     expect(homePage(route.stored()).title).toBe(otherTabName);
-    expect(pageNameConflict(), "the conflict on the page name").toBeDefined();
     await clearContentEditorOutbox(workspaceId);
   });
 });

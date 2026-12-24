@@ -1055,13 +1055,13 @@ describe("stale edit recovery", () => {
       ).toBeUndefined();
     });
 
-    // A recovery record written before #487 can hold a blank required
+    // A browser recovery record written before #487 can hold a blank required
     // English text. It never goes back into the draft, in either language,
     // because every save refuses it.
     it.each([
-      { language: "English", languageTag: undefined },
-      { language: "French", languageTag: "fr" },
-    ])("does not put a blank required $language page name back into the draft (#487)", ({ languageTag }) => {
+      { languageName: "English", languageTag: undefined },
+      { languageName: "French", languageTag: "fr" },
+    ])("does not put a blank required $languageName page name back into the draft (#487)", ({ languageTag }) => {
       const title = homePage(twoLanguages).title;
       expect(
         applyRecoveryEdit(twoLanguages, {
