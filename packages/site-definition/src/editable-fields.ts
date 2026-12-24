@@ -1036,7 +1036,41 @@ export function sectionTypeTextFields(
     }));
 }
 
+/**
+ * Each definition's field list, by page components (#525). The list is
+ * built once for each definition object and read from here after that, so
+ * the field check, `setTranslation` and `findTranslation` do not build it
+ * again for the same definition.
+ *
+ * This is right because a definition is never changed in place after its
+ * fields are listed: an edit, a merge and a save each make a new object.
+ * Code that changes a draft in place (a field's `write`) does so on a
+ * fresh copy, before any list of that copy is made. The list is frozen,
+ * so no caller can change it.
+ */
+const editableFieldBindingLists = new WeakMap<
+  object,
+  WeakMap<SiteDefinition, ReadonlyArray<EditableFieldBinding>>
+>();
+
 function editableFieldBindings(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): ReadonlyArray<EditableFieldBinding> {
+  const key = pageComponents ?? noPageComponents;
+  let lists = editableFieldBindingLists.get(key);
+  if (lists === undefined) {
+    lists = new WeakMap();
+    editableFieldBindingLists.set(key, lists);
+  }
+  const known = lists.get(definition);
+  if (known !== undefined) return known;
+  const built = Object.freeze(buildEditableFieldBindings(definition, pageComponents));
+  lists.set(definition, built);
+  return built;
+}
+
+function buildEditableFieldBindings(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): EditableFieldBinding[] {
@@ -2113,6 +2147,53 @@ function fieldEditOutcome(
   edit: SiteDefinitionEdit,
   pageComponents?: PageComponentRegistry,
 ): FieldEditOutcome {
+  // The page editor checks each keystroke twice with the same arguments:
+  // once when the owner types, and once in its reducer. The second check
+  // reads the first one's outcome (#525).
+  const key = fieldEditKey(edit);
+  const registry = pageComponents ?? noPageComponents;
+  if (
+    lastFieldEdit !== null &&
+    lastFieldEdit.definition === definition &&
+    lastFieldEdit.registry === registry &&
+    lastFieldEdit.key === key
+  ) {
+    return lastFieldEdit.outcome;
+  }
+  const outcome = checkedFieldEditOutcome(definition, edit, pageComponents);
+  lastFieldEdit = { definition, registry, key, outcome };
+  return outcome;
+}
+
+/**
+ * The last field edit's outcome (#525). Only one is kept, so nothing
+ * builds up. The outcome is the same for the same definition object and
+ * the same edit, because a definition is never changed in place.
+ */
+let lastFieldEdit: Readonly<{
+  definition: SiteDefinition;
+  registry: object;
+  key: string;
+  outcome: FieldEditOutcome;
+}> | null = null;
+
+/** Every part of an edit that can change its outcome, as one string. */
+function fieldEditKey(edit: SiteDefinitionEdit): string {
+  return JSON.stringify([
+    edit.path,
+    edit.format ?? "plainText",
+    edit.value,
+    edit.language ?? null,
+    edit.basis === undefined ? "no basis" : edit.basis,
+  ]);
+}
+
+/** `fieldEditOutcome` with no memo. */
+function checkedFieldEditOutcome(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): FieldEditOutcome {
   const outcome = fieldEditStepOutcome(definition, edit, pageComponents);
   if (outcome.definition === null) return outcome;
   if (!passesFinalCheckOnce(definition, pageComponents)) return outcome;
@@ -2248,7 +2329,7 @@ export function applySiteDefinitionEdits(
     return { ok: false, errors };
   }
 
-  const draft = structuredClone(
+  let draft = structuredClone(
     definition,
   ) as unknown as MutableSiteDefinition;
   const editedPostIds = new Set<string>();
@@ -2282,8 +2363,11 @@ export function applySiteDefinitionEdits(
           pageComponents,
         );
   }
+  // A new object, not a change in place: `setTranslation` has listed the
+  // fields of `draft`, and that list is kept for the `draft` object
+  // (`editableFieldBindings`).
   if (translated !== (draft as unknown as SiteDefinition)) {
-    Object.assign(draft, structuredClone(translated));
+    draft = structuredClone(translated) as unknown as MutableSiteDefinition;
   }
   for (const postId of editedPostIds) {
     const post = draft.blog.posts.find(({ id }) => id === postId);
