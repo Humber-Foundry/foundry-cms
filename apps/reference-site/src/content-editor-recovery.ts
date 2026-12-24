@@ -1285,3 +1285,25 @@ export function synchronizeStaleEdits(
     ? clearStaleEdits(storage, recoveryId, sourceWorkspaceId)
     : preserveStaleEdits(storage, recoveryId, sourceWorkspaceId, edits);
 }
+
+/**
+ * Takes recovered edits out of a stale-workspace recovery record at once,
+ * such as a rich text with no visible text (#516). The record's other edits
+ * stay. An empty record is removed. The editor's own record sync does not
+ * run again when nothing else changes, so without this the edits would
+ * come back on every load. Returns the edits left, or `null` when the
+ * storage could not be written.
+ */
+export function removeStaleRecoveryEdits(
+  storage: RecoveryStorage,
+  recoveryId: string,
+  sourceWorkspaceId: string,
+  pending: ReadonlyArray<StaleRecoveryEdit>,
+  removed: ReadonlyArray<StaleRecoveryEdit>,
+): StaleRecoveryEdit[] | null {
+  const keys = new Set(removed.map((edit) => recoveryEditKey(edit)));
+  const left = pending.filter((edit) => !keys.has(recoveryEditKey(edit)));
+  return synchronizeStaleEdits(storage, recoveryId, sourceWorkspaceId, left)
+    ? left
+    : null;
+}

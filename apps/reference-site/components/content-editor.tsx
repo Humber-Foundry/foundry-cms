@@ -67,6 +67,7 @@ import {
   addRecoveryConflicts,
   applyRecoveryEdit,
   blankRichTextRecoveryRefusal,
+  removeStaleRecoveryEdits,
   translationsToCheckNote,
   withFieldCheckedBasis,
   applyStructuralRecovery,
@@ -1323,6 +1324,28 @@ export function ContentEditor({
       [...applied, ...nextConflicts],
     );
     setAsideBlankRecoveredTexts(blankStale);
+    if (blankStale.length > 0) {
+      // The stale record loses the blank texts now: the record sync below
+      // does not run again when nothing else changes (#516).
+      const left = removeStaleRecoveryEdits(
+        recoveryStorage,
+        staleRecovery.id,
+        staleRecovery.sourceWorkspaceId,
+        recoveryPending.current,
+        blankStale.map(({ edit }) => edit),
+      );
+      if (left === null) {
+        setMessage(
+          "Browser recovery storage could not be updated. Keep this tab open and copy your edits before reloading.",
+        );
+      } else {
+        recoveryPending.current = left;
+        if (left.length === 0) {
+          activeRecovery.current = undefined;
+          window.history.replaceState(null, "", editorUrl);
+        }
+      }
+    }
     setRecoveryConflicts((current) =>
       addRecoveryConflicts(current, nextConflicts),
     );
