@@ -5,8 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
+  createContentActorId,
+  createContentRevisionApplication,
+  createContentWorkspaceId,
+  createInMemoryContentRevisionStore,
+} from "@humber-foundry/application";
+import {
   applyPageComposition,
   applySiteDefinitionEdits,
+  createPageComponentRegistryFromRegistrations,
+  createRegisteredPageComponent,
   findPageByCompositionSlotId,
   homePage,
   isSiteDefinitionWithPageComponents,
@@ -29,8 +37,12 @@ import {
   readContentEditorOutbox,
 } from "../src/content-editor-outbox";
 import { listEditorPages } from "../src/editor-page-selection";
+import { readStoredDraft } from "../src/stored-draft-read";
 import { waitFor } from "../src/test-support/wait-for";
-import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  installedPageComponentRegistry,
+  newsletterSignupComponent,
+} from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
 /**
@@ -41,7 +53,8 @@ import { installedSiteDefinition } from "../foundry/site-definition";
  * A stored draft can hold one: a draft in the installed schema version is
  * loaded with no section check (`readStoredDraft`), so a section that was
  * valid when it was saved fails after a developer changes its component's
- * registration. The test builds that draft by hand to stand for that case.
+ * registration. Most tests build that draft by hand to stand for that case.
+ * The last test reaches it the real way, through a changed registration.
  * The fake save route keeps that draft and applies each save body with the
  * same site-definition functions the real save command uses.
  *
@@ -456,5 +469,111 @@ describe.each([
     expect(editor.uncaught).toEqual([]);
     expect(canvasPlaceholder(editor.host, "section_hero")?.textContent).toBe(unavailable);
     expect(canvasDocument(editor.host)?.getElementById("section_services")).not.toBeNull();
+  });
+});
+
+/**
+ * The tests above build the failing draft by hand. This one reaches it the
+ * real way: a draft saved under one registration of a component, then read
+ * after a developer changed that registration.
+ *
+ * The earlier registration of the newsletter signup has one more text field,
+ * `note`. The draft holds it and is saved through the real save command,
+ * whose whole-site check uses that earlier registration. The installed
+ * registration has no `note`, so the stored section now fails its check
+ * ("Use only fields registered by this component."). The draft is read
+ * through `readStoredDraft`, the read of every editing page, as the server
+ * reads it.
+ *
+ * What does not work yet: a save of this draft is refused, because every
+ * save runs the whole-site check and this section fails it (#546). So the
+ * test checks the edit on screen only, not the save.
+ */
+describe("a stored draft that a component change makes fail (#522)", () => {
+  it("opens the editor on the stored draft, draws the placeholder, and lets the owner edit another section", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const workspaceId = "workspace_section_unavailable_registration";
+    await clearContentEditorOutbox(workspaceId);
+
+    // The registration before the developer's change.
+    const earlierNewsletter = createRegisteredPageComponent({
+      type: "newsletterSignup",
+      label: newsletterSignupComponent.label,
+      fields: {
+        ...newsletterSignupComponent.fields,
+        note: { control: "text", label: "Note", defaultValue: "A note under the form" },
+      },
+    });
+    const earlierRegistry = createPageComponentRegistryFromRegistrations(
+      Object.values(registry.components).map((registration) =>
+        registration.type === "newsletterSignup" ? earlierNewsletter : registration,
+      ),
+    );
+    const draftBeforeTheChange = withSection(
+      installedSiteDefinition,
+      "section_newsletter",
+      (section) =>
+        ({
+          ...section,
+          props: {
+            ...(section as PageSection & { props: Record<string, unknown> }).props,
+            note: "Sent once a month",
+          },
+        }) as PageSection,
+    );
+
+    // The draft is saved under the earlier registration.
+    const actorId = createContentActorId("membership-section-unavailable");
+    const application = createContentRevisionApplication({
+      siteDefinition: installedSiteDefinition,
+      initialDefinition: draftBeforeTheChange,
+      store: createInMemoryContentRevisionStore(),
+      workspaceId: createContentWorkspaceId(workspaceId),
+      actorId,
+      rendererVersion: "renderer-section-unavailable",
+      productionBase: "c".repeat(40),
+      pageComponents: earlierRegistry,
+    });
+    const created = await application.commands.create({
+      actorId,
+      workspaceId: createContentWorkspaceId(workspaceId),
+      idempotencyKey: "create-section-unavailable-registration",
+    });
+    const saved = await application.commands.save({
+      actorId,
+      workspaceId: createContentWorkspaceId(workspaceId),
+      schemaVersion: installedSiteDefinition.schemaVersion,
+      baseRevision: created.revision,
+      edits: [{ path: heroTitlePath, value: "A title saved before the change" }],
+      idempotencyKey: "save-section-unavailable-registration",
+    });
+    expect(saved.revision).toBe(created.revision + 1);
+
+    // After the change, the stored draft is read as every editing page
+    // reads it. The read does not check sections, so the draft is readable,
+    // and its newsletter section fails the installed check.
+    const stored = await application.queries.getCurrent();
+    const read = readStoredDraft(stored.definition, stored.inputs.schemaVersion);
+    if (!read.readable) throw new Error("the stored draft was not readable");
+    expect(registry.validate(
+      homePage(read.definition).sections.find(({ id }) => id === "section_newsletter"),
+    ).ok).toBe(false);
+
+    fakeRevisionsRoute(read.definition, 2);
+    const editor = await openEditor(workspaceId, read.definition, "section_newsletter");
+    await enterEditMode(editor, "section_newsletter");
+
+    // The owner edits another section on the canvas page's field list, and
+    // the canvas draws the new text.
+    await waitFor(() => heroTitleField(editor.host) !== null, "the hero title field");
+    await userEvent.fill(heroTitleField(editor.host)!, repairedTitle);
+    await waitFor(
+      () =>
+        canvasDocument(editor.host)?.getElementById("section_hero_title")?.textContent ===
+        repairedTitle,
+      "the new hero title on the canvas",
+    );
+    expect(canvasPlaceholder(editor.host, "section_newsletter")?.textContent).toBe(unavailable);
+    expect(editor.uncaught).toEqual([]);
   });
 });
