@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  clearTranslation,
   homePage,
   isSiteDefinitionWithPageComponents,
   referenceSiteDefinition,
@@ -92,6 +93,21 @@ const merge = (state: ContentEditorState, incoming: SiteDefinition) =>
 const slugOf = (definition: SiteDefinition, pageId: string) =>
   definition.pages.find(({ id }) => id === pageId)!.slug;
 
+const frenchSlugOf = (definition: SiteDefinition, pageId: string) =>
+  definition.pages.find(({ id }) => id === pageId)!.translations?.fr?.[`${pageId}.slug`]
+    ?.value;
+
+/** The owner takes out a French page address, so it falls back to the English one. */
+function clearedFrench(state: ContentEditorState, pageId: string): ContentEditorState {
+  return contentEditorReducer(state, {
+    type: "compose",
+    definition: clearTranslation(state.workingDefinition, "fr", `${pageId}.slug`),
+  });
+}
+
+const start = (definition: SiteDefinition) =>
+  createContentEditorState({ definition, revision: 1 });
+
 describe("a merge with a local value that no longer fits (#525)", () => {
   it("leaves out an English page address that the other tab's save took, with the reason", () => {
     const base = site([["page_a", "alpha"], ["page_b", "beta"]]);
@@ -149,6 +165,121 @@ describe("a merge with a local value that no longer fits (#525)", () => {
     ]);
     expect(passesFinalCheck(merged.workingDefinition)).toBe(true);
   });
+
+  it("leaves out a cleared French address that the other tab's save took", () => {
+    const base = saved(
+      site([["page_a", "alpha"], ["page_b", "contact"]]),
+      "page_b.slug",
+      "kontakt",
+      "fr",
+    );
+    const state = clearedFrench(start(base), "page_b");
+    const merged = merge(state, saved(base, "page_a.slug", "contact", "fr"));
+
+    // The draft keeps the French address that the other tab's save holds.
+    expect(frenchSlugOf(merged.workingDefinition, "page_b")).toBe("kontakt");
+    expect(frenchSlugOf(merged.workingDefinition, "page_a")).toBe("contact");
+    expect(passesFinalCheck(merged.workingDefinition)).toBe(true);
+    expect(merged.refusedByMerge).toEqual([
+      expect.objectContaining({
+        path: "page_b.slug",
+        language: "fr",
+        text: "",
+        reason: "Another page already sits at /contact in French.",
+      }),
+    ]);
+  });
+
+  it("keeps a French address and a clear that fit only together", () => {
+    const base = saved(
+      site([
+        ["page_a", "alpha"],
+        ["page_b", "beta"],
+        ["page_c", "gamma"],
+        ["page_d", "delta"],
+      ]),
+      "page_b.slug",
+      "x",
+      "fr",
+    );
+    // The owner takes out B's French address, then gives A that address.
+    const owner = [
+      { path: "page_a.slug", value: "x", language: "fr" },
+      { path: "page_c.slug", value: "zeta", language: "fr" },
+    ].reduce((state, edit) => {
+      const next = contentEditorReducer(state, { type: "edit", ...edit });
+      expect(next, JSON.stringify(edit)).not.toBe(state);
+      return next;
+    }, clearedFrench(start(base), "page_b"));
+    // The other tab's save makes C's French address refused, so the merge
+    // puts the local values back one at a time. A's address comes before
+    // the clear, so it fits only in the next pass.
+    const merged = merge(owner, saved(base, "page_d.slug", "zeta", "fr"));
+
+    expect(frenchSlugOf(merged.workingDefinition, "page_a")).toBe("x");
+    expect(frenchSlugOf(merged.workingDefinition, "page_b")).toBeUndefined();
+    expect(merged.refusedByMerge?.map(({ path, language }) => [path, language])).toEqual([
+      ["page_c.slug", "fr"],
+    ]);
+    expect(passesFinalCheck(merged.workingDefinition)).toBe(true);
+  });
+
+  it("gives drafts that pass the final check whenever the other tab's save passes it", () => {
+    const base = saved(
+      site([["page_a", "alpha"], ["page_b", "beta"]]),
+      "page_b.slug",
+      "kontakt",
+      "fr",
+    );
+    type Step =
+      | Readonly<{ path: string; value: string; language?: string }>
+      | Readonly<{ clear: string }>;
+    const fields = [
+      { path: "page_a.slug" },
+      { path: "page_b.slug" },
+      { path: "page_a.slug", language: "fr" },
+      { path: "page_b.slug", language: "fr" },
+    ];
+    const singles = fields.flatMap((field) =>
+      ["about", "beta", "kontakt"].map((value) => ({ ...field, value })),
+    );
+    const owners: ReadonlyArray<ReadonlyArray<Step>> = [
+      ...singles.map((step) => [step]),
+      [{ clear: "page_b" }],
+      [{ clear: "page_b" }, { path: "page_a.slug", value: "beta", language: "fr" }],
+      [{ path: "page_a.slug", value: "about" }, { path: "page_b.slug", value: "alpha" }],
+    ];
+    let checked = 0;
+    for (const steps of owners) {
+      const owner = steps.reduce(
+        (state, step) =>
+          "clear" in step
+            ? clearedFrench(state, step.clear)
+            : contentEditorReducer(state, { type: "edit", ...step }),
+        start(base),
+      );
+      for (const save of singles) {
+        const incoming =
+          save.language === undefined
+            ? updateEditableSiteField(base, save, installedPageComponentRegistry)
+            : setTranslation(
+                base,
+                save.language,
+                save.path,
+                save.value,
+                installedPageComponentRegistry,
+              );
+        if (incoming === null || !passesFinalCheck(incoming)) continue;
+        const merged = merge(owner, incoming);
+        const label = JSON.stringify({ steps, save });
+        for (const draft of [merged.workingDefinition, ...merged.past, ...merged.future]) {
+          expect(passesFinalCheck(draft), label).toBe(true);
+        }
+        checked += 1;
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+  }, 60_000);
 
   it("never brings back a draft that fails the final check with Undo or Redo", () => {
     const base = site([["page_a", "alpha"], ["page_b", "beta"]]);

@@ -810,17 +810,16 @@ function mergeExternalRevision(
         ? []
         : [{ kind: "translation", language, path, entry }];
     }),
+    // Clears come last, as a save takes a translation out after it writes.
+    ...cleared.map(
+      ({ language, path }): LocalValue => ({ kind: "cleared", language, path }),
+    ),
   ];
   const context: LocalWriteContext = {
     state,
     incomingFields,
     locallyDirtyPaths,
   };
-  const withCleared = (definition: SiteDefinition) =>
-    cleared.reduce(
-      (result, { language, path }) => clearTranslation(result, language, path),
-      definition,
-    );
   // Each local value is written by its field's own rules, and the result is
   // judged once, as a save judges a batch (#525). In the normal case that
   // passes, and that is the only check.
@@ -831,7 +830,6 @@ function mergeExternalRevision(
     if (result === null) refusedFirst.push(local);
     else first = result;
   }
-  first = withCleared(first);
   if (
     !breaksFinalCheck(incoming, first, [], installedPageComponentRegistry)
   ) {
@@ -857,7 +855,6 @@ function mergeExternalRevision(
     pending = refused;
     if (!progressed || pending.length === 0) break;
   }
-  current = withCleared(current);
   return { definition: current, leftOut: leftOutValues(current, pending) };
 }
 
@@ -872,7 +869,9 @@ type LocalValue =
       language: string;
       path: string;
       entry: Translation;
-    }>;
+    }>
+  /** A translation the owner took out, so the field shows its default text. */
+  | Readonly<{ kind: "cleared"; language: string; path: string }>;
 
 type LocalWriteContext = Readonly<{
   state: ContentEditorState;
@@ -897,8 +896,10 @@ function serializedText(value: string | RichTextDocument): string {
   return typeof value === "string" ? value : serializeRichTextDocument(value);
 }
 
-/** A local value as one field edit. */
-function localEdit(local: LocalValue): SiteDefinitionEdit {
+/** A written local value as one field edit. */
+function localEdit(
+  local: Exclude<LocalValue, Readonly<{ kind: "cleared" }>>,
+): SiteDefinitionEdit {
   if (local.kind === "field") return local.field;
   const { entry } = local;
   return {
@@ -916,16 +917,30 @@ function leftOutValues(
   refused: ReadonlyArray<LocalValue>,
 ): ReadonlyArray<MergeRefusal> {
   return refused.map((local) => {
-    const edit = localEdit(local);
-    const language = local.kind === "translation" ? local.language : undefined;
+    // A cleared translation shows the default-language text, so its reason
+    // is the one that text gets in that language. The owner sees an empty
+    // field.
+    const edit =
+      local.kind === "cleared"
+        ? editableFields(definition)
+            .filter(({ path }) => path === local.path)
+            .map((field) => ({ ...field, language: local.language }))[0]
+        : localEdit(local);
+    const language = local.kind === "field" ? undefined : local.language;
+    const path = local.kind === "field" ? local.field.path : local.path;
     return {
-      key: recoveryEditKey({ language, path: edit.path }),
-      path: edit.path,
+      key: recoveryEditKey({ language, path }),
+      path,
       ...(language === undefined ? {} : { language }),
-      text: edit.value,
+      text: local.kind === "cleared" ? "" : (edit?.value ?? ""),
       reason:
-        siteFieldEditRefusal(definition, edit, installedPageComponentRegistry) ??
-        "This text cannot be stored in this field.",
+        (edit === undefined
+          ? null
+          : siteFieldEditRefusal(
+              definition,
+              edit,
+              installedPageComponentRegistry,
+            )) ?? "This text cannot be stored in this field.",
     };
   });
 }
@@ -949,6 +964,15 @@ function writeLocalValue(
   { state, incomingFields, locallyDirtyPaths }: LocalWriteContext,
 ): SiteDefinition | null {
   const registry = installedPageComponentRegistry;
+  if (local.kind === "cleared") {
+    // A clear is never refused by a field rule. By the rule for one edit,
+    // it is taken only when the draft still passes the final check.
+    const result = clearTranslation(definition, local.language, local.path);
+    return rule === "step" ||
+      !breaksFinalCheck(definition, result, [], registry)
+      ? result
+      : null;
+  }
   const edit = localEdit(local);
   const write = (target: SiteDefinition): SiteDefinition | null => {
     if (rule === "single") return updateEditableSiteField(target, edit, registry);
@@ -983,8 +1007,10 @@ function writeLocalValue(
       ? undefined
       : (target) => listTranslatableSiteFields(target, registry),
   );
-  // Neither the field nor its section can come back. The text stays in
-  // browser recovery, which the conflict keeps until the owner reloads.
+  // Neither the field nor its section can come back, and the reducer
+  // reports the field as a conflict. No recovery record keeps this text:
+  // the field is in neither the stored draft nor the working draft. Only a
+  // save attempt that was already sent holds it, until its answer comes.
   if (restored === null) return definition;
   if (local.kind === "translation") return write(restored) ?? restored;
   const restoredValues = new Map(
