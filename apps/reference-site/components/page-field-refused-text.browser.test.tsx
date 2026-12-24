@@ -657,6 +657,15 @@ describe.each([
     await userEvent.keyboard("{Backspace}");
   }
 
+  /**
+   * Checks at once that the body editor is still on the page, as the same
+   * element. Before #516 the editor stopped when the body became empty, so
+   * a test that then waited for a message waited until the test time limit.
+   */
+  function expectBodyEditorStays(field: HTMLElement): void {
+    expect(field.isConnected, "the call to action body editor after the body is emptied").toBe(true);
+  }
+
   it("saves another field after the Owner empties the body, with no refused save", async () => {
     const { route, editor, workspaceId, shown } = await open("other_field");
     await emptyBody();
@@ -674,6 +683,7 @@ describe.each([
   it("lets the Owner empty the body and type new words, keeps the caret, and says why the empty body is not saved", async () => {
     const { route, editor, field, workspaceId } = await open("retype");
     await emptyBody();
+    expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
     // The refusal does not draw the editor again: the caret stays, and each
@@ -696,6 +706,7 @@ describe.each([
     const { route, editor, field, workspaceId, shown, shownText } = await open("leave");
     const mark = route.bodies().length;
     await emptyBody();
+    expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
     field.blur();
@@ -722,6 +733,7 @@ describe.each([
     expect(words, "the paragraph of the body").toBeDefined();
     window.getSelection()!.collapse(words!.firstChild!, 1);
     await userEvent.keyboard("{Backspace}");
+    expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
     field.blur();
@@ -754,6 +766,7 @@ describe.each([
     const accepted = field.textContent ?? "";
     expect(accepted).not.toBe(shownText);
     await emptyBody();
+    expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
     route.release();
