@@ -984,10 +984,17 @@ describe.each([
     });
     // The body shows the draft's text: the English body, which a French
     // page shows while the body has no French text.
-    const draftWords = callToAction.body.children
-      .flatMap((block) => ("children" in block ? block.children : []))
-      .flatMap((child) => ("text" in child ? [child.text] : []))
-      .join("");
+    const wordsOf = (nodes: readonly object[]): string =>
+      nodes
+        .map((node) =>
+          "text" in node && typeof node.text === "string"
+            ? node.text
+            : "children" in node && Array.isArray(node.children)
+              ? wordsOf(node.children)
+              : "",
+        )
+        .join("");
+    const draftWords = wordsOf(callToAction.body.children);
     const pageNameInput = (host: HTMLElement) =>
       host.querySelector<HTMLInputElement>(
         `.editor-side-page [data-field-path="${pageNamePath}"] input`,

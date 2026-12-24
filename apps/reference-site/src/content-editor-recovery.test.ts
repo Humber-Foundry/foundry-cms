@@ -9,11 +9,13 @@ import {
   setTranslation,
   homePage,
   referenceSiteDefinition,
+  createSerializedRichTextDocument,
   remapPageSectionNestedIds,
   serializeRichTextDocument,
   toPageComposition,
   translationSaveChanges,
   toPageCompositionIdentity,
+  type SerializedRichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -42,6 +44,7 @@ import {
   upgradeLegacyRichTextRecoveryEdit,
   withFieldCheckedBasis,
   withFieldRecordsFromStructure,
+  type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -1595,30 +1598,52 @@ describe("a stored recovery record at the size limit (#343)", () => {
  * The editor keeps it out of the draft and out of the record.
  */
 describe("a blank recovered rich text (#516)", () => {
+  const path = "section_contact.body";
   const document = (children: unknown[]) =>
-    JSON.stringify({ version: "1.0.0", type: "document", children });
+    createSerializedRichTextDocument(JSON.stringify({ version: "1.0.0", type: "document", children }));
   const paragraph = (text: string) => ({
     type: "paragraph",
     children: text === "" ? [] : [{ type: "text", text, marks: [] }],
   });
-  it.each([
-    { name: "an empty rich text", format: "richText" as const, value: document([]), blank: true },
-    { name: "an empty paragraph", format: "richText" as const, value: document([paragraph("")]), blank: true },
-    { name: "a paragraph of spaces", format: "richText" as const, value: document([paragraph("  ")]), blank: true },
+  const richText = (value: SerializedRichTextDocument): StaleRecoveryEdit => ({
+    path,
+    format: "richText",
+    baseValue: "",
+    value,
+  });
+  // A stored record is read with no check of its rich text, so a rich-text
+  // edit can hold a value that is not a rich text document. Such an edit
+  // comes only from storage, so the test reads it from a stored record.
+  const stored = (value: string, language?: string): StaleRecoveryEdit => {
+    const storage = createStorage();
+    storage.setItem(
+      "foundry-cms:stale-edit-recovery:workspace-blank:recovery-blank",
+      JSON.stringify({
+        sourceWorkspaceId: "workspace-blank",
+        edits: [{ path, format: "richText", ...(language === undefined ? {} : { language }), baseValue: "", value }],
+      }),
+    );
+    const key = recoveryEditKey({ path, ...(language === undefined ? {} : { language }) });
+    const { recovered } = recoverStaleEdits(storage, "recovery-blank", "workspace-blank", new Map([[key, ""]]));
+    if (recovered.length !== 1) throw new Error("the stored rich-text edit was not read");
+    return recovered[0]!;
+  };
+  const rows: { name: string; edit: StaleRecoveryEdit; blank: boolean }[] = [
+    { name: "an empty rich text", edit: richText(document([])), blank: true },
+    { name: "an empty paragraph", edit: richText(document([paragraph("")])), blank: true },
+    { name: "a paragraph of spaces", edit: richText(document([paragraph("  ")])), blank: true },
     {
       name: "a picture and no words",
-      format: "richText" as const,
-      value: document([{ type: "image", src: "/api/media/asset_516", alt: "" }]),
+      edit: richText(document([{ type: "image", src: "/api/media/asset_516", alt: "" }])),
       blank: true,
     },
-    { name: "a rich text with words", format: "richText" as const, value: document([paragraph("Words")]), blank: false },
-    { name: "no translation", format: "richText" as const, value: noTranslation, blank: false },
-    { name: "a rich text that does not parse", format: "richText" as const, value: "{", blank: false },
-    { name: "a blank plain text", format: "plainText" as const, value: "", blank: false },
-  ])("says $name is blank: $blank", ({ format, value, blank }) => {
-    expect(
-      isBlankRichTextRecoveryEdit({ path: "section_contact.body", format, baseValue: "", value }),
-    ).toBe(blank);
+    { name: "a rich text with words", edit: richText(document([paragraph("Words")])), blank: false },
+    { name: "no translation", edit: stored(noTranslation, "fr"), blank: false },
+    { name: "a rich text that does not parse", edit: stored("{"), blank: false },
+    { name: "a blank plain text", edit: { path, format: "plainText", baseValue: "", value: "" }, blank: false },
+  ];
+  it.each(rows)("says $name is blank: $blank", ({ edit, blank }) => {
+    expect(isBlankRichTextRecoveryEdit(edit)).toBe(blank);
   });
 });
 
@@ -1641,11 +1666,13 @@ describe("taking blank texts out of a stale-workspace record (#516)", () => {
     path: "section_contact.body",
     format: "richText" as const,
     baseValue: JSON.stringify({ version: "1.0.0", type: "document", children: [] }),
-    value: JSON.stringify({
-      version: "1.0.0",
-      type: "document",
-      children: [{ type: "paragraph", children: [] }],
-    }),
+    value: createSerializedRichTextDocument(
+      JSON.stringify({
+        version: "1.0.0",
+        type: "document",
+        children: [{ type: "paragraph", children: [] }],
+      }),
+    ),
   };
 
   it("removes the record when the blank body was its only edit", () => {
