@@ -205,9 +205,11 @@ describe("a value a merge left out, on a phone (#525)", () => {
     expect(timesHeard()).toBe(1);
     heard.stop();
 
+    // The held save was sent from the revision before the other tab's
+    // save, so its answer is late and only ends "saving" (#456).
     route.refuseNextWithConflict();
     route.release();
-    await waitFor(() => editorStatus(host) === "conflict", "the held save's answer");
+    await waitFor(() => editorStatus(host) === "saved", "the held save's late answer");
     await clearContentEditorOutbox(workspaceId);
   });
 });

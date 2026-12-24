@@ -120,6 +120,23 @@ function textInput(host: HTMLElement, path: string): HTMLInputElement {
   return input;
 }
 
+/**
+ * Waits until the browser recovery record passes `holds`. `waitFor` takes
+ * only a check that does not wait, and the record is read from IndexedDB.
+ */
+async function waitForRecord(
+  workspaceId: string,
+  holds: (record: Awaited<ReturnType<typeof readContentEditorOutbox>>) => boolean,
+  what: string,
+): Promise<void> {
+  const end = performance.now() + 10_000;
+  for (;;) {
+    if (holds(await readContentEditorOutbox(workspaceId))) return;
+    if (performance.now() >= end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+}
+
 beforeEach(async () => {
   await page.viewport(1440, 900);
 });
@@ -300,7 +317,13 @@ describe.each([
         : outboxRecordEdits(record).filter(
             (edit) => edit.path === teamSlug && edit.value === "contact",
           );
-    expect(leftOut(await readContentEditorOutbox(workspaceId))).toEqual([]);
+    // The record is written after each change, so the write after the
+    // merge comes after the write of the typed value.
+    await waitForRecord(
+      workspaceId,
+      (record) => leftOut(record).length === 0,
+      "no left-out value in the browser record",
+    );
 
     const mark = route.bodies().length;
     await savesOfPathSince(editor.host, route, language, mark, teamSlug);
@@ -610,9 +633,11 @@ describe("two values that one merge leaves out, in field order and heard once (#
     expect(heard.texts.slice(before).filter((text) => text.startsWith("Not saved"))).toEqual([]);
     heard.stop();
 
+    // The held save was sent from the revision before the other tab's
+    // save, so its answer is late and only ends "saving" (#456).
     route.refuseNextWithConflict();
     route.release();
-    await waitFor(() => editorStatus(editor.host) === "conflict", "the held save's answer");
+    await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
     await clearContentEditorOutbox(workspaceId);
   });
 });
