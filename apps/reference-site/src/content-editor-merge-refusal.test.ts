@@ -253,6 +253,15 @@ describe("a merge with a local value that no longer fits (#525)", () => {
       [{ path: "page_a.slug", value: "about" }, { path: "page_b.slug", value: "alpha" }],
     ];
     let checked = 0;
+    let withLeftOut = 0;
+    const check = (owner: ContentEditorState, incoming: SiteDefinition, label: string) => {
+      const merged = merge(owner, incoming);
+      for (const draft of [merged.workingDefinition, ...merged.past, ...merged.future]) {
+        expect(passesFinalCheck(draft), label).toBe(true);
+      }
+      checked += 1;
+      if ((merged.refusedByMerge ?? []).length > 0) withLeftOut += 1;
+    };
     for (const steps of owners) {
       const owner = steps.reduce(
         (state, step) =>
@@ -273,15 +282,64 @@ describe("a merge with a local value that no longer fits (#525)", () => {
                 installedPageComponentRegistry,
               );
         if (incoming === null || !passesFinalCheck(incoming)) continue;
-        const merged = merge(owner, incoming);
-        const label = JSON.stringify({ steps, save });
-        for (const draft of [merged.workingDefinition, ...merged.past, ...merged.future]) {
-          expect(passesFinalCheck(draft), label).toBe(true);
-        }
-        checked += 1;
+        check(owner, incoming, JSON.stringify({ steps, save }));
       }
     }
+
+    // Sections the owner added and has not saved go into the merge whole.
+    const sections = site([["page_a", "alpha"], ["page_b", "beta"], ["page_p", "pi"]]);
+    const withSection = (definition: SiteDefinition, pageId: string, id: string, href?: string) => {
+      const page = definition.pages.find((candidate) => candidate.id === pageId)!;
+      type Hero = Extract<SitePage["sections"][number], Readonly<{ type: "hero" }>>;
+      const hero = page.sections.find((section): section is Hero => section.type === "hero");
+      expect(hero, "the page has a hero to copy").toBeDefined();
+      const copy = {
+        ...structuredClone(hero!),
+        id,
+        primaryAction: {
+          ...hero!.primaryAction,
+          id: `${id}_primary`,
+          ...(href === undefined ? {} : { href }),
+        },
+        secondaryAction: { ...hero!.secondaryAction, id: `${id}_secondary` },
+      } as SitePage["sections"][number];
+      const next = {
+        ...definition,
+        pages: definition.pages.map((candidate) =>
+          candidate.id === pageId
+            ? { ...candidate, sections: [...candidate.sections, copy] }
+            : candidate,
+        ),
+      } as SiteDefinition;
+      expect(passesFinalCheck(next), `section ${id} on ${pageId}`).toBe(true);
+      return next;
+    };
+    const composed = (definition: SiteDefinition) =>
+      contentEditorReducer(start(sections), { type: "compose", definition });
+    // a. The owner adds a section on page A whose button links to page P,
+    // and the other tab's save takes page P away.
+    const withoutP = {
+      ...sections,
+      pages: sections.pages.filter(({ id }) => id !== "page_p"),
+    } as SiteDefinition;
+    expect(passesFinalCheck(withoutP)).toBe(true);
+    check(
+      composed(withSection(sections, "page_a", "page_a_hero_local", "page:page_p")),
+      withoutP,
+      "a local section links to a page the other tab took away",
+    );
+    // b. The owner adds a section on page A, and the other tab's save adds
+    // one on page B with the same id.
+    check(
+      composed(withSection(sections, "page_a", "page_shared_hero")),
+      withSection(sections, "page_b", "page_shared_hero"),
+      "a local section has the id of a section the other tab added",
+    );
+
+    console.info(`merge check: ${checked} pairs checked, ${withLeftOut} with a left-out value`);
     expect(checked).toBeGreaterThan(100);
+    // Without left-out values, the check never reaches the passes.
+    expect(withLeftOut).toBeGreaterThan(0);
   }, 60_000);
 
   it("never brings back a draft that fails the final check with Undo or Redo", () => {
