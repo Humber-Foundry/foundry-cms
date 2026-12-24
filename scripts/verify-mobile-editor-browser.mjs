@@ -93,9 +93,16 @@ const heroTitleSelector = `[data-inline-edit][data-field-path="${heroTitlePath}"
 const typedEnglishTitle = "Turn a good idea into a page (typed on the phone)";
 const typedFrenchTitle = "Une bonne idée devient une page utile.";
 
+// How long each new wait in the canvas typing step (#510) waits: for a save
+// answer, for the "Saved" label of that revision, and for the answer that
+// turns on French. It is the Playwright default, which most waits in this
+// script use without a value.
+const ownerActionWaitMs = 30_000;
+
 /**
- * What a canvas text shows, whether it has the focus, and which element in
- * the canvas has the focus. It only reads; it moves no focus.
+ * What a canvas text shows, whether it is marked as having no translation,
+ * whether it has the focus, and which element in the canvas has the focus.
+ * It only reads; it moves no focus.
  */
 function canvasTextState(field) {
   return field.evaluate((element) => {
@@ -103,6 +110,7 @@ function canvasTextState(field) {
     const activePath = active?.getAttribute("data-field-path");
     return {
       shown: element.innerText,
+      missing: element.classList.contains("inline-text-missing"),
       focused: active === element,
       // For example "span section_hero.eyebrow", or "body" when no text has
       // the focus.
@@ -134,10 +142,14 @@ function nextSaveOf(page, origin, path) {
     } catch {
       return false;
     }
-  }, { timeout: 15_000 });
+  }, { timeout: ownerActionWaitMs });
 }
 
-/** The hero section in a saved draft, or undefined. */
+/**
+ * The hero section in a saved draft, and the page that holds it, or
+ * undefined. Only the home page has a section with the id "section_hero", so
+ * the first page that has it is the page this script edits.
+ */
 function savedHero(definition) {
   for (const sitePage of definition?.pages ?? []) {
     const section = sitePage.sections?.find(({ id }) => id === "section_hero");
@@ -147,21 +159,51 @@ function savedHero(definition) {
 }
 
 /**
- * Selects the whole text the caret is in and types `text` over it, with the
- * keyboard only. When the focus is not in a canvas text, select-all selects
- * the frame and the keys change no text, so the check after it fails.
+ * The owner's canvas typing, with the keyboard only: select the whole text
+ * the caret is in, type `text` over it, and leave the text with Tab, which
+ * saves it. No script sets the focus. When the focus is not in the canvas
+ * text, select-all selects the frame and the keys change no text, so the
+ * first check fails.
+ *
+ * It returns the saved draft, read after the editor shows that revision as
+ * saved, and what `field` shows at that time. `step` names the language in
+ * every error and in the failure screenshot.
  */
-async function typeOverWithKeyboard(page, field, text, failure) {
+async function typeOverAndSave(page, origin, field, text, step) {
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type(text);
-  const state = await canvasTextState(field);
-  if (state.shown !== text) {
+  const typed = await canvasTextState(field);
+  if (typed.shown !== text) {
     await mkdir(screenshotDir, { recursive: true });
-    await page.screenshot({ path: resolve(screenshotDir, `${failure}.png`) });
+    await page.screenshot({ path: resolve(screenshotDir, `${step}.png`) });
     throw new Error(
-      `mobile_editor_canvas_typing_not_in_text:${JSON.stringify({ step: failure, expected: text, ...state })}`,
+      `mobile_editor_canvas_typing_not_in_text:${JSON.stringify({ step, expected: text, ...typed })}`,
     );
   }
+
+  const save = nextSaveOf(page, origin, heroTitlePath);
+  await page.keyboard.press("Tab");
+  const answer = await save;
+  if (answer.status() !== 201) {
+    throw new Error(
+      `mobile_editor_canvas_typing_save_refused:${JSON.stringify({ step, status: answer.status() })}`,
+    );
+  }
+  const { revision, definition } = await answer.json();
+  if (typeof revision !== "number") {
+    throw new Error(`mobile_editor_canvas_typing_revision_missing:${JSON.stringify({ step })}`);
+  }
+  // The answer body is there before the editor has used it. The "Saved"
+  // label of this revision shows that the editor has used it.
+  await page.locator(`.state-label.state-saved[data-revision="${revision}"]`)
+    .waitFor({ state: "attached", timeout: ownerActionWaitMs });
+  const afterSave = await canvasTextState(field);
+  if (afterSave.shown !== text) {
+    throw new Error(
+      `mobile_editor_canvas_typing_lost_after_save:${JSON.stringify({ step, expected: text, ...afterSave })}`,
+    );
+  }
+  return { saved: savedHero(definition), afterSave };
 }
 
 const port = await availablePort();
@@ -276,7 +318,9 @@ try {
   // is what puts the caret there (#510).
   const heroTitle = editorFrame.locator(heroTitleSelector);
   if ((await canvasTextState(heroTitle)).focused) {
-    throw new Error("mobile_editor_canvas_text_focused_before_click");
+    throw new Error(
+      `mobile_editor_canvas_typing_focused_before_click:${JSON.stringify({ step: "english" })}`,
+    );
   }
   await editorFrame.getByRole("heading", { name: "Turn a good idea" }).click();
   await settledRect(
@@ -286,25 +330,14 @@ try {
   );
 
   // The owner types a new title on the page with the keyboard, then leaves
-  // the text, which saves it (#510). No script sets the focus: the click
-  // above must have put it in the title.
-  await typeOverWithKeyboard(page, heroTitle, typedEnglishTitle, "english");
-  const englishSave = nextSaveOf(page, origin, heroTitlePath);
-  await page.keyboard.press("Tab");
-  const englishAnswer = await englishSave;
-  if (englishAnswer.status() !== 201) {
-    throw new Error(`mobile_editor_canvas_typing_save_refused:${englishAnswer.status()}`);
-  }
-  const englishSaved = savedHero((await englishAnswer.json()).definition)?.section.title;
-  if (englishSaved !== typedEnglishTitle) {
+  // the text, which saves it (#510). The click above must have put the caret
+  // in the title.
+  const english = await typeOverAndSave(
+    page, origin, heroTitle, typedEnglishTitle, "english",
+  );
+  if (english.saved?.section.title !== typedEnglishTitle) {
     throw new Error(
-      `mobile_editor_canvas_typing_not_saved:${JSON.stringify({ expected: typedEnglishTitle, saved: englishSaved ?? null })}`,
-    );
-  }
-  const englishShown = (await canvasTextState(heroTitle)).shown;
-  if (englishShown !== typedEnglishTitle) {
-    throw new Error(
-      `mobile_editor_canvas_typing_lost_after_save:${JSON.stringify({ expected: typedEnglishTitle, shown: englishShown })}`,
+      `mobile_editor_canvas_typing_not_saved:${JSON.stringify({ step: "english", expected: typedEnglishTitle, saved: english.saved?.section.title ?? null })}`,
     );
   }
 
@@ -406,11 +439,14 @@ try {
     (response) =>
       response.request().method() === "POST" &&
       response.url() === `${origin}/api/foundry-cms/revisions`,
+    { timeout: ownerActionWaitMs },
   );
   await page.getByRole("button", { name: "Add language" }).click();
   const frenchAddedAnswer = await frenchAdded;
   if (frenchAddedAnswer.status() !== 201) {
-    throw new Error(`mobile_editor_french_not_added:${frenchAddedAnswer.status()}`);
+    throw new Error(
+      `mobile_editor_canvas_typing_french_not_added:${JSON.stringify({ step: "french", status: frenchAddedAnswer.status() })}`,
+    );
   }
   // The control reloads the page after a saved change.
   await page.waitForLoadState("load");
@@ -424,43 +460,37 @@ try {
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await heroTitle.waitFor({ state: "visible" });
   // The title has no French yet: it shows the English title, marked.
-  const frenchBefore = await heroTitle.evaluate((element) => ({
-    shown: element.innerText,
-    missing: element.classList.contains("inline-text-missing"),
-  }));
+  const frenchBefore = await canvasTextState(heroTitle);
   if (frenchBefore.shown !== typedEnglishTitle || !frenchBefore.missing) {
-    throw new Error(`mobile_editor_french_title_not_missing:${JSON.stringify(frenchBefore)}`);
+    throw new Error(
+      `mobile_editor_canvas_typing_french_not_marked_missing:${JSON.stringify({ step: "french", ...frenchBefore })}`,
+    );
   }
-  if ((await canvasTextState(heroTitle)).focused) {
-    throw new Error("mobile_editor_canvas_french_text_focused_before_click");
+  if (frenchBefore.focused) {
+    throw new Error(
+      `mobile_editor_canvas_typing_focused_before_click:${JSON.stringify({ step: "french" })}`,
+    );
   }
   await heroTitle.click();
-  await typeOverWithKeyboard(page, heroTitle, typedFrenchTitle, "french");
-  const frenchSave = nextSaveOf(page, origin, heroTitlePath);
-  await page.keyboard.press("Tab");
-  const frenchAnswer = await frenchSave;
-  if (frenchAnswer.status() !== 201) {
-    throw new Error(`mobile_editor_canvas_french_save_refused:${frenchAnswer.status()}`);
-  }
-  const frenchHero = savedHero((await frenchAnswer.json()).definition);
-  const frenchSaved = frenchHero?.sitePage.translations?.fr?.[heroTitlePath]?.value;
+  const french = await typeOverAndSave(
+    page, origin, heroTitle, typedFrenchTitle, "french",
+  );
+  const frenchSaved =
+    french.saved?.sitePage.translations?.fr?.[heroTitlePath]?.value;
   if (frenchSaved !== typedFrenchTitle) {
     throw new Error(
-      `mobile_editor_canvas_french_not_saved:${JSON.stringify({ expected: typedFrenchTitle, saved: frenchSaved ?? null })}`,
+      `mobile_editor_canvas_typing_not_saved:${JSON.stringify({ step: "french", expected: typedFrenchTitle, saved: frenchSaved ?? null })}`,
     );
   }
-  if (frenchHero.section.title !== typedEnglishTitle) {
+  if (french.saved.section.title !== typedEnglishTitle) {
     throw new Error(
-      `mobile_editor_canvas_french_changed_english:${JSON.stringify({ expected: typedEnglishTitle, saved: frenchHero.section.title })}`,
+      `mobile_editor_canvas_typing_changed_english:${JSON.stringify({ step: "french", expected: typedEnglishTitle, saved: french.saved.section.title })}`,
     );
   }
-  const frenchAfter = await heroTitle.evaluate((element) => ({
-    shown: element.innerText,
-    missing: element.classList.contains("inline-text-missing"),
-  }));
-  if (frenchAfter.shown !== typedFrenchTitle || frenchAfter.missing) {
+  // Read after the editor shows the French save as saved.
+  if (french.afterSave.missing) {
     throw new Error(
-      `mobile_editor_canvas_french_lost_after_save:${JSON.stringify({ expected: typedFrenchTitle, ...frenchAfter })}`,
+      `mobile_editor_canvas_typing_still_marked_missing:${JSON.stringify({ step: "french", ...french.afterSave })}`,
     );
   }
 
