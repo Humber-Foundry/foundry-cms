@@ -19,6 +19,12 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { BlogPostScreen } from "./blog-post-screen";
+import { blogPostHref } from "./blog-links";
+import {
+  leaveIsWarned,
+  nextNavigation,
+} from "../src/test-support/leave-warning";
+import { waitFor as waitForCheck } from "../src/test-support/wait-for";
 
 const workspaceId = createContentWorkspaceId("workspace_blog_post_screen");
 
@@ -252,6 +258,162 @@ describe("one blog post's own screen", () => {
       .element(page.getByText("Schedule this post"))
       .toBeInTheDocument();
   });
+  /** Waits until the post body's editor is shown and takes typing. */
+  async function bodyEditorShown(): Promise<void> {
+    await waitForCheck(
+      () => document.querySelector('[contenteditable="true"]') !== null,
+      "the post body editor to be shown",
+    );
+  }
+
+  function titleInput(): HTMLInputElement {
+    return document.querySelector<HTMLInputElement>('input[name="title"]')!;
+  }
+
+  it("warns before the page is left only while the form holds unsaved text", async () => {
+    stubPublishingReadiness();
+
+    render();
+    await bodyEditorShown();
+
+    expect(leaveIsWarned(), "no warning before the Owner types").toBe(false);
+
+    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+
+    expect(titleInput().value).toBe("Tide notes at dawn");
+    expect(leaveIsWarned(), "a warning while the title is not saved").toBe(true);
+  });
+
+  it("gives no warning when the page reloads after a save is accepted", async () => {
+    stubPublishingReadiness((url) =>
+      url === "/api/foundry-cms/revisions"
+        ? Response.json({ workspaceId, revision: 5, postId }, { status: 201 })
+        : null,
+    );
+
+    render();
+    await bodyEditorShown();
+    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    expect(leaveIsWarned(), "a warning before the save").toBe(true);
+
+    // The accepted save loads this screen again. The load is stopped, so the
+    // screen stays mounted, and its listener on the window is still there
+    // when the next check sends the event.
+    const reloaded = nextNavigation();
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+    const address = new URL(await reloaded);
+
+    expect(`${address.pathname}${address.search}`).toBe(
+      blogPostHref(postId, workspaceId),
+    );
+    expect(leaveIsWarned(), "no warning after the save is accepted").toBe(
+      false,
+    );
+  });
+
+  it("keeps the text and says the draft changed or the post was removed when a save is refused", async () => {
+    stubPublishingReadiness((url) =>
+      url === "/api/foundry-cms/revisions"
+        ? Response.json(
+            { error: "revision_conflict", currentRevision: 5 },
+            { status: 409 },
+          )
+        : null,
+    );
+    const sentence =
+      "Your text is not saved. The draft was changed somewhere else, or " +
+      "this post was removed. Copy your text before you refresh.";
+
+    render();
+    await bodyEditorShown();
+    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll('[role="alert"]')).some(
+          (alert) => alert.textContent === sentence,
+        ),
+      "the sentence for a draft changed elsewhere or a removed post",
+    );
+    expect(titleInput().value).toBe("Tide notes at dawn");
+    expect(document.body.textContent).not.toContain("Refresh and try again");
+    expect(leaveIsWarned(), "a warning after the refused save").toBe(true);
+  });
+
+  it("keeps the warning while the result of a save is not known", async () => {
+    stubPublishingReadiness((url) => {
+      if (url === "/api/foundry-cms/revisions") {
+        throw new TypeError("Failed to fetch");
+      }
+      return null;
+    });
+
+    render();
+    await bodyEditorShown();
+    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll("button")).some(
+          (button) => button.textContent === "Retry the last change",
+        ),
+      "the button that sends the same change again",
+    );
+    // The form waits for the answer: the body cannot be edited, and Save is
+    // off, until the same change is sent again.
+    expect(document.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(titleInput().value).toBe("Tide notes at dawn");
+    expect(
+      leaveIsWarned(),
+      "a warning while the result of the save is not known",
+    ).toBe(true);
+  });
+
+  it("sends the same change under the same key again after a 503", async () => {
+    const saves: Array<{ key: string; body: string }> = [];
+    stubPublishingReadiness((url, init) => {
+      if (url !== "/api/foundry-cms/revisions") return null;
+      saves.push({
+        key: (init?.headers as Record<string, string>)["idempotency-key"]!,
+        body: String(init?.body),
+      });
+      // The first answer can come after the save was written.
+      return saves.length === 1
+        ? Response.json({ error: "request_check_unavailable" }, { status: 503 })
+        : Response.json(
+            { error: "revision_conflict", currentRevision: 5 },
+            { status: 409 },
+          );
+    });
+
+    render();
+    await bodyEditorShown();
+    await userEvent.type(page.getByRole("textbox", { name: "Title", exact: true }), " at dawn");
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll("button")).some(
+          (button) => button.textContent === "Retry the last change",
+        ),
+      "the button that sends the same change again after a 503",
+    );
+    expect(document.body.textContent).toContain(
+      "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.",
+    );
+    expect(leaveIsWarned(), "a warning after the 503").toBe(true);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Retry the last change" }),
+    );
+    await waitForCheck(() => saves.length === 2, "the second send of the save");
+
+    expect(saves[1]!.key).toBe(saves[0]!.key);
+    expect(saves[1]!.body).toBe(saves[0]!.body);
+  });
+
   it("saves the main image description to the post's main image description field", async () => {
     const submitted: Array<{ url: string; body: string }> = [];
     stubPublishingReadiness((url, init) => {

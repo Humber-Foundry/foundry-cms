@@ -17,6 +17,7 @@ import {
   formatLocalScheduleTime,
   openArchiveWithdrawalPreview,
   pendingScheduleRequestNote,
+  refusedSaveSentence,
 } from "./blog-operations";
 
 describe("blog post lifecycle controls", () => {
@@ -480,5 +481,65 @@ describe("formatLocalScheduleTime", () => {
     expect(formatted).toContain("November 1, 2026");
     expect(formatted).toContain("1:30 AM");
     expect(formatted).toContain("(America/Vancouver)");
+  });
+});
+
+describe("the sentence for a refused save", () => {
+  const changedOrRemoved =
+    "Your text is not saved. The draft was changed somewhere else, or this post was removed. Copy your text before you refresh.";
+  const notSaved = "Your text is not saved. Copy your text before you refresh.";
+
+  it("names a change elsewhere or a removed post for a saved post", () => {
+    expect(
+      refusedSaveSentence(409, { error: "revision_conflict", currentRevision: 5 }, false),
+    ).toBe(changedOrRemoved);
+    expect(
+      refusedSaveSentence(422, { error: "validation_failed", fields: { blog: "post_not_found" } }, false),
+    ).toBe(changedOrRemoved);
+  });
+
+  it("names only a change elsewhere for a post that was never saved", () => {
+    expect(
+      refusedSaveSentence(409, { error: "revision_conflict", currentRevision: 5 }, true),
+    ).toBe(
+      "Your text is not saved, because the draft was changed somewhere else. Copy your text before you refresh.",
+    );
+  });
+
+  it("says the site was updated for a stale draft", () => {
+    expect(refusedSaveSentence(409, { error: "revision_stale" }, false)).toBe(
+      "Your text is not saved, because the site was updated. Copy your text before you refresh.",
+    );
+  });
+
+  it("asks for another web address when another post uses it", () => {
+    expect(
+      refusedSaveSentence(422, { error: "validation_failed", fields: { blog: "slug_already_exists" } }, true),
+    ).toBe(
+      "Your text is not saved. Another post already uses this web address. Change it under “SEO and sharing”, and save again.",
+    );
+  });
+
+  it("shows the server's own sentence for a deleted photo", () => {
+    const media =
+      "A photo in this draft was deleted. Choose another photo before saving.";
+    expect(
+      refusedSaveSentence(422, { error: "validation_failed", fields: { media } }, false),
+    ).toBe(media);
+  });
+
+  it("says only that the text is not saved for every other refusal", () => {
+    expect(
+      refusedSaveSentence(422, { error: "validation_failed", fields: { blog: "schema_invalid" } }, false),
+    ).toBe(notSaved);
+    expect(refusedSaveSentence(409, { error: "idempotency_key_conflict" }, false)).toBe(notSaved);
+    expect(refusedSaveSentence(403, { error: "request_check_failed" }, false)).toBe(notSaved);
+    expect(refusedSaveSentence(400, null, false)).toBe(notSaved);
+  });
+
+  it("treats a 503 as a result that is not known", () => {
+    expect(
+      refusedSaveSentence(503, { error: "request_check_unavailable" }, false),
+    ).toBeNull();
   });
 });
