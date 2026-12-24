@@ -97,8 +97,8 @@ const notSavedPictureWithNoWords = "Not saved: the text had a picture but no wor
  */
 export function recoveredBlankTextMessage(languages: string): string {
   return languages === ""
-    ? "Not saved: recovered text with no visible characters. Your draft keeps the text it had."
-    : `Not saved: recovered text in ${languages} with no visible characters. Your draft keeps the text it had.`;
+    ? "Not saved: recovered text with no visible characters. It replaced nothing in your draft."
+    : `Not saved: recovered text in ${languages} with no visible characters. It replaced nothing in your draft.`;
 }
 
 /**

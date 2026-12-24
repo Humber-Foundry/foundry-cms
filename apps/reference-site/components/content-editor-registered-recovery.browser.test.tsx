@@ -1178,6 +1178,17 @@ describe.each([
       () => pageNameInput(first.host)?.value === recoveredName,
       "the recovered page name in the draft (first load)",
     );
+    // The load message names the recovered edit, then says that the blank
+    // body was not saved.
+    const loadMessage =
+      language === undefined
+        ? `Unsaved browser edits were recovered. Review and save them when ready. ${blankTextNotSaved}`
+        : `Unsaved browser edits were recovered. Some are in French. Review and save them when ready. ${blankFrenchTextNotSaved}`;
+    await waitWithin(
+      firstLoad,
+      () => editorMessages(first.host).includes(loadMessage),
+      "the full load message (first load)",
+    );
     expect(bodyEditor(first.host)?.textContent).toBe(draftWords);
     await waitWithin(
       firstLoad,
@@ -1299,11 +1310,11 @@ function editorMessages(host: HTMLElement): string[] {
 
 /** The load message when recovered texts with no visible characters were not saved (#516). */
 const blankTextNotSaved =
-  "Not saved: recovered text with no visible characters. Your draft keeps the text it had.";
+  "Not saved: recovered text with no visible characters. It replaced nothing in your draft.";
 const blankFrenchTextNotSaved =
-  "Not saved: recovered text in French with no visible characters. Your draft keeps the text it had.";
+  "Not saved: recovered text in French with no visible characters. It replaced nothing in your draft.";
 const blankEnglishAndFrenchTextNotSaved =
-  "Not saved: recovered text in English and French with no visible characters. Your draft keeps the text it had.";
+  "Not saved: recovered text in English and French with no visible characters. It replaced nothing in your draft.";
 
 /** The call to action section on the home page. */
 function callToActionOf(definition: SiteDefinition) {
