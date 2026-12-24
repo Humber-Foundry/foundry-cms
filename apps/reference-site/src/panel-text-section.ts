@@ -29,7 +29,9 @@ import {
  *   a call to action, and the copy of a duplicated section's fixed fields.
  *   A keystroke in a plain side-panel text needs neither.
  *
- * A unit test builds sections both ways and checks that they are the same.
+ * A unit test builds the two installed lists, connector cards and attention
+ * story notes, each with a new item, both ways, and checks that the two
+ * sections are the same.
  */
 export function sectionAsSaveBuildsIt(
   registration: Pick<PageComponentRegistration, "fields" | "editableFields">,

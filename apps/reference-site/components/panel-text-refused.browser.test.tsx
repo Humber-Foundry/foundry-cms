@@ -1103,9 +1103,10 @@ describe.each([
     expectNoReload(host);
   }
 
-  // Before #506, "Add item" made an empty card. By a reading of the code,
-  // the check then refused the page while the card had an empty text, so
-  // every change on the page failed. The fail-first run tests this reading.
+  // "Add item" must make a card that the check takes. An empty card would
+  // make the check refuse the page, so every change on the page would fail.
+  // This test checks that the new card has the example text, is saved, and
+  // that each of its texts then saves by itself.
   it("starts a new card with example text, saves it, and then saves each change of its texts by itself", async () => {
     const { route, editor, workspaceId } = await open("add_card", { cards: true });
     const mark = route.bodies().length;
@@ -1142,9 +1143,11 @@ describe.each([
     );
     expect(fieldText(route.stored(), cardPath(cardId, "title"), language)).toBe(`${exampleCard.title}!`);
     if (language === "fr") {
-      // In French, the typed texts are stored as French translations, and
-      // the English page keeps the example text (the orchestrator's Q2
-      // ruling; #518 adds a message for the Owner).
+      // Layout changes in another language apply to every language (spec
+      // #291 section 4.5). So the typed texts are French translations, and
+      // the English page keeps the example text. #518 adds a message for
+      // the Owner. The first assert repeats the wait above on purpose, so
+      // the French text and the English text are checked side by side.
       expect(fieldText(route.stored(), cardPath(cardId, "body"), "fr")).toBe(`${exampleCard.body}!`);
       expect(storedCards(route.stored())[3]).toEqual({ id: cardId, ...exampleCard });
     }
