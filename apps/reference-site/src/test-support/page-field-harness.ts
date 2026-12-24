@@ -22,6 +22,7 @@ import { listEditorPages } from "../editor-page-selection";
 import {
   applySaveCompositions,
   countCompositions,
+  noCompositionCount,
   type CompositionCount,
   type FakeSaveBody,
 } from "./fake-revision-save";
@@ -119,8 +120,9 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
   // For each save in `bodies`, at the same index: the field paths whose
   // default-language text its compositions change, compared with the stored
-  // draft when the save reached the route, or the errors when the route
-  // could not apply its compositions.
+  // draft just before the route applies the save, or the errors when the
+  // route could not apply its compositions. A save that the route did not
+  // apply (a conflict) changes nothing.
   const compositionCounts: Array<CompositionCount> = [];
   // How many saves the route refused with field errors (422).
   let fieldRefusals = 0;
@@ -150,18 +152,19 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
         }
         bodies.push(body.edits);
         const index = compositionCounts.length;
-        compositionCounts.push(countCompositions(stored, body, registry));
+        compositionCounts.push(noCompositionCount);
         if (hold !== null) await hold;
         if (refuseNextWithConflict) {
           refuseNextWithConflict = false;
           return Response.json({ error: "revision_conflict" }, { status: 409 });
         }
+        // The compositions are applied once, here, on the stored draft as it
+        // is now, after any hold. The count of this save comes from the same
+        // apply.
         const composed = applySaveCompositions(stored, body, registry);
+        compositionCounts[index] = countCompositions(stored, body, composed, registry);
         if (!composed.ok) {
           fieldRefusals += 1;
-          if (compositionCounts[index]!.refused === null) {
-            compositionCounts[index] = { paths: new Set(), refused: composed.errors };
-          }
           return Response.json({ fields: composed.errors }, { status: 422 });
         }
         const edited = applySiteDefinitionEdits(

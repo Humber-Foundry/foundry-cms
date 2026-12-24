@@ -138,6 +138,23 @@ const CanvasText = createContext<CanvasTextContext>({
 });
 
 /**
+ * The check of a section's canvas texts (#488). It gives why the schema
+ * refuses a new text, for the text to say, or null when the schema takes
+ * it. `withText` builds the section with the new text at a path, and
+ * `errorKey` gives the key of that text in the schema's errors.
+ */
+function canvasTextCheck(
+  withText: (path: string, next: string) => unknown,
+  errorKey: (path: string) => string,
+): (path: string, next: string) => string | null {
+  return (path, next) =>
+    canvasTextRefusal(
+      installedPageComponentRegistry.validate(withText(path, next)),
+      errorKey(path),
+    );
+}
+
+/**
  * The props every in-place text on the canvas shares: its field path, and
  * its "needs French" mark when it has no translation.
  */
@@ -417,12 +434,10 @@ function EditableTypedSection({
     return { nextProps, nextSection };
   };
 
-  /** Why the schema refuses a text, for the text to say (#488). */
-  const checkText = (path: string, next: string): string | null =>
-    canvasTextRefusal(
-      installedPageComponentRegistry.validate(withText(path, next).nextSection),
-      `${section.id}.${path}`,
-    );
+  const checkText = canvasTextCheck(
+    (path, next) => withText(path, next).nextSection,
+    (path) => `${section.id}.${path}`,
+  );
 
   // The schema decides what is allowed. A refused value — emptied text, a
   // malformed destination — is not taken: the text says why and shows the
@@ -434,6 +449,7 @@ function EditableTypedSection({
     const liveSelector = getSelectorForId(section.id);
     if (liveSelector === undefined) return false;
     const { nextProps, nextSection } = withText(path, next);
+    // A deliberate guard: the commit does not trust the text's own refusal state.
     if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
     dispatch({
       type: "replace",
@@ -546,15 +562,10 @@ function EditableRegisteredSection({
     selected.index === selector.index &&
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
-  /** Why the schema refuses a text, for the text to say (#488). */
-  const checkText = (path: string, next: string): string | null =>
-    canvasTextRefusal(
-      installedPageComponentRegistry.validate({
-        ...section,
-        props: setAtPath(section.props, path.split("."), next),
-      }),
-      `${section.id}.props.${path}`,
-    );
+  const checkText = canvasTextCheck(
+    (path, next) => ({ ...section, props: setAtPath(section.props, path.split("."), next) }),
+    (path) => `${section.id}.props.${path}`,
+  );
 
   // One commit path for everything edited on the page itself. The schema
   // decides what is allowed; a refused value — emptied text, a malformed
@@ -723,12 +734,10 @@ function RenderedCallToActionSection({
     selected.index === selector.index &&
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
-  /** Why the schema refuses a text, for the text to say (#488). */
-  const checkText = (path: string, next: string): string | null =>
-    canvasTextRefusal(
-      installedPageComponentRegistry.validate(setAtPath(section, path.split("."), next)),
-      `${section.id}.${path}`,
-    );
+  const checkText = canvasTextCheck(
+    (path, next) => setAtPath(section, path.split("."), next),
+    (path) => `${section.id}.${path}`,
+  );
 
   // The eyebrow and title sit beside the rich-text body as plain text, so they
   // edit on the page like every other section's words. The body keeps its own
@@ -743,6 +752,7 @@ function RenderedCallToActionSection({
       path.split("."),
       next,
     ) as CallToActionSection;
+    // A deliberate guard: the commit does not trust the text's own refusal state.
     if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
     dispatch({
       type: "replace",

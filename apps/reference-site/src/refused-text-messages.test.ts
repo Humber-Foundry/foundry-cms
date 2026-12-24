@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canvasCannotStoreTextMessage,
   canvasRefusedAfterLeavingMessage,
   canvasRefusedWhileTypingMessage,
   refusedAfterLeavingMessage,
@@ -33,6 +34,11 @@ describe("the messages for a refused text", () => {
       name: "page field, after leaving a text (#485)",
       message: refusedAfterLeavingMessage({ text: "about-", reason }),
       expected: "Not saved: “about-”. Enter at least one visible character.",
+    },
+    {
+      name: "canvas text, the reason that names no other sentence (#488)",
+      message: canvasCannotStoreTextMessage,
+      expected: "This text cannot be stored here.",
     },
     {
       name: "canvas text, while typing (#488)",

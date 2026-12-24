@@ -24,6 +24,13 @@ export function refusedAfterLeavingMessage({ text, reason }: RefusedText): strin
     : `Not saved: “${text}”. ${reason}`;
 }
 
+/**
+ * The reason on a canvas text when the section's check refuses it for a
+ * reason that names no other sentence (#488). The page field sentence
+ * says "field"; a canvas text is not a field.
+ */
+export const canvasCannotStoreTextMessage = "This text cannot be stored here.";
+
 /** The words after the reason while a canvas text shows a refused text (#488). */
 export const canvasNotSavedYetMessage =
   "Not saved yet. If you leave this text now, it shows your draft's text again.";

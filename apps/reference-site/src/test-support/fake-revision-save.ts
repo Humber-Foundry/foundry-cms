@@ -62,9 +62,10 @@ export function applySaveCompositions(
  * What a save's compositions do to the stored draft, for a save count.
  *
  * `paths` holds the field paths whose default-language text the compositions
- * change, compared with the stored draft just before the save. A composition
- * carries the whole page, so a path it carries with the same text is not in
- * the set. Translations are not compared: a save sends them as field edits.
+ * change, compared with the stored draft just before the route applies the
+ * save. A composition carries the whole page, so a path it carries with the
+ * same text is not in the set. Translations are not compared: a save sends
+ * them as field edits.
  *
  * `refused` holds the errors when the compositions cannot be applied. Such a
  * save must never count as "no save of this path": the refused composition
@@ -75,14 +76,23 @@ export type CompositionCount = Readonly<{
   refused: Readonly<Record<string, string>> | null;
 }>;
 
+/** The count of a save that the route did not apply. */
+export const noCompositionCount: CompositionCount = { paths: new Set(), refused: null };
+
+/**
+ * The count of a save from `composed`, the result of
+ * `applySaveCompositions` on `stored`. The compositions are applied once,
+ * by the caller, so the count and the stored draft come from the same
+ * apply.
+ */
 export function countCompositions(
   stored: SiteDefinition,
   body: FakeSaveBody,
+  composed: FakeCompositionResult,
   registry: PageComponentRegistry,
 ): CompositionCount {
-  if ((body.compositions ?? []).length === 0) return { paths: new Set(), refused: null };
-  const composed = applySaveCompositions(stored, { edits: [], compositions: body.compositions }, registry);
   if (!composed.ok) return { paths: new Set(), refused: composed.errors };
+  if ((body.compositions ?? []).length === 0) return noCompositionCount;
   const before = new Map(
     listEditableSiteFields(stored, registry).map((field) => [field.path, field.value]),
   );

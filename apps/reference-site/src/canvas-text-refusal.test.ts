@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  cannotStoreTextSentence,
-  type PageSection,
-} from "@humber-foundry/site-definition";
+import type { PageSection } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { canvasTextRefusal } from "./canvas-text-refusal";
@@ -36,10 +33,6 @@ function props(section: Record<string, unknown>): Record<string, unknown> {
 }
 
 describe("canvasTextRefusal (#488)", () => {
-  it("is the approved generic sentence, exported from the site definition package", () => {
-    expect(cannotStoreTextSentence).toBe("This text cannot be stored in this field.");
-  });
-
   it.each([
     {
       name: "an empty hero title (typed section)",
@@ -101,7 +94,7 @@ describe("canvasTextRefusal (#488)", () => {
           s.eyebrow = "";
         }),
       key: "section_hero.title",
-      expected: "This text cannot be stored in this field.",
+      expected: "This text cannot be stored here.",
     },
   ])("gives the sentence for $name", ({ section, key, expected }) => {
     expect(canvasTextRefusal(registry.validate(section()), key)).toBe(expected);

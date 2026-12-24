@@ -6,7 +6,6 @@ import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 import {
   clearContentEditorOutbox,
   listContentEditorOutboxRecords,
-  outboxRecordEdits,
 } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
@@ -36,7 +35,7 @@ import {
  *   draft's text, and a message says what was not saved. It stays until the
  *   Owner's next keystroke in the text.
  * - Escape drops the typing: the text shows the draft's text with no
- *   message (the orchestrator's ruling).
+ *   message.
  * - A refused text never goes into the draft, a save or the recovery
  *   record.
  *
@@ -48,12 +47,12 @@ const blankText = "Enter at least one visible character.";
 const changedElsewhere = "Another tab changed this text.";
 const useOtherTabText = "Use the other tab's text";
 
-/** P1: the reason, then what happens on leaving. */
+/** The message while typing: the reason, then what happens on leaving. */
 function whileTyping(reason: string): string {
   return `${reason} Not saved yet. If you leave this text now, it shows your draft's text again.`;
 }
 
-/** P2: the text that was not saved, then the reason. */
+/** The message after leaving: the text that was not saved, then the reason. */
 function afterLeaving(typed: string, reason: string): string {
   return typed === ""
     ? `Not saved: the text was empty. ${reason}`
@@ -340,12 +339,121 @@ async function typeKeyByKey(text: string, afterEachKey?: (sofar: string) => void
   }
 }
 
-/** Whether any recovery record holds a blank text for `path`. */
+/**
+ * Every record the editor wrote to the recovery store in this test, as it
+ * was written. The recovery store is the IndexedDB object store
+ * "workspace-outbox" (src/content-editor-outbox.ts). Each test starts with
+ * an empty list (see `beforeEach`).
+ */
+const recoveryWrites: unknown[] = [];
+
+/** Records each write to the recovery store, then does the write. */
+function observeRecoveryWrites(): void {
+  recoveryWrites.length = 0;
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (this.name === "workspace-outbox") recoveryWrites.push(structuredClone(value));
+    return key === undefined ? put.call(this, value) : put.call(this, value, key);
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isBlank(value: unknown): boolean {
+  return typeof value === "string" && value.trim() === "";
+}
+
+/**
+ * The value at a field path in a composition's sections. The first segment
+ * is the section's id. A segment in a list is the id of an item.
+ */
+function valueInSections(sections: unknown, path: string): unknown {
+  let current: unknown = sections;
+  for (const segment of path.split(".")) {
+    if (Array.isArray(current)) {
+      current = current.find((item) => isRecord(item) && item.id === segment);
+    } else if (isRecord(current)) {
+      current = current[segment];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+/** Whether a page composition holds a blank text at `path`. */
+function compositionHoldsBlank(composition: unknown, path: string): boolean {
+  return isRecord(composition) && isBlank(valueInSections(composition.components, path));
+}
+
+/** A recovery edit's value read as a page composition, if it is one. */
+function compositionIn(value: unknown): unknown {
+  if (typeof value !== "string" || !value.startsWith("{")) return undefined;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a list of edits holds a blank text for `path`: as the edit's own
+ * value, or inside a page composition. A recovery record keeps a change to
+ * a page's sections as one edit whose path is the page's slot id and whose
+ * value is the composition, so in the default language a registered
+ * section's text travels there (src/content-editor-recovery.ts).
+ */
+function editsHoldBlank(edits: unknown, path: string): boolean {
+  if (!Array.isArray(edits)) return false;
+  return edits.some(
+    (edit) =>
+      isRecord(edit) &&
+      ((edit.path === path && isBlank(edit.value)) ||
+        compositionHoldsBlank(compositionIn(edit.value), path)),
+  );
+}
+
+/**
+ * Whether one recovery record holds a blank text for `path`: in its edits,
+ * in its newer edits, or in the save body of its attempt (the field edits
+ * and the page compositions).
+ */
+function recordHoldsBlank(record: Record<string, unknown>, path: string): boolean {
+  if (editsHoldBlank(record.edits, path) || editsHoldBlank(record.newerEdits, path)) {
+    return true;
+  }
+  const attempt = record.attempt;
+  if (!isRecord(attempt) || typeof attempt.body !== "string") return false;
+  const body = JSON.parse(attempt.body) as unknown;
+  if (!isRecord(body)) return false;
+  return (
+    editsHoldBlank(body.edits, path) ||
+    (Array.isArray(body.compositions) &&
+      body.compositions.some((composition) => compositionHoldsBlank(composition, path)))
+  );
+}
+
+/**
+ * Whether the recovery store ever held a blank text for `path` in this
+ * test: in any record written since the test started, or in a record
+ * stored now. A check of the last record only would miss a blank text that
+ * a later write replaced.
+ */
 async function recoveryHoldsBlank(workspaceId: string, path: string): Promise<boolean> {
-  const records = await listContentEditorOutboxRecords(workspaceId);
-  return records
-    .flatMap((record) => outboxRecordEdits(record))
-    .some((edit) => edit.path === path && edit.value.trim() === "");
+  const stored = await listContentEditorOutboxRecords(workspaceId);
+  return [...recoveryWrites, ...stored].some(
+    (record) =>
+      isRecord(record) &&
+      typeof record.workspaceId === "string" &&
+      (record.workspaceId === workspaceId || record.workspaceId.startsWith(`${workspaceId}::`)) &&
+      recordHoldsBlank(record, path),
+  );
 }
 
 /** The values of every save of `path`, in order. */
@@ -365,6 +473,7 @@ function undoButton(host: HTMLElement): HTMLButtonElement {
 
 beforeEach(async () => {
   await page.viewport(1440, 900);
+  observeRecoveryWrites();
 });
 
 afterEach(async () => {
@@ -566,6 +675,40 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("keeps the message after leaving when another tab then changes the text, until the Owner's next keystroke, and makes zero saves", async () => {
+    const { route, editor, workspaceId } = await open("other_tab_after_leaving");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    target.blur();
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+
+    // Another tab changes the text that shows only the message after leaving.
+    const otherTitle = otherTabSavesTitle(route, editor);
+    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the other tab's title");
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+    expect(describedBy(editor.host, heroTitle)).toBe(afterLeaving("", blankText));
+    expect(requireCanvasText(editor.host, heroTitle).getAttribute("aria-invalid")).toBe("true");
+
+    // The next keystroke ends it. Escape then drops that keystroke.
+    await clickInto(editor.host, heroTitle);
+    await userEvent.keyboard("!");
+    step("message wait starts", { fieldPath: heroTitle, message: "", describedBy: describedBy(editor.host, heroTitle) });
+    await waitFor(() => describedBy(editor.host, heroTitle) === "", "the message to go");
+    expectNoMessage(editor.host, heroTitle);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the other tab's title after Escape");
+
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(otherTitle);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("shows the draft's text and quotes the refused text when a conflict locks the editor, and sends no save with the refused text", async () => {
     const { route, editor, workspaceId } = await open("conflict");
     const before = shown(editor.host, heroTitle);
@@ -590,6 +733,38 @@ describe.each([
     await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
     expect(requireCanvasText(editor.host, heroTitle).isContentEditable).toBe(false);
     expect(title.isConnected).toBe(true);
+    expect(savedValues(route, heroTitle)).toEqual([]);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps another tab's message beside the message after leaving when a conflict locks the text", async () => {
+    const { route, editor, workspaceId } = await open("conflict_other_tab");
+    route.holdAnswers();
+    route.refuseNextWithConflict();
+
+    // An accepted edit of the eyebrow starts a save. Its answer, a
+    // conflict, waits.
+    const bodiesBefore = route.bodies().length;
+    const eyebrow = await clickInto(editor.host, heroEyebrow);
+    await userEvent.keyboard("!");
+    eyebrow.blur();
+    await waitFor(() => route.bodies().length > bodiesBefore, "the save of the eyebrow");
+
+    await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    // Another tab changes the title: its message shows (#462).
+    const otherTitle = otherTabSavesTitle(route, editor);
+    await waitFor(() => changedMessage(editor.host, heroTitle) !== null, "the other tab's message");
+
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+    await waitFor(() => shown(editor.host, heroTitle) === otherTitle, "the draft's title in the locked text");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+    expect(changedMessage(editor.host, heroTitle)?.textContent).toContain(changedElsewhere);
+    expect(requireCanvasText(editor.host, heroTitle).isContentEditable).toBe(false);
     expect(savedValues(route, heroTitle)).toEqual([]);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
@@ -623,6 +798,8 @@ describe.each([
       () => fieldText(route.stored(), heroEyebrow, language) === eyebrowBefore,
       "the eyebrow after Undo to be saved",
     );
+    // The navigation label is a safe control field here: after Undo the
+    // editor is built again, and the page field list shows (#490).
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(titleBefore);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
@@ -642,6 +819,33 @@ describe.each([
     await new Promise((resolve) => window.setTimeout(resolve, 100));
     expectNoMessage(editor.host, heroTitle);
     expect(announcements(editor.host, afterLeaving("", blankText))).toHaveLength(0);
+
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Escape is a key the Owner presses in the text, so it ends the message
+  // after leaving too, with no other keystroke.
+  it("clears the message after leaving with Escape when the Owner clicks back into the text: the draft's text, no message, and zero saves", async () => {
+    const { route, editor, workspaceId } = await open("escape_after_leaving");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    target.blur();
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+
+    await clickInto(editor.host, heroTitle);
+    await userEvent.keyboard("{Escape}");
+    step("message wait starts", { fieldPath: heroTitle, message: "", describedBy: describedBy(editor.host, heroTitle) });
+    await waitFor(() => describedBy(editor.host, heroTitle) === "", "the message to go");
+    expect(shown(editor.host, heroTitle)).toBe(before);
+    expectNoMessage(editor.host, heroTitle);
 
     expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
