@@ -217,8 +217,11 @@ export function RichTextEditor({
     [],
   );
 
+  // A lock or an unlock is not a change the Owner made, so it sends no
+  // update: TipTap's default would run `onUpdate`, which can send the text
+  // and clears a refused text's state (#516).
   useEffect(() => {
-    editor?.setEditable(!disabled);
+    editor?.setEditable(!disabled, false);
   }, [disabled, editor]);
 
   // A layout effect, so that aria-invalid and the field's message reach the
