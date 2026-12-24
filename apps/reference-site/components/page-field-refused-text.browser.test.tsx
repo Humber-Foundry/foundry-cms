@@ -759,15 +759,24 @@ describe.each([
       ],
     };
     const { route, editor, field, workspaceId, shown } = await open("picture", withPicture);
-    // The caret goes after the "x", and the Owner deletes it: a picture
-    // and no words are left.
+    // The Owner clicks the words, puts the caret after the "x" with keys,
+    // and deletes it: a picture and no words are left. The keys put the
+    // caret, so the editor has it before the Backspace. The "x" is the end
+    // of the body: select all, then the right arrow, puts the caret there
+    // on every platform (End does not move the caret on macOS).
     const words = [...field.querySelectorAll("p")].find((paragraph) => paragraph.textContent === "x");
     expect(words, "the paragraph of the body").toBeDefined();
-    window.getSelection()!.collapse(words!.firstChild!, 1);
+    const picture = field.querySelector("img");
+    expect(picture, "the picture of the body").not.toBeNull();
+    await userEvent.click(words!);
+    await selectAll();
+    await userEvent.keyboard("{ArrowRight}");
     await actOrCrash("the Owner removes the last word next to the picture", () =>
       userEvent.keyboard("{Backspace}"),
     );
     expectBodyEditorStays(field);
+    expect(field.textContent, "the words of the body after the Owner removes the last one").toBe("");
+    expect(picture!.isConnected, "the picture of the body after the Owner removes the last word").toBe(true);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
     field.blur();
@@ -789,12 +798,10 @@ describe.each([
     // An accepted key at the end of the body starts a save. Its answer, a
     // conflict, waits.
     const bodiesBefore = route.bodies().length;
-    // The caret goes to the end of the body's last words.
-    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
-    let last: Text | null = null;
-    while (walker.nextNode()) last = walker.currentNode as Text;
-    expect(last, "the words of the body").not.toBeNull();
-    window.getSelection()!.collapse(last!, last!.length);
+    // The caret goes to the end of the body's last words, with keys: select
+    // all, then the right arrow.
+    await selectAll();
+    await userEvent.keyboard("{ArrowRight}");
     await userEvent.keyboard("!");
     await waitFor(() => route.bodies().length > bodiesBefore, "the save of the accepted key");
     const accepted = field.textContent ?? "";
