@@ -54,7 +54,8 @@ import { clickRichText } from "../src/test-support/rich-text-focus";
  * own selection check would retry, and that retry is a held timer too. It
  * would hold the keys until the release even with no focus-timer wait, so
  * the case could not tell the two apart. Then case 2 fails at its own
- * check, and does not pass by chance.
+ * check, and does not pass by chance. The click must also end before the
+ * release; else a held timer could run before that note.
  *
  * The first case asserts the fault of the OLD sequence (a click, then the
  * keys at once) on purpose: it proves that the holds make the condition
@@ -161,8 +162,11 @@ type HeldTimer = { id: number; setAt: number; delay: number; run: () => void };
  * the time it was set for, or at once when that time has passed, in the
  * order it was set. No held timer is dropped before `restore`, and
  * `clearTimeout` on a held timer removes it, as it would remove a real one.
- * `restore` cancels every timer that has not run, held or released, so no
- * timer of this test runs in the next one.
+ * After the release, each new timer goes straight to the real
+ * `setTimeout`, with its own delay and in its own order; the hold only
+ * notes its id until it runs. `restore` cancels every timer that has not
+ * run: held, released or set after the release. So no timer of this test
+ * runs in the next one.
  */
 function holdTimers() {
   const realSetTimeout = globalThis.setTimeout;
@@ -184,6 +188,22 @@ function holdTimers() {
     return id;
   };
   const released = new Map<number, ReturnType<typeof setTimeout>>();
+  // Timers set after the release, by their real ids, until they run.
+  const tracked = new Set<ReturnType<typeof setTimeout>>();
+  const trackingSetTimeout = (handler: unknown, delay?: number, ...args: unknown[]) => {
+    // The same delay and arguments go to the real setTimeout. Only the
+    // callback is wrapped, to remove the id when it runs.
+    const real: ReturnType<typeof setTimeout> = realSetTimeout(
+      (...values: unknown[]) => {
+        tracked.delete(real);
+        if (typeof handler === "function") (handler as (...values: unknown[]) => void)(...values);
+      },
+      delay,
+      ...args,
+    );
+    tracked.add(real);
+    return real;
+  };
   const holdingClearTimeout = (id?: number): void => {
     const index = held.findIndex((timer) => timer.id === id);
     if (index >= 0) {
@@ -197,20 +217,22 @@ function holdTimers() {
       realClearTimeout(real);
       return;
     }
+    if (id !== undefined) tracked.delete(id as unknown as ReturnType<typeof setTimeout>);
     realClearTimeout(id);
   };
   globalThis.setTimeout = holdingSetTimeout as unknown as typeof setTimeout;
   globalThis.clearTimeout = holdingClearTimeout as unknown as typeof clearTimeout;
   let isReleased = false;
   /**
-   * Puts the page's own setTimeout back and sets every held timer again
-   * for its own due time, in order. clearTimeout stays wrapped until
-   * `restore`, so an id from the hold still clears its timer.
+   * Sets every held timer again for its own due time, in order. New timers
+   * then go to the real setTimeout through `trackingSetTimeout`.
+   * clearTimeout stays wrapped until `restore`, so an id from the hold
+   * still clears its timer.
    */
   function release(): void {
     if (isReleased) return;
     isReleased = true;
-    globalThis.setTimeout = realSetTimeout;
+    globalThis.setTimeout = trackingSetTimeout as unknown as typeof setTimeout;
     const now = performance.now();
     for (const timer of held.splice(0)) {
       waiting += 1;
@@ -229,17 +251,18 @@ function holdTimers() {
     waiting: () => waiting,
     release,
     /**
-     * Cancels every timer that has not run: the held ones, and the released
-     * ones that wait for their due time. Only then puts the page's own
-     * setTimeout and clearTimeout back, so the ids of the hold work until
-     * the end. After a pass nothing is left to cancel: the sequence waits
-     * until every released timer has run.
+     * Cancels every timer that has not run: the held ones, the released
+     * ones that wait for their due time, and the ones set after the
+     * release. Only then puts the page's own setTimeout and clearTimeout
+     * back, so the ids of the hold work until the end.
      */
     restore(): void {
       held.splice(0);
       for (const real of released.values()) realClearTimeout(real);
       waiting -= released.size;
       released.clear();
+      for (const real of tracked) realClearTimeout(real);
+      tracked.clear();
       isReleased = true;
       globalThis.setTimeout = realSetTimeout;
       globalThis.clearTimeout = realClearTimeout;
@@ -487,6 +510,14 @@ describe("keys right after a click in a rich-text body, when ProseMirror's focus
   it("clickRichText waits for the focus timer, so the arrow keys move the caret", async () => {
     const body = await openBody();
     const record = await keysWithLateFocusTimer(body, clickRichText);
+    // A click that ends after the release is too slow for this proof: then
+    // a held timer could run before the check at its end. The 1 s stays.
+    expect(
+      record.clickEndedAt !== undefined &&
+        record.releasedAt !== undefined &&
+        record.clickEndedAt < record.releasedAt,
+      `the click ended before the held timers were released (${describeRecord(record)})`,
+    ).toBe(true);
     expect(
       record.selectionsMatchedAtClickEnd,
       "the selection already matched at the end of the click, so only the focus-timer wait can hold " +
