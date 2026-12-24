@@ -13,6 +13,11 @@ import {
   FieldAnnouncer,
   focusStaysIn,
 } from "./changed-elsewhere-notice";
+import {
+  refusedAfterLeavingMessage,
+  refusedWhileTypingMessage,
+  type RefusedText,
+} from "../src/refused-text-messages";
 
 /**
  * What one edit from a page field gave: the text the draft stores for the
@@ -23,25 +28,6 @@ import {
 export type PageFieldEditResult =
   | Readonly<{ stored: string }>
   | Readonly<{ refused: string | null }>;
-
-/** A text the draft refused, and why (#485). */
-type RefusedText = Readonly<{ text: string; reason: string }>;
-
-/** The words after the reason while a refused text shows (#485). */
-export const notSavedYetMessage =
-  "Not saved yet. If you leave this field now, it shows your draft's text again.";
-
-/** The message while the field shows a text the draft refused (#485). */
-export function refusedWhileTypingMessage(reason: string): string {
-  return `${reason} ${notSavedYetMessage}`;
-}
-
-/** The message after the owner left a text the draft refused (#485). */
-export function refusedAfterLeavingMessage({ text, reason }: RefusedText): string {
-  return text === ""
-    ? `Not saved: an empty field. ${reason}`
-    : `Not saved: “${text}”. ${reason}`;
-}
 
 /**
  * A text field in the page field list beside the canvas: a plain text

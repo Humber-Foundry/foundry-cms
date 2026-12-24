@@ -2663,8 +2663,10 @@ button.check-translation-mark[aria-expanded="true"] {
  * text on screen is not the text the draft holds now. It sits on its own
  * line under the text, in the dashboard's small type, also when the text is
  * a large heading. The canvas frame has no dashboard tokens, so each var()
- * has a fallback value. */
-.changed-elsewhere-notice {
+ * has a fallback value. The message about a canvas text that was not saved
+ * looks the same, for the same reason (#488). */
+.changed-elsewhere-notice,
+.canvas-text-refused {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
