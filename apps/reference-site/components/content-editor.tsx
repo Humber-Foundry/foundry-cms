@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -169,6 +170,7 @@ import {
   PageFieldChangedElsewhere,
   type PageFieldEditResult,
 } from "./page-field-changed-elsewhere";
+import { phoneScreen, useScreenMatches } from "./phone-screen";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
@@ -357,6 +359,7 @@ export function ContentEditor({
   // Mirrors the page editor's own side-panel sheet state up here, so the
   // floating Menu button can hide while that sheet is open (and the reverse).
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
+  const onPhone = useScreenMatches(phoneScreen);
 
   // The full-window editor covers the dashboard chrome; anything under the
   // overlay leaves the keyboard and screen-reader order unless made inert.
@@ -3105,7 +3108,11 @@ export function ContentEditor({
       onEditMany={editMany}
     />
   ) : (
-    <MergeRefusalShown.Provider value={showRefusal}>
+    // On a phone a closed panel sheet hides the fields, so the status line
+    // names their left-out values (#525).
+    <MergeRefusalShown.Provider
+      value={showCanvas && onPhone && !editorPanelOpen ? null : showRefusal}
+    >
     <EditorFieldGroups
       groups={groups}
       collapsed={false}
@@ -3522,6 +3529,8 @@ function EditorFieldGroups({
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const showRefusal = useContext(MergeRefusalShown);
+  const onPhone = useScreenMatches(phoneScreen);
   // Each destination breaks its groups into short cards. Every "Page" field
   // carries a finer `section` (Site settings, Hero, Services…), so that one
   // long list becomes one card per area. Groups with no section (Navigation,
@@ -3576,6 +3585,11 @@ function EditorFieldGroups({
                 <span className="editor-group-chevron" aria-hidden="true" />
               </button>
             ) : null}
+            {/* A closed group on a phone hides its fields, so the status
+              * line names their left-out values (#525). */}
+            <MergeRefusalShown.Provider
+              value={onPhone && cards.length > 1 && !open ? null : showRefusal}
+            >
             <div className="editor-group-fields">
             {card.fields
               .map((field) => {
@@ -3850,6 +3864,7 @@ function EditorFieldGroups({
                 );
               })}
             </div>
+            </MergeRefusalShown.Provider>
           </fieldset>
           );
         })}

@@ -243,10 +243,18 @@ export function PageFieldChangedElsewhere({
     setChangedElsewhere(false);
     setRefused(ownerIsHere() && !locked ? left : null);
     setNotSaved(ownerIsHere() && !locked ? null : left);
-    return showRefusal?.(refusedByMerge.key);
     // ownerIsHere reads the element only. A new entry is a new object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refusedByMerge, showRefusal]);
+  }, [refusedByMerge]);
+  // Only the mark "on screen" follows whether the Owner can see the field: a
+  // phone group or panel that opens or closes changes no other field state.
+  useLayoutEffect(
+    () =>
+      refusedByMerge === undefined
+        ? undefined
+        : (showRefusal?.(refusedByMerge.key) ?? undefined),
+    [refusedByMerge, showRefusal],
+  );
 
   // A lock (a conflict, a stale draft, a publication) counts as leaving: a
   // refused text never stays in a field the owner cannot change (#485).
