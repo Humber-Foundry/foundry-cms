@@ -405,8 +405,8 @@ function PanelChangedElsewhere({
   const sectionId =
     typeof selectedItem?.props.id === "string" ? selectedItem.props.id : "";
   // The values a keystroke, a blur or the unmount read.
-  const latest = useRef({ selectedItem, pageId: "", sectionId, label, report });
-  latest.current = { selectedItem, pageId: page?.id ?? "", sectionId, label, report };
+  const panelState = useRef({ selectedItem, pageId: "", sectionId, label, report });
+  panelState.current = { selectedItem, pageId: page?.id ?? "", sectionId, label, report };
   // The refused text the field shows while the Owner is in it (#506).
   const [refused, setRefused] = useState<RefusedText | null>(null);
   const refusedRef = useRef(refused);
@@ -428,12 +428,12 @@ function PanelChangedElsewhere({
     setNotSaved(next);
   };
   /** The field's key: its section and its path. */
-  const fieldKey = () => panelFieldKey(latest.current.sectionId, path);
+  const fieldKey = () => panelFieldKey(panelState.current.sectionId, path);
   const entry = (text: RefusedText): PanelNotSaved => ({
     ...text,
     key: fieldKey(),
-    sectionId: latest.current.sectionId,
-    label: latest.current.label,
+    sectionId: panelState.current.sectionId,
+    label: panelState.current.label,
   });
 
   /**
@@ -442,7 +442,7 @@ function PanelChangedElsewhere({
    * for a reason that names no other sentence.
    */
   const refusalOf = (next: string): string | null => {
-    const { selectedItem: item, pageId } = latest.current;
+    const { selectedItem: item, pageId } = panelState.current;
     if (item === null || item === undefined) return null;
     const registration = installedPageComponentRegistry.components[item.type];
     if (registration === undefined) return null;
@@ -460,7 +460,7 @@ function PanelChangedElsewhere({
   const changeChecked = (next: unknown) => {
     // The next keystroke ends the message about a text that was not saved.
     if (notSavedRef.current !== null) showNotSaved(null);
-    latest.current.report.cleared(fieldKey());
+    panelState.current.report.cleared(fieldKey());
     const reason = typeof next === "string" ? refusalOf(next) : null;
     if (reason !== null) {
       showRefused({ text: next as string, reason });
@@ -480,7 +480,7 @@ function PanelChangedElsewhere({
     if (left === null) return;
     showRefused(null);
     showNotSaved(left);
-    latest.current.report.left(entry(left));
+    panelState.current.report.left(entry(left));
   };
 
   useLayoutEffect(() => {
@@ -488,7 +488,9 @@ function PanelChangedElsewhere({
     const input = panelInput();
     if (element === null || input === null) return;
     if (!element.contains(element.ownerDocument.activeElement)) {
-      setChangedElsewhere(false);
+      // Another tab's message stays for as long as a lock lasts (#462),
+      // also when another tab changes the text again.
+      if (!lockedRef.current) setChangedElsewhere(false);
     } else if (input.value !== value) {
       otherTabValue.current = value;
       setChangedElsewhere(true);
@@ -517,7 +519,7 @@ function PanelChangedElsewhere({
   useEffect(
     () => () => {
       const pending = refusedRef.current ?? notSavedRef.current;
-      if (pending !== null) latest.current.report.gone(entry(pending));
+      if (pending !== null) panelState.current.report.gone(entry(pending));
     },
     // entry and the refs are read when the field goes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -555,7 +557,7 @@ function PanelChangedElsewhere({
   /**
    * Puck loads the page's value into a field only while the field does not
    * have the caret. So the button leaves the field, sends the other tab's
-   * text again if the owner typed after it came (one new undo step), and
+   * text again if the Owner typed after it came (one new undo step), and
    * puts the caret back at the end when the field shows the text. The other
    * tab's text replaces a refused text, with no message about it (#506).
    */
@@ -566,7 +568,7 @@ function PanelChangedElsewhere({
     setChangedElsewhere(false);
     showRefused(null);
     showNotSaved(null);
-    latest.current.report.cleared(fieldKey());
+    panelState.current.report.cleared(fieldKey());
     (input.ownerDocument.activeElement as HTMLElement | null)?.blur();
     if (value !== text) onChange(text);
     let frames = 0;
@@ -593,7 +595,7 @@ function PanelChangedElsewhere({
       style={{ display: "contents" }}
       onBlur={(event) => {
         if (focusStaysIn(event.relatedTarget, fieldHolder.current)) {
-          // Between the field and its button, the owner is still in the
+          // Between the field and its button, the Owner is still in the
           // field: Puck must not load the page's value into it yet.
           event.stopPropagation();
           return;

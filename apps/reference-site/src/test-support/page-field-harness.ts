@@ -124,6 +124,11 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   // route could not apply its compositions. A save that the route did not
   // apply (a conflict) changes nothing.
   const compositionCounts: Array<CompositionCount> = [];
+  // For each save in `bodies`, at the same index: the same count made when
+  // the save reaches the route, against the stored draft at that time. A
+  // held save and a save refused with a conflict have it too, so a test can
+  // count what a save carried before its answer (#506).
+  const arrivedCounts: Array<CompositionCount> = [];
   // How many saves the route refused with field errors (422).
   let fieldRefusals = 0;
   let refuseNextWithConflict = false;
@@ -151,6 +156,9 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body.edits);
+        arrivedCounts.push(
+          countCompositions(stored, body, applySaveCompositions(stored, body, registry), registry),
+        );
         const index = compositionCounts.length;
         compositionCounts.push(noCompositionCount);
         if (hold !== null) await hold;
@@ -198,6 +206,11 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
      * route refused its compositions.
      */
     compositionCounts: () => compositionCounts,
+    /**
+     * For each save in `bodies`, at the same index: the same count, made
+     * when the save reached the route. A held save and a conflict have one.
+     */
+    arrivedCounts: () => arrivedCounts,
     /** How many saves the route refused with field errors (422). */
     fieldRefusals: () => fieldRefusals,
     /** Another tab saves: the stored draft moves on by one revision. */
@@ -436,7 +449,30 @@ export async function savesOfPathSince(
       ? "the control save of the second navigation label"
       : `the control save of ${controlField}`,
   );
-  const counts = route.compositionCounts();
+  return savesOfPathSoFar(route, mark, path);
+}
+
+/**
+ * Counts the saves of `path` since `mark` that reached the route so far,
+ * with no control save first. Use it where no save can still come, or with
+ * `when: "arrived"` while the route holds its answers.
+ *
+ * A save counts for `path` when one of its field edits names `path`, or
+ * when its compositions change the default-language text of `path`. By
+ * default the composition count is the one the route made when it applied
+ * the save, against the stored draft just before: a held save has no count
+ * until its answer, and a conflict has none. With `when: "arrived"` the
+ * count is the one the route made when the save reached it, so a held save
+ * and a conflict count too (#506). It throws when the route refused a
+ * composition of any save since `mark`.
+ */
+export function savesOfPathSoFar(
+  route: FakeRevisionsRoute,
+  mark: number,
+  path: string,
+  { when = "applied" }: Readonly<{ when?: "applied" | "arrived" }> = {},
+): number {
+  const counts = when === "applied" ? route.compositionCounts() : route.arrivedCounts();
   const saves = route
     .bodies()
     .map((edits, index) => ({ edits, composition: counts[index] }))
