@@ -426,6 +426,26 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
+  // The save count must see a registered section's text. In the default
+  // language a save sends that text in the page composition, not in a field
+  // edit, so a count of field edits alone would give 0 here.
+  it("counts one save when the Owner types a valid new text in a registered section's text and leaves it", async () => {
+    const { route, editor, workspaceId } = await open("story_title_saved");
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, storyTitle);
+    await userEvent.keyboard("!");
+    const typed = shown(editor.host, storyTitle);
+    expect(typed.endsWith("!")).toBe(true);
+
+    target.blur();
+    await waitFor(
+      () => fieldText(route.stored(), storyTitle, language) === typed,
+      "the new story title to be saved",
+    );
+    expect(await savesOfCanvasTextSince(editor.host, route, language, mark, storyTitle)).toBe(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   describe.each([
     { kind: "a typed section's one-line text", path: heroTitle },
     { kind: "a typed section's text of more lines", path: heroSummary },
