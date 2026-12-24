@@ -48,7 +48,13 @@ import { pageCompositionFailureMessage } from "../src/page-composition-failure-m
 import { definitionToPuckData, puckDataToDefinition } from "../src/page-composition-puck";
 import { canvasTextRefusal } from "../src/canvas-text-refusal";
 import { panelTextErrorKey, panelTextPath } from "../src/panel-text-path";
-import { registeredFieldOf, withNewListItemIds } from "../src/new-list-item-ids";
+import { withOriginalDefaultText } from "../src/duplicated-item-text";
+import {
+  randomItemIdPart,
+  registeredFieldOf,
+  withNewListItemIds,
+  type CopiedText,
+} from "../src/new-list-item-ids";
 import { sectionAsSaveBuildsIt } from "../src/panel-text-section";
 import {
   fieldCannotStoreTextMessage,
@@ -117,6 +123,12 @@ type CanvasTextContext = Readonly<{
   /** The site's languages, and the one the owner edits in. */
   siteLanguages: SiteLanguages | undefined;
   language: string | undefined;
+  /**
+   * The working draft in the default language, with the Owner's unsaved
+   * edits, or `undefined` when the host does not give it. A copy that
+   * "Duplicate" makes in another language takes its texts from it (#506).
+   */
+  workingDefinition(): SiteDefinition | undefined;
   /** Shows or hides one section of the page in one language. */
   onSectionShown(sectionId: string, language: string, shown: boolean): void;
   onTextFocus(fieldPath: string): void;
@@ -145,6 +157,7 @@ const CanvasText = createContext<CanvasTextContext>({
   notCheckedLabel: "",
   siteLanguages: undefined,
   language: undefined,
+  workingDefinition: () => undefined,
   onSectionShown: () => undefined,
   onTextFocus: () => undefined,
   locked: false,
@@ -317,6 +330,11 @@ function PanelTextField({
  * an item with no id, or with an id that an earlier item already has. So the
  * canvas draws the item with its id, and the save stores the same id. A list
  * with every id present and different goes to Puck unchanged.
+ *
+ * In a language that is not the site's default language, the copy that
+ * "Duplicate" makes takes the default-language texts of the item it copies,
+ * from the working draft (`withOriginalDefaultText`). So the copy never
+ * stores the texts of the language shown as its default-language texts.
  */
 function PanelListField({
   name,
@@ -327,7 +345,7 @@ function PanelListField({
   onChange?(value: unknown, ui?: unknown): void;
   children: ReactNode;
 }) {
-  const { page } = useContext(CanvasText);
+  const { page, language, siteLanguages, workingDefinition } = useContext(CanvasText);
   const selectedItem = useVisualPuck((state) => state.selectedItem);
   const registration =
     selectedItem === null || selectedItem === undefined
@@ -349,9 +367,26 @@ function PanelListField({
   }
   // The id the section is stored under, as the canvas and the save name it.
   const sectionId = asRegisteredPageSection(selectedItem.type, props, page?.id ?? "").id;
+  // In a language that is not the default language, a copy takes the
+  // default-language texts of the item it copies, not the texts shown.
+  const otherLanguage =
+    language !== undefined && siteLanguages !== undefined && language !== siteLanguages.default;
+  const copiedText: CopiedText | undefined =
+    !otherLanguage || page === undefined
+      ? undefined
+      : (copy, originalId, renamed) => {
+          const definition = workingDefinition();
+          if (definition === undefined) return copy;
+          return withOriginalDefaultText(copy, originalId, renamed, {
+            definition,
+            pageId: page.id,
+            sectionId,
+            pageComponents: installedPageComponentRegistry,
+          });
+        };
   return cloneElement(children, {
     onChange: (value: unknown, ui?: unknown) =>
-      onChange(withNewListItemIds(sectionId, field, value), ui),
+      onChange(withNewListItemIds(sectionId, field, value, randomItemIdPart, copiedText), ui),
   });
 }
 
@@ -2107,6 +2142,7 @@ export function VisualComponentEditor({
   fieldEditVersion = 0,
   conflictPaths = noMissingPaths,
   typing,
+  workingDefinition,
 }: {
   definition: SiteDefinition;
   /**
@@ -2193,9 +2229,17 @@ export function VisualComponentEditor({
    * just before a conflict locks the canvas (#462).
    */
   typing?: CanvasTypingFlush;
+  /**
+   * The working draft in the default language, with the Owner's unsaved
+   * edits. In another language `definition` is only the view, so a copy
+   * that "Duplicate" makes takes its texts from this draft (#506).
+   */
+  workingDefinition?: SiteDefinition;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
+  const workingDefinitionRef = useRef(workingDefinition);
+  workingDefinitionRef.current = workingDefinition;
   const sectionShownRef = useRef(onSectionShown);
   sectionShownRef.current = onSectionShown;
   const canvasText = useMemo<CanvasTextContext>(
@@ -2209,6 +2253,7 @@ export function VisualComponentEditor({
       notCheckedLabel,
       siteLanguages,
       language,
+      workingDefinition: () => workingDefinitionRef.current,
       onSectionShown: (sectionId, tag, shown) =>
         sectionShownRef.current(sectionId, tag, shown),
       onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),

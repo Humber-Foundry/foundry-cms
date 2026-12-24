@@ -24,6 +24,17 @@ import {
 type Field = PageComponentRegistration["fields"][string];
 type Fields = PageComponentRegistration["fields"];
 
+/**
+ * Gives the texts of a copy that "Duplicate" made: `copy` has its new ids,
+ * `originalId` is the id of the item it copies, and `renamed` maps each id
+ * of that item to the copy's id.
+ */
+export type CopiedText = (
+  copy: Record<string, unknown>,
+  originalId: string,
+  renamed: ReadonlyMap<string, string>,
+) => Record<string, unknown>;
+
 /** 16 lowercase hex characters from 8 random bytes. */
 export function randomItemIdPart(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -57,6 +68,12 @@ function hasValidId(item: Record<string, unknown>): item is Record<string, unkno
  * new id. An item that gets a new id also gives new ids to the items of the
  * lists inside it, because a copy carries their ids too.
  *
+ * With `copiedText`, an item that gets a new id because an earlier item has
+ * its id (a copy that "Duplicate" made) goes through `copiedText` too. It
+ * gets the copy with its new ids, the id of the item it copies, and a map
+ * from each id of that item, nested items included, to the copy's id. An
+ * item with no id, as "Add item" makes, does not go through it.
+ *
  * When every id is present and different, it returns `value` itself, so the
  * editor gets the same value and makes no other change.
  */
@@ -65,6 +82,7 @@ export function withNewListItemIds(
   field: Field,
   value: unknown,
   randomPart: () => string = randomItemIdPart,
+  copiedText?: CopiedText,
 ): unknown {
   // The registry's own rule: only a list whose items do not declare `id`.
   if (!hasImplicitItemId(field) || !Array.isArray(value)) return value;
@@ -80,7 +98,11 @@ export function withNewListItemIds(
     const taken = new Set([...seen, ...idsOf(value)]);
     const id = newListItemId(sectionId, taken, randomPart);
     seen.add(id);
-    return { ...renewNestedIds(sectionId, field.fields, item, randomPart), id };
+    const renamed = new Map<string, string>();
+    const renewed = { ...renewNestedIds(sectionId, field.fields, item, randomPart, renamed), id };
+    if (copiedText === undefined || !hasValidId(item)) return renewed;
+    renamed.set(item.id, id);
+    return copiedText(renewed, item.id, renamed);
   });
   return changed ? items : value;
 }
@@ -90,12 +112,16 @@ function idsOf(items: readonly unknown[]): string[] {
   return items.flatMap((item) => (isRecord(item) && hasValidId(item) ? [item.id] : []));
 }
 
-/** `record` with a new id for every item of every implicit-id list inside it. */
+/**
+ * `record` with a new id for every item of every implicit-id list inside it.
+ * Each valid id it replaces goes into `renamed`, with the new id.
+ */
 function renewNestedIds(
   sectionId: string,
   fields: Fields,
   record: Record<string, unknown>,
   randomPart: () => string,
+  renamed: Map<string, string>,
 ): Record<string, unknown> {
   const next = { ...record };
   for (const [key, field] of Object.entries(fields)) {
@@ -106,10 +132,11 @@ function renewNestedIds(
         if (!isRecord(item)) return item;
         const id = newListItemId(sectionId, taken, randomPart);
         taken.add(id);
-        return { ...renewNestedIds(sectionId, field.fields, item, randomPart), id };
+        if (hasValidId(item)) renamed.set(item.id, id);
+        return { ...renewNestedIds(sectionId, field.fields, item, randomPart, renamed), id };
       });
     } else if (field.control === "object" && isRecord(value)) {
-      next[key] = renewNestedIds(sectionId, field.fields, value, randomPart);
+      next[key] = renewNestedIds(sectionId, field.fields, value, randomPart, renamed);
     }
   }
   return next;
