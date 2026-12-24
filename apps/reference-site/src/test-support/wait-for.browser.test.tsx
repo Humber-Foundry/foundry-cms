@@ -32,6 +32,19 @@ async function runWait(check: () => boolean, what: string): Promise<WaitResult> 
   return { error, ms: performance.now() - start };
 }
 
+/**
+ * A check that never passes, and that moves the fake clock 37 ms on each
+ * try, as a slow try under load does. In the browser runner each try also
+ * takes real time, so fewer tries keep a 10 s wait inside Vitest's 10 s
+ * limit for a hook.
+ */
+function slowCheckThatCannotPass(): () => boolean {
+  return () => {
+    vi.advanceTimersByTime(37);
+    return false;
+  };
+}
+
 /** A check that passes `ms` of fake time after it is made. */
 function checkThatPassesAfter(ms: number): () => boolean {
   const start = performance.now();
@@ -70,12 +83,13 @@ describe("waitFor in a beforeEach hook, in the browser (#509)", () => {
   beforeEach(async () => {
     vi.useFakeTimers(fakeClock);
     vi.advanceTimersByTime(8_000);
-    hookWait = await runWait(() => false, "the thing in the hook");
+    hookWait = await runWait(slowCheckThatCannotPass(), "the thing in the hook");
   });
 
   it("gives a wait in a beforeEach hook the 10 s limit only, not the test's budget", () => {
     expect(hookWait?.error?.message).toMatch(/\(the limit of 10000 ms for one wait\)$/u);
     expect(hookWait?.ms).toBeGreaterThanOrEqual(10_000);
-    expect(hookWait?.ms).toBeLessThanOrEqual(10_000 + 20);
+    // One slow try past 10 s: the 20 ms pause and the check's 37 ms.
+    expect(hookWait?.ms).toBeLessThanOrEqual(10_000 + 57);
   });
 });
