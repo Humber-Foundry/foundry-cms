@@ -1,14 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 
-import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
+import {
+  findTranslation,
+  homePage,
+  listEditableSiteFields,
+  setTranslation,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 
 import "../app/globals.css";
 import "../app/dash/dashboard.css";
 import "@puckeditor/core/no-external.css";
 
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
-import { connectorCardsComponent } from "../foundry/page-components";
+import {
+  attentionStoryComponent,
+  connectorCardsComponent,
+  installedPageComponentRegistry,
+} from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   editorStatus,
@@ -22,6 +32,7 @@ import {
   sidePanelTextControl,
   unmountAll,
   waitFor,
+  withDefaultValue,
   withFieldText,
   withFrench,
   type FakeRevisionsRoute,
@@ -399,7 +410,21 @@ describe.each([
   /** Opens the editor on the home page, in edit mode, with the canvas drawn. */
   async function open(
     name: string,
-    { bilingual = false, cards = false, thirdCardFrench = false } = {},
+    {
+      bilingual = false,
+      cards = false,
+      thirdCardFrench = false,
+      site,
+      openIn = language,
+    }: {
+      bilingual?: boolean;
+      cards?: boolean;
+      thirdCardFrench?: boolean;
+      /** The start site, in place of the one `startSite` makes. */
+      site?: SiteDefinition;
+      /** The language the editor opens in. */
+      openIn?: Language;
+    } = {},
   ): Promise<{
     route: FakeRevisionsRoute;
     editor: MountedEditor;
@@ -407,9 +432,9 @@ describe.each([
   }> {
     const workspaceId = `workspace_panel_text_refused_${name}_${language}`;
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite(language, { bilingual, cards, thirdCardFrench });
+    const start = site ?? startSite(language, { bilingual, cards, thirdCardFrench });
     const route = fakeRevisionsRoute(start);
-    const editor = mount(workspaceId, start, language);
+    const editor = mount(workspaceId, start, openIn);
     const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
       (button) => button.textContent === "Edit",
     );
@@ -1563,6 +1588,232 @@ describe.each([
       expectNoCompositionFailure(editor.host);
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
+    });
+
+    // "Duplicate" in the view of a language that is not the site's default
+    // language. The copy takes the default-language texts of the card it
+    // copies, from the working draft, so the texts of the language shown
+    // never become its default-language texts. Each case opens a site whose
+    // default language is the other language: English with French open, and
+    // French with English open. The last case opens the default language.
+    describe("a copy that Duplicate makes", () => {
+      const other: Language = language === "en" ? "fr" : "en";
+      const languageName = { en: "English", fr: "French" } as const;
+      const attentionId = "section_attention";
+      const secondNoteId = `${attentionId}_item_2`;
+      const secondNoteBody = `${attentionId}.props.notes.${secondNoteId}.body`;
+      const thirdTitles = { en: "A third card", fr: "Une troisième carte" } as const;
+      const secondNoteBodies = {
+        en: "the words we use",
+        fr: "les mots que nous employons",
+      } as const;
+      const third = cardPath(thirdCardId, "title");
+
+      /**
+       * The installed site with the invitation, the cards and an attention
+       * story, in `defaultLanguage` and the other language. The third card's
+       * title and the second note's text have a text in each language.
+       */
+      function languageSite(defaultLanguage: Language): SiteDefinition {
+        const second: Language = defaultLanguage === "en" ? "fr" : "en";
+        const base = withCards(withInvitation(installedSiteDefinition));
+        const home = homePage(base);
+        const site: SiteDefinition = {
+          ...base,
+          site: {
+            ...base.site,
+            languages: {
+              default: defaultLanguage,
+              available: [defaultLanguage, second],
+              addressMode: "single",
+            },
+          },
+          pages: base.pages.map((candidate) =>
+            candidate.id === home.id
+              ? {
+                  ...candidate,
+                  sections: [...candidate.sections, attentionStoryComponent.createDefault(attentionId)],
+                }
+              : candidate,
+          ),
+        };
+        const withDefaults = withDefaultValue(
+          withDefaultValue(site, third, thirdTitles[defaultLanguage]),
+          secondNoteBody,
+          secondNoteBodies[defaultLanguage],
+        );
+        return setTranslation(
+          setTranslation(withDefaults, second, third, thirdTitles[second], installedPageComponentRegistry),
+          second,
+          secondNoteBody,
+          secondNoteBodies[second],
+          installedPageComponentRegistry,
+        );
+      }
+
+      /** A text's default-language text. */
+      function defaultText(site: SiteDefinition, path: string): string | undefined {
+        return listEditableSiteFields(site, installedPageComponentRegistry).find(
+          (field) => field.path === path,
+        )?.value;
+      }
+
+      /** A text's translation in `tag`, or `undefined` when it has none. */
+      function translation(site: SiteDefinition, path: string, tag: Language): string | undefined {
+        const value = findTranslation(site, tag, path, installedPageComponentRegistry)?.value;
+        return typeof value === "string" ? value : undefined;
+      }
+
+      /** The stored notes of the attention story. */
+      function storedNotes(
+        site: SiteDefinition,
+      ): ReadonlyArray<Readonly<{ id: string; body: string; tone: string }>> {
+        const section = homePage(site).sections.find(({ id }) => id === attentionId) as
+          | { props: { notes: ReadonlyArray<Readonly<{ id: string; body: string; tone: string }>> } }
+          | undefined;
+        return section?.props.notes ?? [];
+      }
+
+      /** Each stored card's title as the view of `tag` shows it, in order. */
+      function titlesShownIn(route: FakeRevisionsRoute, tag: Language, defaultLanguage: Language): string[] {
+        const stored = route.stored();
+        return storedCards(stored).map(
+          (card) =>
+            (tag === defaultLanguage ? undefined : translation(stored, cardPath(card.id, "title"), tag)) ??
+            card.title,
+        );
+      }
+
+      it("takes the original's default-language title with an edit that is not saved yet", async () => {
+        const { route, editor, workspaceId } = await open("duplicate_unsaved_edit", {
+          site: languageSite(other),
+          openIn: other,
+        });
+        watchCanvasErrors(editor.host);
+        await selectCards(editor.host);
+        await openCard(editor.host, 2, third);
+        // The edit's save gets no answer until the end, so the edit is in
+        // the working draft and not in the last save.
+        route.holdAnswers();
+        const mark = route.bodies().length;
+        await clickInto(editor.host, third);
+        await userEvent.keyboard("!");
+        const edited = `${thirdTitles[other]}!`;
+        await waitWithNoCrash(() => route.bodies().length > mark, "the save of the edited title to be sent");
+        expect(defaultText(route.stored(), third), "the stored title before the answer").toBe(thirdTitles[other]);
+
+        await userEvent.click(languageButton(editor.host, languageName[language]));
+        await waitWithNoCrash(
+          () => canvasCardTitles(editor.host)[2] === thirdTitles[language],
+          "the third card's title on the canvas in the language shown",
+        );
+        await actOrCrash("Duplicate", () => cardAction(editor.host, 2, "Duplicate"));
+        await canvasCardsOfCount(editor.host, 4);
+        route.release();
+        const ids = await storedCardsOfCount(route, 4);
+        await waitWithNoCrash(
+          () => defaultText(route.stored(), third) === edited,
+          "the edited title to be saved",
+        );
+        expect(ids.slice(0, 3)).toEqual(startIds);
+        expect(ids[3]).toMatch(newCardIdPattern);
+        const titles = storedCards(route.stored()).map(({ title }) => title);
+        expect(titles.slice(2), "the default-language titles of the third card and its copy").toEqual([
+          edited,
+          edited,
+        ]);
+        expect(translation(route.stored(), third, language)).toBe(thirdTitles[language]);
+        expect(canvasCardTitles(editor.host), "the canvas titles, in the stored order").toEqual(
+          titlesShownIn(route, language, other),
+        );
+        expectNoCompositionFailure(editor.host);
+        expect(route.fieldRefusals()).toBe(0);
+        await clearContentEditorOutbox(workspaceId);
+      });
+
+      it("stores the Owner's typing in the copy as a translation of the copy only", async () => {
+        const { route, editor, workspaceId } = await open("duplicate_then_type", {
+          site: languageSite(other),
+        });
+        watchCanvasErrors(editor.host);
+        await selectCards(editor.host);
+        const before = route.stored();
+        const defaultTitles = storedCards(before).map(({ title }) => title);
+        await actOrCrash("Duplicate", () => cardAction(editor.host, 2, "Duplicate"));
+        const ids = await storedCardsOfCount(route, 4);
+        const copyTitle = cardPath(ids[3]!, "title");
+        expect(defaultText(route.stored(), copyTitle), "the copy's default-language title").toBe(
+          thirdTitles[other],
+        );
+
+        await openCard(editor.host, 3, copyTitle);
+        expect(shown(editor.host, copyTitle), "the copy's title in the side panel").toBe(thirdTitles[other]);
+        await clickInto(editor.host, copyTitle);
+        await userEvent.keyboard("?");
+        const typed = `${thirdTitles[other]}?`;
+        await waitWithNoCrash(
+          () => translation(route.stored(), copyTitle, language) === typed,
+          "the copy's title to be saved as a translation",
+        );
+        const after = route.stored();
+        expect(storedCards(after).map(({ title }) => title)).toEqual([...defaultTitles, thirdTitles[other]]);
+        for (const id of startIds) {
+          const path = cardPath(id, "title");
+          expect(translation(after, path, language), `the translation of ${path}`).toBe(
+            translation(before, path, language),
+          );
+        }
+        expect(translation(after, third, language)).toBe(thirdTitles[language]);
+        expectNoCompositionFailure(editor.host);
+        expect(route.fieldRefusals()).toBe(0);
+        await clearContentEditorOutbox(workspaceId);
+      });
+
+      it("copies a note's paper colour as it was, and takes the note's default-language text", async () => {
+        const { route, editor, workspaceId } = await open("duplicate_note", {
+          site: languageSite(other),
+        });
+        watchCanvasErrors(editor.host);
+        await selectSectionByClick(editor.host, attentionId, `${attentionId}.props.title`);
+        await waitWithNoCrash(() => cardSummaries(editor.host).length === 4, "the four notes in the side panel");
+        const startNotes = storedNotes(route.stored());
+        expect(startNotes[1]).toEqual({ id: secondNoteId, body: secondNoteBodies[other], tone: "periwinkle" });
+        await actOrCrash("Duplicate", () => cardAction(editor.host, 1, "Duplicate"));
+        await waitWithNoCrash(() => storedNotes(route.stored()).length === 5, "five stored notes");
+        const notes = storedNotes(route.stored());
+        expect(notes.map(({ id }) => id).filter((id) => id !== notes[2]!.id)).toEqual(
+          startNotes.map(({ id }) => id),
+        );
+        expect(notes[2]!.id).toMatch(/^section_attention_item_r[0-9a-f]{16}$/u);
+        expect(notes[2]!.tone, "the copy's paper colour").toBe("periwinkle");
+        expect(notes[2]!.body, "the copy's default-language text").toBe(secondNoteBodies[other]);
+        expect(translation(route.stored(), secondNoteBody, language)).toBe(secondNoteBodies[language]);
+        expectNoCompositionFailure(editor.host);
+        expect(route.fieldRefusals()).toBe(0);
+        await clearContentEditorOutbox(workspaceId);
+      });
+
+      it("keeps the copy's texts as they are shown in the default language", async () => {
+        const { route, editor, workspaceId } = await open("duplicate_in_default", {
+          site: languageSite(language),
+        });
+        watchCanvasErrors(editor.host);
+        await selectCards(editor.host);
+        await actOrCrash("Duplicate", () => cardAction(editor.host, 2, "Duplicate"));
+        await canvasCardsOfCount(editor.host, 4);
+        const ids = await storedCardsOfCount(route, 4);
+        expect(ids.slice(0, 3)).toEqual(startIds);
+        expect(ids[3]).toMatch(newCardIdPattern);
+        const titles = storedCards(route.stored()).map(({ title }) => title);
+        expect(titles.slice(2)).toEqual([thirdTitles[language], thirdTitles[language]]);
+        expect(translation(route.stored(), third, other)).toBe(thirdTitles[other]);
+        expect(canvasCardTitles(editor.host), "the canvas titles, in the stored order").toEqual(
+          titlesShownIn(route, language, language),
+        );
+        expectNoCompositionFailure(editor.host);
+        expect(route.fieldRefusals()).toBe(0);
+        await clearContentEditorOutbox(workspaceId);
+      });
     });
   });
 });

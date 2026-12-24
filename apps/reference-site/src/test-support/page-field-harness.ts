@@ -252,7 +252,8 @@ const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }>
 
 /**
  * Mounts the editor in one language, on `pageId` (the home page when it is
- * not given). `receive` passes in a newer revision head, as the dashboard
+ * not given). The language can be the site's default language or another
+ * language of the site. `receive` passes in a newer revision head, as the dashboard
  * does when another tab saves.
  */
 export function mount(
@@ -276,7 +277,11 @@ export function mount(
     selectedPageId: pageId,
     pages: listEditorPages(definition),
     initialStale: false,
-    ...(language === "fr" ? { selectedLanguage: "fr" } : {}),
+    // The editor opens in the site's default language unless it is told
+    // another one.
+    ...(language !== definition.site.languages.default
+      ? { selectedLanguage: language }
+      : {}),
   };
   flushSync(() => root.render(createElement(ContentEditor, props)));
   mounted.push({ host, root });
