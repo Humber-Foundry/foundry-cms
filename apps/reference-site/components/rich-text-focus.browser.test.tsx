@@ -11,7 +11,7 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { RichTextEditor } from "./rich-text-editor";
-import { clickRichText, helperFocusTimerMark } from "../src/test-support/rich-text-focus";
+import { clickRichText } from "../src/test-support/rich-text-focus";
 
 /**
  * Issue #505: a test that clicks in a rich-text body and presses keys at
@@ -36,6 +36,16 @@ import { clickRichText, helperFocusTimerMark } from "../src/test-support/rich-te
  *   on `document`, and stops it there. After the timers ran, the event is
  *   sent again, and ProseMirror reads the page's selection as it is then.
  * The keys themselves are real key presses.
+ *
+ * The held timers are released at the first of two moments, the same in
+ * both cases, and the release does not look at the helper:
+ * - the arrow keys have moved the page's caret to its target while
+ *   ProseMirror still holds "all selected": the keys came first;
+ * - 1 s after the focus, when no key has reached the body: the sequence
+ *   waits for a timer before its keys. The 1 s is measured with the real
+ *   `setTimeout`, saved before the hold.
+ * Each case then asserts the order it got: the old sequence sends a key
+ * before the release, and `clickRichText` sends none.
  *
  * The first case asserts the fault of the OLD sequence (a click, then the
  * keys at once) on purpose: it proves that the holds make the condition
@@ -86,7 +96,11 @@ const waitLimitMs = 3_000;
  * never read from the timers, which `holdTimers` holds. With 3 s for one
  * wait, a failed wait reports its name well inside the test's limit.
  */
-async function framesUntil(name: string, check: () => boolean, condition: string): Promise<void> {
+async function framesUntil(
+  name: string,
+  check: () => boolean,
+  condition: string | (() => string),
+): Promise<void> {
   const start = performance.now();
   let frames = 0;
   for (;;) {
@@ -95,7 +109,7 @@ async function framesUntil(name: string, check: () => boolean, condition: string
     if (frames >= frameLimit || elapsed >= waitLimitMs) {
       expect(
         check(),
-        `${name}: still waiting for ${condition}, after ${frames} frames / ${Math.round(elapsed)} ms ` +
+        `${name}: still waiting for ${typeof condition === "string" ? condition : condition()}, after ${frames} frames / ${Math.round(elapsed)} ms ` +
           `(limit ${frameLimit} frames or ${waitLimitMs} ms)`,
       ).toBe(true);
       return;
@@ -105,7 +119,7 @@ async function framesUntil(name: string, check: () => boolean, condition: string
   }
 }
 
-type HeldTimer = { id: number; setAt: number; delay: number; helper: boolean; run: () => void };
+type HeldTimer = { id: number; setAt: number; delay: number; run: () => void };
 
 /**
  * Holds every timer that this page sets until `release`. Then each runs at
@@ -126,7 +140,6 @@ function holdTimers() {
       id,
       setAt: performance.now(),
       delay,
-      helper: typeof handler === "function" && helperFocusTimerMark in handler,
       run: () => {
         if (typeof handler === "function") (handler as (...values: unknown[]) => void)(...args);
       },
@@ -173,8 +186,8 @@ function holdTimers() {
     }
   }
   return {
-    /** Whether the helper's own focus timer is held now. */
-    holdsHelperTimer: () => held.some((timer) => timer.helper),
+    /** Whether `release` has run. */
+    isReleased: () => isReleased,
     /** How many released timers have not run yet. */
     waiting: () => waiting,
     release,
@@ -188,9 +201,11 @@ function holdTimers() {
 
 /**
  * Holds the arrow keys' `selectionchange` while the page's caret has moved
- * in the body and ProseMirror still holds "all selected".
+ * in the body and ProseMirror still holds "all selected". Calls
+ * `onCaretAtTarget` when a held event finds the page's caret at the keys'
+ * target.
  */
-function holdArrowSelectionChanges(body: HTMLElement) {
+function holdArrowSelectionChanges(body: HTMLElement, onCaretAtTarget: () => void) {
   let armed = false;
   let stopped = 0;
   const onKey = (event: KeyboardEvent) => {
@@ -201,6 +216,7 @@ function holdArrowSelectionChanges(body: HTMLElement) {
     if (editorOf(body).state.selection.toJSON().type !== "all") return;
     event.stopImmediatePropagation();
     stopped += 1;
+    if (pageCaret(body) === caretTarget) onCaretAtTarget();
   };
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("selectionchange", onSelection, true);
@@ -266,58 +282,99 @@ async function openBody(): Promise<HTMLElement> {
 
 // ControlOrMeta is Meta on macOS and Control elsewhere.
 const keys = "{ControlOrMeta>}a{/ControlOrMeta}{ArrowLeft}{ArrowRight}{ArrowRight}";
+/** The page's caret offset after the keys: two characters in. */
+const caretTarget = 2;
+/** With no key in this time after the focus, the held timers are released. */
+const noKeyReleaseMs = 1_000;
+
+/** What happened in one sequence, on the `performance.now` clock. */
+type SequenceRecord = {
+  focusAt: number | undefined;
+  firstKeyAt: number | undefined;
+  releasedAt: number | undefined;
+  /** "keys": the caret reached its target first; "no key": 1 s with no key. */
+  releasedBy: "keys" | "no key" | undefined;
+  /** ProseMirror's selection at the end. */
+  selection: string;
+};
+
+function describeRecord(record: Omit<SequenceRecord, "selection">): string {
+  const at = (value: number | undefined) => (value === undefined ? "never" : `${value.toFixed(1)} ms`);
+  return (
+    `focus at ${at(record.focusAt)}, first key at ${at(record.firstKeyAt)}, ` +
+    `release at ${at(record.releasedAt)} by ${record.releasedBy ?? "nothing"}`
+  );
+}
 
 /**
  * The one sequence of both cases. Only `focus` differs: the old click, or
- * `clickRichText`. Both cases use the same holds and the same release:
- * - the timers are released when the keys are done, or earlier when the
- *   helper's own timer is held. `clickRichText` marks that timer
- *   (`helperFocusTimerMark`), and it cannot go on to the keys before that
- *   timer runs. Every timer is held either way; only this release reads
- *   the mark. So with the old click the timers run after
- *   the keys, and with the helper they run before them. That is the one
- *   place where the two cases differ in time, and it comes from the
- *   helper's own wait;
- * - when every released timer has run, the held `selectionchange` is sent
- *   again.
- * Returns ProseMirror's selection at the end.
+ * `clickRichText`. Both cases use the same holds and the same release,
+ * which does not look at the helper (see the comment at the top). When
+ * every released timer has run, the held `selectionchange` is sent again.
+ * Returns the record of the sequence.
  */
 async function keysWithLateFocusTimer(
   body: HTMLElement,
   focus: (body: HTMLElement) => Promise<void>,
-): Promise<string> {
+): Promise<SequenceRecord> {
+  // Saved before the hold: the 1 s with no key is measured on real time.
+  const unheldSetTimeout = globalThis.setTimeout;
+  const unheldClearTimeout = globalThis.clearTimeout;
+  const record: Omit<SequenceRecord, "selection"> = {
+    focusAt: undefined,
+    firstKeyAt: undefined,
+    releasedAt: undefined,
+    releasedBy: undefined,
+  };
   const timers = holdTimers();
-  const selectionChanges = holdArrowSelectionChanges(body);
+  const releaseBy = (reason: "keys" | "no key") => {
+    if (timers.isReleased()) return;
+    record.releasedAt = performance.now();
+    record.releasedBy = reason;
+    timers.release();
+  };
+  const selectionChanges = holdArrowSelectionChanges(body, () => releaseBy("keys"));
+  let noKeyTimer: ReturnType<typeof setTimeout> | undefined;
+  const onFocus = () => {
+    if (record.focusAt !== undefined) return;
+    record.focusAt = performance.now();
+    noKeyTimer = unheldSetTimeout(() => {
+      if (record.firstKeyAt === undefined) releaseBy("no key");
+    }, noKeyReleaseMs);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (record.firstKeyAt === undefined && event.target instanceof Node && body.contains(event.target)) {
+      record.firstKeyAt = performance.now();
+    }
+  };
+  body.addEventListener("focus", onFocus);
+  window.addEventListener("keydown", onKey, true);
   try {
-    let caretAfterKeys: number | null | undefined;
     const sequence = (async () => {
       await focus(body);
       await userEvent.keyboard(keys);
-      caretAfterKeys = pageCaret(body);
     })();
+    await framesUntil("focus wait", () => record.focusAt !== undefined, "the focus in the rich-text body");
     await framesUntil(
-      "trigger wait",
-      () => caretAfterKeys !== undefined || timers.holdsHelperTimer(),
-      "the keys to finish, or a held timer with the helper's mark",
+      "release wait",
+      () => timers.isReleased(),
+      () =>
+        `the page's caret at ${caretTarget} while ProseMirror holds "all", or ${noKeyReleaseMs} ms ` +
+        `after the focus with no key (${describeRecord(record)})`,
     );
-    timers.release();
     await withinFrames(
       "sequence wait",
       sequence,
       "the click and the keys to finish, after the release of the page's timers",
     );
-    // The keys reached the page: its caret is two characters in.
-    expect(caretAfterKeys, "the page's caret after the arrow keys").toBe(2);
-    await framesUntil(
-      "selectionchange wait",
-      () => selectionChanges.stopped() > 0,
-      "a held selectionchange of the arrow keys",
-    );
     await framesUntil("timer wait", () => timers.waiting() === 0, "every released timer to run");
     selectionChanges.release();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    return proseMirrorSelection(body);
+    return { ...record, selection: proseMirrorSelection(body) };
   } finally {
+    if (noKeyTimer !== undefined) unheldClearTimeout(noKeyTimer);
+    body.removeEventListener("focus", onFocus);
+    window.removeEventListener("keydown", onKey, true);
     timers.restore();
     selectionChanges.release();
   }
@@ -341,11 +398,18 @@ afterEach(() => {
 describe("keys right after a click in a rich-text body, when ProseMirror's focus timer runs late (#505)", () => {
   it("the old sequence, a click and then the keys at once, loses the arrow keys (ProseMirror's behaviour)", async () => {
     const body = await openBody();
-    const selection = await keysWithLateFocusTimer(body, (target) => userEvent.click(target));
+    const record = await keysWithLateFocusTimer(body, (target) => userEvent.click(target));
+    // The keys came before the release: the focus timer ran after them.
+    // If the first key needs more than 1 s under load, this check fails;
+    // that is a stop, not a reason to raise the 1 s.
+    expect(
+      record.releasedBy === "keys" && record.firstKeyAt !== undefined && record.firstKeyAt < record.releasedAt!,
+      `a key before the focus timer has run (${describeRecord(record)})`,
+    ).toBe(true);
     // This records ProseMirror's behaviour, not the product's: its late
     // focus timer wrote the old "all selected" over the arrow keys.
     expect(
-      selection,
+      record.selection,
       "ProseMirror's selection after its late focus timer. If this fails after a ProseMirror " +
         "update, the late timer may no longer write the old selection: check whether " +
         "clickRichText is still needed. This is not a product fault.",
@@ -354,12 +418,17 @@ describe("keys right after a click in a rich-text body, when ProseMirror's focus
 
   it("clickRichText waits for the focus timer, so the arrow keys move the caret", async () => {
     const body = await openBody();
-    await keysWithLateFocusTimer(body, clickRichText);
+    const record = await keysWithLateFocusTimer(body, clickRichText);
+    expect(
+      record.releasedBy === "no key" &&
+        (record.firstKeyAt === undefined || record.firstKeyAt > record.releasedAt!),
+      `no key before the focus timer has run (${describeRecord(record)})`,
+    ).toBe(true);
     await framesUntil(
       "caret wait",
       () => proseMirrorSelection(body) === "text 3..3",
-      "ProseMirror's caret two characters into the text (text 3..3)",
+      () => `ProseMirror's caret two characters into the text (text 3..3; now ${proseMirrorSelection(body)})`,
     );
-    expect(pageCaret(body), "the page's caret two characters into the text").toBe(2);
+    expect(pageCaret(body), "the page's caret two characters into the text").toBe(caretTarget);
   });
 });
