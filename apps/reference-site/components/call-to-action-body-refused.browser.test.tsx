@@ -150,6 +150,83 @@ function canvasBody(host: HTMLElement): HTMLElement | null {
   );
 }
 
+/** The canvas frame element, in the test document. */
+function canvasFrame(host: HTMLElement): HTMLIFrameElement {
+  const frame = host.querySelector("iframe");
+  if (frame === null) throw new Error("no canvas frame");
+  return frame;
+}
+
+/**
+ * A real click on `target`, an element in the canvas frame.
+ *
+ * `userEvent.click(element)` makes a selector from the element in its own
+ * document. It does not add a step into the canvas frame, so Playwright
+ * looks for the selector in the test document. For a canvas element, it can
+ * find no element or a different element, such as a side-panel field with
+ * the same label. So the click goes to the canvas frame element, which is in
+ * the test document, at a point where the canvas shows `target`.
+ */
+async function clickInCanvas(host: HTMLElement, target: HTMLElement, what: string): Promise<void> {
+  const frame = canvasFrame(host);
+  const canvas = frame.contentDocument;
+  const view = canvas?.defaultView;
+  if (canvas === null || canvas === undefined || view === null || view === undefined) {
+    throw new Error("no canvas window");
+  }
+  // The pages scroll smoothly (globals.css), so the scrolls here are instant:
+  // the boxes below must not move after they are read.
+  target.scrollIntoView({ block: "center", behavior: "instant" });
+  frame.scrollIntoView({ block: "center", behavior: "instant" });
+  const box = target.getBoundingClientRect();
+  const top = Math.max(box.top, 0);
+  const bottom = Math.min(box.bottom, view.innerHeight);
+  const left = Math.max(box.left, 0);
+  const right = Math.min(box.right, view.innerWidth);
+  const frameBox = frame.getBoundingClientRect();
+  // The canvas can be drawn at a scale. These convert a canvas point to a
+  // point in the test document.
+  const scaleX = frameBox.width / frame.offsetWidth;
+  const scaleY = frameBox.height / frame.offsetHeight;
+  const outer = (x: number, y: number): readonly [number, number] => [
+    (frame.clientLeft + x) * scaleX,
+    (frame.clientTop + y) * scaleY,
+  ];
+  // Points on a grid inside the part of the target that shows.
+  const points: Array<readonly [number, number]> = [];
+  for (let row = 1; row < 10; row += 1) {
+    for (let column = 1; column < 10; column += 1) {
+      points.push([
+        left + ((right - left) * column) / 10,
+        top + ((bottom - top) * row) / 10,
+      ]);
+    }
+  }
+  const point = points.find(([x, y]) => {
+    const hit = canvas.elementFromPoint(x, y);
+    if (hit === null || (hit !== target && !target.contains(hit))) return false;
+    const [outerX, outerY] = outer(x, y);
+    return document.elementFromPoint(frameBox.left + outerX, frameBox.top + outerY) === frame;
+  });
+  expect(point, `a point of ${what} that a click reaches`).toBeDefined();
+  const [x, y] = outer(point![0], point![1]);
+  await userEvent.click(frame, { position: { x, y } });
+}
+
+/**
+ * Checks that the caret is in `field` on the canvas: it has the focus in
+ * the canvas, the canvas frame has the focus in the test document, and the
+ * side-panel body (if it shows) does not have the focus.
+ */
+function expectCaretOnCanvas(host: HTMLElement, field: HTMLElement, what: string): void {
+  expect(field.ownerDocument.activeElement, `${what} with the caret in the canvas`).toBe(field);
+  expect(document.activeElement, `the canvas frame with the focus, for ${what}`).toBe(canvasFrame(host));
+  const panel = panelBody(host);
+  if (panel !== null) {
+    expect(document.activeElement, `the side-panel body without the focus, for ${what}`).not.toBe(panel);
+  }
+}
+
 /** The body's editable text in the side panel, or null. */
 function panelBody(host: HTMLElement): HTMLElement | null {
   return host.querySelector<HTMLElement>(
@@ -292,12 +369,8 @@ describe.each([
   /** Puts the caret in the canvas body, with a real click. */
   async function clickIntoCanvasBody(host: HTMLElement): Promise<HTMLElement> {
     const field = canvasBody(host)!;
-    field.scrollIntoView({ block: "center" });
-    await userEvent.click(field);
-    // A click in the canvas frame does not always leave the focus on the
-    // text, so the text takes it here, as the #488 tests do.
-    if (field.ownerDocument.activeElement !== field) field.focus();
-    expect(field.ownerDocument.activeElement, "the canvas body with the caret").toBe(field);
+    await clickInCanvas(host, field, "the canvas body");
+    expectCaretOnCanvas(host, field, "the canvas body");
     return field;
   }
 
@@ -320,9 +393,8 @@ describe.each([
       `[data-field-path="${title}"][data-inline-edit]`,
     );
     expect(text, "the call to action title on the canvas").not.toBeNull();
-    text!.scrollIntoView({ block: "center" });
-    await userEvent.click(text!);
-    if (text!.ownerDocument.activeElement !== text) text!.focus();
+    await clickInCanvas(host, text!, "the call to action title on the canvas");
+    expectCaretOnCanvas(host, text!, "the call to action title on the canvas");
     const selection = text!.ownerDocument.getSelection();
     selection?.selectAllChildren(text!);
     selection?.collapseToEnd();
@@ -388,8 +460,8 @@ describe.each([
       // The Owner clicks the words and puts the caret after the "x" with
       // keys: select all, then the right arrow (End does not move the caret
       // on macOS).
-      await userEvent.click(words!);
-      if (field.ownerDocument.activeElement !== field) field.focus();
+      await clickInCanvas(editor.host, words!, "the words of the canvas body");
+      expectCaretOnCanvas(editor.host, field, "the canvas body");
       await selectAll();
       await userEvent.keyboard("{ArrowRight}");
       await actOrCrash("the Owner removes the last word next to the picture", () =>
