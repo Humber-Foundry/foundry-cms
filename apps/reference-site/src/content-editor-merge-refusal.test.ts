@@ -474,6 +474,32 @@ describe("a merge with a local value that no longer fits (#525)", () => {
     expect(typedAgain.refusedByMerge).toEqual([]);
   });
 
+  it("keeps the same entry, so it is not announced again, when a later merge comes while a save runs", () => {
+    // Guards existing behaviour: the screen announces an entry once, by
+    // object, so a later merge must give back the same entry object.
+    const base = site([["page_a", "alpha"], ["page_b", "beta"]]);
+    const state = edited(base, [{ path: "page_b.slug", value: "about" }]);
+    const sent = state.workingDefinition;
+    const first = saved(base, "page_a.slug", "about");
+    const merged = contentEditorReducer(state, {
+      type: "externalRevision",
+      definition: first,
+      revision: 2,
+      sent,
+    });
+    expect(merged.refusedByMerge).toHaveLength(1);
+    const later = contentEditorReducer(merged, {
+      type: "externalRevision",
+      definition: saved(first, `${first.site.id}.name`, "A later name"),
+      revision: 3,
+      sent,
+    });
+
+    expect(later.status).not.toBe("conflict");
+    expect(later.refusedByMerge).toHaveLength(1);
+    expect(later.refusedByMerge![0]).toBe(merged.refusedByMerge![0]);
+  });
+
   it("names the page of a left-out address on a page that is not open, after recovery", () => {
     const named = site([["page_a", "alpha"], ["page_b", "beta"]]);
     const base: SiteDefinition = {
