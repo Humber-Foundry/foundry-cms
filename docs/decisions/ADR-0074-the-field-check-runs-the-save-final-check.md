@@ -80,6 +80,11 @@ addresses in one save, although the field took both edits.
   its own rules and still fail the final check because of another field.
   A web address is short, and it cannot be stored beside the other save
   anyway.
-- A left-out value whose field is on screen is shown at the field. On a
-  phone, a field in a closed group counts as on screen, so its message
-  shows when the Owner opens the group.
+- A left-out value is shown at its field while the Owner can see the
+  field. Otherwise the status line names it. A field group that holds a
+  left-out value stays open, also on a phone. On a phone, a closed panel
+  sheet hides the fields, so the status line names the value.
+- On a phone, the status line is in the Menu sheet. The Owner sees it only
+  after opening Menu, and opening the panel closes Menu. A screen reader
+  still hears the sentence once. This is true for every editor message on
+  a phone, and #550 deals with it.

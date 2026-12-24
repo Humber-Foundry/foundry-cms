@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -3529,8 +3528,6 @@ function EditorFieldGroups({
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const showRefusal = useContext(MergeRefusalShown);
-  const onPhone = useScreenMatches(phoneScreen);
   // Each destination breaks its groups into short cards. Every "Page" field
   // carries a finer `section` (Site settings, Hero, Services…), so that one
   // long list becomes one card per area. Groups with no section (Navigation,
@@ -3553,11 +3550,15 @@ function EditorFieldGroups({
   const fieldGroups = (
       <div className="editor-groups">
         {cards.map((card) => {
-          // A group that holds the marked text shows it, even on a phone.
+          // A group that holds the marked text, or a value a merge left out
+          // (#525), shows it, even on a phone.
           const open =
             openGroups.has(card.key) ||
-            (highlightedPath !== undefined &&
-              card.fields.some((field) => field.path === highlightedPath));
+            card.fields.some(
+              (field) =>
+                field.path === highlightedPath ||
+                refusedByMerge(field.path) !== undefined,
+            );
           return (
           <fieldset
             key={card.key}
@@ -3585,11 +3586,6 @@ function EditorFieldGroups({
                 <span className="editor-group-chevron" aria-hidden="true" />
               </button>
             ) : null}
-            {/* A closed group on a phone hides its fields, so the status
-              * line names their left-out values (#525). */}
-            <MergeRefusalShown.Provider
-              value={onPhone && cards.length > 1 && !open ? null : showRefusal}
-            >
             <div className="editor-group-fields">
             {card.fields
               .map((field) => {
@@ -3864,7 +3860,6 @@ function EditorFieldGroups({
                 );
               })}
             </div>
-            </MergeRefusalShown.Provider>
           </fieldset>
           );
         })}
