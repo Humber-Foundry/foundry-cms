@@ -49,7 +49,7 @@ import { clickRichText } from "../src/test-support/rich-text-focus";
  *
  * The first case asserts the fault of the OLD sequence (a click, then the
  * keys at once) on purpose: it proves that the holds make the condition
- * happen. After this change no test helper uses that sequence; the second
+ * happen. No test helper uses that sequence; the second
  * case shows that `clickRichText` keeps the keys under the same holds.
  * The first case records ProseMirror's behaviour, not the product's. If it
  * fails after a ProseMirror update, the late timer may no longer write the
@@ -95,6 +95,8 @@ const waitLimitMs = 3_000;
  * ends with "Test timed out" in place of the wait's name. The clock is
  * never read from the timers, which `holdTimers` holds. With 3 s for one
  * wait, a failed wait reports its name well inside the test's limit.
+ * The shared `waitFor` is not used here: its pause between tries is a
+ * `setTimeout`, which `holdTimers` holds.
  */
 async function framesUntil(
   name: string,
@@ -400,8 +402,8 @@ describe("keys right after a click in a rich-text body, when ProseMirror's focus
     const body = await openBody();
     const record = await keysWithLateFocusTimer(body, (target) => userEvent.click(target));
     // The keys came before the release: the focus timer ran after them.
-    // If the first key needs more than 1 s under load, this check fails;
-    // that is a stop, not a reason to raise the 1 s.
+    // If the first key needs more than 1 s under load, this check fails.
+    // Then find the cause; do not raise the 1 s.
     expect(
       record.releasedBy === "keys" && record.firstKeyAt !== undefined && record.firstKeyAt < record.releasedAt!,
       `a key before the focus timer has run (${describeRecord(record)})`,
