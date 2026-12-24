@@ -1315,107 +1315,161 @@ describe.each([
     );
   }
 
-  /** The ids the three cards of the start site have. */
-  const startIds = [firstCardId, `${cardsId}_item_2`, thirdCardId];
+  describe("the id of a list item the Owner makes", () => {
+    // A crash of the canvas is an uncaught error. Each test checks for one
+    // right after each action that can crash it, so a crash fails at a
+    // named check and not at the test's time limit.
+    const uncaught: unknown[] = [];
+    const listening: Array<Readonly<{ target: Window; listener: (event: ErrorEvent) => void }>> = [];
 
-  it("gives a new card its own id that the canvas draws and the save stores", async () => {
-    const { route, editor, workspaceId } = await open("add_card_id", { cards: true });
-    await selectCards(editor.host);
-    await addCard(editor.host);
-    const ids = await canvasIdsOfCount(editor.host, 4);
-    expect(ids.slice(0, 3)).toEqual(startIds);
-    const newId = ids[3]!;
-    expect(newId.startsWith(`${cardsId}_item_`)).toBe(true);
-    expect(startIds).not.toContain(newId);
-    expect(canvasSectionText(editor.host, cardsId)).toContain(exampleCard.title);
-    await storedIdsBecome(route, ids);
-    expect(storedCards(route.stored())[3]).toEqual({ id: newId, ...exampleCard });
-    expectNoCompositionFailure(editor.host);
-    expect(route.fieldRefusals()).toBe(0);
-    await clearContentEditorOutbox(workspaceId);
-  });
+    /** Records each uncaught error of `target`, until the test ends. */
+    function listen(target: Window): void {
+      const listener = (event: ErrorEvent) => {
+        uncaught.push(event.error ?? event.message);
+      };
+      target.addEventListener("error", listener);
+      listening.push({ target, listener });
+    }
 
-  // "Duplicate" puts the copy before the card it copies, with the same id.
-  // The first of the two keeps the stored id and its French text; the
-  // second gets a new id. This test does not check the second card's French
-  // text: #518 gives a duplicate every translation of the card it copies.
-  it("gives the second of two duplicated cards a new id, and the first keeps the stored id and its French text", async () => {
-    const { route, editor, workspaceId } = await open("duplicate_card", { cards: true, thirdCardFrench: true });
-    await selectCards(editor.host);
-    const thirdTitle = storedCards(route.stored())[2]!.title;
-    await cardAction(editor.host, 2, "Duplicate");
-    const ids = await canvasIdsOfCount(editor.host, 4);
-    expect(ids.slice(0, 3)).toEqual(startIds);
-    const newId = ids[3]!;
-    expect(startIds).not.toContain(newId);
-    await storedIdsBecome(route, ids);
-    const titles = storedCards(route.stored()).map(({ title }) => title);
-    expect(titles.slice(2)).toEqual([thirdTitle, thirdTitle]);
-    expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
-    expectNoCompositionFailure(editor.host);
-    expect(route.fieldRefusals()).toBe(0);
-    await clearContentEditorOutbox(workspaceId);
-  });
+    /** Records the uncaught errors of the canvas window too. Call it after `open`. */
+    function watchCanvasErrors(host: HTMLElement): void {
+      const canvasWindow = host.querySelector("iframe")?.contentWindow;
+      if (canvasWindow === null || canvasWindow === undefined) throw new Error("no canvas window");
+      listen(canvasWindow);
+    }
 
-  it("keeps a new card's id when the Owner deletes a card before it, so it never gets that card's French text", async () => {
-    const { route, editor, workspaceId } = await open("add_then_delete", { cards: true, thirdCardFrench: true });
-    expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
-    await selectCards(editor.host);
-    await addCard(editor.host);
-    const added = await canvasIdsOfCount(editor.host, 4);
-    const newId = added[3]!;
-    await storedIdsBecome(route, added);
+    /** Checks that no uncaught error came since the test started. */
+    function expectNoUncaught(action: string): void {
+      expect(uncaught, `uncaught errors after ${action}`).toEqual([]);
+    }
 
-    await cardAction(editor.host, 2, "Delete");
-    const ids = await canvasIdsOfCount(editor.host, 3);
-    expect(ids).toEqual([firstCardId, `${cardsId}_item_2`, newId]);
-    await storedIdsBecome(route, ids);
-    expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
-    expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
-    expectNoCompositionFailure(editor.host);
-    expect(route.fieldRefusals()).toBe(0);
-    await clearContentEditorOutbox(workspaceId);
-  });
+    beforeEach(() => {
+      uncaught.length = 0;
+      listen(window);
+    });
 
-  it("gives a new card a new id after the Owner deletes the last card, with no French text of the deleted card", async () => {
-    const { route, editor, workspaceId } = await open("delete_then_add", { cards: true, thirdCardFrench: true });
-    await selectCards(editor.host);
-    await cardAction(editor.host, 2, "Delete");
-    await storedIdsBecome(route, startIds.slice(0, 2));
+    afterEach(() => {
+      for (const { target, listener } of listening.splice(0)) {
+        target.removeEventListener("error", listener);
+      }
+    });
 
-    await addCard(editor.host);
-    const ids = await canvasIdsOfCount(editor.host, 3);
-    const newId = ids[2]!;
-    expect(newId).not.toBe(thirdCardId);
-    await storedIdsBecome(route, ids);
-    expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
-    expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
-    expectNoCompositionFailure(editor.host);
-    expect(route.fieldRefusals()).toBe(0);
-    await clearContentEditorOutbox(workspaceId);
-  });
+    /** The ids the three cards of the start site have. */
+    const startIds = [firstCardId, `${cardsId}_item_2`, thirdCardId];
 
-  it("keeps each new card's id when the Owner reorders two new cards", async () => {
-    const { route, editor, workspaceId } = await open("reorder_new_cards", { cards: true });
-    await selectCards(editor.host);
-    await addCard(editor.host);
-    await addCard(editor.host);
-    const added = await canvasIdsOfCount(editor.host, 5);
-    const [first, second] = [added[3]!, added[4]!];
-    expect(first).not.toBe(second);
+    it("gives a new card its own id that the canvas draws and the save stores", async () => {
+      const { route, editor, workspaceId } = await open("add_card_id", { cards: true });
+      watchCanvasErrors(editor.host);
+      await selectCards(editor.host);
+      await addCard(editor.host);
+      expectNoUncaught("Add item");
+      const ids = await canvasIdsOfCount(editor.host, 4);
+      expect(ids.slice(0, 3)).toEqual(startIds);
+      const newId = ids[3]!;
+      expect(newId.startsWith(`${cardsId}_item_`)).toBe(true);
+      expect(startIds).not.toContain(newId);
+      expect(canvasSectionText(editor.host, cardsId)).toContain(exampleCard.title);
+      await storedIdsBecome(route, ids);
+      expect(storedCards(route.stored())[3]).toEqual({ id: newId, ...exampleCard });
+      expectNoCompositionFailure(editor.host);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
 
-    // Drag the first new card below the second, by its handle, with the mouse.
-    await commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4);
-    await waitFor(
-      () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
-      "the two new cards in their new order on the canvas",
-    );
-    const ids = [...startIds, second, first];
-    expect(canvasCardIds(editor.host)).toEqual(ids);
-    await storedIdsBecome(route, ids);
-    expectNoCompositionFailure(editor.host);
-    expect(route.fieldRefusals()).toBe(0);
-    await clearContentEditorOutbox(workspaceId);
+    // "Duplicate" puts the copy before the card it copies, with the same id.
+    // The first of the two keeps the stored id and its French text; the
+    // second gets a new id. This test does not check the second card's French
+    // text: #518 gives a duplicate every translation of the card it copies.
+    it("gives the second of two duplicated cards a new id, and the first keeps the stored id and its French text", async () => {
+      const { route, editor, workspaceId } = await open("duplicate_card", { cards: true, thirdCardFrench: true });
+      watchCanvasErrors(editor.host);
+      await selectCards(editor.host);
+      const thirdTitle = storedCards(route.stored())[2]!.title;
+      await cardAction(editor.host, 2, "Duplicate");
+      expectNoUncaught("Duplicate");
+      const ids = await canvasIdsOfCount(editor.host, 4);
+      expect(ids.slice(0, 3)).toEqual(startIds);
+      const newId = ids[3]!;
+      expect(startIds).not.toContain(newId);
+      await storedIdsBecome(route, ids);
+      const titles = storedCards(route.stored()).map(({ title }) => title);
+      expect(titles.slice(2)).toEqual([thirdTitle, thirdTitle]);
+      expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
+      expectNoCompositionFailure(editor.host);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("keeps a new card's id when the Owner deletes a card before it, so it never gets that card's French text", async () => {
+      const { route, editor, workspaceId } = await open("add_then_delete", { cards: true, thirdCardFrench: true });
+      expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
+      watchCanvasErrors(editor.host);
+      await selectCards(editor.host);
+      await addCard(editor.host);
+      expectNoUncaught("Add item");
+      const added = await canvasIdsOfCount(editor.host, 4);
+      const newId = added[3]!;
+      await storedIdsBecome(route, added);
+
+      await cardAction(editor.host, 2, "Delete");
+      expectNoUncaught("Delete");
+      const ids = await canvasIdsOfCount(editor.host, 3);
+      expect(ids).toEqual([firstCardId, `${cardsId}_item_2`, newId]);
+      await storedIdsBecome(route, ids);
+      expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
+      expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+      expectNoCompositionFailure(editor.host);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("gives a new card a new id after the Owner deletes the last card, with no French text of the deleted card", async () => {
+      const { route, editor, workspaceId } = await open("delete_then_add", { cards: true, thirdCardFrench: true });
+      watchCanvasErrors(editor.host);
+      await selectCards(editor.host);
+      await cardAction(editor.host, 2, "Delete");
+      expectNoUncaught("Delete");
+      await storedIdsBecome(route, startIds.slice(0, 2));
+
+      await addCard(editor.host);
+      expectNoUncaught("Add item");
+      const ids = await canvasIdsOfCount(editor.host, 3);
+      const newId = ids[2]!;
+      expect(newId).not.toBe(thirdCardId);
+      await storedIdsBecome(route, ids);
+      expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
+      expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+      expectNoCompositionFailure(editor.host);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
+    it("keeps each new card's id when the Owner reorders two new cards", async () => {
+      const { route, editor, workspaceId } = await open("reorder_new_cards", { cards: true });
+      watchCanvasErrors(editor.host);
+      await selectCards(editor.host);
+      await addCard(editor.host);
+      expectNoUncaught("the first Add item");
+      await addCard(editor.host);
+      expectNoUncaught("the second Add item");
+      const added = await canvasIdsOfCount(editor.host, 5);
+      const [first, second] = [added[3]!, added[4]!];
+      expect(first).not.toBe(second);
+
+      // Drag the first new card below the second, by its handle, with the mouse.
+      await commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4);
+      expectNoUncaught("the drag");
+      await waitFor(
+        () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
+        "the two new cards in their new order on the canvas",
+      );
+      const ids = [...startIds, second, first];
+      expect(canvasCardIds(editor.host)).toEqual(ids);
+      await storedIdsBecome(route, ids);
+      expectNoCompositionFailure(editor.host);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
   });
 });
 
