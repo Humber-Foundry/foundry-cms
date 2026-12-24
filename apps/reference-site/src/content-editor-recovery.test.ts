@@ -21,6 +21,7 @@ import {
   addRecoveryConflicts,
   applyRecoveryEdit,
   isBlankRichTextRecoveryEdit,
+  removeStaleRecoveryEdits,
   applyStructuralRecovery,
   noTranslation,
   recoveryEditKey,
@@ -1618,5 +1619,61 @@ describe("a blank recovered rich text (#516)", () => {
     expect(
       isBlankRichTextRecoveryEdit({ path: "section_contact.body", format, baseValue: "", value }),
     ).toBe(blank);
+  });
+});
+
+/**
+ * Issue #516: a blank recovered rich text leaves a stale-workspace record at
+ * once. The editor's record sync does not run again when nothing else
+ * changes, so the record would keep it and show it again on every load.
+ */
+describe("taking blank texts out of a stale-workspace record (#516)", () => {
+  function storageWithKeys() {
+    const values = new Map<string, string>();
+    return {
+      values,
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => void values.delete(key),
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+  }
+  const blankBody = {
+    path: "section_contact.body",
+    format: "richText" as const,
+    baseValue: JSON.stringify({ version: "1.0.0", type: "document", children: [] }),
+    value: JSON.stringify({
+      version: "1.0.0",
+      type: "document",
+      children: [{ type: "paragraph", children: [] }],
+    }),
+  };
+
+  it("removes the record when the blank body was its only edit", () => {
+    const storage = storageWithKeys();
+    expect(preserveStaleEdits(storage, "blank-only", "workspace-old", [blankBody])).toBe(true);
+    expect(storage.values.size).toBe(1);
+    expect(
+      removeStaleRecoveryEdits(storage, "blank-only", "workspace-old", [blankBody], [blankBody]),
+    ).toEqual([]);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("keeps the record's other edits", () => {
+    const storage = storageWithKeys();
+    expect(
+      preserveStaleEdits(storage, "blank-and-title", "workspace-old", [blankBody, edit]),
+    ).toBe(true);
+    expect(
+      removeStaleRecoveryEdits(
+        storage,
+        "blank-and-title",
+        "workspace-old",
+        [blankBody, edit],
+        [blankBody],
+      ),
+    ).toEqual([edit]);
+    const [stored] = [...storage.values.values()];
+    expect(stored).toContain(edit.value);
+    expect(stored).not.toContain("section_contact.body");
   });
 });
