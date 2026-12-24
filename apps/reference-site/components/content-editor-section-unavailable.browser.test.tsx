@@ -36,10 +36,12 @@ import { installedSiteDefinition } from "../foundry/site-definition";
  * Issue #522 in a real browser: one section that fails its check does not
  * take down the page editor.
  *
- * The draft the editor opens already holds a section that fails its check,
- * as a draft can after a gap between the field check and the section check
- * (#516). The fake save route keeps that draft and applies each save body
- * with the same site-definition functions the real save command uses.
+ * The draft the editor opens already holds a section that fails its check.
+ * The test builds that draft by hand. Such a draft cannot be stored today:
+ * the save, the load and the browser recovery record all refuse it. The
+ * test guards the editor against a gap that nobody has found yet. The fake
+ * save route keeps that draft and applies each save body with the same
+ * site-definition functions the real save command uses.
  *
  * Before #522 the section threw, React removed the whole editor, and the
  * root recorded the error. Each test records the root's uncaught errors, so
@@ -93,7 +95,11 @@ const blankBody: RichTextDocument = {
   ],
 } as RichTextDocument;
 
-/** The installed site with a blank call-to-action body (#516). */
+/**
+ * The installed site with a blank call-to-action body, built by hand. #516
+ * found this case. Since #516 the editor refuses a blank body, so this
+ * draft cannot be stored.
+ */
 function blankBodySite(): SiteDefinition {
   return withSection(installedSiteDefinition, "section_contact", (section) =>
     ({ ...section, body: blankBody }) as PageSection,

@@ -39,6 +39,12 @@ import {
  * site and in the exact preview. On an editing surface it draws a
  * placeholder instead, and an error its own renderer throws is held to that
  * section, so the rest of the page editor keeps working (#522).
+ *
+ * The save and the load refuse a section that fails its check, so no stored
+ * draft holds one today. The placeholder is a guard: the editor's working
+ * draft goes through more steps than the save and the load (canvas actions,
+ * merges, Undo). If one of those steps lets such a section through, the
+ * editor loses that one section, not the whole page.
  */
 export function SiteSection(context: PageComponentRenderContext) {
   const validation = installedPageComponentRegistry.validate(context.section);

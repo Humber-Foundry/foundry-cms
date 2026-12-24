@@ -699,6 +699,9 @@ describe("BlogPostRenderer photo loading", () => {
  * Issue #522: one section that fails its check must not take down the page
  * editor. On an editing surface the section draws a placeholder. The public
  * site and the exact preview still refuse to draw it.
+ *
+ * The failing section is built by hand. Such a section cannot be stored
+ * today. The tests guard the editor against a gap that nobody has found yet.
  */
 describe("a section that fails its check", () => {
   const unavailable =

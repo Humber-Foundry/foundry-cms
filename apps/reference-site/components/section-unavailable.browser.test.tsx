@@ -17,6 +17,9 @@ import { SiteSection } from "./site-renderer";
  * reached the root, React removed the whole tree, and the root recorded the
  * error. Each test records the root's uncaught errors, so a crash fails the
  * test at `expect(uncaught).toEqual([])`.
+ *
+ * The failing sections are built by hand. Such a section cannot be stored
+ * today. The tests guard the editor against a gap that nobody has found yet.
  */
 
 const unavailable =
