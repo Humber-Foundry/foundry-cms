@@ -28,7 +28,7 @@ import {
   type Language,
   type MountedEditor,
 } from "../src/test-support/page-field-harness";
-import { secondPageId, withSecondPage } from "../src/test-support/two-page-site-definition";
+import { secondPageId, secondPageSectionId, withSecondPage } from "../src/test-support/two-page-site-definition";
 
 /**
  * Issue #485 in a real browser: a page field beside the canvas never undoes
@@ -77,6 +77,8 @@ const keywords = `${secondPageId}.seo.keywords`;
 const shareImageAlt = `${secondPageId}.seo.shareImage.alt`;
 const navLabel = "nav_work.label";
 const footer = "site_foundry_reference.footer";
+const siteName = "site_foundry_reference.name";
+const proofQuote = `${secondPageId}.${secondPageSectionId}.quote`;
 const siteAddress = "site_foundry_reference.canonicalOrigin";
 const twelve = Array.from({ length: 12 }, (_, index) => `keyword ${index + 1}`).join(", ");
 
@@ -89,7 +91,8 @@ const texts = {
 /**
  * The site with a second page, "About". In French, the site is in English
  * and French, and the second page's name and web address, a navigation
- * label and the footer have French text.
+ * label, the site name, the footer and the proof quote of the second
+ * page's section have French text.
  */
 function startSite(language: Language): SiteDefinition {
   let site = withDefaultValue(withSecondPage(), keywords, twelve);
@@ -99,6 +102,8 @@ function startSite(language: Language): SiteDefinition {
     site = withFieldText(site, slug, "fr", texts.fr.slug);
     site = withFieldText(site, navLabel, "fr", "Nos projets");
     site = withFieldText(site, footer, "fr", "Fait avec soin");
+    site = withFieldText(site, siteName, "fr", "Référence Foundry");
+    site = withFieldText(site, proofQuote, "fr", "Cette page prouve le banc d’essai.");
     site = withFieldText(site, keywords, "fr", twelve);
   }
   return site;
@@ -460,78 +465,103 @@ describe.each([
   });
 });
 
-describe("a required text made blank, in French and in English (#485)", () => {
+/**
+ * A required text made blank (#485, #487). The rule is the same in every
+ * language: the draft never takes a blank required text, so a blank field
+ * never makes every save fail. The field says why at once, and shows the
+ * draft's text again when the Owner leaves.
+ */
+describe.each([
+  { languageName: "English", language: "en" as const },
+  { languageName: "French", language: "fr" as const },
+])("a required text made blank, in $languageName (#485, #487)", ({ language }) => {
   const fields = [
-    { name: "the page name", path: title, french: texts.fr.title, retype: "Qui sommes-nous" },
-    { name: "a navigation label", path: navLabel, french: "Nos projets", retype: "Projets" },
-    { name: "the footer", path: footer, french: "Fait avec soin", retype: "Fait main" },
+    { name: "the page name", path: title, retype: { en: "Who we are", fr: "Qui sommes-nous" } },
+    { name: "a navigation label", path: navLabel, retype: { en: "Projects", fr: "Projets" } },
+    { name: "the site name", path: siteName, retype: { en: "The Studio", fr: "Le Studio" } },
+    { name: "the footer", path: footer, retype: { en: "Made by hand", fr: "Fait main" } },
+    // A section text in the field list (#487).
+    { name: "a section's quote", path: proofQuote, retype: { en: "Good work", fr: "Du bon travail" } },
   ];
 
-  describe.each(fields)("in $name", ({ name, path, french, retype }) => {
-    const id = name.replace(/\W/g, "_");
+  describe.each(fields)("in $name", ({ name, path, retype }) => {
+    const id = `${language}_${name.replace(/\W/g, "_")}`;
 
-    async function openInFrench(suffix: string) {
+    async function open(suffix: string) {
       const workspaceId = `workspace_page_field_refused_blank_${suffix}_${id}`;
       await clearContentEditorOutbox(workspaceId);
-      const start = startSite("fr");
+      const start = startSite(language);
+      const shown = shownInDraft(start, path, language);
+      expect(shown, `the start text of ${path}`).toBeTruthy();
       const route = fakeRevisionsRoute(start);
-      const editor = mount(workspaceId, start, "fr", secondPageId);
+      const editor = mount(workspaceId, start, language, secondPageId);
       await enterEditMode(editor.host);
       await waitFor(() => inField(editor.host, path, textControl) !== null, `the field ${path}`);
       const field = control(editor.host, path);
       await userEvent.click(field);
-      expect(field.value).toBe(french);
-      return { route, editor, field, workspaceId };
+      expect(field.value).toBe(shown);
+      return { route, editor, field, workspaceId, shown: shown! };
     }
 
-    it("lets the Owner empty the French text and type a new one, and says why the empty text is not saved", async () => {
-      const { route, editor, field, workspaceId } = await openInFrench("retype");
+    it("lets the Owner empty the text and type a new one, and says why the empty text is not saved", async () => {
+      const { route, editor, field, workspaceId } = await open("retype");
       await selectAll();
       await userEvent.keyboard("{Backspace}");
       expect(field.value).toBe("");
       await expectMessage(editor.host, path, whileTyping(blankText));
 
-      await typeKeyByKey(retype, (sofar) => {
+      await typeKeyByKey(retype[language], (sofar) => {
         expect(field.value).toBe(sofar);
       });
       expectNoMessage(editor.host, path);
-      await waitFor(() => fieldText(route.stored(), path, "fr") === retype, "the new French text to be saved");
+      await waitFor(
+        () => fieldText(route.stored(), path, language) === retype[language],
+        "the new text to be saved",
+      );
+      expect(savedValues(route, path)).not.toContain("");
       expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
     });
 
-    it("shows the French text again and says an empty field was not saved when the Owner leaves it empty, and makes zero saves", async () => {
-      const { route, editor, field, workspaceId } = await openInFrench("leave");
+    it("shows the draft's text again and says an empty field was not saved when the Owner leaves it empty, and makes zero saves", async () => {
+      const { route, editor, field, workspaceId, shown } = await open("leave");
       const mark = route.bodies().length;
       await selectAll();
       await userEvent.keyboard("{Backspace}");
       await expectMessage(editor.host, path, whileTyping(blankText));
 
       field.blur();
-      await waitFor(() => field.value === french, "the French text in the field");
+      await waitFor(() => field.value === shown, "the draft's text in the field");
       await expectMessage(editor.host, path, afterLeaving("", blankText));
-      expect(await savesOfPathSince(editor.host, route, "fr", mark, path)).toBe(0);
-      expect(fieldText(route.stored(), path, "fr")).toBe(french);
+      expect(await savesOfPathSince(editor.host, route, language, mark, path)).toBe(0);
+      expect(shownInDraft(route.stored(), path, language)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
       await clearContentEditorOutbox(workspaceId);
     });
   });
 
-  it("still lets the draft take a blank English page name, and the save says why it is refused (#487 is the ticket that changes this)", async () => {
-    const workspaceId = "workspace_page_field_refused_blank_english";
+  it("saves another field after the Owner empties the page name, with no refused save", async () => {
+    const workspaceId = `workspace_page_field_refused_blank_other_field_${language}`;
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite("en");
+    const start = startSite(language);
+    const shown = shownInDraft(start, title, language);
     const route = fakeRevisionsRoute(start);
-    const editor = mount(workspaceId, start, "en", secondPageId);
+    const editor = mount(workspaceId, start, language, secondPageId);
     await enterEditMode(editor.host);
     await waitFor(() => inField(editor.host, title, "input") !== null, "the page name field");
     const field = control(editor.host, title);
     await userEvent.click(field);
     await selectAll();
     await userEvent.keyboard("{Backspace}");
+    await expectMessage(editor.host, title, whileTyping(blankText));
 
-    await waitFor(() => route.fieldRefusals() > 0, "the save to be refused");
-    await waitFor(() => errorText(title) === blankText, "the save's reason at the page name");
-    expect(field.value).toBe("");
+    // `savesOfPathSince` makes a control save in another field. Before
+    // #487, in English, the draft held the empty page name, so that save
+    // carried it, and the route refused the save.
+    const mark = route.bodies().length;
+    expect(await savesOfPathSince(editor.host, route, language, mark, title)).toBe(0);
+    expect(route.fieldRefusals()).toBe(0);
+    expect(shownInDraft(route.stored(), title, language)).toBe(shown);
     await clearContentEditorOutbox(workspaceId);
   });
 });

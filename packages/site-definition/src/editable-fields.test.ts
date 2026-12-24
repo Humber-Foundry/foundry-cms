@@ -353,8 +353,16 @@ describe("the reason a field edit is refused (#485)", () => {
 
   const englishRows: ReadonlyArray<Row> = [
     { name: "an English page name", path: "page_about.title", value: "About us", reason: null },
-    // The draft takes an English blank text; the save refuses it (#487).
-    { name: "a blank English page name", path: "page_about.title", value: "", reason: null },
+    // A required text may not be blank in the default language either, so
+    // the draft never takes a text that every save refuses (#487).
+    { name: "a blank English page name", path: "page_about.title", value: "", reason: blank },
+    { name: "an English page name of only spaces", path: "page_about.title", value: "  ", reason: blank },
+    { name: "a blank English navigation label", path: "nav_work.label", value: "", reason: blank },
+    { name: "a blank English site name", path: `${siteId}.name`, value: "", reason: blank },
+    { name: "a blank English site description", path: `${siteId}.description`, value: "", reason: blank },
+    { name: "a blank English footer", path: `${siteId}.footer`, value: "", reason: blank },
+    // An optional text may still be blank (#487).
+    { name: "a blank English SEO title", path: "page_about.seo.title", value: "", reason: null },
     { name: "a page name with a space at its end (a tidy)", path: "page_about.title", value: "About ", reason: null },
     {
       name: "a blank web address",
