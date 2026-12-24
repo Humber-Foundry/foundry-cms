@@ -1073,6 +1073,36 @@ describe("stale edit recovery", () => {
       ).toBeNull();
     });
 
+    // A browser recovery record written before #516 can hold a call to
+    // action body with no visible text. It never goes back into the draft,
+    // in either language: the page cannot draw the section, and every save
+    // refuses it.
+    it.each([
+      { languageName: "English", languageTag: undefined },
+      { languageName: "French", languageTag: "fr" },
+    ])("does not put a blank $languageName call to action body back into the draft (#516)", ({ languageTag }) => {
+      const callToAction = homePage(twoLanguages).sections.find(
+        (section) => section.type === "callToAction",
+      );
+      if (callToAction?.type !== "callToAction") {
+        throw new Error("expected_call_to_action_fixture");
+      }
+      const body = serializeRichTextDocument(callToAction.body);
+      const blank = serializeRichTextDocument({
+        ...callToAction.body,
+        children: [{ type: "paragraph", children: [] }],
+      });
+      expect(
+        applyRecoveryEdit(twoLanguages, {
+          path: `${callToAction.id}.body`,
+          format: "richText",
+          ...(languageTag === undefined ? {} : { language: languageTag }),
+          baseValue: languageTag === undefined ? body : noTranslation,
+          value: blank,
+        }),
+      ).toBeNull();
+    });
+
     it("keeps a French edit to a section the structural record adds", () => {
       const section = createDefaultPageSection(
         "proof",

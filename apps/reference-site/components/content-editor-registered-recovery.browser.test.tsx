@@ -13,6 +13,7 @@ import {
   homePage,
   isSiteDefinitionWithPageComponents,
   pruneTranslations,
+  serializeRichTextDocument,
   setTranslation,
   type PageComposition,
   type SiteDefinition,
@@ -34,6 +35,7 @@ import {
 } from "../src/content-editor-outbox";
 import {
   draftRecoveryEdits,
+  noTranslation,
   preserveStaleEdits,
   translationRecoveryEdits,
 } from "../src/content-editor-recovery";
@@ -917,6 +919,90 @@ describe("'Use my value' with an empty recovered page name (#487)", () => {
       route.saves.filter(({ edits }) => edits.some(({ path }) => path === pageNamePath)),
     ).toHaveLength(0);
     expect(homePage(route.stored()).title).toBe(otherTabName);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Issue #516: a browser recovery record written before #516 can hold a call
+ * to action body with no visible text. The page cannot draw that section, so
+ * before #516 the editor stopped with "This page couldn't load" on every
+ * load in that browser. The body never goes back into the draft. The rest
+ * of the record comes back, and the body shows the draft's text.
+ */
+describe.each([
+  { languageName: "English", language: undefined },
+  { languageName: "French", language: "fr" },
+])("a recovery record with an empty call to action body, in $languageName (#516)", ({ language }) => {
+  it("puts the other edit back, and shows the draft's body", async () => {
+    const workspaceId = `workspace_registered_blank_body_${language ?? "en"}`;
+    await clearContentEditorOutbox(workspaceId);
+    const english = installedSiteDefinition;
+    const startDraft: SiteDefinition =
+      language === undefined
+        ? english
+        : {
+            ...english,
+            site: {
+              ...english.site,
+              languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+            },
+          };
+    const home = homePage(startDraft);
+    const callToAction = home.sections.find((section) => section.type === "callToAction");
+    if (callToAction?.type !== "callToAction") {
+      throw new Error("no call to action section on the home page");
+    }
+    const bodyPath = `${callToAction.id}.body`;
+    const pageNamePath = `${home.id}.title`;
+    const recoveredName = language === undefined ? "A recovered page name" : "Un nom recouvré";
+    const languageOf = language === undefined ? {} : { language };
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        {
+          path: pageNamePath,
+          ...languageOf,
+          baseValue: language === undefined ? home.title : noTranslation,
+          value: recoveredName,
+        },
+        {
+          path: bodyPath,
+          format: "richText",
+          ...languageOf,
+          baseValue:
+            language === undefined ? serializeRichTextDocument(callToAction.body) : noTranslation,
+          value: serializeRichTextDocument({
+            ...callToAction.body,
+            children: [{ type: "paragraph", children: [] }],
+          }),
+        },
+      ],
+    });
+
+    fakeRevisionsRoute(startDraft, 2);
+    const reopened = mount(workspaceId, startDraft, 2, undefined, language);
+    await enterEditMode(reopened.host);
+    const pageNameInput = () =>
+      reopened.host.querySelector<HTMLInputElement>(
+        `.editor-side-page [data-field-path="${pageNamePath}"] input`,
+      );
+    await waitFor(
+      () => pageNameInput()?.value === recoveredName,
+      "the recovered page name in the draft",
+    );
+    const bodyEditor = reopened.host.querySelector<HTMLElement>(
+      `.editor-side-page [data-field-path="${bodyPath}"] [contenteditable]`,
+    );
+    expect(bodyEditor, "the call to action body").not.toBeNull();
+    // The body shows the draft's text: the English body, which a French
+    // page shows while the body has no French text.
+    const draftWords = callToAction.body.children
+      .flatMap((block) => ("children" in block ? block.children : []))
+      .flatMap((child) => ("text" in child ? [child.text] : []))
+      .join("");
+    expect(bodyEditor!.textContent).toBe(draftWords);
     await clearContentEditorOutbox(workspaceId);
   });
 });
