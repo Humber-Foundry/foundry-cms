@@ -17,6 +17,7 @@ import {
   serializeRichTextDocument,
   setTranslation,
   type PageComposition,
+  type SerializedRichTextDocument,
   type SiteDefinition,
   type SiteDefinitionEdit,
   type TranslationClear,
@@ -1314,7 +1315,7 @@ function callToActionOf(definition: SiteDefinition) {
 }
 
 /** The serialized form of `body` with one empty paragraph and no words. */
-function blankOf(body: ReturnType<typeof callToActionOf>["body"]): string {
+function blankOf(body: ReturnType<typeof callToActionOf>["body"]): SerializedRichTextDocument {
   return serializeRichTextDocument({ ...body, children: [{ type: "paragraph", children: [] }] });
 }
 

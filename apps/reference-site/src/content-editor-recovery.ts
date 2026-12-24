@@ -23,6 +23,7 @@ import {
   serializeRichTextDocument,
   toPageCompositionIdentity,
   type PageSection,
+  type SerializedRichTextDocument,
   type SiteDefinition,
   type SitePage,
   type SiteDefinitionEdit,
@@ -216,27 +217,40 @@ export function attemptSendsBlankText(
   ) {
     return false;
   }
-  return body.edits.some(
-    (edit: unknown) =>
-      typeof edit === "object" &&
-      edit !== null &&
-      "path" in edit &&
-      typeof edit.path === "string" &&
-      "value" in edit &&
-      typeof edit.value === "string" &&
-      "format" in edit &&
-      edit.format === "richText" &&
+  return body.edits.some((edit: unknown) => {
+    if (
+      typeof edit !== "object" ||
+      edit === null ||
+      !("path" in edit) ||
+      typeof edit.path !== "string" ||
+      !("value" in edit) ||
+      typeof edit.value !== "string" ||
+      !("format" in edit) ||
+      edit.format !== "richText"
+    ) {
+      return false;
+    }
+    let value: SerializedRichTextDocument;
+    try {
+      value = createSerializedRichTextDocument(edit.value);
+    } catch {
+      // A text that does not parse is not a blank text, as in the blank
+      // rule.
+      return false;
+    }
+    return (
       blankRichTextRecoveryRefusal(definition, {
         path: edit.path,
         format: "richText",
-        value: edit.value,
+        value,
         // The attempt keeps no base value. The blank rule does not read it.
         baseValue: "",
         ...("language" in edit && typeof edit.language === "string"
           ? { language: edit.language }
           : {}),
-      }) !== null,
-  );
+      }) !== null
+    );
+  });
 }
 
 /**
