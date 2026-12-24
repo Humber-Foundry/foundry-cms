@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 
@@ -60,6 +60,12 @@ import {
  * text is English (spec #291, decision 10), so every message is English.
  */
 
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    dragByMouse(selector: string, fromIndex: number, toIndex: number): Promise<void>;
+  }
+}
+
 const blankText = "Enter at least one visible character.";
 const badAddress = "Use a safe page, email, or HTTPS URL.";
 const changedElsewhere = "Another tab changed this text.";
@@ -106,6 +112,8 @@ function cardPath(cardId: string, key: "title" | "body"): string {
   return `${cardsId}.props.cards.${cardId}.${key}`;
 }
 const firstCardId = `${cardsId}_item_1`;
+const thirdCardId = `${cardsId}_item_3`;
+const thirdCardFrenchTitle = "Une troisième carte";
 const exampleCard = {
   title: "A thoughtful connection",
   body: "Name who should meet and why the conversation matters.",
@@ -167,15 +175,17 @@ function withInvitation(site: SiteDefinition): SiteDefinition {
  * The installed site with the invitation section, and with `cards`, a
  * connector cards section at the end. In French, or when `bilingual` is
  * true, the site is in English and French, and every text a test edits has
- * French text. The cards have no French text.
+ * French text. The cards have no French text, except with `thirdCardFrench`:
+ * then the site is in English and French, and the third card's title has
+ * the French text `thirdCardFrenchTitle`.
  */
 function startSite(
   language: Language,
-  { bilingual = false, cards = false } = {},
+  { bilingual = false, cards = false, thirdCardFrench = false } = {},
 ): SiteDefinition {
   const withSections = withInvitation(installedSiteDefinition);
   const site = cards ? withCards(withSections) : withSections;
-  if (language === "en" && !bilingual) return site;
+  if (language === "en" && !bilingual && !thirdCardFrench) return site;
   const french: ReadonlyArray<readonly [string, string]> = [
     [heroTitle, "Un site qui évolue avec vous"],
     [invitationTitle, "Restez près des bonnes questions"],
@@ -183,10 +193,13 @@ function startSite(
     [proofQuote, "Le meilleur relais est un système que l'on comprend."],
     [proofAttribution, "Le principe de la fonderie"],
   ];
-  return french.reduce(
+  const bilingualSite = french.reduce(
     (draft, [path, text]) => withFieldText(draft, path, "fr", text),
     withFrench(site),
   );
+  return thirdCardFrench
+    ? withFieldText(bilingualSite, cardPath(thirdCardId, "title"), "fr", thirdCardFrenchTitle)
+    : bilingualSite;
 }
 
 /**
@@ -381,7 +394,7 @@ describe.each([
   /** Opens the editor on the home page, in edit mode, with the canvas drawn. */
   async function open(
     name: string,
-    { bilingual = false, cards = false } = {},
+    { bilingual = false, cards = false, thirdCardFrench = false } = {},
   ): Promise<{
     route: FakeRevisionsRoute;
     editor: MountedEditor;
@@ -389,7 +402,7 @@ describe.each([
   }> {
     const workspaceId = `workspace_panel_text_refused_${name}_${language}`;
     await clearContentEditorOutbox(workspaceId);
-    const start = startSite(language, { bilingual, cards });
+    const start = startSite(language, { bilingual, cards, thirdCardFrench });
     const route = fakeRevisionsRoute(start);
     const editor = mount(workspaceId, start, language);
     const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
@@ -1236,6 +1249,166 @@ describe.each([
     ).toBe(0);
     expect(route.fieldRefusals()).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, cardPath(firstCardId, "title"))).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A list item gets its own id when the Owner makes it in the side panel,
+  // before the editor holds it. An id never comes back, so a new card never
+  // gets the French text of a card the Owner deleted. The canvas names each
+  // card text by the card's id in the editor; a card with no id is named by
+  // its place, so a number shows there.
+
+  /** The card ids, in order, as the canvas names the card titles. */
+  function canvasCardIds(host: HTMLElement): string[] {
+    const prefix = `${cardsId}.props.cards.`;
+    const titles =
+      canvasOf(host)?.querySelectorAll<HTMLElement>(
+        `[data-inline-edit][data-field-path^="${prefix}"][data-field-path$=".title"]`,
+      ) ?? [];
+    return [...titles].map((title) =>
+      title.getAttribute("data-field-path")!.slice(prefix.length, -".title".length),
+    );
+  }
+
+  /** The card ids of the stored draft, in order. */
+  function storedCardIds(route: FakeRevisionsRoute): string[] {
+    return storedCards(route.stored()).map(({ id }) => id);
+  }
+
+  /** Selects the cards section and waits for its three cards in the side panel. */
+  async function selectCards(host: HTMLElement): Promise<void> {
+    await selectSectionByClick(host, cardsId, cardsTitle);
+    await waitFor(() => cardSummaries(host).length === 3, "the three cards in the side panel");
+  }
+
+  /** Clicks a card's "Duplicate" or "Delete" button in the side panel. */
+  async function cardAction(host: HTMLElement, index: number, action: "Duplicate" | "Delete"): Promise<void> {
+    const button = cardSummaries(host)[index]?.querySelector<HTMLButtonElement>(
+      `button[aria-label="${action}"]`,
+    );
+    if (button === null || button === undefined) throw new Error(`no ${action} button on card ${index}`);
+    button.scrollIntoView({ block: "center" });
+    await userEvent.click(button);
+    step(`${action} card`, { index });
+  }
+
+  /**
+   * Waits until the canvas draws `count` cards, each with an id that is not
+   * a number, and returns the ids. A card with no id in the editor shows its
+   * place instead, and a section the canvas cannot draw shows no cards.
+   */
+  async function canvasIdsOfCount(host: HTMLElement, count: number): Promise<string[]> {
+    await waitFor(() => {
+      const ids = canvasCardIds(host);
+      return ids.length === count && ids.every((id) => !/^\d+$/u.test(id));
+    }, `${count} cards with ids on the canvas`);
+    const ids = canvasCardIds(host);
+    step("card ids on the canvas", { ids });
+    return ids;
+  }
+
+  /** Waits until the stored draft has the cards `ids`, in this order. */
+  async function storedIdsBecome(route: FakeRevisionsRoute, ids: readonly string[]): Promise<void> {
+    await waitFor(
+      () => JSON.stringify(storedCardIds(route)) === JSON.stringify(ids),
+      `the stored card ids ${ids.join(", ")}`,
+    );
+  }
+
+  /** The ids the three cards of the start site have. */
+  const startIds = [firstCardId, `${cardsId}_item_2`, thirdCardId];
+
+  it("gives a new card its own id that the canvas draws and the save stores", async () => {
+    const { route, editor, workspaceId } = await open("add_card_id", { cards: true });
+    await selectCards(editor.host);
+    await addCard(editor.host);
+    const ids = await canvasIdsOfCount(editor.host, 4);
+    expect(ids.slice(0, 3)).toEqual(startIds);
+    const newId = ids[3]!;
+    expect(newId.startsWith(`${cardsId}_item_`)).toBe(true);
+    expect(startIds).not.toContain(newId);
+    expect(canvasSectionText(editor.host, cardsId)).toContain(exampleCard.title);
+    await storedIdsBecome(route, ids);
+    expect(storedCards(route.stored())[3]).toEqual({ id: newId, ...exampleCard });
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("gives a duplicated card an id no other card has, and the save stores the ids the canvas draws", async () => {
+    const { route, editor, workspaceId } = await open("duplicate_card", { cards: true });
+    await selectCards(editor.host);
+    const firstTitle = storedCards(route.stored())[0]!.title;
+    await cardAction(editor.host, 0, "Duplicate");
+    const ids = await canvasIdsOfCount(editor.host, 4);
+    expect(new Set(ids).size).toBe(4);
+    for (const id of startIds) expect(ids).toContain(id);
+    await storedIdsBecome(route, ids);
+    const titles = storedCards(route.stored()).map(({ title }) => title);
+    expect(titles.slice(0, 2)).toEqual([firstTitle, firstTitle]);
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps a new card's id when the Owner deletes a card before it, so it never gets that card's French text", async () => {
+    const { route, editor, workspaceId } = await open("add_then_delete", { cards: true, thirdCardFrench: true });
+    expect(fieldText(route.stored(), cardPath(thirdCardId, "title"), "fr")).toBe(thirdCardFrenchTitle);
+    await selectCards(editor.host);
+    await addCard(editor.host);
+    const added = await canvasIdsOfCount(editor.host, 4);
+    const newId = added[3]!;
+    await storedIdsBecome(route, added);
+
+    await cardAction(editor.host, 2, "Delete");
+    const ids = await canvasIdsOfCount(editor.host, 3);
+    expect(ids).toEqual([firstCardId, `${cardsId}_item_2`, newId]);
+    await storedIdsBecome(route, ids);
+    expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
+    expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("gives a new card a new id after the Owner deletes the last card, with no French text of the deleted card", async () => {
+    const { route, editor, workspaceId } = await open("delete_then_add", { cards: true, thirdCardFrench: true });
+    await selectCards(editor.host);
+    await cardAction(editor.host, 2, "Delete");
+    await storedIdsBecome(route, startIds.slice(0, 2));
+
+    await addCard(editor.host);
+    const ids = await canvasIdsOfCount(editor.host, 3);
+    const newId = ids[2]!;
+    expect(newId).not.toBe(thirdCardId);
+    await storedIdsBecome(route, ids);
+    expect(fieldText(route.stored(), cardPath(newId, "title"), "fr")).toBeUndefined();
+    expect(fieldText(route.stored(), cardPath(newId, "title"), "en")).toBe(exampleCard.title);
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps each new card's id when the Owner reorders two new cards", async () => {
+    const { route, editor, workspaceId } = await open("reorder_new_cards", { cards: true });
+    await selectCards(editor.host);
+    await addCard(editor.host);
+    await addCard(editor.host);
+    const added = await canvasIdsOfCount(editor.host, 5);
+    const [first, second] = [added[3]!, added[4]!];
+    expect(first).not.toBe(second);
+
+    // Drag the first new card below the second, by its handle, with the mouse.
+    await commands.dragByMouse('[class*="ArrayFieldItem-summary"]', 3, 4);
+    await waitFor(
+      () => JSON.stringify(canvasCardIds(editor.host).slice(3)) === JSON.stringify([second, first]),
+      "the two new cards in their new order on the canvas",
+    );
+    const ids = [...startIds, second, first];
+    expect(canvasCardIds(editor.host)).toEqual(ids);
+    await storedIdsBecome(route, ids);
+    expectNoCompositionFailure(editor.host);
+    expect(route.fieldRefusals()).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 });
