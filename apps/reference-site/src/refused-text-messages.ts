@@ -50,9 +50,9 @@ export type RefusedRichText = Readonly<{
  * does not parse reads as no words and no picture.
  */
 export function refusedRichText(value: string, reason: string): RefusedRichText {
-  let document: RichTextDocument;
+  let parsed: RichTextDocument;
   try {
-    document = parseSerializedRichTextDocument(value);
+    parsed = parseSerializedRichTextDocument(value);
   } catch {
     return { words: "", hasPicture: false, reason };
   }
@@ -61,7 +61,7 @@ export function refusedRichText(value: string, reason: string): RefusedRichText 
   // A space between blocks, so two paragraphs do not run together.
   const paragraphs = (children: ReadonlyArray<RichTextParagraph>): string =>
     children.map((paragraph) => inline(paragraph.children)).join(" ");
-  const blocks = document.children.map((block) =>
+  const blocks = parsed.children.map((block) =>
     visitRichTextBlock(block, {
       paragraph: (paragraph) => inline(paragraph.children),
       heading: (heading) => inline(heading.children),
@@ -73,7 +73,7 @@ export function refusedRichText(value: string, reason: string): RefusedRichText 
   );
   return {
     words: blocks.join(" ").replace(/\s+/gu, " ").trim(),
-    hasPicture: document.children.some((block) => block.type === "image"),
+    hasPicture: parsed.children.some((block) => block.type === "image"),
     reason,
   };
 }
