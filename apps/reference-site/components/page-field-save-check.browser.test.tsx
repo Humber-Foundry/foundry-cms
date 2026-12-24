@@ -72,7 +72,18 @@ const teamPage: SitePage = {
   title: "Team",
   seo: { title: "", description: "", keywords: [], shareImage: null },
   media: [],
-  sections: [],
+  sections: [
+    // One section, so the canvas has a page it accepts: a page with no
+    // sections gives a refused composition, which is not part of these tests.
+    {
+      id: "section_team_intro",
+      type: "proof",
+      variant: "panel",
+      quote: "This section only gives the Team page a section.",
+      attribution: "Team page fixture",
+      metrics: [],
+    },
+  ],
 };
 
 /**

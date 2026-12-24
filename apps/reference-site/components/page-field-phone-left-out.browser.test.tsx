@@ -44,7 +44,18 @@ function startSite(): SiteDefinition {
     title: "Team",
     seo: { title: "", description: "", keywords: [], shareImage: null },
     media: [],
-    sections: [],
+    sections: [
+      // One section, so the canvas has a page it accepts: a page with no
+      // sections gives a refused composition, which is not part of these tests.
+      {
+        id: "section_team_intro",
+        type: "proof",
+        variant: "panel",
+        quote: "This section only gives the Team page a section.",
+        attribution: "Team page fixture",
+        metrics: [],
+      },
+    ],
   };
   return { ...twoPages, pages: [...twoPages.pages, team] };
 }
@@ -194,6 +205,8 @@ describe("a value a merge left out, on a phone (#525)", () => {
     await waitFor(() => onScreen(message), "the value at its field on screen");
     expect(input().value).toBe("team");
     expect(statusSentences(host)).toEqual([]);
+    // "Page options" closes Menu, and its sheet slides up and away.
+    await waitFor(() => one(host, ".editor-controls").getBoundingClientRect().bottom <= 0, "the closed Menu sheet");
     expect(onScreen(statusLine())).toBe(false);
 
     // Closing and opening the panel changes nothing at the field.
