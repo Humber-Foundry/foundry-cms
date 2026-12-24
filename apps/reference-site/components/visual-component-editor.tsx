@@ -1232,6 +1232,7 @@ function RenderedCallToActionSection({
             </div>
           </TranslatableTextHolder>
         }
+        editingSurface
       />
     </div>
   );
