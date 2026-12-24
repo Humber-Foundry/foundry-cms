@@ -26,6 +26,7 @@ import {
   type CompositionCount,
   type FakeSaveBody,
 } from "./fake-revision-save";
+import { waitFor } from "./wait-for";
 import { waitForSavesInFlight } from "./wait-for-saves-in-flight";
 
 /**
@@ -329,13 +330,7 @@ export async function unmountAll(): Promise<void> {
   await waitForSavesInFlight();
 }
 
-export async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let index = 0; index < 250; index += 1) {
-    if (check()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 20));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+export { waitFor };
 
 export function inField<T extends HTMLElement>(
   host: HTMLElement,
