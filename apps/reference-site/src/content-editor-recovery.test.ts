@@ -20,6 +20,7 @@ import {
 import {
   addRecoveryConflicts,
   applyRecoveryEdit,
+  isBlankRichTextRecoveryEdit,
   applyStructuralRecovery,
   noTranslation,
   recoveryEditKey,
@@ -1587,3 +1588,35 @@ describe("a stored recovery record at the size limit (#343)", () => {
   });
 });
 
+
+/**
+ * Issue #516: a recovered rich text with no visible text is not a conflict.
+ * The editor keeps it out of the draft and out of the record.
+ */
+describe("a blank recovered rich text (#516)", () => {
+  const document = (children: unknown[]) =>
+    JSON.stringify({ version: "1.0.0", type: "document", children });
+  const paragraph = (text: string) => ({
+    type: "paragraph",
+    children: text === "" ? [] : [{ type: "text", text, marks: [] }],
+  });
+  it.each([
+    { name: "an empty rich text", format: "richText" as const, value: document([]), blank: true },
+    { name: "an empty paragraph", format: "richText" as const, value: document([paragraph("")]), blank: true },
+    { name: "a paragraph of spaces", format: "richText" as const, value: document([paragraph("  ")]), blank: true },
+    {
+      name: "a picture and no words",
+      format: "richText" as const,
+      value: document([{ type: "image", src: "/api/media/asset_516", alt: "" }]),
+      blank: true,
+    },
+    { name: "a rich text with words", format: "richText" as const, value: document([paragraph("Words")]), blank: false },
+    { name: "no translation", format: "richText" as const, value: noTranslation, blank: false },
+    { name: "a rich text that does not parse", format: "richText" as const, value: "{", blank: false },
+    { name: "a blank plain text", format: "plainText" as const, value: "", blank: false },
+  ])("says $name is blank: $blank", ({ format, value, blank }) => {
+    expect(
+      isBlankRichTextRecoveryEdit({ path: "section_contact.body", format, baseValue: "", value }),
+    ).toBe(blank);
+  });
+});

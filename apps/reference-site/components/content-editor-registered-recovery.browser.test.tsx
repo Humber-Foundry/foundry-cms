@@ -927,14 +927,16 @@ describe("'Use my value' with an empty recovered page name (#487)", () => {
  * Issue #516: a browser recovery record written before #516 can hold a call
  * to action body with no visible text. The page cannot draw that section, so
  * before #516 the editor stopped with "This page couldn't load" on every
- * load in that browser. The body never goes back into the draft. The rest
- * of the record comes back, and the body shows the draft's text.
+ * load in that browser. Now the body never goes back into the draft, and it
+ * is not offered as a conflict: nobody changed it elsewhere. It leaves the
+ * record. The other edits come back, and the body says that it was not
+ * saved.
  */
 describe.each([
   { languageName: "English", language: undefined },
   { languageName: "French", language: "fr" },
 ])("a recovery record with an empty call to action body, in $languageName (#516)", ({ language }) => {
-  it("puts the other edit back, and shows the draft's body", async () => {
+  it("opens the editor with the other edit, says the empty body was not saved, and opens again after a second reload", async () => {
     const workspaceId = `workspace_registered_blank_body_${language ?? "en"}`;
     await clearContentEditorOutbox(workspaceId);
     const english = installedSiteDefinition;
@@ -980,29 +982,73 @@ describe.each([
         },
       ],
     });
-
-    fakeRevisionsRoute(startDraft, 2);
-    const reopened = mount(workspaceId, startDraft, 2, undefined, language);
-    await enterEditMode(reopened.host);
-    const pageNameInput = () =>
-      reopened.host.querySelector<HTMLInputElement>(
-        `.editor-side-page [data-field-path="${pageNamePath}"] input`,
-      );
-    await waitFor(
-      () => pageNameInput()?.value === recoveredName,
-      "the recovered page name in the draft",
-    );
-    const bodyEditor = reopened.host.querySelector<HTMLElement>(
-      `.editor-side-page [data-field-path="${bodyPath}"] [contenteditable]`,
-    );
-    expect(bodyEditor, "the call to action body").not.toBeNull();
     // The body shows the draft's text: the English body, which a French
     // page shows while the body has no French text.
     const draftWords = callToAction.body.children
       .flatMap((block) => ("children" in block ? block.children : []))
       .flatMap((child) => ("text" in child ? [child.text] : []))
       .join("");
-    expect(bodyEditor!.textContent).toBe(draftWords);
+    const pageNameInput = (host: HTMLElement) =>
+      host.querySelector<HTMLInputElement>(
+        `.editor-side-page [data-field-path="${pageNamePath}"] input`,
+      );
+    const bodyEditor = (host: HTMLElement) =>
+      host.querySelector<HTMLElement>(
+        `.editor-side-page [data-field-path="${bodyPath}"] [contenteditable]`,
+      );
+    const bodyMessage = () => document.getElementById(`${bodyPath}-error`)?.textContent ?? "";
+    const bodyConflict = (host: HTMLElement) =>
+      [...host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (row) => row.querySelector("code")?.textContent === bodyPath,
+      );
+
+    // The first load. The saves never end, so the record stays, as when
+    // the tab closes before the save.
+    fakeRevisionsRoute(startDraft, 2, { hang: true });
+    const first = mount(workspaceId, startDraft, 2, undefined, language);
+    await enterEditMode(first.host);
+    // Before #516 the restored empty body stopped the editor here.
+    await waitFor(
+      () => pageNameInput(first.host)?.value === recoveredName,
+      "the recovered page name in the draft",
+    );
+    expect(bodyEditor(first.host)?.textContent).toBe(draftWords);
+    await waitFor(
+      () => bodyMessage() === "Not saved: an empty field. Enter at least one visible character.",
+      "the message at the call to action body",
+    );
+    expect(bodyConflict(first.host), "a conflict on the call to action body").toBeUndefined();
+
+    // The empty body leaves the record. The other edit stays.
+    let record = await readContentEditorOutbox(workspaceId);
+    for (let index = 0; index < 250; index += 1) {
+      record = await readContentEditorOutbox(workspaceId);
+      const recordEdits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
+      if (
+        recordEdits.some(({ path }) => path === pageNamePath) &&
+        !recordEdits.some(({ path }) => path === bodyPath)
+      ) {
+        break;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    const recordEdits = [...(record?.edits ?? []), ...(record?.newerEdits ?? [])];
+    expect(recordEdits.some(({ path }) => path === pageNamePath), "the page name in the record").toBe(true);
+    expect(recordEdits.some(({ path }) => path === bodyPath), "the body in the record").toBe(false);
+
+    // The second load opens the editor too, with the other edit, and the
+    // message does not come back.
+    unmount(first);
+    fakeRevisionsRoute(startDraft, 2);
+    const second = mount(workspaceId, startDraft, 2, undefined, language);
+    await enterEditMode(second.host);
+    await waitFor(
+      () => pageNameInput(second.host)?.value === recoveredName,
+      "the recovered page name after the second load",
+    );
+    expect(bodyEditor(second.host)?.textContent).toBe(draftWords);
+    expect(bodyMessage()).toBe("");
+    expect(bodyConflict(second.host), "a conflict on the call to action body").toBeUndefined();
     await clearContentEditorOutbox(workspaceId);
   });
 });
