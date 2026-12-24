@@ -837,3 +837,80 @@ describe("a browser recovery record at the size limit (#343)", () => {
   });
 });
 
+
+/**
+ * Issue #487: a recovery record written before #487 can hold an empty
+ * English page name. Every save refuses that text, so "Use my value" does
+ * not put it back into the draft. The conflict stays, and the editor says
+ * why. Before #487 the draft took the empty name, the conflict closed, and
+ * every later save was refused.
+ */
+describe("'Use my value' with an empty recovered page name (#487)", () => {
+  it("keeps the conflict and says why when 'Use my value' gives back an empty page name, and makes zero saves of the page name", async () => {
+    const workspaceId = "workspace_registered_blank_page_name";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = installedSiteDefinition;
+    const home = homePage(startDraft);
+    const pageNamePath = `${home.id}.title`;
+    const otherTabName = "A page name saved in another tab";
+    const otherTabDraft: SiteDefinition = {
+      ...startDraft,
+      pages: startDraft.pages.map((candidate) =>
+        candidate.id === home.id ? { ...candidate, title: otherTabName } : candidate,
+      ),
+    };
+    const recoveryId = "recovery-blank-page-name";
+    expect(
+      preserveStaleEdits(window.localStorage, recoveryId, workspaceId, [
+        { path: pageNamePath, baseValue: home.title, value: "" },
+      ]),
+    ).toBe(true);
+
+    const route = fakeRevisionsRoute(otherTabDraft, 3);
+    const reopened = mount(workspaceId, otherTabDraft, 3, {
+      id: recoveryId,
+      sourceWorkspaceId: workspaceId,
+    });
+    const pageNameConflict = () =>
+      [...reopened.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (row) => row.querySelector("code")?.textContent === pageNamePath,
+      );
+    await waitFor(() => pageNameConflict() !== undefined, "the conflict on the page name");
+    expect(pageNameConflict()!.textContent).toContain(`Latest: ${otherTabName}`);
+
+    await userEvent.click(buttonNamed(pageNameConflict()!, "Use my value")!);
+    await waitFor(
+      () =>
+        reopened.host.textContent?.includes(
+          "That recovered value no longer fits the current Site Definition. It remains preserved until you keep the latest value.",
+        ) === true,
+      "the message that the recovered value is not used",
+    );
+    expect(pageNameConflict(), "the conflict on the page name").toBeDefined();
+
+    // A control save: the Owner types in a navigation label, and the route
+    // stores it. An empty page name in the draft would go in the same save,
+    // and the route would refuse it.
+    await enterEditMode(reopened.host);
+    const navLabel = "nav_approach.label";
+    const navInput = () =>
+      reopened.host.querySelector<HTMLInputElement>(
+        `.editor-side-page [data-field-path="${navLabel}"] input`,
+      );
+    await waitFor(() => navInput() !== null, "the navigation label field");
+    await userEvent.click(navInput()!);
+    await userEvent.keyboard("?");
+    const typed = navInput()!.value;
+    await waitFor(
+      () =>
+        route.stored().site.navigation.find(({ id }) => `${id}.label` === navLabel)?.label === typed,
+      "the control save of the navigation label",
+    );
+    expect(
+      route.saves.filter(({ edits }) => edits.some(({ path }) => path === pageNamePath)),
+    ).toHaveLength(0);
+    expect(homePage(route.stored()).title).toBe(otherTabName);
+    expect(pageNameConflict(), "the conflict on the page name").toBeDefined();
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
