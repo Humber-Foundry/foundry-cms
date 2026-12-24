@@ -17,6 +17,7 @@ import {
   createContentEditorState,
   type ContentEditorState,
 } from "./content-editor-history";
+import { applyRecoveredFieldEdit, noTranslation } from "./content-editor-recovery";
 
 /**
  * A merge of another tab's save, when a local value no longer fits beside
@@ -453,5 +454,40 @@ describe("a merge with a local value that no longer fits (#525)", () => {
       value: "about-us",
     });
     expect(typedAgain.refusedByMerge).toEqual([]);
+  });
+
+  it("names the page of a left-out address on a page that is not open, after recovery", () => {
+    const named = site([["page_a", "alpha"], ["page_b", "beta"]]);
+    const base: SiteDefinition = {
+      ...named,
+      pages: named.pages.map((page) => (page.id === "page_b" ? { ...page, title: "Team" } : page)),
+    };
+    // After a reload the editor opens on page A. Recovery puts every unsaved
+    // edit back into the draft, on every page, the way the editor does it:
+    // applyRecoveredFieldEdit, then one "compose" for a translation.
+    const recovered = applyRecoveredFieldEdit(base, {
+      path: "page_b.slug",
+      language: "fr",
+      value: "a-propos",
+      baseValue: noTranslation,
+    });
+    if (recovered.kind !== "applied") throw new Error(`recovery: ${recovered.kind}`);
+    const state = contentEditorReducer(start(base), {
+      type: "compose",
+      definition: recovered.definition,
+      refreshProjection: true,
+    });
+    const merged = merge(state, saved(base, "page_a.slug", "a-propos", "fr"));
+
+    expect(merged.refusedByMerge).toEqual([
+      expect.objectContaining({
+        path: "page_b.slug",
+        language: "fr",
+        text: "a-propos",
+        pageId: "page_b",
+        pageName: "Team",
+      }),
+    ]);
+    expect(passesFinalCheck(merged.workingDefinition)).toBe(true);
   });
 });
