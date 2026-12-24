@@ -80,12 +80,17 @@ function onScreen(element: Element): boolean {
   return top !== null && (element === top || element.contains(top));
 }
 
-/** Every text a polite status region took, in order: one entry per announcement. */
+/**
+ * Every text a polite status region took, in order: one entry per
+ * announcement. A region hidden with `visibility` is not read by a screen
+ * reader, so its text is not counted.
+ */
 function recordAnnouncements(host: HTMLElement): { texts: string[]; stop(): void } {
   const texts: string[] = [];
   const last = new Map<Element, string>();
   const read = () => {
     for (const region of host.querySelectorAll('[role="status"][aria-live="polite"]')) {
+      if (!region.checkVisibility({ visibilityProperty: true })) continue;
       const text = region.textContent ?? "";
       if (last.get(region) !== text) {
         last.set(region, text);
@@ -169,6 +174,9 @@ describe("a value a merge left out, on a phone (#525)", () => {
     await userEvent.click(menu());
     await waitFor(() => onScreen(one(host, "[data-merge-not-saved]")), "the status line on screen after Menu opens");
     expect(timesHeard()).toBe(1);
+    // A field in the closed panel sheet cannot take the focus.
+    input().focus();
+    expect(document.activeElement).not.toBe(input());
 
     // The panel is open: the group is open, the value is on screen at its
     // field, and the status line is off screen.
