@@ -6,6 +6,14 @@
  * field sentences. All are here, so each sentence has one source.
  */
 
+import {
+  parseSerializedRichTextDocument,
+  visitRichTextBlock,
+  type RichTextDocument,
+  type RichTextParagraph,
+  type RichTextText,
+} from "@humber-foundry/site-definition";
+
 /** A text that was not saved, and why. */
 export type RefusedText = Readonly<{ text: string; reason: string }>;
 
@@ -38,30 +46,44 @@ export type RefusedRichText = Readonly<{
 
 /**
  * The words and pictures of a serialized rich text, and the reason the
- * draft did not take it. A text that does not parse reads as no words and
- * no picture.
+ * draft did not take it. The package's parser reads the text. A text that
+ * does not parse reads as no words and no picture.
  */
 export function refusedRichText(value: string, reason: string): RefusedRichText {
-  const words: string[] = [];
-  let hasPicture = false;
-  const visit = (node: unknown): void => {
-    if (typeof node !== "object" || node === null) return;
-    const { type, text, children } = node as Record<string, unknown>;
-    if (type === "image") hasPicture = true;
-    if (type === "text" && typeof text === "string") words.push(text);
-    if (Array.isArray(children)) {
-      children.forEach(visit);
-      // A space after each block, so two paragraphs do not run together.
-      words.push(" ");
-    }
-  };
+  let document: RichTextDocument;
   try {
-    visit(JSON.parse(value));
+    document = parseSerializedRichTextDocument(value);
   } catch {
-    // No words and no picture.
+    return { words: "", hasPicture: false, reason };
   }
-  return { words: words.join("").replace(/\s+/gu, " ").trim(), hasPicture, reason };
+  const inline = (children: ReadonlyArray<RichTextText>): string =>
+    children.map(({ text }) => text).join("");
+  // A space between blocks, so two paragraphs do not run together.
+  const paragraphs = (children: ReadonlyArray<RichTextParagraph>): string =>
+    children.map((paragraph) => inline(paragraph.children)).join(" ");
+  const blocks = document.children.map((block) =>
+    visitRichTextBlock(block, {
+      paragraph: (paragraph) => inline(paragraph.children),
+      heading: (heading) => inline(heading.children),
+      blockquote: (blockquote) => paragraphs(blockquote.children),
+      bulletList: (list) => list.children.map((item) => paragraphs(item.children)).join(" "),
+      orderedList: (list) => list.children.map((item) => paragraphs(item.children)).join(" "),
+      image: () => "",
+    }),
+  );
+  return {
+    words: blocks.join(" ").replace(/\s+/gu, " ").trim(),
+    hasPicture: document.children.some((block) => block.type === "image"),
+    reason,
+  };
 }
+
+/**
+ * The first words after a rich text with a picture and no words was not
+ * saved (#516). The field list, the side-panel field and the canvas all
+ * use it, because "an empty field" and "the text was empty" would be false.
+ */
+const notSavedPictureWithNoWords = "Not saved: the text had a picture but no words.";
 
 /**
  * The message after the Owner left a page rich-text field with a text the
@@ -71,7 +93,7 @@ export function refusedRichText(value: string, reason: string): RefusedRichText 
  */
 export function refusedRichTextAfterLeavingMessage(left: RefusedRichText): string {
   if (left.words === "" && left.hasPicture) {
-    return `Not saved: the text had a picture but no words. ${left.reason}`;
+    return `${notSavedPictureWithNoWords} ${left.reason}`;
   }
   return refusedAfterLeavingMessage({ text: left.words, reason: left.reason });
 }
@@ -142,7 +164,7 @@ export function canvasRefusedAfterLeavingMessage({ text, reason }: RefusedText):
  */
 export function canvasRefusedRichTextAfterLeavingMessage(left: RefusedRichText): string {
   if (left.words === "" && left.hasPicture) {
-    return `Not saved: the text had a picture but no words. ${left.reason}`;
+    return `${notSavedPictureWithNoWords} ${left.reason}`;
   }
   return canvasRefusedAfterLeavingMessage({ text: left.words, reason: left.reason });
 }

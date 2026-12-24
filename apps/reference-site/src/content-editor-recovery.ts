@@ -5,7 +5,7 @@ import {
   listTranslatableSiteFields,
   parseSerializedRichTextDocument,
   blankTextRefusal,
-  richTextDocumentHasVisibleText,
+  serializedRichTextHasNoVisibleText,
   siteFieldEditRefusal,
   translationBasisRefusal,
   translationChanges,
@@ -160,21 +160,18 @@ export function applyRecoveryEdit(
 
 /** Whether a recovery edit is a rich text with no visible text (#516). */
 export function isBlankRichTextRecoveryEdit(edit: StaleRecoveryEdit): boolean {
-  if (edit.format !== "richText" || edit.value === noTranslation) return false;
-  try {
-    return !richTextDocumentHasVisibleText(
-      parseSerializedRichTextDocument(edit.value),
-    );
-  } catch {
-    return false;
-  }
+  return (
+    edit.format === "richText" &&
+    edit.value !== noTranslation &&
+    serializedRichTextHasNoVisibleText(edit.value)
+  );
 }
 
 /**
  * Why the draft refuses a recovered rich text with no visible text, when
  * the field rule refuses it as a blank required text (#516), or `null` for
- * every other edit. The page cannot draw such a text. A recovery record
- * written before #516 can hold one. Nobody changed that text elsewhere, so
+ * every other edit. The page cannot draw such a text. A browser recovery
+ * record written before #516 can hold one. Nobody changed that text elsewhere, so
  * the editor does not offer it as a conflict: it leaves the record, and
  * the field says that it was not saved. Every other edit that does not
  * apply stays a conflict.
@@ -190,6 +187,43 @@ export function blankRichTextRecoveryRefusal(
     installedPageComponentRegistry,
   );
   return refusal === blankTextRefusal ? refusal : null;
+}
+
+/**
+ * A recovered rich text with no visible text that the draft refused, and
+ * why (#516). It is not a conflict, and it leaves the browser recovery
+ * record.
+ */
+export type BlankRecoveredText = Readonly<{
+  edit: StaleRecoveryEdit;
+  reason: string;
+}>;
+
+/**
+ * What happened to one recovered field edit (not a page composition) when
+ * it went into the draft: the draft took it, or it is a blank rich text
+ * that the editor sets aside (#516), or it is a conflict.
+ */
+export type RecoveredFieldEditOutcome =
+  | Readonly<{ kind: "applied"; definition: SiteDefinition }>
+  | Readonly<{ kind: "blank"; blank: BlankRecoveredText }>
+  | Readonly<{ kind: "conflict" }>;
+
+/**
+ * Puts one recovered field edit into the draft. Both recovery paths use
+ * it: the browser recovery record of this workspace, and that of a stale
+ * workspace.
+ */
+export function applyRecoveredFieldEdit(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): RecoveredFieldEditOutcome {
+  const updated = applyRecoveryEdit(definition, edit);
+  if (updated !== null) return { kind: "applied", definition: updated };
+  const reason = blankRichTextRecoveryRefusal(definition, edit);
+  return reason === null
+    ? { kind: "conflict" }
+    : { kind: "blank", blank: { edit, reason } };
 }
 
 function translationText(value: unknown): string {
@@ -1287,8 +1321,8 @@ export function synchronizeStaleEdits(
 }
 
 /**
- * Takes recovered edits out of a stale-workspace recovery record at once,
- * such as a rich text with no visible text (#516). The record's other edits
+ * Takes recovered edits out of a stale workspace's browser recovery record
+ * at once, such as a rich text with no visible text (#516). The record's other edits
  * stay. An empty record is removed. The editor's own record sync does not
  * run again when nothing else changes, so without this the edits would
  * come back on every load. Returns the edits left, or `null` when the

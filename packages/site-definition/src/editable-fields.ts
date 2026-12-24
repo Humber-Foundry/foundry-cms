@@ -1904,11 +1904,13 @@ function emptiedByWriteStep(
 export const blankTextRefusal = "Enter at least one visible character.";
 
 /**
- * Whether a serialized rich text parses and has no visible text. A text
- * that does not parse is not called blank here: the field's write step
- * refuses it with its own sentence.
+ * Whether a serialized rich text parses and has no visible text (#516).
+ * This is the one rule for a blank rich text: the field check and the
+ * page editor's recovery both use it. A text that does not parse is not
+ * called blank here: the field's write step refuses it with its own
+ * sentence.
  */
-function serializedRichTextHasNoVisibleText(value: string): boolean {
+export function serializedRichTextHasNoVisibleText(value: string): boolean {
   try {
     return !richTextDocumentHasVisibleText(
       parseSerializedRichTextDocument(value),

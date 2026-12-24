@@ -65,8 +65,9 @@ import {
 } from "../src/content-revision-client";
 import {
   addRecoveryConflicts,
+  applyRecoveredFieldEdit,
   applyRecoveryEdit,
-  blankRichTextRecoveryRefusal,
+  type BlankRecoveredText,
   removeStaleRecoveryEdits,
   translationsToCheckNote,
   withFieldCheckedBasis,
@@ -403,14 +404,17 @@ export function ContentEditor({
   const recoveryPending = useRef<StaleRecoveryEdit[]>([]);
   // Recovered rich texts with no visible text that the draft did not take,
   // by recovery key (#516): the text, and why it was refused. They are not
-  // conflicts, and they leave the recovery record. The field says that the
-  // text was not saved, until the Owner changes the field.
+  // conflicts, and they leave the browser recovery record. The field says
+  // that the text was not saved, until the Owner changes the field.
   const [blankRecoveredTexts, setBlankRecoveredTexts] = useState<
     ReadonlyMap<string, Readonly<{ value: string; reason: string }>>
   >(() => new Map());
-  /** Keeps blank recovered rich texts out of the draft and the record (#516). */
+  /**
+   * Keeps blank recovered rich texts out of the draft and out of the
+   * browser recovery record (#516).
+   */
   const setAsideBlankRecoveredTexts = (
-    blank: ReadonlyArray<Readonly<{ edit: StaleRecoveryEdit; reason: string }>>,
+    blank: ReadonlyArray<BlankRecoveredText>,
   ): void => {
     if (blank.length === 0) return;
     const keys = new Set(blank.map(({ edit }) => recoveryEditKey(edit)));
@@ -924,7 +928,7 @@ export function ContentEditor({
         const recovered: StaleRecoveryEdit[] = [];
         // Recovered rich texts with no visible text (#516). They are not
         // conflicts: nobody changed them elsewhere.
-        const blank: Array<{ edit: StaleRecoveryEdit; reason: string }> = [];
+        const blank: BlankRecoveredText[] = [];
         let alreadyAppliedCount = 0;
         // Whether a recovered basis failed the field checks and was taken
         // out (#391). The message then asks the owner to check.
@@ -994,28 +998,22 @@ export function ContentEditor({
                 });
               }
             } else {
-              const updatedDefinition = applyRecoveryEdit(
+              const outcome = applyRecoveredFieldEdit(
                 recoveryDefinition,
                 edit,
               );
-              const blankReason =
-                updatedDefinition === null
-                  ? blankRichTextRecoveryRefusal(recoveryDefinition, edit)
-                  : null;
-              if (updatedDefinition === null) {
-                if (blankReason !== null) {
-                  blank.push({ edit, reason: blankReason });
-                } else {
-                  conflicts.push({
-                    ...edit,
-                    currentValue,
-                    reason: "changed",
-                  });
-                }
-              } else {
-                recoveryDefinition = updatedDefinition;
-                dispatchRecoveredEdit(edit, updatedDefinition);
+              if (outcome.kind === "applied") {
+                recoveryDefinition = outcome.definition;
+                dispatchRecoveredEdit(edit, outcome.definition);
                 recovered.push(edit);
+              } else if (outcome.kind === "blank") {
+                blank.push(outcome.blank);
+              } else {
+                conflicts.push({
+                  ...edit,
+                  currentValue,
+                  reason: "changed",
+                });
               }
             }
           }
@@ -1269,7 +1267,7 @@ export function ContentEditor({
       );
     let recoveryDefinition = state.workingDefinition;
     let basisTakenOut = false;
-    const blankStale: Array<{ edit: StaleRecoveryEdit; reason: string }> = [];
+    const blankStale: BlankRecoveredText[] = [];
     for (const orderedEdit of orderedRecovered) {
       // The same field checks as the save (#391).
       const edit = withFieldCheckedBasis(recoveryDefinition, orderedEdit);
@@ -1292,30 +1290,21 @@ export function ContentEditor({
           nextConflicts.push(result.conflict);
         }
       } else {
-        const updatedDefinition = applyRecoveryEdit(
-          recoveryDefinition,
-          edit,
-        );
-        const blankReason =
-          updatedDefinition === null
-            ? blankRichTextRecoveryRefusal(recoveryDefinition, edit)
-            : null;
-        if (updatedDefinition === null) {
-          if (blankReason !== null) {
-            // Not a conflict: nobody changed it elsewhere (#516).
-            blankStale.push({ edit, reason: blankReason });
-          } else {
-            nextConflicts.push({
-              ...edit,
-              currentValue:
-                destinationValues.get(recoveryEditKey(edit)) ?? null,
-              reason: "changed",
-            });
-          }
-        } else {
+        const outcome = applyRecoveredFieldEdit(recoveryDefinition, edit);
+        if (outcome.kind === "applied") {
           applied.push(edit);
-          recoveryDefinition = updatedDefinition;
-          dispatchRecoveredEdit(edit, updatedDefinition);
+          recoveryDefinition = outcome.definition;
+          dispatchRecoveredEdit(edit, outcome.definition);
+        } else if (outcome.kind === "blank") {
+          // Not a conflict: nobody changed it elsewhere (#516).
+          blankStale.push(outcome.blank);
+        } else {
+          nextConflicts.push({
+            ...edit,
+            currentValue:
+              destinationValues.get(recoveryEditKey(edit)) ?? null,
+            reason: "changed",
+          });
         }
       }
     }
@@ -1325,8 +1314,9 @@ export function ContentEditor({
     );
     setAsideBlankRecoveredTexts(blankStale);
     if (blankStale.length > 0) {
-      // The stale record loses the blank texts now: the record sync below
-      // does not run again when nothing else changes (#516).
+      // The stale workspace's browser recovery record loses the blank texts
+      // now: the record sync below does not run again when nothing else
+      // changes (#516).
       const left = removeStaleRecoveryEdits(
         recoveryStorage,
         staleRecovery.id,
