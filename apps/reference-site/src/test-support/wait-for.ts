@@ -22,8 +22,8 @@ const pauseMs = 20;
  * The budget applies only while the test body runs. Vitest marks the test
  * "pass" or "fail" when its body ends, and before it runs the afterEach
  * hooks. So a wait in an afterEach hook has the 10 s limit only. An example
- * is the cleanup after a slow test. That wait does not add an error at once
- * to a test that already failed.
+ * is the cleanup after a slow test. So a slow cleanup after a failed test
+ * does not add a second error.
  *
  * Limits of the budget:
  * - It is measured from the test's start, which is before its beforeEach
@@ -67,7 +67,7 @@ export async function waitFor(check: () => boolean, what: string): Promise<void>
  * is undefined outside the body of a test's first attempt, or when the test
  * has no time limit.
  */
-function testBudget(now: number): { end: number; testLimitMs: number } | undefined {
+function testBudget(waitStart: number): { end: number; testLimitMs: number } | undefined {
   const test = TestRunner.getCurrentTest();
   const result = test?.result;
   if (
@@ -83,5 +83,5 @@ function testBudget(now: number): { end: number; testLimitMs: number } | undefin
   if (!(test.timeout > 0 && Number.isFinite(test.timeout))) return undefined;
   // The test's start time is on the `Date.now` clock.
   const budgetLeft = result.startTime + test.timeout - budgetMarginMs - Date.now();
-  return { end: now + budgetLeft, testLimitMs: test.timeout };
+  return { end: waitStart + budgetLeft, testLimitMs: test.timeout };
 }

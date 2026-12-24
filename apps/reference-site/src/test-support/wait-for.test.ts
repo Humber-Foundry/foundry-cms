@@ -16,19 +16,28 @@ const fakeClock: Parameters<typeof vi.useFakeTimers>[0] = {
   toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
 };
 
-/** A check that never passes, and that costs `ms` of fake time on each try. */
-function slowCheckThatCannotPass(ms: number): () => boolean {
+/** The fake time that a check takes on each try under load. */
+const checkCostMs = 37;
+
+/** One slow try: the 20 ms pause and the check's cost. */
+const slowTryMs = 20 + checkCostMs;
+
+/** A check that never passes, and that costs `checkCostMs` of fake time on each try. */
+function slowCheckThatCannotPass(): () => boolean {
   return () => {
-    vi.advanceTimersByTime(ms);
+    vi.advanceTimersByTime(checkCostMs);
     return false;
   };
 }
+
+/** How a wait ended, and the fake time it used. */
+type WaitResult = { error: Error | undefined; ms: number };
 
 /** Runs the wait on the fake clock, and returns how it ended and the fake time it used. */
 async function runWait(
   check: () => boolean,
   what: string,
-): Promise<{ error: Error | undefined; ms: number }> {
+): Promise<WaitResult> {
   const start = performance.now();
   let error: Error | undefined;
   const done = waitFor(check, what).catch((caught: unknown) => {
@@ -48,14 +57,14 @@ describe("waitFor in a test body (#509)", () => {
     vi.useRealTimers();
   });
 
-  it("ends a check that cannot pass with the named error, the time and the tries, before 10 s and one slow try", async () => {
-    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the impossible thing");
+  it("ends a check that cannot pass with the named error, the time and the tries, within one slow try after 10 s", async () => {
+    const { error, ms } = await runWait(slowCheckThatCannotPass(), "the impossible thing");
 
     expect(error?.message).toMatch(
       /^timed out waiting for the impossible thing: \d+ ms, \d+ tries \(the limit of 10000 ms for one wait\)$/u,
     );
     expect(ms).toBeGreaterThanOrEqual(10_000);
-    expect(ms).toBeLessThanOrEqual(10_000 + 57);
+    expect(ms).toBeLessThanOrEqual(10_000 + slowTryMs);
   }, 15_000);
 
   it("lets a check that passes after 9.9 s pass", async () => {
@@ -79,7 +88,7 @@ describe("waitFor in a test body (#509)", () => {
 
   it("ends a wait that starts 8 s into a 15 s test at the test's budget, 1.5 s before its limit, and says so", async () => {
     vi.advanceTimersByTime(8_000);
-    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the thing after the setup");
+    const { error, ms } = await runWait(slowCheckThatCannotPass(), "the thing after the setup");
 
     expect(error?.message).toMatch(
       /^timed out waiting for the thing after the setup: \d+ ms, \d+ tries \(the test's budget: its 15000 ms limit less 1500 ms\)$/u,
@@ -87,24 +96,24 @@ describe("waitFor in a test body (#509)", () => {
     // 15 s - 1.5 s - 8 s, less the real time between the test's start and
     // the fake clock's start, which is a few ms at most.
     expect(ms).toBeGreaterThanOrEqual(5_500 - 250);
-    expect(ms).toBeLessThanOrEqual(5_500 + 57);
+    expect(ms).toBeLessThanOrEqual(5_500 + slowTryMs);
   }, 15_000);
 
   it("takes the budget from the test's own limit, not from a fixed 15 s", async () => {
     vi.advanceTimersByTime(20_000);
-    const { error, ms } = await runWait(slowCheckThatCannotPass(37), "the thing in a longer test");
+    const { error, ms } = await runWait(slowCheckThatCannotPass(), "the thing in a longer test");
 
     expect(error?.message).toMatch(
       /\(the test's budget: its 30000 ms limit less 1500 ms\)$/u,
     );
     // 30 s - 1.5 s - 20 s.
     expect(ms).toBeGreaterThanOrEqual(8_500 - 250);
-    expect(ms).toBeLessThanOrEqual(8_500 + 57);
+    expect(ms).toBeLessThanOrEqual(8_500 + slowTryMs);
   }, 30_000);
 });
 
 describe("waitFor in an afterEach hook (#509)", () => {
-  let hookWait: { error: Error | undefined; ms: number } | undefined;
+  let hookWait: WaitResult | undefined;
 
   afterEach(async () => {
     try {
