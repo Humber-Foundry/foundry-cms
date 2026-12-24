@@ -100,7 +100,7 @@ const typedFrenchTitle = "Une bonne idée devient une page utile.";
 const ownerActionWaitMs = 30_000;
 
 /**
- * What a canvas text shows, whether it is marked as having no translation,
+ * What a canvas text shows, whether it is marked as a missing translation,
  * whether it has the focus, and which element in the canvas has the focus.
  * It only reads; it moves no focus.
  */
@@ -432,7 +432,6 @@ try {
   // The same canvas typing in French (#510). The owner turns on French in
   // Settings > Languages. This dev server keeps the draft in its own memory,
   // so French is on for this run only.
-  await page.locator(".editor-side-done").click();
   await page.goto(`${origin}/dash/settings/languages`);
   await page.getByLabel("Add a language").selectOption("fr");
   const frenchAdded = page.waitForResponse(
