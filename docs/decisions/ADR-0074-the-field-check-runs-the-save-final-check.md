@@ -85,7 +85,9 @@ addresses in one save, although the field took both edits.
   left-out value stays open, also on a phone. On a phone, a closed panel
   sheet hides the fields, so the status line names the value. The closed
   sheet is hidden with `visibility`, so its fields cannot take the focus
-  and a screen reader does not read them.
+  and a screen reader does not read them. A field that was not on screen
+  at the merge does not announce the value when the panel opens later:
+  the status line already read it.
 - On a phone, the status line is in the Menu sheet. The Owner sees it only
   after opening Menu, and opening the panel closes Menu. A screen reader
   still hears the sentence once. This is true for every editor message on

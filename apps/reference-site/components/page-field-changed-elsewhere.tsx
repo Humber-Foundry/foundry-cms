@@ -144,6 +144,9 @@ export function PageFieldChangedElsewhere({
   refusedRef.current = refused;
   // The refused text the owner left, quoted until the next keystroke.
   const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
+  // A left-out value that the status line read, because this field was not
+  // on screen at the merge. The field's announcer does not read it (#525).
+  const [heardInStatusLine, setHeardInStatusLine] = useState<RefusedText | null>(null);
 
   const ownerIsHere = (): boolean => {
     const element = holder.current;
@@ -243,6 +246,10 @@ export function PageFieldChangedElsewhere({
     setChangedElsewhere(false);
     setRefused(ownerIsHere() && !locked ? left : null);
     setNotSaved(ownerIsHere() && !locked ? null : left);
+    // `showRefusal` is null while no one can see this field (a phone's
+    // closed panel sheet). It is the value of this render, the same one the
+    // registration below gives the editor.
+    setHeardInStatusLine(showRefusal === null ? left : null);
     // ownerIsHere reads the element only. A new entry is a new object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refusedByMerge]);
@@ -273,6 +280,8 @@ export function PageFieldChangedElsewhere({
             text: quote === undefined ? notSaved.text : quote(notSaved.text),
           })
         : undefined;
+  // A new message, such as one after more typing, is a new object.
+  const silent = heardInStatusLine !== null && [refused, notSaved].includes(heardInStatusLine);
 
   /**
    * The button loads the other tab's text. When the owner typed after the
@@ -310,7 +319,7 @@ export function PageFieldChangedElsewhere({
       }}
     >
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
-      <FieldAnnouncer text={message ?? ""} />
+      <FieldAnnouncer text={silent ? "" : (message ?? "")} />
       {children({ value: shown, onChange: (next) => void change(next), message })}
       {changedElsewhere ? (
         <ChangedElsewhereNotice
