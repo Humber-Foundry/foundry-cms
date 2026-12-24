@@ -101,6 +101,9 @@ function recordAnnouncements(host: HTMLElement): { texts: string[]; stop(): void
   const last = new Map<Element, string>();
   const read = () => {
     for (const region of host.querySelectorAll('[role="status"][aria-live="polite"]')) {
+      // A hidden region is not read, and its text is not stored. So text in
+      // a region that becomes visible counts as heard: a screen reader can
+      // read a live region when it joins the accessibility tree with text.
       if (!region.checkVisibility({ visibilityProperty: true })) continue;
       const text = region.textContent ?? "";
       if (last.get(region) !== text) {
