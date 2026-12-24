@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type TaskMeta } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
@@ -345,6 +345,23 @@ async function waitForRecordWith(workspaceId: string, text: string) {
   throw new Error(`timed out waiting for "${text}" in browser recovery storage`);
 }
 
+declare module "vitest" {
+  interface TaskMeta {
+    /** The named waits that passed, with their times (#516). */
+    waitTimes?: string[];
+  }
+}
+
+/**
+ * Notes each named wait that passes in the test's meta, which the JSON
+ * reporter prints for every test, passed or failed (#516).
+ */
+function waitTimesOf(task: Readonly<{ meta: TaskMeta }>) {
+  return async (message: string): Promise<void> => {
+    task.meta.waitTimes = [...(task.meta.waitTimes ?? []), message];
+  };
+}
+
 /**
  * How long one named wait of the #516 recovery tests waits before it fails.
  * It is well inside each test's own 15 s limit.
@@ -356,14 +373,14 @@ const recoveryWaitLimitMs = 4_000;
  * the time of a wait that passes.
  */
 async function waitWithinLimit(
-  annotate: (message: string) => Promise<unknown>,
+  note: (message: string) => Promise<unknown>,
   check: () => boolean | Promise<boolean>,
   what: string,
 ): Promise<void> {
   const start = performance.now();
   while (performance.now() - start < recoveryWaitLimitMs) {
     if (await check()) {
-      await annotate(`${what}: passed after ${Math.round(performance.now() - start)} ms`);
+      await note(`${what}: passed after ${Math.round(performance.now() - start)} ms`);
       return;
     }
     await new Promise((resolve) => window.setTimeout(resolve, 20));
@@ -380,13 +397,13 @@ async function waitWithinLimit(
  * is held does not take the first editor's record (#516).
  */
 async function closeAfterSaveReachedHangingRoute(
-  annotate: (message: string) => Promise<unknown>,
+  note: (message: string) => Promise<unknown>,
   workspaceId: string,
   entry: Mounted,
   hangingRoute: Readonly<{ saves: ReadonlyArray<SaveBody> }>,
 ): Promise<void> {
   await waitWithinLimit(
-    annotate,
+    note,
     () => hangingRoute.saves.length === 1,
     "the first editor's save has reached the hanging route",
   );
@@ -401,7 +418,7 @@ async function closeAfterSaveReachedHangingRoute(
   expect(await lockHeld(), "the first editor's lock is held (before the unmount)").toBe(true);
   unmount(entry);
   await waitWithinLimit(
-    annotate,
+    note,
     async () => !(await lockHeld()),
     "the first editor's lock is free (after the first load)",
   );
@@ -527,7 +544,8 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("restores the owner's title after a crash before the save, with no other tab", async ({ annotate }) => {
+  it("restores the owner's title after a crash before the save, with no other tab", async ({ task }) => {
+    const note = waitTimesOf(task);
     const workspaceId = `workspace_registered_crash_${suffix}`;
     await clearContentEditorOutbox(workspaceId);
     const startDraft = startSite(french);
@@ -538,7 +556,7 @@ describe.each([
     await enterEditMode(first.host);
     await typeTitle(first.host, ownerTitle);
     await waitForRecordWith(workspaceId, ownerTitle);
-    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, hangingRoute);
+    await closeAfterSaveReachedHangingRoute(note, workspaceId, first, hangingRoute);
     vi.unstubAllGlobals();
 
     // Reopen the same stored draft.
@@ -707,7 +725,8 @@ describe("recovering French text of a registered section (#343)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("restores the owner's French title after a crash before the save", async ({ annotate }) => {
+  it("restores the owner's French title after a crash before the save", async ({ task }) => {
+    const note = waitTimesOf(task);
     const workspaceId = "workspace_registered_crash_french";
     await clearContentEditorOutbox(workspaceId);
     const startDraft = startSite(true);
@@ -717,7 +736,7 @@ describe("recovering French text of a registered section (#343)", () => {
     await enterEditMode(first.host);
     await typeTitle(first.host, ownerFrench);
     await waitForRecordWith(workspaceId, ownerFrench);
-    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, hangingRoute);
+    await closeAfterSaveReachedHangingRoute(note, workspaceId, first, hangingRoute);
     vi.unstubAllGlobals();
 
     const route = fakeRevisionsRoute(startDraft, 2);
@@ -1000,7 +1019,8 @@ describe.each([
   { languageName: "English", language: undefined },
   { languageName: "French", language: "fr" },
 ])("a recovery record with an empty call to action body, in $languageName (#516)", ({ language }) => {
-  it("opens the editor with the other edit, says the empty body was not saved, and opens again after a second reload", async ({ annotate }) => {
+  it("opens the editor with the other edit, says the empty body was not saved, and opens again after a second reload", async ({ task }) => {
+    const note = waitTimesOf(task);
     const workspaceId = `workspace_registered_blank_body_${language ?? "en"}`;
     await clearContentEditorOutbox(workspaceId);
     const english = installedSiteDefinition;
@@ -1090,7 +1110,7 @@ describe.each([
             `[#516 R1 ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms ` +
             `(${Math.round(performance.now() - load.mountedAt)} ms after the ${load.name} mount)`;
           console.log(passed);
-          await annotate(passed);
+          await note(passed);
           return;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 20));
@@ -1182,7 +1202,7 @@ describe.each([
 
     // The second load opens the editor too, with the other edit, and the
     // message does not come back.
-    await closeAfterSaveReachedHangingRoute(annotate, workspaceId, first, firstRoute);
+    await closeAfterSaveReachedHangingRoute(note, workspaceId, first, firstRoute);
     const secondRoute = fakeRevisionsRoute(startDraft, 2);
     const secondMountedAt = performance.now();
     const second = mount(workspaceId, startDraft, 2, undefined, language);
@@ -1312,7 +1332,7 @@ describe.each([
 
   /** Checks every 20 ms until `limitMs`, then fails with `what`. */
   const waitNamed = async (
-    annotate: (message: string) => Promise<unknown>,
+    note: (message: string) => Promise<unknown>,
     check: () => boolean | Promise<boolean>,
     what: string,
     limitMs = recoveryWaitLimitMs,
@@ -1320,7 +1340,7 @@ describe.each([
     const start = performance.now();
     while (performance.now() - start < limitMs) {
       if (await check()) {
-        await annotate(
+        await note(
           `[#516 diagnosis ${language ?? "en"}] ${what}: passed after ${Math.round(performance.now() - start)} ms`,
         );
         return;
@@ -1333,7 +1353,8 @@ describe.each([
   /**
    * Holds a readwrite transaction on the outbox store open. Browser recovery
    * storage writes to the same store, so each of its writes waits until the
-   * hold ends. The returned function ends the hold.
+   * hold ends. The returned function ends the hold and closes the test's
+   * own connection. It can be called more than once.
    */
   const holdOutboxWrites = async (): Promise<() => Promise<void>> => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -1361,76 +1382,92 @@ describe.each([
     };
     keepActive();
     await startedOnce;
+    let released = false;
     return async () => {
+      if (released) return;
+      released = true;
       holding = false;
-      await ended;
-      database.close();
+      try {
+        await ended;
+      } finally {
+        // An open connection stops the shared storage hook from deleting
+        // the database after the test.
+        database.close();
+      }
     };
   };
 
-  it("(A) a save started before the unmount reaches the second route", async ({ annotate }) => {
+  it("(A) a save started before the unmount reaches the second route", async ({ task }) => {
+    const note = waitTimesOf(task);
     const setup = await setUp("a");
     const firstRoute = fakeRevisionsRoute(setup.startDraft, 2, { hang: true });
     const first = mount(setup.workspaceId, setup.startDraft, 2, undefined, language);
     await enterEditMode(first.host);
     await waitNamed(
-      annotate,
+      note,
       () => setup.pageNameInput(first.host)?.value === setup.recoveredName,
       "the recovered page name in the draft (first load)",
     );
-    await waitNamed(annotate, setup.recordIsReady, "the record without the body");
+    // The hold starts as soon as the draft holds the recovered name: the
+    // autosave waits 250 ms after the draft changes. While the hold runs,
+    // the test cannot read the record either.
     const release = await holdOutboxWrites();
-    // A save that started before the hold may have stored its attempt
-    // already. Then the order is not forced, and the run proves nothing.
-    expect(
-      { saves: firstRoute.saves.length, status: setup.statusOf(first.host) },
-      "load 1 has started no save when its record write is held (else the order was not forced)",
-    ).toEqual({ saves: 0, status: "dirty" });
-    await waitNamed(
-      annotate,
-      () => setup.statusOf(first.host) === "saving",
-      "load 1 is saving, held at the record write",
-    );
-    unmount(first);
-    const secondRoute = fakeRevisionsRoute(setup.startDraft, 2);
-    await release();
-    await waitNamed(
-      annotate,
-      () => secondRoute.saves.length === 1,
-      "a save at the second route while no editor is mounted",
-      1_000,
-    );
-    await annotate(
-      `[#516 diagnosis ${language ?? "en"}] the stray save body: ${setup.describeBody(secondRoute.saves[0])}`,
-    );
-    expect(setup.holdsName(secondRoute.saves[0]), "the stray save holds the recovered page name").toBe(true);
-    await waitNamed(
-      annotate,
-      async () => (await readContentEditorOutbox(setup.workspaceId)) === null,
-      "no record after the stray save is answered",
-      1_000,
-    );
-    expect(firstRoute.saves.length, "saves at the first, hanging route").toBe(0);
+    try {
+      // A save that started before the hold may have stored its attempt
+      // already. Then the order is not forced, and the run proves nothing.
+      expect(
+        { saves: firstRoute.saves.length, status: setup.statusOf(first.host) },
+        "load 1 has started no save when its record write is held (else the order was not forced)",
+      ).toEqual({ saves: 0, status: "dirty" });
+      await waitNamed(
+        note,
+        () => setup.statusOf(first.host) === "saving",
+        "load 1 is saving, held at the record write",
+      );
+      unmount(first);
+      const secondRoute = fakeRevisionsRoute(setup.startDraft, 2);
+      await release();
+      await waitNamed(
+        note,
+        () => secondRoute.saves.length === 1,
+        "a save at the second route while no editor is mounted",
+        1_000,
+      );
+      await note(
+        `[#516 diagnosis ${language ?? "en"}] the stray save body: ${setup.describeBody(secondRoute.saves[0])}`,
+      );
+      expect(setup.holdsName(secondRoute.saves[0]), "the stray save holds the recovered page name").toBe(true);
+      await waitNamed(
+        note,
+        async () => (await readContentEditorOutbox(setup.workspaceId)) === null,
+        "no record after the stray save is answered",
+        1_000,
+      );
+      expect(firstRoute.saves.length, "saves at the first, hanging route").toBe(0);
+    } finally {
+      await release();
+    }
     await clearContentEditorOutbox(setup.workspaceId);
   });
 
-  it("(B) a save that reached the hanging route is sent again by load 2", async ({ annotate }) => {
+  it("(B) a save that reached the hanging route is sent again by load 2", async ({ task }) => {
+    const note = waitTimesOf(task);
     const setup = await setUp("b");
     const firstRoute = fakeRevisionsRoute(setup.startDraft, 2, { hang: true });
     const first = mount(setup.workspaceId, setup.startDraft, 2, undefined, language);
     await enterEditMode(first.host);
     await waitNamed(
-      annotate,
+      note,
       () => setup.pageNameInput(first.host)?.value === setup.recoveredName,
       "the recovered page name in the draft (first load)",
     );
-    await waitNamed(annotate, setup.recordIsReady, "the record without the body");
+    await waitNamed(note, setup.recordIsReady, "the record without the body");
     await waitNamed(
-      annotate,
+      note,
       () => firstRoute.saves.length === 1,
       "load 1's save has reached the hanging route",
     );
-    await annotate(
+    await note(
       `[#516 diagnosis ${language ?? "en"}] load 1's save body: ${setup.describeBody(firstRoute.saves[0])}`,
     );
     const scoped = (await listContentEditorOutboxRecords(setup.workspaceId)).filter(
@@ -1443,7 +1480,7 @@ describe.each([
     expect(await lockHeld(), "the first editor's lock is held (before the unmount)").toBe(true);
     unmount(first);
     await waitNamed(
-      annotate,
+      note,
       async () => !(await lockHeld()),
       "the first editor's lock is free (after the first load)",
     );
@@ -1451,21 +1488,21 @@ describe.each([
     const second = mount(setup.workspaceId, setup.startDraft, 2, undefined, language);
     await enterEditMode(second.host);
     await waitNamed(
-      annotate,
+      note,
       () => setup.pageNameInput(second.host)?.value === setup.recoveredName,
       "the recovered page name in the draft (second load)",
     );
-    await annotate(
+    await note(
       `[#516 diagnosis ${language ?? "en"}] "Unsaved browser edits were recovered" seen at the second load's name: ${String(
         second.host.textContent?.includes("Unsaved browser edits were recovered") ?? false,
       )}`,
     );
     await waitNamed(
-      annotate,
+      note,
       () => secondRoute.saves.length === 1 && setup.statusOf(second.host) === "saved",
       "load 2's resend answered at the second route",
     );
-    await annotate(
+    await note(
       `[#516 diagnosis ${language ?? "en"}] load 2's save body: ${setup.describeBody(secondRoute.saves[0])}`,
     );
     expect(setup.holdsName(secondRoute.saves[0]), "load 2's resend holds the recovered page name").toBe(true);
