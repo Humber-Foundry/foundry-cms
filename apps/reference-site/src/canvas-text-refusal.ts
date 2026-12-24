@@ -12,11 +12,15 @@ import { canvasCannotStoreTextMessage } from "./refused-text-messages";
  * refuses the section but not for this text, the stored section is already
  * wrong elsewhere, and the canvas sentence says that the text cannot be
  * stored here.
+ *
+ * A side-panel field of a section uses the same check (#506). It gives
+ * `fallback`, the page field's sentence for that case.
  */
 export function canvasTextRefusal(
   validation: PageComponentValidation,
   errorKey: string,
+  fallback: string = canvasCannotStoreTextMessage,
 ): string | null {
   if (validation.ok) return null;
-  return validation.errors[errorKey] ?? canvasCannotStoreTextMessage;
+  return validation.errors[errorKey] ?? fallback;
 }

@@ -190,10 +190,14 @@ function validateSafeImage(value: string): boolean {
  * Whether the items of this array carry the stable `id` the Site Definition
  * gives every item of an array in registered props (ADR-0052 section 2). An
  * installation does not declare it. A field list that declares its own `id`,
- * as the built-in sections do, keeps its own rule.
+ * as the built-in sections do, keeps its own rule. It is false for a field
+ * that is not a list. The visual editor uses this rule to give a new list
+ * item its id (#506).
  */
-function hasImplicitItemId(field: ArrayField): boolean {
-  return !Object.hasOwn(field.fields, "id");
+export function hasImplicitItemId(
+  field: PageComponentField,
+): field is Extract<PageComponentField, Readonly<{ control: "array" }>> {
+  return field.control === "array" && !Object.hasOwn(field.fields, "id");
 }
 
 /**
