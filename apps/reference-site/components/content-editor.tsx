@@ -67,6 +67,7 @@ import {
   addRecoveryConflicts,
   applyRecoveredFieldEdit,
   applyRecoveryEdit,
+  attemptSendsBlankText,
   type BlankRecoveredText,
   removeStaleRecoveryEdits,
   translationsToCheckNote,
@@ -1050,7 +1051,10 @@ export function ContentEditor({
           outboxAttemptMatchesWorkspace(
             record,
             initialRevision.workspaceId,
-          )
+          ) &&
+          // An older record's attempt can send a blank text that its edits
+          // no longer hold. It is not sent again (#516).
+          !attemptSendsBlankText(attemptDefinition, record.attempt!.body)
         ) {
           // The attempt is sent again unchanged. In a record with a newer
           // edits list, the record's edits are exactly the attempt's edits,

@@ -132,6 +132,8 @@ function fakeRevisionsRoute(
   let stored = initial;
   let current = revision;
   const saves: SaveBody[] = [];
+  // The idempotency key of each save, in the same order as `saves`.
+  const keys: Array<string | null> = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -149,6 +151,7 @@ function fakeRevisionsRoute(
           return new Promise<Response>(() => undefined);
         }
         saves.push(body);
+        keys.push(new Headers(init.headers).get("idempotency-key"));
         // Another tab saved first.
         if (options.conflict === true) {
           return Response.json({ error: "revision_conflict" }, { status: 409 });
@@ -192,7 +195,7 @@ function fakeRevisionsRoute(
       return new Promise<Response>(() => undefined);
     }),
   );
-  return { saves, stored: () => stored };
+  return { saves, keys, stored: () => stored };
 }
 
 function revisionOf(
@@ -1504,6 +1507,78 @@ describe("the load message for recovered texts with no visible characters (#516)
           `Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving. ${blankTextNotSaved}`,
         ),
       "the load message for the conflict, then the sentence for the blank text",
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/**
+ * Issue #516: a browser recovery record written before records kept a
+ * list of newer edits. Its edits hold the latest text at each field, but
+ * its save attempt still sends an older blank body. The blank rule that
+ * sets recovered blank texts aside also stops the attempt from being sent
+ * again: the server would refuse it. The recovered draft is saved as a new
+ * attempt, with its own idempotency key, and every recovered edit arrives.
+ */
+describe("an older recovery record whose save attempt sends a blank body (#516)", () => {
+  it("does not send the attempt again, and saves the recovered edits as a new attempt", async ({ task }) => {
+    const note = waitTimesOf(task);
+    const workspaceId = "workspace_registered_legacy_blank_attempt";
+    await clearContentEditorOutbox(workspaceId);
+    const startDraft = installedSiteDefinition;
+    const home = homePage(startDraft);
+    const callToAction = callToActionOf(startDraft);
+    const pageNamePath = `${home.id}.title`;
+    const bodyPath = `${callToAction.id}.body`;
+    const recoveredName = "A recovered page name";
+    const bodyWords = serializeRichTextDocument(createRichTextDocumentFromPlainText("Write to us"));
+    const blankBody = blankOf(callToAction.body);
+    const legacyKey = "legacy-attempt-with-a-blank-body";
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [
+        { path: pageNamePath, baseValue: home.title, value: recoveredName },
+        {
+          path: bodyPath,
+          format: "richText",
+          baseValue: serializeRichTextDocument(callToAction.body),
+          value: bodyWords,
+        },
+      ],
+      attempt: {
+        idempotencyKey: legacyKey,
+        body: JSON.stringify({
+          workspaceId,
+          schemaVersion: startDraft.schemaVersion,
+          baseRevision: 2,
+          edits: [
+            { path: pageNamePath, value: recoveredName },
+            { path: bodyPath, format: "richText", value: blankBody },
+          ],
+        }),
+      },
+    });
+
+    const route = fakeRevisionsRoute(startDraft, 2);
+    mount(workspaceId, startDraft, 2);
+    await waitWithinLimit(note, () => route.saves.length > 0, "the first save after the load");
+    expect(
+      route.saves.filter(({ edits }) =>
+        edits.some(({ path, value }) => path === bodyPath && value === blankBody),
+      ),
+      "the server refused no save (no blank body sent)",
+    ).toHaveLength(0);
+    expect(route.keys, "the idempotency keys of the saves").not.toContain(legacyKey);
+    await waitWithinLimit(
+      note,
+      () => homePage(route.stored()).title === recoveredName,
+      "the recovered page name to be saved",
+    );
+    await waitWithinLimit(
+      note,
+      () => serializeRichTextDocument(callToActionOf(route.stored()).body) === bodyWords,
+      "the recovered body words to be saved",
     );
     await clearContentEditorOutbox(workspaceId);
   });

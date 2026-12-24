@@ -190,6 +190,56 @@ export function blankRichTextRecoveryRefusal(
 }
 
 /**
+ * Whether a stored save attempt sends a text that the blank rule refuses
+ * (#516): the same rule that sets recovered blank texts aside
+ * (`blankRichTextRecoveryRefusal`). A browser recovery record written
+ * before records kept a list of newer edits can hold an attempt whose own
+ * edits differ from the record's edits, so the editor reads the attempt's
+ * edits too. Such an attempt is not sent again, because the server would
+ * refuse it. The recovered draft is then saved as a new attempt.
+ */
+export function attemptSendsBlankText(
+  definition: SiteDefinition,
+  attemptBody: string,
+): boolean {
+  let body: unknown;
+  try {
+    body = JSON.parse(attemptBody);
+  } catch {
+    return false;
+  }
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("edits" in body) ||
+    !Array.isArray(body.edits)
+  ) {
+    return false;
+  }
+  return body.edits.some(
+    (edit: unknown) =>
+      typeof edit === "object" &&
+      edit !== null &&
+      "path" in edit &&
+      typeof edit.path === "string" &&
+      "value" in edit &&
+      typeof edit.value === "string" &&
+      "format" in edit &&
+      edit.format === "richText" &&
+      blankRichTextRecoveryRefusal(definition, {
+        path: edit.path,
+        format: "richText",
+        value: edit.value,
+        // The attempt keeps no base value. The blank rule does not read it.
+        baseValue: "",
+        ...("language" in edit && typeof edit.language === "string"
+          ? { language: edit.language }
+          : {}),
+      }) !== null,
+  );
+}
+
+/**
  * A recovered rich text with no visible text that the draft refused, and
  * why (#516). It is not a conflict, and it leaves the browser recovery
  * record.
