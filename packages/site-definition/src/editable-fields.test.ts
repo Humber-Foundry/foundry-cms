@@ -18,6 +18,7 @@ import {
   updateEditableSiteField,
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  createSerializedRichTextDocument,
   RICH_TEXT_VERSION,
   type SiteDefinition,
   type SitePage,
@@ -506,8 +507,11 @@ describe("a required rich text with no visible text (#516)", () => {
     } as SiteDefinition;
   }
 
+  // A serialized rich text, checked by the package, as the editor sends it.
   const document = (children: unknown[]) =>
-    JSON.stringify({ version: RICH_TEXT_VERSION, type: "document", children });
+    createSerializedRichTextDocument(
+      JSON.stringify({ version: RICH_TEXT_VERSION, type: "document", children }),
+    );
   const paragraph = (text: string) => ({
     type: "paragraph",
     children: text === "" ? [] : [{ type: "text", text, marks: [] }],
