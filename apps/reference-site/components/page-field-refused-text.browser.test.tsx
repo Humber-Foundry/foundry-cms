@@ -589,18 +589,36 @@ describe.each([
   const newWords = { en: "Write to us", fr: "Écrivez-nous" }[language];
 
   // The errors that reach the window uncaught during one test. Before #516
-  // the page threw one when the body became empty.
+  // the page threw one when the body became empty. `firstUncaught` resolves
+  // at the first of them.
   let uncaught: unknown[] = [];
+  let firstUncaught: Promise<void> = Promise.resolve();
+  let resolveFirstUncaught: () => void = () => undefined;
   const recordUncaught = (event: ErrorEvent) => {
     uncaught.push(event.error ?? event.message);
+    resolveFirstUncaught();
   };
   beforeEach(() => {
     uncaught = [];
+    firstUncaught = new Promise<void>((resolve) => {
+      resolveFirstUncaught = () => resolve();
+    });
     window.addEventListener("error", recordUncaught);
   });
   afterEach(() => {
     window.removeEventListener("error", recordUncaught);
   });
+
+  /**
+   * Does `action`, and then checks that no error reached the window
+   * uncaught. Before #516 the key that made the body empty could stop the
+   * page and not return. An uncaught error ends the wait at once, so the
+   * test fails at this check.
+   */
+  async function actOrCrash(name: string, action: () => Promise<unknown>): Promise<void> {
+    await Promise.race([action(), firstUncaught]);
+    expect(uncaught, `uncaught errors after ${name}`).toEqual([]);
+  }
 
   /** The site, with the call to action body set to `document` in the content language. */
   function siteWithBody(document?: RichTextDocument): SiteDefinition {
@@ -696,8 +714,7 @@ describe.each([
 
   it("lets the Owner empty the body and type new words, keeps the caret, and says why the empty body is not saved", async () => {
     const { route, editor, field, workspaceId } = await open("retype");
-    await emptyBody();
-    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
+    await actOrCrash("the Owner empties the body", emptyBody);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -720,8 +737,7 @@ describe.each([
   it("shows the draft's body again and says an empty field was not saved when the Owner leaves it empty, and makes zero saves of the body", async () => {
     const { route, editor, field, workspaceId, shown, shownText } = await open("leave");
     const mark = route.bodies().length;
-    await emptyBody();
-    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
+    await actOrCrash("the Owner empties the body", emptyBody);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -748,8 +764,9 @@ describe.each([
     const words = [...field.querySelectorAll("p")].find((paragraph) => paragraph.textContent === "x");
     expect(words, "the paragraph of the body").toBeDefined();
     window.getSelection()!.collapse(words!.firstChild!, 1);
-    await userEvent.keyboard("{Backspace}");
-    expect(uncaught, "uncaught errors after the Owner removes the last word next to the picture").toEqual([]);
+    await actOrCrash("the Owner removes the last word next to the picture", () =>
+      userEvent.keyboard("{Backspace}"),
+    );
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
@@ -782,8 +799,7 @@ describe.each([
     await waitFor(() => route.bodies().length > bodiesBefore, "the save of the accepted key");
     const accepted = field.textContent ?? "";
     expect(accepted).not.toBe(shownText);
-    await emptyBody();
-    expect(uncaught, "uncaught errors after the Owner empties the body").toEqual([]);
+    await actOrCrash("the Owner empties the body", emptyBody);
     expectBodyEditorStays(field);
     await expectBodyMessage(editor.host, whileTyping(blankText));
 
