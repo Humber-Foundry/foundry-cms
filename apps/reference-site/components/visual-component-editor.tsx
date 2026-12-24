@@ -376,7 +376,13 @@ function PanelListField({
       ? undefined
       : (copy, originalId, renamed) => {
           const definition = workingDefinition();
-          if (definition === undefined) return copy;
+          if (definition === undefined) {
+            console.error(
+              `The editor has no working draft, so the copy of the list item ${originalId} ` +
+                `in the section ${sectionId} keeps the text it was copied with.`,
+            );
+            return copy;
+          }
           return withOriginalDefaultText(copy, originalId, renamed, {
             definition,
             pageId: page.id,

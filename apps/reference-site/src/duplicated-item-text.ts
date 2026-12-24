@@ -4,6 +4,8 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import { isRecord } from "./new-list-item-ids";
+
 /**
  * The texts of a list item that the Owner duplicates while the editor shows
  * a language that is not the site's default language (#506).
@@ -30,10 +32,6 @@ export type DuplicatedItemPlace = Readonly<{
   sectionId: string;
   pageComponents: PageComponentRegistry;
 }>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Whether `value`, or a value inside it, is a list item with the id `id`. */
 function holdsItem(value: unknown, id: string): boolean {

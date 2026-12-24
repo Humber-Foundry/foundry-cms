@@ -9,7 +9,10 @@
   (a translation's `basis` is optional, in place at 1.8.0); and 2026-12-15 by
   [ADR-0070](ADR-0070-one-language-tag-check-and-input-is-normalized-first.md)
   (one check of the tag form in section 4, and public input is normalized
-  before it)
+  before it); and 2026-12-24 by
+  [#506](https://github.com/Humber-Foundry/foundry-cms/issues/506) (an item
+  that the Owner makes in the side panel gets a random id, a note in
+  section 2)
 - **Date:** 2026-12-12
 - **Issue:** [#293](https://github.com/Humber-Foundry/foundry-cms/issues/293)
 - **Spec:** [#291](https://github.com/Humber-Foundry/foundry-cms/issues/291)
