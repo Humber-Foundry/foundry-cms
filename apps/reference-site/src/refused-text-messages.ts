@@ -25,6 +25,57 @@ export function refusedAfterLeavingMessage({ text, reason }: RefusedText): strin
 }
 
 /**
+ * A rich text the draft did not take (#516): its words, whether it holds a
+ * picture, and the reason. A rich text is not quoted as markup, so the
+ * message reads its words only.
+ */
+export type RefusedRichText = Readonly<{
+  words: string;
+  hasPicture: boolean;
+  reason: string;
+}>;
+
+/**
+ * The words and pictures of a serialized rich text, and the reason the
+ * draft did not take it. A text that does not parse reads as no words and
+ * no picture.
+ */
+export function refusedRichText(value: string, reason: string): RefusedRichText {
+  const words: string[] = [];
+  let hasPicture = false;
+  const visit = (node: unknown): void => {
+    if (typeof node !== "object" || node === null) return;
+    const { type, text, children } = node as Record<string, unknown>;
+    if (type === "image") hasPicture = true;
+    if (type === "text" && typeof text === "string") words.push(text);
+    if (Array.isArray(children)) {
+      children.forEach(visit);
+      // A space after each block, so two paragraphs do not run together.
+      words.push(" ");
+    }
+  };
+  try {
+    visit(JSON.parse(value));
+  } catch {
+    // No words and no picture.
+  }
+  return { words: words.join("").replace(/\s+/gu, " ").trim(), hasPicture, reason };
+}
+
+/**
+ * The message after the Owner left a page rich-text field with a text the
+ * draft refused (#516). A text with no words is an empty field, also when
+ * it holds only spaces or empty paragraphs. A text with a picture and no
+ * words has its own sentence, because "an empty field" would be false.
+ */
+export function refusedRichTextAfterLeavingMessage(left: RefusedRichText): string {
+  if (left.words === "" && left.hasPicture) {
+    return `Not saved: the text had a picture but no words. ${left.reason}`;
+  }
+  return refusedAfterLeavingMessage({ text: left.words, reason: left.reason });
+}
+
+/**
  * The reason on a canvas text when the section's check refuses it for a
  * reason that names no other sentence (#488). The page field sentence
  * says "field"; a canvas text is not a field.

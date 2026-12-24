@@ -4,6 +4,9 @@ import {
   findTranslation,
   listTranslatableSiteFields,
   parseSerializedRichTextDocument,
+  blankTextRefusal,
+  richTextDocumentHasVisibleText,
+  siteFieldEditRefusal,
   translationBasisRefusal,
   translationChanges,
   updateEditableSiteField,
@@ -153,6 +156,40 @@ export function applyRecoveryEdit(
     edit,
     installedPageComponentRegistry,
   );
+}
+
+/** Whether a recovery edit is a rich text with no visible text (#516). */
+export function isBlankRichTextRecoveryEdit(edit: StaleRecoveryEdit): boolean {
+  if (edit.format !== "richText" || edit.value === noTranslation) return false;
+  try {
+    return !richTextDocumentHasVisibleText(
+      parseSerializedRichTextDocument(edit.value),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why the draft refuses a recovered rich text with no visible text, when
+ * the field rule refuses it as a blank required text (#516), or `null` for
+ * every other edit. The page cannot draw such a text. A recovery record
+ * written before #516 can hold one. Nobody changed that text elsewhere, so
+ * the editor does not offer it as a conflict: it leaves the record, and
+ * the field says that it was not saved. Every other edit that does not
+ * apply stays a conflict.
+ */
+export function blankRichTextRecoveryRefusal(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): string | null {
+  if (!isBlankRichTextRecoveryEdit(edit)) return null;
+  const refusal = siteFieldEditRefusal(
+    definition,
+    edit,
+    installedPageComponentRegistry,
+  );
+  return refusal === blankTextRefusal ? refusal : null;
 }
 
 function translationText(value: unknown): string {

@@ -66,6 +66,7 @@ import {
 import {
   addRecoveryConflicts,
   applyRecoveryEdit,
+  blankRichTextRecoveryRefusal,
   translationsToCheckNote,
   withFieldCheckedBasis,
   applyStructuralRecovery,
@@ -141,7 +142,13 @@ import { PublishingConnectionStatus } from "./connection-status";
 import { DashboardBackLink } from "./dashboard-back-link";
 import { DesignDestination } from "./design-destination";
 import { HelpTip } from "./help-tip";
-import { RichTextEditor } from "./rich-text-editor";
+import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
+import { FieldAnnouncer } from "./changed-elsewhere-notice";
+import {
+  refusedRichText,
+  refusedRichTextAfterLeavingMessage,
+  refusedWhileTypingMessage,
+} from "../src/refused-text-messages";
 import {
   PublicationHistory,
   publicationLabels,
@@ -393,6 +400,30 @@ export function ContentEditor({
   const recoveryApplied = useRef(false);
   const recoverySyncReady = useRef(false);
   const recoveryPending = useRef<StaleRecoveryEdit[]>([]);
+  // Recovered rich texts with no visible text that the draft did not take,
+  // by recovery key (#516): the text, and why it was refused. They are not
+  // conflicts, and they leave the recovery record. The field says that the
+  // text was not saved, until the Owner changes the field.
+  const [blankRecoveredTexts, setBlankRecoveredTexts] = useState<
+    ReadonlyMap<string, Readonly<{ value: string; reason: string }>>
+  >(() => new Map());
+  /** Keeps blank recovered rich texts out of the draft and the record (#516). */
+  const setAsideBlankRecoveredTexts = (
+    blank: ReadonlyArray<Readonly<{ edit: StaleRecoveryEdit; reason: string }>>,
+  ): void => {
+    if (blank.length === 0) return;
+    const keys = new Set(blank.map(({ edit }) => recoveryEditKey(edit)));
+    recoveryPending.current = recoveryPending.current.filter(
+      (edit) => !keys.has(recoveryEditKey(edit)),
+    );
+    setBlankRecoveredTexts((current) => {
+      const next = new Map(current);
+      for (const { edit, reason } of blank) {
+        next.set(recoveryEditKey(edit), { value: edit.value, reason });
+      }
+      return next;
+    });
+  };
   const [recoverySourcesReady, setRecoverySourcesReady] = useState(
     staleRecovery === undefined,
   );
@@ -890,6 +921,9 @@ export function ContentEditor({
         }
         const conflicts: StaleRecoveryConflict[] = [];
         const recovered: StaleRecoveryEdit[] = [];
+        // Recovered rich texts with no visible text (#516). They are not
+        // conflicts: nobody changed them elsewhere.
+        const blank: Array<{ edit: StaleRecoveryEdit; reason: string }> = [];
         let alreadyAppliedCount = 0;
         // Whether a recovered basis failed the field checks and was taken
         // out (#391). The message then asks the owner to check.
@@ -897,12 +931,14 @@ export function ContentEditor({
         let recoveryDefinition = state.workingDefinition;
         /**
          * Puts recovered edits back into the draft, each where its base value
-         * still stands. Returns how many edits had no conflict.
+         * still stands. Returns how many edits did not go into the draft: the
+         * conflicts, and the rich texts with no visible text (#516).
          */
         const applyRecovered = (
           editsToApply: ReadonlyArray<StaleRecoveryEdit>,
         ): number => {
           const conflictsBefore = conflicts.length;
+          const blankBefore = blank.length;
           const {
             orderedEdits,
             destinationValues: currentValues,
@@ -961,12 +997,20 @@ export function ContentEditor({
                 recoveryDefinition,
                 edit,
               );
+              const blankReason =
+                updatedDefinition === null
+                  ? blankRichTextRecoveryRefusal(recoveryDefinition, edit)
+                  : null;
               if (updatedDefinition === null) {
-                conflicts.push({
-                  ...edit,
-                  currentValue,
-                  reason: "changed",
-                });
+                if (blankReason !== null) {
+                  blank.push({ edit, reason: blankReason });
+                } else {
+                  conflicts.push({
+                    ...edit,
+                    currentValue,
+                    reason: "changed",
+                  });
+                }
               } else {
                 recoveryDefinition = updatedDefinition;
                 dispatchRecoveredEdit(edit, updatedDefinition);
@@ -974,7 +1018,9 @@ export function ContentEditor({
               }
             }
           }
-          return conflicts.length - conflictsBefore;
+          return (
+            conflicts.length - conflictsBefore + (blank.length - blankBefore)
+          );
         };
         // First the stored attempt's own edits. When the server already took
         // the attempt, the page opens on that revision, and they read as
@@ -983,6 +1029,7 @@ export function ContentEditor({
         const attemptDefinition = recoveryDefinition;
         // Then the edits made after the attempt started, on top of it (#335).
         applyRecovered(recoveredNewerEdits);
+        setAsideBlankRecoveredTexts(blank);
         if (
           alreadyAppliedCount ===
           recoveredEdits.length + recoveredNewerEdits.length
@@ -1221,6 +1268,7 @@ export function ContentEditor({
       );
     let recoveryDefinition = state.workingDefinition;
     let basisTakenOut = false;
+    const blankStale: Array<{ edit: StaleRecoveryEdit; reason: string }> = [];
     for (const orderedEdit of orderedRecovered) {
       // The same field checks as the save (#391).
       const edit = withFieldCheckedBasis(recoveryDefinition, orderedEdit);
@@ -1247,13 +1295,22 @@ export function ContentEditor({
           recoveryDefinition,
           edit,
         );
+        const blankReason =
+          updatedDefinition === null
+            ? blankRichTextRecoveryRefusal(recoveryDefinition, edit)
+            : null;
         if (updatedDefinition === null) {
-          nextConflicts.push({
-            ...edit,
-            currentValue:
-              destinationValues.get(recoveryEditKey(edit)) ?? null,
-            reason: "changed",
-          });
+          if (blankReason !== null) {
+            // Not a conflict: nobody changed it elsewhere (#516).
+            blankStale.push({ edit, reason: blankReason });
+          } else {
+            nextConflicts.push({
+              ...edit,
+              currentValue:
+                destinationValues.get(recoveryEditKey(edit)) ?? null,
+              reason: "changed",
+            });
+          }
         } else {
           applied.push(edit);
           recoveryDefinition = updatedDefinition;
@@ -1265,6 +1322,7 @@ export function ContentEditor({
       recoveryPending.current,
       [...applied, ...nextConflicts],
     );
+    setAsideBlankRecoveredTexts(blankStale);
     setRecoveryConflicts((current) =>
       addRecoveryConflicts(current, nextConflicts),
     );
@@ -1798,6 +1856,16 @@ export function ContentEditor({
       inDefaultLanguage || !translatablePaths.has(fieldEdit.path)
         ? fieldEdit
         : { ...fieldEdit, language };
+    // The Owner changes the field, so the message about a blank recovered
+    // text goes (#516).
+    const sentKey = recoveryEditKey(sent);
+    if (blankRecoveredTexts.has(sentKey)) {
+      setBlankRecoveredTexts((current) => {
+        const next = new Map(current);
+        next.delete(sentKey);
+        return next;
+      });
+    }
     const edited = edit(sent, true);
     if (edited === null) {
       return {
@@ -2934,6 +3002,16 @@ export function ContentEditor({
       editorLocked={editorLocked}
       edit={editInView}
       updateRichTextValidation={updateRichTextValidation}
+      recoveredTextMessage={(path) => {
+        const blank = blankRecoveredTexts.get(
+          recoveryEditKey(inDefaultLanguage ? { path } : { path, language }),
+        );
+        return blank === undefined
+          ? undefined
+          : refusedRichTextAfterLeavingMessage(
+              refusedRichText(blank.value, blank.reason),
+            );
+      }}
       missingPaths={languageView.missingPaths}
       missingLabel={missingLabel}
       sameLabel={`Same in ${editedLanguageName}`}
@@ -3228,6 +3306,7 @@ function EditorFieldGroups({
   editorLocked,
   edit,
   updateRichTextValidation,
+  recoveredTextMessage = () => undefined,
   missingPaths = noMissingPaths,
   missingLabel = "",
   sameLabel = "",
@@ -3250,6 +3329,11 @@ function EditorFieldGroups({
    */
   edit(edit: SiteDefinitionEdit): PageFieldEditResult;
   updateRichTextValidation(source: string, invalid: boolean): void;
+  /**
+   * The message on a rich-text field whose recovered text had no visible
+   * text, so the draft did not take it (#516), or `undefined`.
+   */
+  recoveredTextMessage?(path: string): string | undefined;
   /** Fields with no translation in the language shown. */
   missingPaths?: ReadonlySet<string>;
   /** The mark beside such a field, such as "needs French". */
@@ -3279,6 +3363,22 @@ function EditorFieldGroups({
 }) {
   // The out-of-date fields whose old and new text the owner has opened.
   const { openChecks, toggleCheck } = useOpenTranslationChecks();
+  // The rich text each rich-text field shows that the draft refused, by
+  // field path (#516). The field says why in its error slot.
+  const [richTextRefusals, setRichTextRefusals] = useState<
+    ReadonlyMap<string, RichTextRefusal>
+  >(() => new Map());
+  const setRichTextRefusal = useCallback(
+    (path: string, refusal: RichTextRefusal | null) =>
+      setRichTextRefusals((current) => {
+        if ((current.get(path) ?? null) === refusal) return current;
+        const next = new Map(current);
+        if (refusal === null) next.delete(path);
+        else next.set(path, refusal);
+        return next;
+      }),
+    [],
+  );
   const highlightedPath = highlight?.highlight?.fieldPath;
   const { highlighted: hasHighlight, ref: highlightRef } =
     useMissingTextHighlight(highlight, highlightedPath);
@@ -3436,12 +3536,20 @@ function EditorFieldGroups({
                   ...(hintText === "" ? [] : [`${field.path}-hint`]),
                   `${field.path}-error`,
                 ].join(" ");
-                const fieldError = (
-                  <small id={`${field.path}-error`}>
-                    {errors[field.path] ?? ""}
-                  </small>
-                );
                 if (field.format === "richText") {
+                  // The field's own message about a refused text is newer
+                  // than a message from a save, so it shows in its place
+                  // (#485, #516).
+                  const refusal = richTextRefusals.get(field.path);
+                  const ownMessage =
+                    refusal === undefined
+                      ? recoveredTextMessage(field.path)
+                      : refusal.state === "typing"
+                        ? refusedWhileTypingMessage(refusal.reason)
+                        : refusedRichTextAfterLeavingMessage(
+                            refusedRichText(refusal.value, refusal.reason),
+                          );
+                  const errorText = ownMessage ?? errors[field.path] ?? "";
                   return (
                     <div
                       className={[
@@ -3460,11 +3568,12 @@ function EditorFieldGroups({
                       {fieldLabel}
                       {fieldHint}
                       {fieldCheck}
+                      <FieldAnnouncer text={ownMessage ?? ""} />
                       <RichTextEditor
                         id={`${field.path}-editor`}
                         disabled={editorLocked}
                         value={field.value}
-                        invalid={Boolean(errors[field.path])}
+                        invalid={errorText !== ""}
                         describedBy={fieldDescribedBy}
                         labelledBy={labelId}
                         onChange={(value) =>
@@ -3477,8 +3586,11 @@ function EditorFieldGroups({
                         onValidationChange={(invalid) =>
                           updateRichTextValidation(field.path, invalid)
                         }
+                        onRefusalChange={(next) =>
+                          setRichTextRefusal(field.path, next)
+                        }
                       />
-                      {fieldError}
+                      <small id={`${field.path}-error`}>{errorText}</small>
                     </div>
                   );
                 }
