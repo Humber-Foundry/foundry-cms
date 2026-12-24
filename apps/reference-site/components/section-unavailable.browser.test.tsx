@@ -18,8 +18,11 @@ import { SiteSection } from "./site-renderer";
  * error. Each test records the root's uncaught errors, so a crash fails the
  * test at `expect(uncaught).toEqual([])`.
  *
- * The failing sections are built by hand. Such a section cannot be stored
- * today. The tests guard the editor against a gap that nobody has found yet.
+ * A stored draft can hold a section that fails its check: a draft in the
+ * installed schema version is loaded with no section check, so a section
+ * that was valid when it was saved fails after a developer changes its
+ * component's registration. The tests build the failing sections by hand
+ * to stand for that case.
  */
 
 const unavailable =

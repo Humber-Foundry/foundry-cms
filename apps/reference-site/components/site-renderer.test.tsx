@@ -700,8 +700,11 @@ describe("BlogPostRenderer photo loading", () => {
  * editor. On an editing surface the section draws a placeholder. The public
  * site and the exact preview still refuse to draw it.
  *
- * The failing section is built by hand. Such a section cannot be stored
- * today. The tests guard the editor against a gap that nobody has found yet.
+ * A stored draft can hold a section that fails its check: a draft in the
+ * installed schema version is loaded with no section check, so a section
+ * that was valid when it was saved fails after a developer changes its
+ * component's registration. The tests build the failing section by hand
+ * to stand for that case.
  */
 describe("a section that fails its check", () => {
   const unavailable =
