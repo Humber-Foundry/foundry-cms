@@ -14,6 +14,7 @@ import {
   waitFor,
   withFieldText,
   type FakeRevisionsRoute,
+  type MountedEditor,
 } from "../src/test-support/page-field-harness";
 import { secondPageId, withSecondPage } from "../src/test-support/two-page-site-definition";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -39,6 +40,10 @@ import "@puckeditor/core/no-external.css";
  *   so the notice and its button can be reached.
  * - The Menu dot is red for a conflict, and the closed Menu sheet casts no
  *   shadow.
+ * - Page options is disabled while the editor is locked: the panel sheet
+ *   would cover the notice, and its Done would not answer.
+ * - A notice ends when the draft is saved by any path. In Browse, the
+ *   notice starts below Menu.
  */
 
 const refusedSentence = "Review the highlighted fields.";
@@ -182,8 +187,10 @@ function nextNavigation(): Promise<string> {
 
 async function openPanel(host: HTMLElement): Promise<void> {
   await userEvent.click(one(host, ".editor-mobile-menu"));
-  await waitFor(() => onScreen(one(host, ".editor-menu-page-options")), "Page options on screen");
-  await userEvent.click(one(host, ".editor-menu-page-options"));
+  const options = one<HTMLButtonElement>(host, ".editor-menu-page-options");
+  // Page options is disabled until the editor is ready.
+  await waitFor(() => onScreen(options) && !options.disabled, "Page options on screen and enabled");
+  await userEvent.click(options);
   await waitFor(() => onScreen(one(host, ".editor-side-done")), "the open panel sheet");
 }
 
@@ -456,6 +463,10 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     expect(seen(host, leftOut), "the sentence is on screen").toBeDefined();
     expect(heard.texts.filter((text) => text.includes("“contact”")).length).toBe(1);
     heard.stop();
+    for (const notice of host.querySelectorAll(".editor-save-notice")) {
+      const live = notice.matches(liveRegion) || notice.querySelector(liveRegion) !== null;
+      expect(live, "the notice has a live region").toBe(false);
+    }
 
     // The held save was sent from the revision before the other tab's
     // save, so its answer is late and only ends "saving" (#456).
@@ -542,6 +553,112 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     expect(text.textContent).toBe(`${was}ok`);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("disables Page options during a conflict, and keeps the notice and Reload latest in reach", async () => {
+    const workspaceId = "workspace_phone_notice_page_options";
+    const { host, route } = await editHome(workspaceId);
+    route.refuseNextWithConflict();
+    await typeOnCanvas(host, "section_hero.title", "A save that meets another tab's save");
+    await waitFor(() => editorStatus(host) === "conflict", "the conflict");
+
+    await userEvent.click(one(host, ".editor-mobile-menu"));
+    const options = one<HTMLButtonElement>(host, ".editor-menu-page-options");
+    await waitFor(() => onScreen(options), "Page options on screen");
+    expect(options.disabled, "Page options is disabled").toBe(true);
+    await userEvent.click(one(host, ".editor-mobile-close"));
+    await menuClosed(host);
+
+    expect(seen(host, conflictSentence), "the sentence is on screen").toBeDefined();
+    const reload = seenButton(host, "Reload latest");
+    expect(reload, "Reload latest is on screen").toBeDefined();
+    await waitFor(() => !reload!.disabled, "Reload latest ready");
+    const navigated = nextNavigation();
+    await userEvent.click(reload!);
+    expect(new URL(await navigated).searchParams.get("recovery"), "the click reached Reload latest").not.toBeNull();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it.each([
+    {
+      name: "its own revision comes before its answer",
+      arrive: (route: FakeRevisionsRoute, editor: MountedEditor, text: string) =>
+        editor.receive(withFieldText(route.stored(), "section_hero.title", "en", text), route.revision() + 1),
+    },
+    {
+      name: "a newer revision with the same text comes, and its answer is late",
+      arrive: (route: FakeRevisionsRoute, editor: MountedEditor, text: string) => {
+        const elsewhere = withFieldText(route.stored(), "section_hero.title", "en", text);
+        editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+        route.refuseNextWithConflict();
+      },
+    },
+  ])("ends a failed save's notice when the retry is saved and $name", async ({ arrive }) => {
+    const workspaceId = "workspace_phone_notice_retry_saved";
+    const { host, route, editor } = await editHome(workspaceId);
+    const text = "A save that failed first";
+    answerNextSave(() => Promise.reject(new TypeError("Failed to fetch")));
+    await typeOnCanvas(host, "section_hero.title", text);
+    await waitFor(() => seen(host, failedSentence) !== undefined, "the notice");
+
+    route.holdAnswers();
+    await userEvent.click(seenButton(host, "Save")!);
+    await waitFor(() => route.bodies().length > 0, "the held retry");
+    arrive(route, editor, text);
+    route.release();
+    await waitFor(() => editorStatus(host) === "saved", "the saved draft");
+    await settled(() => host.querySelectorAll(".editor-save-notice > *").length);
+
+    expect(seen(host, failedSentence), "the sentence after the retry is saved").toBeUndefined();
+    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("ends a refused save's notice when Undo goes back to the saved draft", async () => {
+    const workspaceId = "workspace_phone_notice_undo";
+    const { host } = await editHome(workspaceId);
+    answerNextSave(refusal);
+    await typeOnCanvas(host, "section_hero.title", "A refused save");
+    await waitFor(() => seen(host, refusedSentence) !== undefined, "the notice");
+
+    await userEvent.click(one(host, ".editor-mobile-menu"));
+    const undo = [...host.querySelectorAll<HTMLButtonElement>(".editor-topbar button")].find(
+      (button) => button.textContent === "Undo",
+    )!;
+    await waitFor(() => onScreen(undo) && !undo.disabled, "Undo on screen and enabled");
+    await userEvent.click(undo);
+    await waitFor(() => editorStatus(host) === "saved", "the saved draft after Undo");
+    await userEvent.click(one(host, ".editor-mobile-close"));
+    await menuClosed(host);
+
+    expect(seen(host, refusedSentence), "the sentence after Undo").toBeUndefined();
+    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A guard: Browse keeps its own room for Menu above the site.
+  it("starts a stale draft's notice below Menu in Browse", async () => {
+    const workspaceId = "workspace_phone_notice_browse";
+    const { host } = await editHome(workspaceId);
+    answerNextSave(() => Promise.resolve(Response.json({ error: "revision_stale" }, { status: 409 })));
+    await typeOnCanvas(host, "section_hero.title", "A save on an older version");
+    await waitFor(() => editorStatus(host) === "stale", "the stale draft");
+    await userEvent.click(one(host, ".editor-mobile-menu"));
+    const browse = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Browse",
+    )!;
+    await waitFor(() => onScreen(browse), "Browse on screen");
+    await userEvent.click(browse);
+    await menuClosed(host);
+
+    const sentence = seen(host, staleSentence);
+    expect(sentence?.closest(".editor-browse") ?? null, "the sentence on screen in Browse").not.toBeNull();
+    const lines = document.createRange();
+    lines.selectNodeContents(sentence!);
+    expect(lines.getClientRects()[0]!.top, "the first line's top").toBeGreaterThanOrEqual(
+      one(host, ".editor-mobile-menu").getBoundingClientRect().bottom,
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
 
 // The left-out value of #525, on a third page.
@@ -572,16 +689,25 @@ function threePageSite(): SiteDefinition {
   return { ...twoPages, pages: [...twoPages.pages, team] };
 }
 
+// Every element a screen reader announces changes of: a live role, or
+// aria-live with a value other than "off".
+const liveRegion = ["status", "alert", "log"]
+  .map((role) => `[role="${role}"]:not([aria-live="off"])`)
+  .concat('[aria-live]:not([aria-live="off"])')
+  .join(", ");
+
 /**
- * Every text a polite status region took, in order: one entry per
- * announcement. A region hidden with `visibility` is not read by a screen
- * reader, so its text is not counted.
+ * Every text a live region took, in order: one entry per announcement. A
+ * region inside another region is part of the outer one, so its text counts
+ * once. A region hidden with `visibility` is not read by a screen reader, so
+ * its text is not counted.
  */
 function recordAnnouncements(host: HTMLElement): { texts: string[]; stop(): void } {
   const texts: string[] = [];
   const last = new Map<Element, string>();
   const read = () => {
-    for (const region of host.querySelectorAll('[role="status"][aria-live="polite"]')) {
+    for (const region of host.querySelectorAll(liveRegion)) {
+      if (region.parentElement?.closest(liveRegion)) continue;
       if (!region.checkVisibility({ visibilityProperty: true })) continue;
       const text = region.textContent ?? "";
       if (last.get(region) !== text) {

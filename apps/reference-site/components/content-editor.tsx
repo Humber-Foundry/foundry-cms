@@ -904,6 +904,13 @@ export function ContentEditor({
     // sheet closes, and the notice above the page shows its button (#550).
     setEditorPanelOpen(false);
   }, [recoveryOpen]);
+  // A message that needs the Owner ends when the draft is saved, by any
+  // path: an answer, a newer revision first, or Undo back to the stored
+  // draft. Other messages stay (#550).
+  useEffect(() => {
+    if (state.status !== "saved") return;
+    showMessage((shown) => (shown.needsOwner ? { text: "", needsOwner: false } : shown));
+  }, [state.status]);
 
   useEffect(() => {
     if (revisionHead.revision > state.persistedRevision) {
@@ -1566,7 +1573,8 @@ export function ContentEditor({
       !saveAnswerIsCurrent(latestPersistedRevision.current.current, { sentFrom });
     /**
      * A late answer (#456) changes no revision, no draft, no conflict and no
-     * error, and shows no message. It only ends "saving". Its attempt is
+     * error, and shows no message. It only ends "saving"; if that makes the
+     * status "saved", a message that needs the Owner ends. Its attempt is
      * dropped, so the next save is built again on the newer revision and
      * this one is not sent again. No newer attempt can exist yet: a save
      * starts only after this one ends.
@@ -1704,7 +1712,8 @@ export function ContentEditor({
         // this save's own revision before the answer came. It only ends
         // "saving", and browser recovery storage takes the acknowledgement
         // as for any answer (#456). A failed acknowledgement is shown as for
-        // any answer. Nothing else on the page changes.
+        // any answer. The "saved" status ends a message that needs the
+        // Owner, as for any save. Nothing else on the page changes.
         const acknowledged = persistence
           .acknowledge(
             attempt.idempotencyKey,
@@ -3332,6 +3341,9 @@ export function ContentEditor({
             <button
               type="button"
               className="editor-menu-page-options"
+              // The canvas frame is inert while the editor is locked, so
+              // the panel's Done and its notice would be out of reach.
+              disabled={editorLocked}
               onClick={() => {
                 setEditorPanelOpen(true);
                 setMobileControlsOpen(false);

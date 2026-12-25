@@ -2235,7 +2235,8 @@
   cursor: pointer;
 }
 
-.editor-toolbar button:disabled {
+.editor-toolbar button:disabled,
+.editor-menu-page-options:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
