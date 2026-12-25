@@ -13,6 +13,7 @@ import {
   postLanguageView,
   postTextPath,
   postTextRefusals,
+  sentPostTranslations,
   withComposerPost,
   writePostText,
 } from "./post-composer-language";
@@ -132,5 +133,39 @@ describe("the texts the composer refuses on Save (#521)", () => {
 
   it("checks only the texts it is given", () => {
     expect(postTextRefusals([{ language: "fr", texts: {} }])).toEqual([]);
+  });
+});
+
+describe("a blank title or body in another language (#521)", () => {
+  const empty = createSerializedRichTextDocument(
+    JSON.stringify({ version: "1.0.0", type: "document", children: [{ type: "paragraph", children: [] }] }),
+  );
+  const titlePath = postTextPath(postId, "title");
+  const bodyPath = postTextPath(postId, "body");
+  const slugPath = postTextPath(postId, "slug");
+  // What the form holds after the Owner typed a French title and body, and
+  // erased both. The French web address is written.
+  const typed = {
+    fr: {
+      [titlePath]: { value: "  ", basis: "Tide notes" },
+      [bodyPath]: { value: JSON.parse(empty) as never, basis: post.body },
+      [slugPath]: { value: "notes-de-marees", basis: "tide-notes" },
+    },
+  };
+
+  it("counts as no translation when the draft had none when the form opened", () => {
+    expect(sentPostTranslations(typed, undefined, postId)).toEqual({
+      fr: { [slugPath]: { value: "notes-de-marees", basis: "tide-notes" } },
+    });
+  });
+
+  it("is kept, so the check refuses it, when the draft had a translation", () => {
+    const opened = {
+      fr: {
+        [titlePath]: { value: "Notes de marées", basis: "Tide notes" },
+        [bodyPath]: { value: post.body, basis: post.body },
+      },
+    };
+    expect(sentPostTranslations(typed, opened, postId)).toEqual(typed);
   });
 });

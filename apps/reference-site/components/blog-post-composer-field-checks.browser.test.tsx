@@ -197,6 +197,24 @@ describe("the blog form's checks on Save (#521)", () => {
     expect(describedText(keywords)).toContain(tooManyKeywords);
   });
 
+  it("sends the post with no French title when the Owner erases a French title the draft never had", async () => {
+    const { saves } = render();
+    await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    const title = page.getByRole("textbox", { name: "Title" });
+    await userEvent.fill(title, "Notes de marées");
+    await userEvent.fill(title, "");
+
+    await save();
+
+    expect(saves, "the save was sent").toHaveLength(1);
+    const { translations } = saves[0] as {
+      translations?: { edits: ReadonlyArray<{ path: string }> };
+    };
+    expect((translations?.edits ?? []).map(({ path }) => path)).not.toContain(`${postId}.title`);
+    // The field still shows what the Owner left in it.
+    expect(field("post-body-title").value).toBe("");
+  });
+
   it("refuses a title of only spaces on Save, and says why under the title", async () => {
     const { saves } = render();
     const title = page.getByRole("textbox", { name: "Title" });
