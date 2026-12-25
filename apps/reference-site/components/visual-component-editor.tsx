@@ -1526,13 +1526,14 @@ function SectionLanguageFrame({
  * the public page. They go away with the first section, and come back after
  * an Undo to an empty page.
  */
-function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSection(): void }) {
+function EditorCanvas({ disabled, onAddSection, notice }: { disabled: boolean; onAddSection(): void; notice?: ReactNode }) {
   const empty = useVisualPuck((state) => state.appState.data.content.length === 0);
   return (
     <div
       className="editor-canvas"
       aria-label={empty ? "Your page. It has no sections yet." : "Your page — click a section to edit it"}
     >
+      <CanvasNotice>{notice}</CanvasNotice>
       {empty ? (
         <div className="editor-empty-page">
           <p>This page has no sections yet.</p>
@@ -1544,6 +1545,28 @@ function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSect
       <Puck.Preview />
     </div>
   );
+}
+
+/**
+ * What needs the Owner, above the page on a phone (#550). The page in the
+ * frame moves down or up by the notice's height when it comes, goes or
+ * changes. The frame scrolls by the same height, so the text the Owner
+ * types in stays where it is on the screen.
+ */
+function CanvasNotice({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current!;
+    let height = box.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const moved = box.offsetHeight - height;
+      height += moved;
+      box.parentElement?.querySelector("iframe")?.contentWindow?.scrollBy({ top: moved, behavior: "instant" });
+    });
+    observer.observe(box, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} className="editor-save-notice">{children}</div>;
 }
 
 /**
@@ -2544,6 +2567,7 @@ export function VisualComponentEditor({
   conflictPaths = noMissingPaths,
   typing,
   workingDefinition,
+  notice,
 }: {
   definition: SiteDefinition;
   /**
@@ -2636,6 +2660,11 @@ export function VisualComponentEditor({
    * that "Duplicate" makes takes its texts from this draft (#506).
    */
   workingDefinition?: SiteDefinition;
+  /**
+   * What needs the Owner on a phone (#550). It is above the page while the
+   * panel sheet is closed, and under Done while the sheet is open.
+   */
+  notice?: ReactNode;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -2921,6 +2950,7 @@ export function VisualComponentEditor({
             <div className="editor-workbench">
               <EditorCanvas
                 disabled={disabled}
+                notice={panelOpen ? null : notice}
                 onAddSection={() => {
                   // On a phone the menu is in the panel sheet, so the sheet
                   // opens first, at the menu. Elsewhere the panel is docked.
@@ -2947,6 +2977,7 @@ export function VisualComponentEditor({
                 aria-label="Page settings and selected section"
               >
                 <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                <div className="editor-save-notice">{notice}</div>
                 <SelectedSectionActions
                   disabled={disabled}
                   protectedComponentIds={referencedPageComponentIds(

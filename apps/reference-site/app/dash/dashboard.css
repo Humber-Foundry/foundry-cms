@@ -3130,7 +3130,7 @@ button.check-translation-mark[aria-expanded="true"] {
 /* The sentence and the button on an empty page (#555), above the page. In
  * the editor stage the page has a fixed height, so it gives up the room the
  * sentence takes. */
-.editor-canvas:has(> .editor-empty-page) {
+.editor-canvas:has(> .editor-empty-page, > .editor-save-notice:not(:empty)) {
   display: flex;
   flex-direction: column;
 }
@@ -3146,6 +3146,28 @@ button.check-translation-mark[aria-expanded="true"] {
 
 .editor-empty-page p {
   margin: 0;
+}
+
+/* What needs the Owner, on a phone only (#550). It takes its own room above
+ * the page, under Done or first in Browse, and never floats, so it never
+ * covers the text the Owner types in. It takes at most 40% of the screen and
+ * scrolls inside, so every sentence in it can be read. */
+.editor-save-notice {
+  flex-shrink: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--dash-line);
+  background: var(--dash-warn-tint);
+  color: var(--dash-warn-ink);
+}
+
+.editor-save-notice:empty {
+  display: none;
+}
+
+.editor-save-notice p {
+  margin: 0 0 0.5rem;
 }
 
 /* The canvas is a tall scrollable viewport onto the real page, the way any
@@ -4054,12 +4076,18 @@ button.check-translation-mark[aria-expanded="true"] {
    * never covers it (#555). The button starts 0.6rem from the top and is at
    * least 2.5rem high, so it ends at about 3.1rem. 3.75rem leaves a gap below
    * it. */
-  .editor-empty-page {
+  .editor-empty-page,
+  .editor-canvas > .editor-save-notice {
     padding-top: 3.75rem;
   }
 
+  .editor-save-notice:not(:empty) + .editor-empty-page {
+    padding-top: 1rem;
+  }
+
   /* The save-state dot on the collapsed Menu button: green when saved, amber
-   * while there is unsaved or in-flight work. */
+   * while there is unsaved or in-flight work, red when the Owner must act
+   * (#550). */
   .editor-mobile-menu-status {
     width: 0.55rem;
     height: 0.55rem;
@@ -4068,10 +4096,14 @@ button.check-translation-mark[aria-expanded="true"] {
   }
 
   .editor-mobile-menu-status[data-status="dirty"],
-  .editor-mobile-menu-status[data-status="saving"],
-  .editor-mobile-menu-status[data-status="conflict"],
-  .editor-mobile-menu-status[data-status="stale"] {
+  .editor-mobile-menu-status[data-status="saving"] {
     background: #b8860b;
+  }
+
+  .editor-mobile-menu-status[data-status="conflict"],
+  .editor-mobile-menu-status[data-status="stale"],
+  .editor-mobile-menu-status[data-needs-owner] {
+    background: var(--dash-warn-ink);
   }
 
   .editor-immersive[data-mobile-controls-open="true"] .editor-mobile-menu,
@@ -4103,12 +4135,14 @@ button.check-translation-mark[aria-expanded="true"] {
     overflow-y: auto;
     background: var(--dash-surface);
     border-bottom: 1px solid var(--dash-line);
-    box-shadow: 0 14px 26px -14px rgb(16 24 29 / 50%);
     transform: translateY(-100%);
     transition: transform 0.18s ease;
   }
 
+  /* Only the open sheet has a shadow: a closed sheet's shadow showed as a
+   * grey line along the top of the screen (#550). */
   .editor-immersive[data-mobile-controls-open="true"] .editor-controls {
+    box-shadow: 0 14px 26px -14px rgb(16 24 29 / 50%);
     transform: translateY(0);
   }
 

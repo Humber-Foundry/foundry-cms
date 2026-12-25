@@ -329,11 +329,18 @@ export function ContentEditor({
   const latestPersistedRevision = useRef<LatestPersistedRevision>({
     current: state.persistedRevision,
   });
-  const [message, setMessage] = useState(
-    initialStale
+  // The message, and whether it needs the Owner: a refused or failed save,
+  // a conflict or a stale draft. It is one value, set in one call, so the
+  // two never differ. On a phone such a message is also on the screen (#550).
+  const [shownMessage, showMessage] = useState({
+    text: initialStale
       ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
       : "",
-  );
+    needsOwner: initialStale,
+  });
+  const message = shownMessage.text;
+  const setMessage = useCallback((text: string) => showMessage({ text, needsOwner: false }), []);
+  const setOwnerMessage = (text: string) => showMessage({ text, needsOwner: true });
   // Technical detail for the current message, shown behind "Technical
   // details" (ADR-0046 section 2). It belongs to one message only, so it
   // shows only while that message is the one on screen.
@@ -1612,7 +1619,7 @@ export function ContentEditor({
           baseRevision: sentFrom,
           errors: body.fields as Record<string, string>,
         });
-        setMessage(
+        setOwnerMessage(
           saveRefusalMessage(
             body.fields as Record<string, string>,
             draftAtStart,
@@ -1632,7 +1639,7 @@ export function ContentEditor({
       ) {
         persistence.discardAttempt();
         lockAfterRefusal({ baseRevision: sentFrom, conflict: "conflict" });
-        setMessage(
+        setOwnerMessage(
           "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.",
         );
         return;
@@ -1660,7 +1667,7 @@ export function ContentEditor({
           acknowledgedRevision,
         });
         onContentStale();
-        setMessage(
+        setOwnerMessage(
           acknowledgedRevision === undefined
             ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
             : `Revision ${acknowledgedRevision} was saved, but the current deployment cannot render it. Start a fresh workspace to recover those edits; the saved revision remains preserved.`,
@@ -1681,7 +1688,7 @@ export function ContentEditor({
         // Keeping it would re-send the same refused request for ever.
         persistence.discardAttempt();
         dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
-        setMessage("The save did not finish. Press Save to try again.");
+        setOwnerMessage("The save did not finish. Press Save to try again.");
         return;
       }
       if (!response.ok) {
@@ -1796,7 +1803,7 @@ export function ContentEditor({
         return;
       }
       dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
-      setMessage(
+      setOwnerMessage(
         "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.",
       );
     }
@@ -2656,7 +2663,9 @@ export function ContentEditor({
     </details>
   );
 
-  const workflowButtons = (
+  // Reload latest, Start a fresh draft and Save: the Menu sheet shows them,
+  // and so does the notice on a phone (#550).
+  const ownerButtons = (
     <>
       {state.status === "conflict" || state.status === "stale" ? (
         <button
@@ -2701,6 +2710,11 @@ export function ContentEditor({
           {state.status === "saving" ? "Saving…" : "Save"}
         </button>
       ) : null}
+    </>
+  );
+  const workflowButtons = (
+    <>
+      {ownerButtons}
       {state.status === "stale" ? null : (
         <button
           type="button"
@@ -2767,6 +2781,18 @@ export function ContentEditor({
       {refusalSentence(entry)}
     </p>
   ));
+
+  // On a phone the Menu sheet is closed most of the time. So what needs the
+  // Owner is also on the screen, with its button: above the page, in the
+  // panel sheet, or first in Browse (#550). It is not a live region: the
+  // status line in the Menu sheet reads each message once.
+  const ownerNotice = onPhone && (shownMessage.needsOwner || refusalsOffScreen.length > 0) ? (
+    <>
+      {shownMessage.needsOwner ? <p>{message}</p> : null}
+      {refusalsOffScreen.map((entry) => <p key={entry.key}>{refusalSentence(entry)}</p>)}
+      {ownerButtons}
+    </>
+  ) : null;
 
   const notesNode =
     publicationNote !== "" ||
@@ -3234,6 +3260,7 @@ export function ContentEditor({
         <span
           className="editor-mobile-menu-status"
           data-status={state.status}
+          data-needs-owner={shownMessage.needsOwner ? "" : undefined}
           aria-hidden="true"
         />
       </button>
@@ -3341,6 +3368,7 @@ export function ContentEditor({
           onClickCapture={(event) => browseNavigation(event)}
           onAuxClickCapture={(event) => browseNavigation(event)}
         >
+          <div className="editor-save-notice">{ownerNotice}</div>
           <SiteRenderer
             definition={languageView.definition}
             page={viewPage}
@@ -3398,6 +3426,7 @@ export function ContentEditor({
             onValidationChange={updateVisualRichTextValidation}
             panelOpen={editorPanelOpen}
             onPanelOpenChange={setEditorPanelOpen}
+            notice={ownerNotice}
             panelWhenEmpty={
               <>
                 {editorBodyNode}
