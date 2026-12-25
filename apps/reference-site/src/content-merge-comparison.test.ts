@@ -31,7 +31,9 @@ import {
  * The old/new comparison for the content merge walk (ADR-0076). The walk
  * adds no rule, so for every case the reducer's merge of another tab's save
  * gives the same editor state as the merge before the walk, which
- * `test-support/content-merge-reference.ts` keeps without a change. The
+ * `test-support/content-merge-reference.ts` keeps. Only its imports
+ * changed: it calls the shared `withSiteHiddenLanguages`, as the editor's
+ * browser recovery did before. The
  * state holds the merged draft, every Undo and Redo step, the notice, the
  * conflicts and the left-out values. When the old merge throws, the walk
  * throws the same error.

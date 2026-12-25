@@ -28,8 +28,10 @@ import { referenceExternalRevision } from "./test-support/content-merge-referenc
  * then 30 pages with 100 steps. Each has two histories: text edits only, and
  * every step a web address edit. For each case it prints one row at once:
  *
- * - one merge with the walk, and with the old merge, and the walk time for
- *   one step;
+ * - one merge with the walk, and with the old merge, and the walk time
+ *   divided by the number of steps. That number also holds the merge of the
+ *   Owner's draft and its final check, so for few steps it is more than the
+ *   cost of one step;
  * - `definitionsAreEqual` for every step, as `rebaseSteps` calls it;
  * - one compare of the incoming draft with the stored draft by value, page
  *   by page and section by section, by id. The walk does not do this yet;
@@ -163,7 +165,7 @@ describe.skipIf(!measure)("content merge timing (a report, not a gate)", () => {
     console.info(
       [
         `Budget ${budgetMs} ms. The number in brackets is the number of runs.`,
-        "| Pages | Steps | History | Merge, walk | Walk, one step | Merge, old |" +
+        "| Pages | Steps | History | Merge, walk | Walk ÷ steps | Merge, old |" +
           " definitionsAreEqual, all steps | Value compare, once | Build state |",
         "|---|---|---|---|---|---|---|---|---|",
       ].join("\n"),

@@ -84,6 +84,7 @@ export type ContentMergeLeftOut = Readonly<{
   reason: string;
 }>;
 
+/** The result of one merge: the conflicts, the merged draft and the left-out values. */
 export type ContentMerge = Readonly<{
   conflicts: ContentMergeConflicts;
   definition: SiteDefinition;

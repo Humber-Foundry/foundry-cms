@@ -42,7 +42,7 @@ whose place is gone), #543 (sections that fail the final check) and #547
    imports no registry and no editor state, so the server can call it too.
    `contentMergeConflicts` gives the conflicts alone, and `mergeContentStep`
    merges one Undo or Redo step.
-2. **Parts.** Each draft is read once as a table of parts: the structure of
+2. **Parts.** Each kind of part is compared as a table: the structure of
    each page by page id, each default-language field by path, and each
    translation by language and path. A translation's text and its basis are
    one value (#300, #391). A section's hidden languages are merged language
@@ -63,7 +63,10 @@ whose place is gone), #543 (sections that fail the final check) and #547
    the results of the merge before it. A generated old/new comparison in the
    reference site proves it for every case: every pair of the #525 general
    check, moved sections, hidden languages, translations with a basis, Undo
-   and Redo steps, a running save, and a second merge. The old merge stays
+   and Redo steps, a running save, and a second merge. `npm test` runs a
+   default set, in which every kind of Owner change and every save runs at
+   least once. The full set runs with `MERGE_COMPARISON=full`, once on the
+   last head before each pull request of the plan. The old merge stays
    in `apps/reference-site/src/test-support/content-merge-reference.ts` as
    the reference until the last pull request of the plan removes it.
 5. **The order of the later changes.** Each one is a pull request of its
