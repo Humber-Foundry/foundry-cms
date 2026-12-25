@@ -4306,14 +4306,25 @@ button.check-translation-mark[aria-expanded="true"] {
     transition: transform 0.2s ease, visibility 0s;
   }
 
+  /* The top of the sheet: Done and the notice stay at the top while the
+   * sheet scrolls (#550). In the sheet, the notice scrolls inside a smaller
+   * height, so the field with the caret has room when the keyboard is open. */
+  .editor-side-top {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .editor-side-top > .editor-save-notice {
+    max-height: 30vh;
+  }
+
   /* The sheet's grab handle and Done button. */
   .editor-side-handle {
     display: flex;
     align-items: center;
     justify-content: center;
-    position: sticky;
-    top: 0;
-    z-index: 1;
+    position: relative;
     padding: 0.9rem 1rem 0.6rem;
     background: var(--dash-surface);
     border-bottom: 1px solid var(--dash-line);

@@ -2526,6 +2526,31 @@ function PanelFields() {
 }
 
 /**
+ * The top of the panel sheet on a phone: Done and the notice (#550). It stays
+ * at the top of the sheet while the sheet scrolls. The sheet keeps the field
+ * with the caret below it: when the top's height changes, the sheet's scroll
+ * padding takes the new height, and the field with the caret scrolls into
+ * view under it. With no field focused, the sheet does not scroll.
+ */
+function PanelSheetTop({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const top = ref.current!;
+    const panel = top.parentElement!;
+    const observer = new ResizeObserver(() => {
+      const phone = window.matchMedia("(max-width: 760px)").matches;
+      panel.style.scrollPaddingTop = phone ? `${top.offsetHeight}px` : "";
+      const field = document.activeElement;
+      if (!phone || !(field instanceof HTMLElement) || !panel.contains(field) || top.contains(field)) return;
+      field.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+    observer.observe(top, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} className="editor-side-top">{children}</div>;
+}
+
+/**
  * The sheet's header on a phone: a grab handle and a Done button. Done clears
  * the selection and closes the sheet, so the canvas returns to the plain site
  * and the whole screen is the page again.
@@ -2986,8 +3011,10 @@ export function VisualComponentEditor({
                 className="editor-side"
                 aria-label="Page settings and selected section"
               >
-                <PanelSheetHeader onClose={() => setPanelOpen(false)} />
-                <div className="editor-save-notice">{notice}</div>
+                <PanelSheetTop>
+                  <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                  <div className="editor-save-notice">{notice}</div>
+                </PanelSheetTop>
                 <SelectedSectionActions
                   disabled={disabled}
                   protectedComponentIds={referencedPageComponentIds(

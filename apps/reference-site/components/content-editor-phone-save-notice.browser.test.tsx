@@ -44,6 +44,8 @@ import "@puckeditor/core/no-external.css";
  *   would cover the notice, and its Done would not answer.
  * - A notice ends when the draft is saved by any path. In Browse, the
  *   notice starts below Menu.
+ * - In the open panel, Done and the notice stay at the top while the panel
+ *   scrolls, and the field with the caret stays in view under them.
  */
 
 const refusedSentence = "Review the highlighted fields.";
@@ -172,7 +174,7 @@ async function settled(read: () => number): Promise<number> {
   return last;
 }
 
-/** Every notice element. The editor always has one, also when it is empty. */
+/** Every notice element. The editor always has one, also when the notice is empty. */
 function noticesOf(host: HTMLElement): HTMLElement[] {
   const notices = [...host.querySelectorAll<HTMLElement>(".editor-save-notice")];
   expect(notices.length, "the notice elements").toBeGreaterThan(0);
@@ -202,12 +204,58 @@ async function openPanel(host: HTMLElement): Promise<void> {
 }
 
 function pageGroup(host: HTMLElement): HTMLElement {
+  return groupNamed(host, "Page");
+}
+
+function groupNamed(host: HTMLElement, name: string): HTMLElement {
   const group = [...host.querySelectorAll<HTMLElement>(".editor-group")].find(
-    (candidate) => candidate.querySelector(".editor-group-name")?.textContent === "Page",
+    (candidate) => candidate.querySelector(".editor-group-name")?.textContent === name,
   );
-  if (group === undefined) throw new Error("no Page group");
+  if (group === undefined) throw new Error(`no ${name} group`);
   return group;
 }
+
+/**
+ * Opens the panel with every group open and puts the caret at the end of the
+ * field at `path`. "foot": the panel is scrolled down until the field is at
+ * its foot. "under Done": the field is directly under Done.
+ */
+async function caretInPanel(host: HTMLElement, path: string, place: "foot" | "under Done") {
+  await openPanel(host);
+  for (const name of ["Page", "Navigation", "Footer", "SEO"]) {
+    if (groupNamed(host, name).dataset.open !== "true") {
+      await userEvent.click(one(groupNamed(host, name), ".editor-group-toggle"));
+    }
+  }
+  const fieldAt = () =>
+    inField<HTMLInputElement>(host, path, "input") ?? inField<HTMLTextAreaElement>(host, path, "textarea");
+  await waitFor(() => fieldAt() !== null, `the field ${path}`);
+  const field = fieldAt()!;
+  const panel = one(host, ".editor-stage .editor-side");
+  if (place === "foot") {
+    field.scrollIntoView({ block: "end", behavior: "instant" });
+    expect(panel.scrollTop, "the panel is scrolled down").toBeGreaterThan(0);
+  } else {
+    const under = one(host, ".editor-side-handle").getBoundingClientRect().bottom;
+    panel.scrollTop += field.getBoundingClientRect().top - under;
+  }
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(field.value.length, field.value.length);
+  return field;
+}
+
+/** Whether all of `field` is inside the open panel, and Done and the notice do not cover it. */
+function fieldClear(host: HTMLElement, field: HTMLElement): boolean {
+  const box = field.getBoundingClientRect();
+  const sheet = one(host, ".editor-stage .editor-side").getBoundingClientRect();
+  if (box.top < sheet.top || box.bottom > Math.min(sheet.bottom, window.innerHeight)) return false;
+  return [...host.querySelectorAll(".editor-side-handle, .editor-side .editor-save-notice")].every((element) => {
+    const over = element.getBoundingClientRect();
+    return over.height === 0 || over.bottom <= box.top || over.top >= box.bottom;
+  });
+}
+
+const failedSave = () => Promise.reject(new TypeError("Failed to fetch"));
 
 beforeEach(async () => {
   await page.viewport(375, 800);
@@ -304,9 +352,10 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     field.scrollIntoView({ block: "center", behavior: "instant" });
     await waitFor(() => onScreen(field), "the refused field on screen");
 
-    const notice = host.querySelector(".editor-side > .editor-save-notice")?.getBoundingClientRect();
+    const notice = host.querySelector(".editor-side .editor-save-notice")?.getBoundingClientRect();
+    expect(notice, "the notice in the panel").not.toBeUndefined();
     const box = field.getBoundingClientRect();
-    const covered = notice !== undefined && box.bottom > notice.top && box.top < notice.bottom;
+    const covered = box.bottom > notice!.top && box.top < notice!.bottom;
     expect(covered, "the notice covers the field").toBe(false);
     expect(document.activeElement).toBe(field);
     await clearContentEditorOutbox(workspaceId);
@@ -666,6 +715,68 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     expect(lines.getClientRects()[0]!.top, "the first line's top").toBeGreaterThanOrEqual(
       one(host, ".editor-mobile-menu").getBoundingClientRect().bottom,
     );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it.each([800, 450])(
+    "shows a failed save under Done while the caret is in a field at the foot of the scrolled panel, at 375 x %i",
+    async (height) => {
+      await page.viewport(375, height);
+      const workspaceId = `workspace_phone_notice_panel_foot_${height}`;
+      const { host } = await editHome(workspaceId);
+      const field = await caretInPanel(host, `${homeId}.seo.description`, "foot");
+      answerNextSave(failedSave);
+      await userEvent.keyboard(" ok");
+      await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+      await settled(() => field.getBoundingClientRect().top);
+
+      const sentence = seen(host, failedSentence);
+      expect(sentence, "the sentence is on screen").toBeDefined();
+      expect(sentence!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        one(host, ".editor-side-done").getBoundingClientRect().bottom,
+      );
+      expect(seenButton(host, "Save"), "its button is on screen").toBeDefined();
+      expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
+      expect(document.activeElement).toBe(field);
+      await clearContentEditorOutbox(workspaceId);
+    },
+  );
+
+  // A guard: a field directly under Done stays clear when the notice comes.
+  it.each([800, 450])("keeps a field directly under Done clear when a failed save's notice comes, at 375 x %i", async (height) => {
+    await page.viewport(375, height);
+    const workspaceId = `workspace_phone_notice_panel_top_${height}`;
+    const { host } = await editHome(workspaceId);
+    const field = await caretInPanel(host, homeTitle, "under Done");
+    answerNextSave(failedSave);
+    await userEvent.keyboard(" ok");
+    await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+    await settled(() => field.getBoundingClientRect().top);
+
+    expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
+    expect(document.activeElement).toBe(field);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // A guard: when a save then works, the notice goes and the field with the
+  // caret stays in view.
+  it.each([800, 450])("keeps the field with the caret in view when the notice goes after a save that works, at 375 x %i", async (height) => {
+    await page.viewport(375, height);
+    const workspaceId = `workspace_phone_notice_panel_saved_${height}`;
+    const { host } = await editHome(workspaceId);
+    const field = await caretInPanel(host, `${homeId}.seo.description`, "foot");
+    answerNextSave(failedSave);
+    await userEvent.keyboard(" ok");
+    await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+
+    // The next save goes to the route, and it works.
+    await userEvent.keyboard("!");
+    await waitFor(() => editorStatus(host) === "saved", "the save that works");
+    await settled(() => field.getBoundingClientRect().top);
+
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
+    expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
+    expect(document.activeElement).toBe(field);
     await clearContentEditorOutbox(workspaceId);
   });
 });
