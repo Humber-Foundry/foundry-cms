@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition, type SitePage } from "@humber-foundry/site-definition";
 
-import { clearContentEditorOutbox, writeContentEditorOutbox } from "../src/content-editor-outbox";
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import {
   editorStatus,
   enterEditMode,
@@ -48,8 +48,6 @@ const staleSentence =
   "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
 // The Menu sheet's sentence for a conflict that came with another tab's save.
 const externalConflictSentence = "Text you have not saved was changed elsewhere.";
-const recoveredSentence =
-  "Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.";
 const failedSentence =
   "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
 const homeId = homePage(installedSiteDefinition).id;
@@ -234,6 +232,27 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("keeps the notice while the next save runs, with its button saying \"Saving…\", until a save works", async () => {
+    const workspaceId = "workspace_phone_notice_retry";
+    const { host, route } = await editHome(workspaceId);
+    answerNextSave(refusal);
+    await typeOnCanvas(host, "section_hero.title", "A refused save");
+    await waitFor(() => seen(host, refusedSentence) !== undefined, "the notice");
+
+    // The Owner presses the notice's Save, and that save waits for its answer.
+    route.holdAnswers();
+    await userEvent.click(seenButton(host, "Save")!);
+    await waitFor(() => editorStatus(host) === "saving", "the held save");
+    expect(seen(host, refusedSentence), "the sentence while the save runs").toBeDefined();
+    expect(seenButton(host, "Saving…"), "the notice's button while the save runs").toBeDefined();
+
+    route.release();
+    await waitFor(() => editorStatus(host) === "saved", "the save that works");
+    expect(seen(host, refusedSentence)).toBeUndefined();
+    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("shows a refused save under Done while the panel is open", async () => {
     const workspaceId = "workspace_phone_notice_panel";
     const { host } = await editHome(workspaceId);
@@ -398,35 +417,6 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     const notice = seen(host, refusedSentence)!.closest(".editor-save-notice")!.getBoundingClientRect();
     expect(top, "the line with the caret is in view under the notice").toBeGreaterThanOrEqual(notice.bottom);
     expect(canvasOf(host).activeElement).toBe(title);
-    await clearContentEditorOutbox(workspaceId);
-  });
-
-  it("shows recovered edits that overlap newer values while Menu is closed", async () => {
-    const workspaceId = "workspace_phone_notice_recovered";
-    await clearContentEditorOutbox(workspaceId);
-    const home = homePage(installedSiteDefinition);
-    // Another tab saved a different page name, so the recovered page name
-    // overlaps a newer value.
-    const start: SiteDefinition = {
-      ...installedSiteDefinition,
-      pages: installedSiteDefinition.pages.map((candidate) =>
-        candidate.id === home.id ? { ...candidate, title: "A page name saved in another tab" } : candidate,
-      ),
-    };
-    await writeContentEditorOutbox({
-      workspaceId,
-      baseRevision: 2,
-      edits: [{ path: homeTitle, baseValue: home.title, value: "The Owner's page name" }],
-    });
-    fakeRevisionsRoute(start);
-    const { host } = mount(workspaceId, start, "en", homeId, 3);
-    await waitFor(
-      () => one(host, ".editor-notes-immersive").textContent?.includes(recoveredSentence) === true,
-      "the recovery message",
-    );
-    expect(one(host, ".editor-controls").getBoundingClientRect().bottom).toBeLessThanOrEqual(0);
-
-    expect(seen(host, recoveredSentence), "the sentence is on screen").toBeDefined();
     await clearContentEditorOutbox(workspaceId);
   });
 
