@@ -478,6 +478,16 @@ function focusStayedOn(button: HTMLElement): boolean {
   );
 }
 
+/** The page's missing French texts, in the field list's order. */
+function missingFrenchInOrder(site: SiteDefinition): string[] {
+  return pageTranslationTexts(
+    site,
+    editorLanguageView(site, "fr", registry),
+    homePage(site).id,
+    registry,
+  ).missing;
+}
+
 /**
  * Presses "Next missing text" once for each missing text in the field list's
  * order, up to and with `fieldPath`. Each press waits until that text is
@@ -488,12 +498,7 @@ async function walkTo(
   site: SiteDefinition,
   fieldPath: string,
 ): Promise<void> {
-  const order = pageTranslationTexts(
-    site,
-    editorLanguageView(site, "fr", registry),
-    homePage(site).id,
-    registry,
-  ).missing;
+  const order = missingFrenchInOrder(site);
   const stop = order.indexOf(fieldPath);
   expect(stop, `${fieldPath} in the missing texts`).toBeGreaterThanOrEqual(0);
   const next = buttonNamed(host, "Next missing text →")!;
@@ -765,8 +770,35 @@ describe("editing a two-language site (#299)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("marks every missing text, rich-text body and panel fields too, and shows each with 'Next missing text'", async () => {
-    const workspaceId = "workspace_languages_every_missing";
+  // The call-to-action body is rich text. The action labels and the service
+  // and metric texts are only in the side panel: in the page's field list,
+  // which has a card for each section.
+  const walkRichTextBody = "section_contact.body";
+  const walkPanelField = "action_email.label";
+
+  /**
+   * The page's missing French texts in the field list's order, and the same
+   * list cut at its middle. Each of the two walk tests below walks one half
+   * with the browser slowed ten times, so that neither test runs close to
+   * its time limit on a slow machine (#537). The cut follows the list, so a
+   * text added to the page goes into one of the halves.
+   */
+  function missingTextHalves(site: SiteDefinition) {
+    const missingInOrder = missingFrenchInOrder(site);
+    const cut = Math.ceil(missingInOrder.length / 2);
+    return {
+      missingInOrder,
+      firstHalf: missingInOrder.slice(0, cut),
+      secondHalf: missingInOrder.slice(cut),
+    };
+  }
+
+  /**
+   * Mounts the editor in French for a walk with "Next missing text", and
+   * checks the two halves against the full list of missing texts and the
+   * count the page shows.
+   */
+  async function mountMissingTextWalk(workspaceId: string) {
     await clearContentEditorOutbox(workspaceId);
     const route = fakeRevisionsRoute(twoLanguageSite());
     const { host } = mount(workspaceId, twoLanguageSite(), { language: "fr" });
@@ -777,31 +809,46 @@ describe("editing a two-language site (#299)", () => {
     );
 
     const site = twoLanguageSite();
-    const missingInOrder = pageTranslationTexts(
-      site,
-      editorLanguageView(site, "fr", registry),
-      homePage(site).id,
-      registry,
-    ).missing;
-    // The call-to-action body is rich text. The action labels and the
-    // service and metric texts are only in the side panel: in the page's
-    // field list, which has a card for each section.
-    const body = "section_contact.body";
-    const panelField = "action_email.label";
-    expect(missingInOrder).toContain(body);
-    expect(missingInOrder).toContain(panelField);
+    const { missingInOrder, firstHalf, secondHalf } = missingTextHalves(site);
+    expect(missingInOrder).toContain(walkRichTextBody);
+    expect(missingInOrder).toContain(walkPanelField);
     expect(missingInOrder).toContain("action_start.label");
     expect(missingInOrder).toContain("service_shape.title");
+    // Together the two halves are the full list, in order, and neither is
+    // empty.
+    expect([...firstHalf, ...secondHalf]).toEqual(missingInOrder);
+    expect(secondHalf.length).toBeGreaterThan(0);
+    // The full list is the list the page counts.
+    await waitFor(
+      () =>
+        host.querySelector(".language-strip-count")?.textContent ===
+        `${missingInOrder.length} texts need French on this page`,
+      "the count of the missing texts",
+    );
 
     const next = buttonNamed(host, "Next missing text →")!;
     expect(next).toBeDefined();
+    return { host, route, site, next, firstHalf, secondHalf };
+  }
+
+  /**
+   * Slows the browser ten times, then presses "Next missing text" once for
+   * each of `fieldPaths` in turn and checks that each is shown and marked.
+   * For the rich-text body and the panel field it presses "Same in French".
+   */
+  async function walkMissingTextsSlowed(
+    host: HTMLElement,
+    route: ReturnType<typeof fakeRevisionsRoute>,
+    next: HTMLButtonElement,
+    fieldPaths: ReadonlyArray<string>,
+  ): Promise<void> {
     // A slow device draws the side panel late. "Next missing text" must
     // still select the place of each text, scroll it into view and mark it,
     // so the walk runs with the browser slowed ten times. The button gets a
     // plain DOM click: a Playwright click takes a quarter of a second to
     // return, which gives a slow panel time to draw.
     await cdp().send("Emulation.setCPUThrottlingRate", { rate: 10 });
-    for (const fieldPath of missingInOrder) {
+    for (const fieldPath of fieldPaths) {
       next.focus();
       next.click();
       await waitFor(
@@ -833,9 +880,9 @@ describe("editing a two-language site (#299)", () => {
         () => buttonNamed(host, "Same in French") !== undefined,
         `'Same in French' for ${fieldPath}`,
       );
-      if (fieldPath === body || fieldPath === panelField) {
+      if (fieldPath === walkRichTextBody || fieldPath === walkPanelField) {
         await page.screenshot({
-          path: `${evidence}/${fieldPath === body ? "05-rich-text" : "06-panel-field"}-needs-french.png`,
+          path: `${evidence}/${fieldPath === walkRichTextBody ? "05-rich-text" : "06-panel-field"}-needs-french.png`,
         });
         // "Same in French" stores the English text as the French.
         await userEvent.click(buttonNamed(host, "Same in French")!);
@@ -847,24 +894,55 @@ describe("editing a two-language site (#299)", () => {
         );
       }
     }
+  }
 
-    const englishBody = homePage(site).sections.find(
+  /**
+   * The checks at the end of a walk. "Same in French" stored the English
+   * text as the French of the rich-text body and the panel field when the
+   * walk visited them, and the walk stored no French for them otherwise.
+   * The English text did not change.
+   */
+  function expectSameInFrenchStoredForWalked(
+    route: ReturnType<typeof fakeRevisionsRoute>,
+    site: SiteDefinition,
+    walked: ReadonlyArray<string>,
+  ): void {
+    const contact = homePage(site).sections.find(
       ({ id }) => id === "section_contact",
     );
-    if (englishBody?.type !== "callToAction") {
+    if (contact?.type !== "callToAction") {
       throw new Error("expected_call_to_action_fixture");
     }
-    expect(findTranslation(route.stored(), "fr", body, registry)?.value).toEqual(
-      englishBody.body,
-    );
     expect(
-      findTranslation(route.stored(), "fr", panelField, registry)?.value,
-    ).toBe(englishBody.action.label);
-    // The English text did not change.
+      findTranslation(route.stored(), "fr", walkRichTextBody, registry)?.value,
+    ).toEqual(walked.includes(walkRichTextBody) ? contact.body : undefined);
+    expect(
+      findTranslation(route.stored(), "fr", walkPanelField, registry)?.value,
+    ).toBe(walked.includes(walkPanelField) ? contact.action.label : undefined);
     expect(homePage(route.stored()).sections).toEqual(homePage(site).sections);
+  }
+
+  // The two walk tests below each visit about half of the page's missing
+  // texts with the browser slowed ten times. Each needs more than the
+  // default 15 seconds.
+  it("marks each missing text of the first half of the page's list, and shows each with 'Next missing text'", async () => {
+    const workspaceId = "workspace_languages_every_missing_first";
+    const { host, route, site, next, firstHalf } =
+      await mountMissingTextWalk(workspaceId);
+    await walkMissingTextsSlowed(host, route, next, firstHalf);
+    expectSameInFrenchStoredForWalked(route, site, firstHalf);
     await clearContentEditorOutbox(workspaceId);
-    // This test visits each of the page's 43 missing texts in turn, so it
-    // needs more than the default 15 seconds.
+  }, 60_000);
+
+  it("marks each missing text of the second half of the page's list, and shows each with 'Next missing text'", async () => {
+    const workspaceId = "workspace_languages_every_missing_second";
+    const { host, route, site, next, firstHalf, secondHalf } =
+      await mountMissingTextWalk(workspaceId);
+    // The first half at full speed. The first test checks it slowed.
+    await walkTo(host, site, firstHalf[firstHalf.length - 1]!);
+    await walkMissingTextsSlowed(host, route, next, secondHalf);
+    expectSameInFrenchStoredForWalked(route, site, secondHalf);
+    await clearContentEditorOutbox(workspaceId);
   }, 60_000);
 
   it("stops 'Next missing text' when the owner clicks another text and types, so the caret, the text and the selection stay theirs", async () => {
