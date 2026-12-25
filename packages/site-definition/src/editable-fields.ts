@@ -172,7 +172,8 @@ function textRefusal(
  * Why the `basis` an edit carries is refused, or `null` when it is accepted
  * or absent. A basis is accepted only on a translation edit. It is checked
  * as the field's own text is checked (`textRefusal`), and the final schema
- * check reads it in the place of the text (`withBasesAsTexts`).
+ * check reads it in the place of the text (`withBasesAsTexts`). The final
+ * check does not read the basis of a web address (`isWebAddressPath`).
  */
 function basisRefusal(
   definition: SiteDefinition,

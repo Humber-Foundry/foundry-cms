@@ -40,7 +40,8 @@ is out of date. `basis` is optional, in place at schema 1.8.0.**
 `translationBasisRefusal` in `editable-fields.ts` is the one check of a
 basis. A basis must pass the checks the field makes on its own text
 (`textRefusal`), and the definition must still pass the final schema check
-with the basis written as the translation's text. The save, load, upgrade,
+with the basis written as the translation's text. A web address is the one
+exception: see below. The save, load, upgrade,
 restore and recovery all use it. There is no second copy of the field
 limits.
 

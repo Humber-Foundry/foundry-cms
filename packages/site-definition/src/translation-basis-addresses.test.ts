@@ -74,15 +74,15 @@ function post(id: BlogPostId, slug: string): BlogPost {
   } as BlogPost;
 }
 
-type Owner = Readonly<{ slug: string; french?: Translation }>;
+type AddressHolder = Readonly<{ slug: string; french?: Translation }>;
 
 /**
  * The reference site with two pages (`page_a`, `page_b`) and two posts
  * (`postA`, `postB`), each with an optional stored French address.
  */
 function site(
-  pages: Readonly<{ a: Owner; b: Owner }>,
-  posts: Readonly<{ a: Owner; b: Owner }> = { a: { slug: "post-a" }, b: { slug: "post-b" } },
+  pages: Readonly<{ a: AddressHolder; b: AddressHolder }>,
+  posts: Readonly<{ a: AddressHolder; b: AddressHolder }> = { a: { slug: "post-a" }, b: { slug: "post-b" } },
   languages: Languages = englishAndFrench,
 ): SiteDefinition {
   let definition: SiteDefinition = {
@@ -98,34 +98,34 @@ function site(
       posts: [post(postA, posts.a.slug), post(postB, posts.b.slug)],
     },
   };
-  for (const [path, owner] of [
+  for (const [path, holder] of [
     ["page_a.slug", pages.a],
     ["page_b.slug", pages.b],
     [`${postA}.slug`, posts.a],
     [`${postB}.slug`, posts.b],
   ] as const) {
-    if (owner.french !== undefined) {
-      definition = setTranslationEntry(definition, "fr", path, owner.french);
+    if (holder.french !== undefined) {
+      definition = setTranslationEntry(definition, "fr", path, holder.french);
     }
   }
   expect(isDefinition(definition)).toBe(true);
   return definition;
 }
 
-const pageAddresses = "page_a.slug";
-const postAddresses = `${postA}.slug`;
+const pageAddressPath = "page_a.slug";
+const postAddressPath = `${postA}.slug`;
 
 /**
- * The page or post version of one site: owner A, then owner B. The other
+ * The page or post version of one site: page or post A, then B. The other
  * kind keeps addresses that do not clash.
  */
 function siteFor(
   path: string,
-  a: Owner,
-  b: Owner,
+  a: AddressHolder,
+  b: AddressHolder,
   languages: Languages = englishAndFrench,
 ): SiteDefinition {
-  return path === pageAddresses
+  return path === pageAddressPath
     ? site({ a, b }, undefined, languages)
     : site({ a: { slug: "page-a" }, b: { slug: "page-b" } }, { a, b }, languages);
 }
@@ -169,8 +169,8 @@ function savedSequence(path: string) {
 }
 
 describe.each([
-  ["a page", pageAddresses],
-  ["a blog post", postAddresses],
+  ["a page", pageAddressPath],
+  ["a blog post", postAddressPath],
 ])("the basis of %s web address (#557)", (_kind, path) => {
   it("is saved when it equals another French address", () => {
     const result = savedSequence(path);
@@ -247,18 +247,18 @@ describe("a page address basis that a language uses (#557)", () => {
       },
     );
     const french = updateEditableSiteField(persisted, {
-      path: pageAddresses,
+      path: pageAddressPath,
       value: "nouvelles",
       language: "fr",
     });
     expect(french).not.toBeNull();
     const working = updateEditableSiteField(french!, {
-      path: pageAddresses,
+      path: pageAddressPath,
       value: "gamma",
     });
     expect(working).not.toBeNull();
     const edits: SiteDefinitionEdit[] = [
-      { path: pageAddresses, value: "gamma" },
+      { path: pageAddressPath, value: "gamma" },
       ...translationSaveChanges(persisted, working!, undefined).edits,
     ];
     expect(edits).toContainEqual(
@@ -280,7 +280,7 @@ describe("a page address basis that a language uses (#557)", () => {
       { default: "en", available: ["en", "fr", "de"], addressMode: "prefixed" },
     );
     const edit: SiteDefinitionEdit = {
-      path: pageAddresses,
+      path: pageAddressPath,
       value: "allemande",
       language: "fr",
       basis: "de",
@@ -309,8 +309,8 @@ function basisAnswers(path: string, basis: string) {
 
 describe("a web address basis that breaks the field's own rules (#557)", () => {
   for (const [kind, path] of [
-    ["page", pageAddresses],
-    ["post", postAddresses],
+    ["page", pageAddressPath],
+    ["post", postAddressPath],
   ] as const) {
     for (const basis of ["Bad Slug", "a-".repeat(60) + "a", "-alpha"]) {
       it(`is refused and taken out for a ${kind}: ${JSON.stringify(basis.slice(0, 20))}`, () => {
@@ -324,7 +324,7 @@ describe("a web address basis that breaks the field's own rules (#557)", () => {
   }
 
   it("is refused and taken out for a page when it is a reserved word", () => {
-    const answers = basisAnswers(pageAddresses, "api");
+    const answers = basisAnswers(pageAddressPath, "api");
 
     expect(answers.saved).toBe(false);
     expect(answers.fieldRefusal).not.toBeNull();
@@ -332,7 +332,7 @@ describe("a web address basis that breaks the field's own rules (#557)", () => {
   });
 
   it("is refused and taken out for a post when it has spaces outside it", () => {
-    const answers = basisAnswers(postAddresses, " old-post ");
+    const answers = basisAnswers(postAddressPath, " old-post ");
 
     expect(answers.saved).toBe(false);
     expect(answers.fieldRefusal).not.toBeNull();
@@ -340,7 +340,7 @@ describe("a web address basis that breaks the field's own rules (#557)", () => {
   });
 
   it("keeps a page basis with spaces outside it, as before: the page address is trimmed", () => {
-    const answers = basisAnswers(pageAddresses, " old-page ");
+    const answers = basisAnswers(pageAddressPath, " old-page ");
 
     expect(answers.saved).toBe(true);
     expect(answers.fieldRefusal).toBeNull();
