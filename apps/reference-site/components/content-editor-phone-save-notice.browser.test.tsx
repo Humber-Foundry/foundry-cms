@@ -839,12 +839,6 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
       );
       const fieldTop = field.getBoundingClientRect().top;
       const scrollBefore = panel.scrollTop;
-      if (line === "first") {
-        const sheetTop = one<HTMLElement>(host, ".editor-side-top");
-        console.log(
-          `TEMP top height ${sheetTop.getBoundingClientRect().height}, offsetHeight ${sheetTop.offsetHeight}, scrollPaddingTop ${getComputedStyle(panel).scrollPaddingTop}`,
-        );
-      }
 
       // One real key. Its save waits, so the notice stays.
       route.holdAnswers();
