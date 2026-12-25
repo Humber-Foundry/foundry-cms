@@ -4081,6 +4081,8 @@ button.check-translation-mark[aria-expanded="true"] {
     padding-top: 3.75rem;
   }
 
+  /* With the notice above it, the empty page's sentence is already below the
+   * Menu button, so it needs only a small gap (#550). */
   .visual-component-editor:has(> .editor-save-notice:not(:empty)) .editor-empty-page {
     padding-top: 1rem;
   }

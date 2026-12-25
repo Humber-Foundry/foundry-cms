@@ -101,7 +101,7 @@ function canvasText(host: HTMLElement, fieldPath: string): HTMLElement {
   return one(canvasOf(host).body, `[data-field-path="${fieldPath}"][data-inline-edit]`);
 }
 
-/** Types into a canvas text the way the owner does: the value commits on blur. */
+/** Types into a canvas text the way the Owner does: the value commits on blur. */
 async function typeOnCanvas(host: HTMLElement, fieldPath: string, next: string): Promise<void> {
   const target = canvasText(host, fieldPath);
   target.focus();
@@ -416,7 +416,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await writeContentEditorOutbox({
       workspaceId,
       baseRevision: 2,
-      edits: [{ path: homeTitle, baseValue: home.title, value: "The owner's page name" }],
+      edits: [{ path: homeTitle, baseValue: home.title, value: "The Owner's page name" }],
     });
     fakeRevisionsRoute(start);
     const { host } = mount(workspaceId, start, "en", homeId, 3);
