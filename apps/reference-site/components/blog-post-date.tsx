@@ -1,4 +1,4 @@
-import { blogPostDateStart } from "@humber-foundry/site-definition";
+import { blogPostDateStart, fullBlogPostDate } from "@humber-foundry/site-definition";
 
 /**
  * The date shown on a post, in the words of `language`, for example
@@ -17,11 +17,11 @@ export function BlogPostDate({
     timeZone: "UTC",
     year: "numeric",
     month: "long",
-    ...(publishedOn.length === 7 ? {} : { day: "numeric" }),
+    ...(fullBlogPostDate(publishedOn) === undefined ? {} : { day: "numeric" }),
   }).format(blogPostDateStart(publishedOn));
   // French writes the first day of a month as "1er mars", and Intl does not.
   const firstDayInFrench =
-    /^fr(-|$)/u.test(language) && publishedOn.length === 10 && publishedOn.endsWith("-01");
+    /^fr(-|$)/u.test(language) && fullBlogPostDate(publishedOn)?.endsWith("-01") === true;
   return (
     <time className="blog-post-date" dateTime={publishedOn}>
       {firstDayInFrench ? words.replace(/^1(\s)/u, "1er$1") : words}

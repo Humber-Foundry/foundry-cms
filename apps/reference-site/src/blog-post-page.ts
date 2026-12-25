@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import {
+  fullBlogPostDate,
   resolveBlogPostSeo,
   type BlogPost,
   type SiteDefinition,
@@ -31,6 +32,6 @@ export function blogPostMetadata(
     siteName: definition.site.name,
     kind: "article",
     // `article:published_time` needs a full date (ADR-0077).
-    publishedTime: post.publishedOn?.length === 10 ? post.publishedOn : undefined,
+    publishedTime: fullBlogPostDate(post.publishedOn),
   });
 }

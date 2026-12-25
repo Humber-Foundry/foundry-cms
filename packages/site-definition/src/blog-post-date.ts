@@ -11,12 +11,20 @@ export const blogPostDatePattern =
 const blogPostDateShape = new RegExp(blogPostDatePattern, "u");
 
 /**
+ * The post date when it names a day, `YYYY-MM-DD`. Nothing for a month-only
+ * date, `YYYY-MM`, and for no date.
+ */
+export function fullBlogPostDate(value: string | undefined): string | undefined {
+  return value?.length === 10 ? value : undefined;
+}
+
+/**
  * The first moment of a post date in UTC. A month-only date counts as the
  * first day of its month. A stored date has no time and no time zone, so UTC
  * keeps 1 March as 1 March wherever the site is built.
  */
 export function blogPostDateStart(value: string): Date {
-  return new Date(`${value.length === 7 ? `${value}-01` : value}T00:00:00Z`);
+  return new Date(`${fullBlogPostDate(value) ?? `${value}-01`}T00:00:00Z`);
 }
 
 /** Whether `value` has the shape of a post date and names a day that exists. */

@@ -5,6 +5,7 @@ import {
   blogIndexPath,
   blogPostPath,
   findPageById,
+  fullBlogPostDate,
   homePage,
   homePageSlug,
   isShownInLanguage,
@@ -720,7 +721,7 @@ export function languageBlogPostMetadata(
     alternates: blogPostAlternatePaths(definition, postId),
     kind: "article",
     // `article:published_time` needs a full date (ADR-0077).
-    publishedTime: post.publishedOn?.length === 10 ? post.publishedOn : undefined,
+    publishedTime: fullBlogPostDate(post.publishedOn),
   });
 }
 
