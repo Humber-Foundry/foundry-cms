@@ -124,7 +124,7 @@ function canvasOf(host: HTMLElement): Document | null {
 function storyPhoto(host: HTMLElement): string | null {
   return (
     canvasOf(host)
-      ?.querySelector<HTMLImageElement>(`[data-puck-component="${storyId}"] img.canvas-image-photo`)
+      ?.querySelector<HTMLImageElement>(`[data-puck-component="${storyId}"] figure.lh-bare-photo img`)
       ?.getAttribute("src") ?? null
   );
 }
