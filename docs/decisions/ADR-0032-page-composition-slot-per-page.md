@@ -164,6 +164,19 @@ attempt and re-send the same refused request every time the owner pressed Save.
 No edit is lost either way: the draft still holds them, and the browser outbox
 still holds them.
 
+#### Amendment (issue #554): a page may have no sections
+
+A page may have no sections. A new installation starts with an empty home
+page, and the blank layout makes an empty page. The home page has no minimum
+either.
+
+`pageCompositionContract.slot.minItems` is 0, and a page still has at most 12
+sections. Every caller of `applyPageComposition` follows: the canvas, the
+save, the MCP restructure, browser recovery and the carry. The refusal for
+too many sections reads "Use at most 12 sections on this page.". The editor
+shows it in its status line, because it names no field. The published Site
+Definition schema does not change.
+
 ## Alternatives considered
 
 **Keep one slot id and store the page id beside it in the recovery record.**

@@ -21,7 +21,7 @@ const pageCompositionFailureReasonSentences: Readonly<Record<string, string>> = 
     "This change used a field this page does not have. Reload the page and try again.",
   "Provide the registered components for this slot.":
     "This page needs at least one section.",
-  [`Use ${pageCompositionContract.slot.minItems}–${pageCompositionContract.slot.maxItems} components.`]: `Use between ${pageCompositionContract.slot.minItems} and ${pageCompositionContract.slot.maxItems} sections on this page.`,
+  [`Use at most ${pageCompositionContract.slot.maxItems} components.`]: `Use at most ${pageCompositionContract.slot.maxItems} sections on this page.`,
   "Every slot item must be a registered component.":
     "Every section on this page must be a real section. Reload the page and try again.",
   "Use a stable section identifier.":
