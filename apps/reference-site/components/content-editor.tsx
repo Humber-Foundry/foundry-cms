@@ -1612,7 +1612,15 @@ export function ContentEditor({
           baseRevision: sentFrom,
           errors: body.fields as Record<string, string>,
         });
-        setMessage(saveRefusalMessage(body.fields as Record<string, string>));
+        setMessage(
+          saveRefusalMessage(
+            body.fields as Record<string, string>,
+            draftAtStart,
+            installedPageComponentRegistry,
+            // The compositions this save sent, from the JSON of its body.
+            JSON.parse(attempt.body).compositions,
+          ),
+        );
         return;
       }
       if (

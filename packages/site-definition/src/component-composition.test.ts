@@ -4,13 +4,19 @@ import {
   addPageToDefinition,
   applyPageComposition,
   createDefaultPageSection,
+  createPageComponentRegistry,
+  createRegisteredPageComponent,
   findPageById,
+  foundationPageComponentRegistry,
   mintedPageId,
   homePage,
   pageCompositionContract,
   referenceSiteDefinition,
   remapPageSectionNestedIds,
   toPageComposition,
+  type PageComponentRegistry,
+  type PageCompositionOptions,
+  type PageSection,
   type SiteDefinition,
 } from "./index";
 
@@ -903,5 +909,218 @@ describe("a section id another page already holds (#434)", () => {
         components: other.sections,
       }),
     ).toEqual(expect.objectContaining({ ok: true }));
+  });
+});
+
+describe("a section brought back after a saved deletion (#548)", () => {
+  const scaffoldRefusal =
+    "This component scaffolding is protected by the Site Definition.";
+
+  /** `definition` with the section `id` taken off its home page. */
+  function withoutSection(definition: SiteDefinition, id: string): SiteDefinition {
+    const home = homePage(definition);
+    return {
+      ...definition,
+      pages: definition.pages.map((page) =>
+        page.id === home.id
+          ? { ...page, sections: page.sections.filter((section) => section.id !== id) }
+          : page,
+      ),
+    };
+  }
+
+  function sectionOf(definition: SiteDefinition, id: string): PageSection {
+    const section = homePage(definition).sections.find((candidate) => candidate.id === id);
+    if (section === undefined) throw new Error(`no section ${id}`);
+    return section;
+  }
+
+  /**
+   * The stored draft after a saved deletion of `id`, and a save that brings
+   * every section of `stored` back unchanged.
+   */
+  function bringBack(
+    stored: SiteDefinition,
+    id: string,
+    options: PageCompositionOptions,
+    registry: PageComponentRegistry = foundationPageComponentRegistry,
+  ) {
+    const afterDeletion = withoutSection(stored, id);
+    return applyPageComposition(
+      afterDeletion,
+      homePage(afterDeletion),
+      toPageComposition(homePage(stored)),
+      registry,
+      options,
+    );
+  }
+
+  /** The originals a stored revision gives: here, the section as `stored` held it. */
+  function originalsFrom(stored: SiteDefinition, id: string) {
+    return { originals: new Map([[id, sectionOf(stored, id)]]) };
+  }
+
+  it.each([
+    ["the hero, with its button ids and links", "section_hero"],
+    ["the services section with three items", "section_services"],
+    ["the proof section with its metrics", "section_proof"],
+  ])("accepts %s when a stored revision held it with the same protected part", (_name, id) => {
+    const result = bringBack(referenceSiteDefinition, id, originalsFrom(referenceSiteDefinition, id));
+
+    expect(result, `${id} is accepted`).toEqual(expect.objectContaining({ ok: true }));
+    if (result.ok) {
+      expect(sectionOf(result.definition, id)).toEqual(sectionOf(referenceSiteDefinition, id));
+    }
+  });
+
+  it("accepts a call-to-action whose button links to another page", () => {
+    const aboutId = mintedPageId("c".repeat(20));
+    const withAbout = addPageToDefinition(referenceSiteDefinition, {
+      pageId: aboutId,
+      title: "About",
+      slug: "about",
+      startingLayout: "introduction",
+    });
+    const home = homePage(withAbout);
+    const stored: SiteDefinition = {
+      ...withAbout,
+      pages: withAbout.pages.map((page) =>
+        page.id !== home.id
+          ? page
+          : {
+              ...page,
+              sections: page.sections.map((section) =>
+                section.type === "callToAction"
+                  ? { ...section, action: { ...section.action, href: `page:${aboutId}` as const } }
+                  : section,
+              ),
+            },
+      ),
+    };
+
+    const result = bringBack(stored, "section_contact", originalsFrom(stored, "section_contact"));
+
+    expect(result, "section_contact is accepted").toEqual(expect.objectContaining({ ok: true }));
+  });
+
+  describe("a registered section with a protected prop that is not its default", () => {
+    const bookingForm = createRegisteredPageComponent({
+      type: "bookingForm",
+      label: "Booking form",
+      fields: {
+        formId: { control: "text", label: "Form", defaultValue: "contact", editable: false },
+        title: { control: "text", label: "Title", defaultValue: "Book a call" },
+      },
+    });
+    const registry = createPageComponentRegistry(foundationPageComponentRegistry, [bookingForm]);
+    const form = bookingForm.createDefault("section_booking");
+    const stored: SiteDefinition = {
+      ...referenceSiteDefinition,
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id !== homePage(referenceSiteDefinition).id
+          ? page
+          : {
+              ...page,
+              sections: [
+                ...page.sections,
+                form.type === "registered"
+                  ? { ...form, props: { ...form.props, formId: "booking", title: "Our title" } }
+                  : form,
+              ],
+            },
+      ),
+    };
+
+    it("accepts it when a stored revision held it with the same value", () => {
+      const result = bringBack(stored, "section_booking", originalsFrom(stored, "section_booking"), registry);
+
+      expect(result, "section_booking is accepted").toEqual(expect.objectContaining({ ok: true }));
+    });
+
+    // A guard: this passes on the code before #548 too.
+    it("refuses it when no stored revision held it", () => {
+      const result = bringBack(stored, "section_booking", {}, registry);
+
+      expect(result.ok).toBe(false);
+      expect(result.ok ? [] : Object.values(result.errors)).toEqual([scaffoldRefusal]);
+    });
+  });
+
+  // A guard: this passes on the code before #548 too. The originals never
+  // let in a protected value that the stored revision did not hold.
+  it("refuses protected values that the stored original did not hold", () => {
+    const services = sectionOf(referenceSiteDefinition, "section_services");
+    if (services.type !== "services") throw new Error("expected services");
+    const shorter = { ...services, items: services.items.slice(0, 2) };
+
+    expect(
+      bringBack(referenceSiteDefinition, "section_services", {
+        originals: new Map([["section_services", shorter]]),
+      }),
+    ).toEqual({ ok: false, errors: { "section_services.items": scaffoldRefusal } });
+  });
+
+  // A guard: this passes on the code before #548 too. An original is for a
+  // section new to the page, never for a section the page already holds.
+  it("refuses a changed protected part of a section the page holds, whatever the originals", () => {
+    const home = homePage(referenceSiteDefinition);
+    const services = sectionOf(referenceSiteDefinition, "section_services");
+    if (services.type !== "services") throw new Error("expected services");
+    const shorter = { ...services, items: services.items.slice(0, 2) };
+
+    expect(
+      applyPageComposition(
+        referenceSiteDefinition,
+        home,
+        {
+          ...toPageComposition(home),
+          components: home.sections.map((section) =>
+            section.id === "section_services" ? shorter : section,
+          ),
+        },
+        foundationPageComponentRegistry,
+        { originals: new Map([["section_services", shorter]]) },
+      ),
+    ).toEqual({ ok: false, errors: { "section_services.items": scaffoldRefusal } });
+  });
+
+  describe("in browser recovery, which leaves the new section to the save", () => {
+    const judgedBySave = { newSectionsJudgedBySave: true } as const;
+
+    it("accepts a section new to the page with no originals", () => {
+      const result = bringBack(referenceSiteDefinition, "section_services", judgedBySave);
+
+      expect(result, "section_services is accepted").toEqual(expect.objectContaining({ ok: true }));
+    });
+
+    // A guard: this passes on the code before #548 too. Every other check
+    // still runs.
+    it("still refuses an unregistered type and a repeated id", () => {
+      const afterDeletion = withoutSection(referenceSiteDefinition, "section_services");
+      const home = homePage(afterDeletion);
+      const services = sectionOf(referenceSiteDefinition, "section_services");
+
+      expect(
+        applyPageComposition(
+          afterDeletion,
+          home,
+          { ...toPageComposition(home), components: [...home.sections, { ...services, type: "gallery" }] },
+          foundationPageComponentRegistry,
+          judgedBySave,
+        ),
+      ).toEqual({
+        ok: false,
+        errors: { "section_services.type": "This component is not registered for the page slot." },
+      });
+      expect(
+        applyPageComposition(
+          afterDeletion,
+          home,
+          { ...toPageComposition(home), components: [...home.sections, services, structuredClone(services)] },
+          foundationPageComponentRegistry,
+          judgedBySave,
+        ),
+      ).toEqual(expect.objectContaining({ ok: false }));
+    });
   });
 });

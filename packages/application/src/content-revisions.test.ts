@@ -16,6 +16,7 @@ import {
   type PageComposition,
   type PageSection,
   type SiteDefinition,
+  type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -2845,5 +2846,266 @@ describe("the photo save check runs before the photo store write (#446)", () => 
         idempotencyKey: "save-media-check-0002",
       }),
     ).resolves.toMatchObject({ revision: 1 });
+  });
+});
+
+describe("a save that brings back a section a saved deletion removed (#548)", () => {
+  const home = homePage(referenceSiteDefinition);
+  const scaffoldRefusal =
+    "This component scaffolding is protected by the Site Definition.";
+
+  /** The home page's composition with `sections` in it. */
+  function homeComposition(sections: ReadonlyArray<PageSection>): PageComposition {
+    return { ...toPageComposition(home), components: [...sections] };
+  }
+
+  const withoutServices = home.sections.filter(({ id }) => id !== "section_services");
+  // The navigation links to the services section, and a save refuses to remove a section that the navigation links to.
+  const siteWithoutServicesLink: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      navigation: referenceSiteDefinition.site.navigation.filter(({ id }) => id !== "nav_work"),
+    },
+  };
+
+  /** An application whose workspace has revision 0 and a saved deletion of the services section. */
+  async function afterSavedDeletion(store = createInMemoryContentRevisionStore()) {
+    const application = createContentRevisionApplication({
+      siteDefinition: siteWithoutServicesLink,
+      store,
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-548");
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [],
+      compositions: [homeComposition(withoutServices)],
+      idempotencyKey: "save-548-deletion",
+    });
+    return application;
+  }
+
+  it("stores the section again, as the earlier revision held it", async () => {
+    const application = await afterSavedDeletion();
+
+    const saved = application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [{ path: "section_hero.title", value: "Edited after Undo" }],
+      compositions: [homeComposition(home.sections)],
+      idempotencyKey: "save-548-undo-saved",
+    });
+
+    await expect(saved, "the save that brings the section back").resolves.toEqual(
+      expect.objectContaining({ revision: 2 }),
+    );
+    const stored = homePage((await saved).definition);
+    expect(stored.sections.find(({ id }) => id === "section_services")).toEqual(
+      home.sections.find(({ id }) => id === "section_services"),
+    );
+  });
+
+  // A guard: this passes on the code before #548 too. The id was used again
+  // for a services section with another protected part, so the newest
+  // revision that holds it is not the original.
+  it("refuses the section when the newest revision with its id held another protected part", async () => {
+    const application = await afterSavedDeletion();
+    const reused = createDefaultPageSection("services", "section_services", {
+      definition: referenceSiteDefinition,
+      page: home,
+    });
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [homeComposition([...withoutServices, reused])],
+      idempotencyKey: "save-548-reuse-id",
+    });
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 2,
+      edits: [],
+      compositions: [homeComposition(withoutServices)],
+      idempotencyKey: "save-548-delete-again",
+    });
+
+    const refusal: unknown = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 3,
+        edits: [],
+        compositions: [homeComposition(home.sections)],
+        idempotencyKey: "save-548-undo-original",
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    expect(refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.items": scaffoldRefusal,
+    });
+  });
+
+  const services = home.sections.find(({ id }) => id === "section_services")!;
+
+  /** Saves the home page with `restored` brought back, and gives the save or its refusal. */
+  async function saveRestored(restored: PageSection, edits: ReadonlyArray<SiteDefinitionEdit>, key: string) {
+    const application = await afterSavedDeletion();
+    return application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 1,
+        edits,
+        compositions: [homeComposition(home.sections.map((section) => (section.id === services.id ? restored : section)))],
+        idempotencyKey: key,
+      })
+      .then(
+        (saved) => ({ saved, refusal: null }),
+        (refusal: unknown) => ({ saved: null, refusal }),
+      );
+  }
+
+  it("stores the section again with another variant and the variant edit beside it", async () => {
+    const result = await saveRestored(
+      { ...services, variant: "cards" } as PageSection,
+      [{ path: "section_services.variant", value: "cards" }],
+      "save-548-variant-with-edit",
+    );
+
+    expect(result.refusal, "the restored section with another variant and its edit is accepted").toBeNull();
+    const stored = homePage(result.saved!.definition).sections.find(({ id }) => id === services.id);
+    expect(stored).toEqual({ ...services, variant: "cards" });
+  });
+
+  it("stores the section again with another variant and no variant edit", async () => {
+    const result = await saveRestored({ ...services, variant: "cards" } as PageSection, [], "save-548-variant-alone");
+
+    expect(result.refusal, "the restored section with another variant is accepted").toBeNull();
+    const stored = homePage(result.saved!.definition).sections.find(({ id }) => id === services.id);
+    expect(stored).toEqual({ ...services, variant: "cards" });
+  });
+
+  // A guard: refused before and after #548. The variant is still checked against the component's values.
+  it("refuses the section again with a variant the component does not have", async () => {
+    const result = await saveRestored({ ...services, variant: "grid" } as unknown as PageSection, [], "save-548-variant-unknown");
+
+    expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((result.refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.variant": "Choose a value registered for this component.",
+    });
+  });
+
+  // A guard: refused before and after #548. Another protected part still has to match the stored original.
+  // The list of items is protected: here the last item is left out.
+  it("refuses the section again with another variant and a changed protected part", async () => {
+    const changed = {
+      ...services,
+      variant: "cards",
+      items: services.type === "services" ? services.items.slice(0, -1) : [],
+    } as PageSection;
+    const result = await saveRestored(changed, [], "save-548-variant-and-items");
+
+    expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((result.refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.items": scaffoldRefusal,
+    });
+  });
+
+  it("stores a registered section again whose protected prop is not its default", async () => {
+    const bookingForm = createRegisteredPageComponent({
+      type: "bookingForm",
+      label: "Booking form",
+      fields: {
+        formId: { control: "text", label: "Form", defaultValue: "contact", editable: false },
+        title: { control: "text", label: "Title", defaultValue: "Book a call" },
+      },
+    });
+    const pageComponents = createPageComponentRegistry(foundationPageComponentRegistry, [bookingForm]);
+    const form = bookingForm.createDefault("section_booking");
+    const booking =
+      form.type === "registered" ? { ...form, props: { ...form.props, formId: "booking" } } : form;
+    const withBooking: SiteDefinition = {
+      ...referenceSiteDefinition,
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id === home.id ? { ...page, sections: [...page.sections, booking] } : page,
+      ),
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: withBooking,
+      pageComponents,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-548-booking");
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [],
+      compositions: [homeComposition(home.sections)],
+      idempotencyKey: "save-548-booking-delete",
+    });
+
+    const saved = application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [homeComposition([...home.sections, booking])],
+      idempotencyKey: "save-548-booking-undo",
+    });
+
+    await expect(saved, "the save that brings the booking form back").resolves.toEqual(
+      expect.objectContaining({ revision: 2 }),
+    );
+    expect(homePage((await saved).definition).sections.at(-1)).toEqual(booking);
+  });
+
+  it("asks the store for the newest 200 revisions at or below the base, once per new section", async () => {
+    const memory = createInMemoryContentRevisionStore();
+    const queries: unknown[] = [];
+    const application = await afterSavedDeletion({
+      ...memory,
+      findSectionOriginal(query) {
+        queries.push(query);
+        return memory.findSectionOriginal(query);
+      },
+    });
+
+    const outcome = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 1,
+        edits: [],
+        compositions: [homeComposition(home.sections)],
+        idempotencyKey: "save-548-undo-count",
+      })
+      .then(
+        () => "saved",
+        (error: unknown) => error,
+      );
+
+    expect(queries, "the store queries for the restored section").toEqual([
+      {
+        pageId: home.id,
+        sectionId: "section_services",
+        type: "services",
+        component: null,
+        atOrBelow: 1,
+        searchedRevisions: 200,
+      },
+    ]);
+    expect(outcome, "the save that brings the section back").toBe("saved");
   });
 });
