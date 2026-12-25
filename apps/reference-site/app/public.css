@@ -718,6 +718,11 @@
   font-size: 1.5rem;
 }
 
+/* The link to all posts under a Recent posts section (#272). */
+.recent-posts > p:last-child {
+  margin: 2rem 0 0;
+}
+
 /* The date shown on a post, on its own line. Colour, not a third text
    size, sets it apart from the excerpt (ADR-0077). */
 .blog-post-date {

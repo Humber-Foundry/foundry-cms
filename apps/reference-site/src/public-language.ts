@@ -28,6 +28,7 @@ import {
   type SiteDefinition,
   type SiteHref,
   type SitePage,
+  isRecentPostsSection,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -181,6 +182,12 @@ export type PublicLanguageContext = Readonly<{
    */
   pageInOtherLanguage(pageId: string): PublicLink | null;
   switchLinks: ReadonlyArray<LanguageSwitchLink>;
+  /**
+   * True when the stored page has a Recent posts section, also one hidden
+   * in this language. The language view leaves a hidden section out, so the
+   * home page reads this to draw no second post list (#272).
+   */
+  pageHasRecentPosts: boolean;
 }>;
 
 /** The slug of a post in one language, or `null` when it is not shown there. */
@@ -300,6 +307,7 @@ export function publicLanguageContext(
               pageComponents,
             ),
           },
+    pageHasRecentPosts: (findPageById(definition, pageId)?.sections ?? []).some(isRecentPostsSection),
     pageInOtherLanguage(targetId) {
       const target = findPageById(definition, targetId);
       if (target === undefined) return null;

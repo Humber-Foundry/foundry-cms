@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-21
+- **Amended by:** [ADR-0078](ADR-0078-a-foundation-component-can-have-a-default-renderer.md)
 
 ## Context
 

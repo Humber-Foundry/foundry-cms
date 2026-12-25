@@ -18,7 +18,7 @@ import {
   pageCompositionContract,
 } from "@humber-foundry/site-definition";
 
-import { SiteRenderer, SiteSection } from "../components/site-renderer";
+import { sectionRenderer, SiteRenderer, SiteSection } from "../components/site-renderer";
 import { createVisualComponentConfig } from "../components/visual-component-editor";
 import {
   definitionToPuckData,
@@ -82,7 +82,12 @@ describe("installation-owned page components", () => {
     )) {
       expect(registration.editableFields.length).toBeGreaterThan(0);
       expect(Object.keys(registration.fields).length).toBeGreaterThan(0);
-      expect(registration.renderer).toBeTypeOf("function");
+      // A foundation component with a default renderer has no renderer of
+      // its own here. The product draws it (ADR-0078).
+      if (registration.hasDefaultRenderer !== true) {
+        expect(registration.renderer, registration.type).toBeTypeOf("function");
+      }
+      expect(sectionRenderer(registration).renderer, registration.type).toBeTypeOf("function");
       expect(Object.hasOwn(config.components, registration.type)).toBe(true);
     }
   });

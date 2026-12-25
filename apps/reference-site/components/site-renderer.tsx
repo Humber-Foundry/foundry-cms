@@ -8,13 +8,20 @@ import {
   type SiteDefinition,
   type SitePage,
 } from "@humber-foundry/site-definition";
-import { siteDesignAttributes } from "@humber-foundry/site-definition";
+import {
+  isRecentPostsSection,
+  siteDesignAttributes,
+  type PageComponentRegistration,
+} from "@humber-foundry/site-definition";
 import {
   installedPageComponentRegistry,
   sectionDrawsPhoto,
   type InstalledPageComponentRegistration,
 } from "@/foundry/page-components";
-import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
+import type {
+  PageComponentRenderContext,
+  PageComponentRenderer,
+} from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
 import { productStringsFor } from "@/src/product-strings";
 import {
@@ -26,6 +33,7 @@ import {
   publicBlogPosts,
 } from "./blog-index";
 import { languageMarkedText } from "./language-text";
+import { recentPostsDrawPhoto, RecentPostsSection } from "./recent-posts";
 import {
   SectionUnavailable,
   SectionUnavailableBoundary,
@@ -48,7 +56,28 @@ import {
  * (canvas actions, merges, Undo). In each case the editor loses that one
  * section, not the whole page.
  */
-export function SiteSection(context: PageComponentRenderContext) {
+type SiteSectionContext = PageComponentRenderContext &
+  Readonly<{ blogPostHref?: (slug: string) => string }>;
+
+/** The product's default renderers of foundation components (ADR-0078). */
+const defaultRenderers: Readonly<Record<string, PageComponentRenderer>> = {
+  recentPosts: RecentPostsSection,
+};
+
+/**
+ * How a section of this component is drawn: with the installation's own
+ * renderer, or else with the product's default renderer, which marks its own
+ * text.
+ */
+export function sectionRenderer(
+  registration: PageComponentRegistration & Partial<InstalledPageComponentRegistration>,
+): Readonly<{ renderer: PageComponentRenderer; marksDefaultText: boolean }> {
+  return registration.renderer === undefined
+    ? { renderer: defaultRenderers[registration.type]!, marksDefaultText: true }
+    : { renderer: registration.renderer, marksDefaultText: registration.marksDefaultText === true };
+}
+
+export function SiteSection(context: SiteSectionContext) {
   const validation = installedPageComponentRegistry.validate(context.section);
   const registration = installedPageComponentRegistry.components[
     installedPageComponentRegistry.keyFor(context.section)
@@ -81,21 +110,19 @@ function DrawnSection({
   context,
   registration,
 }: Readonly<{
-  context: PageComponentRenderContext;
+  context: SiteSectionContext;
   registration: InstalledPageComponentRegistration;
 }>) {
   return drawSection(context, registration);
 }
 
 function drawSection(
-  context: PageComponentRenderContext,
+  context: SiteSectionContext,
   registration: InstalledPageComponentRegistration,
 ) {
-  const drawn = registration.renderer(context);
-  const wrapperLanguage = sectionDefaultTextLanguage(
-    context,
-    registration.marksDefaultText === true,
-  );
+  const { renderer, marksDefaultText } = sectionRenderer(registration);
+  const drawn = renderer(context);
+  const wrapperLanguage = sectionDefaultTextLanguage(context, marksDefaultText);
   return wrapperLanguage === undefined ? (
     drawn
   ) : (
@@ -155,8 +182,9 @@ export function photoLoadingFor(
   sections: ("lazy" | "eager")[];
   postListFirstPhoto: "lazy" | "eager";
 }> {
-  const firstWithPhoto = sections.findIndex((section) =>
-    sectionDrawsPhoto(section, definition),
+  const firstWithPhoto = sections.findIndex(
+    (section) =>
+      sectionDrawsPhoto(section, definition) || recentPostsDrawPhoto(section, definition),
   );
   // With no photo in any section, the index is -1. Section 0 is then marked
   // eager, which changes nothing.
@@ -179,6 +207,7 @@ export function SiteRenderer({
   pageHref = publicLanguage?.pageHref,
   editingSurface = false,
   language = definition.site.languages.default,
+  pageHasRecentPosts = publicLanguage?.pageHasRecentPosts ?? page.sections.some(isRecentPostsSection),
 }: {
   definition: SiteDefinition;
   /** The page this route serves. The home page keeps its old output. */
@@ -213,6 +242,12 @@ export function SiteRenderer({
    * site and in a preview, which render as before.
    */
   publicLanguage?: PublicLanguageContext;
+  /**
+   * True when the stored page has a Recent posts section, also one hidden in
+   * this language. The home page then draws no "Latest posts" list (#272).
+   * Defaults to the sections of `page`.
+   */
+  pageHasRecentPosts?: boolean;
 }) {
   // Inside the editor the host page owns the main landmark; the site's
   // wrapper becomes a plain region so landmarks do not nest.
@@ -220,7 +255,7 @@ export function SiteRenderer({
   // The "Latest posts" list is home-page furniture, written when a site held
   // one page. It stays there and does not repeat on every other page.
   const isHomePage = page.slug === homePageSlug;
-  const posts = isHomePage ? publicBlogPosts(definition) : [];
+  const posts = isHomePage && !pageHasRecentPosts ? publicBlogPosts(definition) : [];
   // The one page-href builder every link on this render resolves through:
   // `SiteHeader`'s navigation, and every hero or call-to-action button below.
   // Neither prints a raw stored href; both call `resolveSiteHref` with this.
@@ -251,6 +286,7 @@ export function SiteRenderer({
             currentPage={page}
             pageHref={resolvePageHref}
             blogHref={blogHref}
+            blogPostHref={blogPostHref}
             photoLoading={photoLoading.sections[index]}
             language={language}
             publicLanguage={publicLanguage}
