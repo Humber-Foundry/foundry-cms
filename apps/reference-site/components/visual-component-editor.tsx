@@ -2553,10 +2553,11 @@ export function VisualComponentEditor({
     setOwnPanelOpen(open);
     panelChangeRef.current?.(open);
   }, []);
-  // The control that opens this sheet lives in the editor menu, and opening the
-  // sheet closes that menu. Focus would otherwise stay on a button that has
-  // just slid off screen, leaving a keyboard or screen-reader user tabbing
-  // through the page from a place they cannot see. Move it into the sheet.
+  // Two controls open this sheet: "Page options" in the editor menu, which
+  // closes that menu, and the canvas's "Add section" on an empty page. Focus
+  // would otherwise stay on a control the sheet now covers, leaving a
+  // keyboard or screen-reader user tabbing through the page from a place they
+  // cannot see. Move it into the sheet.
   const panelRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!panelOpen) return;
@@ -2569,7 +2570,7 @@ export function VisualComponentEditor({
     if (done === null || done.offsetParent === null) return;
     // The canvas's "Add section" opens the menu with the sheet. Then the
     // Owner goes on from the menu's first kind of section, not from Done.
-    const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button');
+    const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button:not(:disabled)');
     (firstKind ?? done).focus({ preventScroll: true });
   }, [panelOpen]);
   const active = useRef(true);
