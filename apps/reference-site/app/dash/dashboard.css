@@ -3161,6 +3161,27 @@ button.check-translation-mark[aria-expanded="true"] {
   font-weight: 600;
 }
 
+/* On a desktop, the section's name is a back button to the page field list
+ * (#512). A phone shows the plain name, and keeps Done. */
+.section-actions-back {
+  min-height: 2.4rem;
+  border: 0;
+  border-radius: var(--dash-field-radius);
+  padding: 0.3rem 0.5rem 0.3rem 0.2rem;
+  background: none;
+  color: var(--dash-ink);
+  font-size: var(--dash-text-small);
+  cursor: pointer;
+}
+
+.section-actions-back:hover {
+  background: var(--white);
+}
+
+.section-actions-name {
+  display: none;
+}
+
 .section-actions-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -4249,6 +4270,17 @@ button.check-translation-mark[aria-expanded="true"] {
 
   .section-actions-buttons {
     justify-content: flex-start;
+  }
+
+  /* A phone keeps Done, so the section's name is plain text (#512). */
+  .section-actions-back {
+    display: none;
+  }
+
+  .section-actions-name {
+    display: inline;
+    font-size: var(--dash-text-small);
+    font-weight: 600;
   }
 
   /* Puck draws its own floating action bar on the selected section, inside the

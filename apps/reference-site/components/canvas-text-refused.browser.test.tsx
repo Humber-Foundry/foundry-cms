@@ -296,8 +296,8 @@ async function selectStorySection(host: HTMLElement): Promise<void> {
  * Counts the saves of a canvas text since `mark`. The control save types in
  * the story's image description, a side-panel field. The page field list
  * (and so the default control field) shows only while no section is
- * selected, and a click on a canvas text selects its section. On a desktop,
- * the Owner has no sure way back to that list (#512).
+ * selected, and a click on a canvas text selects its section. So the
+ * control save stays with the selected section.
  *
  * The canvas text must be left already, so the clicks that select the story
  * and type the control character are never the leave, the save or the
@@ -753,4 +753,68 @@ describe.each([
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  // The back action takes the focus out of the text itself (#512). A
+  // `click()` from script moves no focus, so the text still has the caret
+  // when the back action runs, as in a browser that gives a clicked button
+  // no focus.
+  it("saves the canvas text the Owner typed when the back action runs while the text has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_saves");
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await typeKeyByKey("A new title");
+
+    const back = backButton(editor.host);
+    expect(back).not.toBeNull();
+    expect(target.ownerDocument.activeElement).toBe(target);
+    back!.click();
+    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await waitFor(
+      () => fieldText(route.stored(), heroTitle, language) === "A new title",
+      "the new title to be saved",
+    );
+    expect(pageFieldText(editor.host, heroTitle)).toBe("A new title");
+    expectNoMessage(editor.host, heroTitle);
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says what was not saved when the back action runs while a refused canvas text has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_refused");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    const back = backButton(editor.host);
+    expect(back).not.toBeNull();
+    expect(target.ownerDocument.activeElement).toBe(target);
+    back!.click();
+    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
+
+/** The side panel's back button to the page field list (#512), or null. */
+function backButton(host: HTMLElement): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
+}
+
+/** The page field list in the side panel, or null while a section is selected. */
+function pageFieldList(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>(".editor-side-page");
+}
+
+/** The text of a field in the page field list. */
+function pageFieldText(host: HTMLElement, path: string): string | undefined {
+  return host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `.editor-side-page [data-field-path="${path}"] :is(input, textarea)`,
+  )?.value;
+}

@@ -498,6 +498,33 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
+    // The back action takes the focus out of the body itself (#512). A
+    // `click()` from script moves no focus, so the body still has the caret
+    // when the back action runs.
+    it("shows the draft's body and says the text was empty when the back action runs while the emptied body has the focus, and makes zero saves of the body", async () => {
+      const { route, editor, workspaceId, shown } = await open("canvas_back");
+      await selectSectionByClick(editor.host, ctaId, body, () => panelBody(editor.host) !== null);
+      const field = await clickIntoCanvasBody(editor.host);
+      const shownText = field.textContent ?? "";
+      const mark = route.bodies().length;
+      await actOrCrash("the Owner empties the body", emptyBody);
+      expectBodyEditorStays(field);
+      await expectMessage(editor.host, () => canvasBody(editor.host), canvasWhileTyping(blankText));
+
+      const back = backButton(editor.host);
+      expect(back).not.toBeNull();
+      expect(field.ownerDocument.activeElement).toBe(field);
+      back!.click();
+      await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+      await waitFor(() => field.textContent === shownText, "the draft's body on the canvas");
+      await expectMessage(editor.host, () => canvasBody(editor.host), canvasEmptyAfterLeaving);
+      await saveTitleOnCanvas(editor.host, route);
+      expect(savesOfPathSoFar(route, mark, body)).toBe(0);
+      expect(storedBody(route)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
     it("shows the draft's body and says the text was empty when a conflict locks the editor", async () => {
       const { route, editor, workspaceId } = await open("canvas_conflict");
       const field = await clickIntoCanvasBody(editor.host);
@@ -592,6 +619,30 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
+    it("says the field was empty in the status line when the back action runs while the emptied body has the focus, and makes zero saves of the body", async () => {
+      const { route, editor, workspaceId, shown } = await open("panel_back");
+      const field = await clickIntoPanelBody(editor.host);
+      const mark = route.bodies().length;
+      await actOrCrash("the Owner empties the body", emptyBody);
+      expectBodyEditorStays(field);
+      await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
+
+      const back = backButton(editor.host);
+      expect(back).not.toBeNull();
+      expect(document.activeElement).toBe(field);
+      back!.click();
+      await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+      const message = `Not saved in Body: the field was empty. ${blankText}`;
+      await waitFor(() => statusLine(editor.host).some((text) => text.includes(message)), "the status line's message");
+      expect(statusLine(editor.host).filter((text) => text.includes(message))).toHaveLength(1);
+      expect(announcements(editor.host, message)).toHaveLength(1);
+      await saveTitleOnCanvas(editor.host, route);
+      expect(savesOfPathSoFar(route, mark, body)).toBe(0);
+      expect(storedBody(route)).toBe(shown);
+      expect(route.fieldRefusals()).toBe(0);
+      await clearContentEditorOutbox(workspaceId);
+    });
+
     it("shows the draft's body and says an empty field was not saved when a conflict locks the editor", async () => {
       const { route, editor, workspaceId } = await open("panel_conflict");
       const field = await clickIntoPanelBody(editor.host);
@@ -618,3 +669,13 @@ describe.each([
     });
   });
 });
+
+/** The side panel's back button to the page field list (#512), or null. */
+function backButton(host: HTMLElement): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
+}
+
+/** The page field list in the side panel, or null while a section is selected. */
+function pageFieldList(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>(".editor-side-page");
+}
