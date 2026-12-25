@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as siteDefinition from "./index";
 import {
+  addPageToDefinition,
   contentMergeConflicts,
   createPageComponentRegistry,
   createRegisteredPageComponent,
@@ -11,7 +12,9 @@ import {
   listEditableSiteFields,
   mergeContent,
   mergeContentStep,
+  mintedPageId,
   referenceSiteDefinition,
+  setTranslationEntry,
   updateEditableSiteField,
   withSiteHiddenLanguages,
   type ContentMergeDrafts,
@@ -524,5 +527,302 @@ describe("the merge walk with a registered section's photo, url, choice and list
     expect(contentMergeConflicts(storyDrafts(withoutStory, added)).fields).toContain(
       `${notesPath}.note_new`,
     );
+  });
+});
+
+/**
+ * A registered section whose merged lists can fail the final check, though
+ * each side's draft passes it (#547): a list with a smallest and a largest
+ * number of items, and a second list with a largest number. One item id may
+ * be used only once in the section's props, also across its two lists.
+ */
+const cards = createRegisteredPageComponent({
+  type: "mergeCards",
+  label: "Cards",
+  fields: {
+    heading: { control: "text", label: "Heading", defaultValue: "Cards" },
+    cards: {
+      control: "array",
+      label: "Cards",
+      minItems: 1,
+      maxItems: 3,
+      fields: { body: { control: "text", label: "Card", defaultValue: "A card" } },
+      defaultValue: [{ body: "One" }, { body: "Two" }],
+    },
+    badges: {
+      control: "array",
+      label: "Badges",
+      maxItems: 2,
+      fields: {
+        picture: { control: "image", label: "Badge", defaultValue: "/foundry-workshop.svg" },
+      },
+      defaultValue: [{ picture: "/foundry-workshop.svg" }],
+    },
+  },
+});
+const cardsRegistry = createPageComponentRegistry(foundationPageComponentRegistry, [cards]);
+const cardsId = "section_cards";
+const cardsPath = `${cardsId}.props.cards`;
+const badgesPath = `${cardsId}.props.badges`;
+const cardsSite: SiteDefinition = {
+  ...referenceSiteDefinition,
+  pages: referenceSiteDefinition.pages.map((page) =>
+    page.id === homePage(referenceSiteDefinition).id
+      ? {
+          ...page,
+          sections: [...page.sections, cardsRegistry.createDefault("mergeCards", cardsId)],
+        }
+      : page,
+  ),
+} as SiteDefinition;
+
+type Item = Readonly<Record<string, unknown> & { id: string }>;
+
+/** The items of one list of the cards section. */
+function itemsOf(definition: SiteDefinition, key: "cards" | "badges"): ReadonlyArray<Item> {
+  const section = homePage(definition).sections.find(({ id }) => id === cardsId);
+  return section?.type === "registered" ? (section.props[key] as ReadonlyArray<Item>) : [];
+}
+
+/** `definition` with one list of the cards section changed. */
+function withItems(
+  definition: SiteDefinition,
+  key: "cards" | "badges",
+  change: (items: ReadonlyArray<Item>) => ReadonlyArray<Item>,
+): SiteDefinition {
+  const home = homePage(definition);
+  return {
+    ...definition,
+    pages: definition.pages.map((page) =>
+      page.id !== home.id
+        ? page
+        : {
+            ...page,
+            sections: page.sections.map((section) =>
+              section.id === cardsId && section.type === "registered"
+                ? {
+                    ...section,
+                    props: { ...section.props, [key]: change(itemsOf(definition, key)) },
+                  }
+                : section,
+            ),
+          },
+    ),
+  } as SiteDefinition;
+}
+
+const [card1, card2] = itemsOf(cardsSite, "cards").map(({ id }) => id) as [string, string];
+const withoutCard = (definition: SiteDefinition, id: string) =>
+  withItems(definition, "cards", (items) => items.filter((item) => item.id !== id));
+const withCard = (definition: SiteDefinition, id: string) =>
+  withItems(definition, "cards", (items) => [...items, { id, body: `Card ${id}` }]);
+const withBadge = (definition: SiteDefinition, id: string) =>
+  withItems(definition, "badges", (items) => [
+    ...items,
+    { id, picture: "/foundry-gathering.svg" },
+  ]);
+const itemIds = (definition: SiteDefinition, key: "cards" | "badges") =>
+  itemsOf(definition, key).map(({ id }) => id);
+
+function cardsDrafts(working: SiteDefinition, incoming: SiteDefinition): ContentMergeDrafts {
+  return { base: cardsSite, working, incoming, registry: cardsRegistry };
+}
+
+function cardsText(definition: SiteDefinition, path: string, value: string): SiteDefinition {
+  const next = updateEditableSiteField(definition, { path, value }, cardsRegistry);
+  expect(next, `${path} takes "${value}"`).not.toBeNull();
+  return next!;
+}
+
+const passesFinalCheck = (definition: SiteDefinition) =>
+  isSiteDefinitionWithPageComponents(definition, cardsRegistry);
+
+describe("the merge walk when merged lists fail the final check (#547)", () => {
+  it("is a valid site before any change, and each side's draft is valid", () => {
+    expect(passesFinalCheck(cardsSite)).toBe(true);
+    expect(passesFinalCheck(withoutCard(cardsSite, card1))).toBe(true);
+    expect(passesFinalCheck(withoutCard(cardsSite, card2))).toBe(true);
+    expect(passesFinalCheck(withCard(cardsSite, "card_mine"))).toBe(true);
+    expect(passesFinalCheck(withBadge(cardsSite, "item_shared"))).toBe(true);
+    expect(passesFinalCheck(withCard(cardsSite, "item_shared"))).toBe(true);
+  });
+
+  it("names a list a conflict when the two tabs' removals leave too few items", () => {
+    const working = withoutCard(cardsSite, card1);
+    const merged = mergeContent(cardsDrafts(working, withoutCard(cardsSite, card2)));
+
+    expect(merged.conflicts.fields, "the list is a conflict").toEqual([cardsPath]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+    expect(itemIds(merged.definition, "cards"), "this tab's own list").toEqual([card2]);
+    expect(merged.leftOut, "no left-out message").toEqual([]);
+  });
+
+  it("names a list a conflict when the two tabs' new items are too many", () => {
+    const working = withCard(cardsSite, "card_mine");
+    const merged = mergeContent(cardsDrafts(working, withCard(cardsSite, "card_theirs")));
+
+    expect(merged.conflicts.fields, "the list is a conflict").toEqual([cardsPath]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+    expect(itemIds(merged.definition, "cards"), "this tab's own list").toEqual([
+      card1,
+      card2,
+      "card_mine",
+    ]);
+  });
+
+  it("names both lists a conflict when the two tabs use one item id in two lists", () => {
+    const working = withBadge(cardsSite, "item_shared");
+    const merged = mergeContent(cardsDrafts(working, withCard(cardsSite, "item_shared")));
+
+    expect(merged.conflicts.fields, "both lists are a conflict").toEqual([badgesPath, cardsPath]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+    expect(itemIds(merged.definition, "badges"), "this tab's own badges").toContain(
+      "item_shared",
+    );
+    expect(itemIds(merged.definition, "cards"), "this tab's own cards").toEqual([card1, card2]);
+  });
+
+  it("drops an Undo step whose merged list fails the final check", () => {
+    const step = mergeContentStep(
+      cardsDrafts(withoutCard(cardsSite, card1), withoutCard(cardsSite, card2)),
+    );
+
+    expect(step, "the step is dropped").toBeNull();
+  });
+
+  it("still merges the texts of another section when a list is a conflict", () => {
+    const working = cardsText(withoutCard(cardsSite, card1), title, "Owner title");
+    const incoming = cardsText(withoutCard(cardsSite, card2), eyebrow, "Other eyebrow");
+    const merged = mergeContent(cardsDrafts(working, incoming));
+    const textOf = (path: string) =>
+      listEditableSiteFields(merged.definition, cardsRegistry).find((field) => field.path === path)
+        ?.value;
+
+    expect(textOf(title), "this tab's text").toBe("Owner title");
+    expect(textOf(eyebrow), "the other tab's text").toBe("Other eyebrow");
+  });
+});
+
+describe("the merge walk when merged lists fail the final check, more cases (#547)", () => {
+  it("names both lists a conflict when each list fails on its own", () => {
+    const working = withBadge(withoutCard(cardsSite, card1), "badge_mine");
+    const incoming = withBadge(withoutCard(cardsSite, card2), "badge_theirs");
+    const merged = mergeContent(cardsDrafts(working, incoming));
+
+    expect(merged.conflicts.fields, "both lists are a conflict").toEqual([badgesPath, cardsPath]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+    expect(itemIds(merged.definition, "cards"), "this tab's own cards").toEqual([card2]);
+    expect(itemIds(merged.definition, "badges"), "this tab's own badges").toEqual(
+      itemIds(working, "badges"),
+    );
+  });
+
+  it("names a translation a conflict when this tab removed its item and another wrote it", () => {
+    const french = {
+      ...cardsSite,
+      site: {
+        ...cardsSite.site,
+        languages: { ...cardsSite.site.languages, available: ["en", "fr"] },
+      },
+    } as SiteDefinition;
+    const path = `${cardsPath}.${card1}.body`;
+    const incoming = setTranslationEntry(
+      french,
+      "fr",
+      path,
+      { value: "Une", basis: "One" },
+      cardsRegistry,
+    );
+    expect(passesFinalCheck(incoming), "the other tab's draft is valid").toBe(true);
+    const merged = mergeContent({
+      base: french,
+      working: withoutCard(french, card1),
+      incoming,
+      registry: cardsRegistry,
+    });
+
+    expect(merged.conflicts.translations, "the translation is a conflict").toEqual([
+      { language: "fr", path },
+    ]);
+    expect(merged.conflicts.fields, "no field is a conflict").toEqual([]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+    expect(itemIds(merged.definition, "cards"), "this tab's own cards").toEqual([card2]);
+    expect(
+      homePage(merged.definition).translations?.fr?.[path],
+      "the translation is left out of the draft",
+    ).toBeUndefined();
+  });
+
+  describe("when the other tab moved the section to another page", () => {
+    const pageB = mintedPageId("b".repeat(20));
+    const twoPages = addPageToDefinition(
+      storySite,
+      { pageId: pageB, title: "Page B", slug: "page-b", startingLayout: "introduction" },
+      (value): value is SiteDefinition => isSiteDefinitionWithPageComponents(value, storyRegistry),
+      storyRegistry,
+    );
+    const storySection = homePage(twoPages).sections.find(({ id }) => id === storyId)!;
+    const moved = {
+      ...twoPages,
+      pages: twoPages.pages.map((page) =>
+        page.id === pageB
+          ? { ...page, sections: [...page.sections, storySection] }
+          : { ...page, sections: page.sections.filter(({ id }) => id !== storyId) },
+      ),
+    } as SiteDefinition;
+    const pagesWithStory = (definition: SiteDefinition) =>
+      definition.pages.flatMap((page) =>
+        page.sections.filter(({ id }) => id === storyId).map(() => page.id),
+      );
+    const storyOnB = (definition: SiteDefinition) => {
+      const section = definition.pages
+        .find(({ id }) => id === pageB)
+        ?.sections.find(({ id }) => id === storyId);
+      return section?.type === "registered" ? section.props : {};
+    };
+    const merge = (working: SiteDefinition) =>
+      mergeContent({ base: twoPages, working, incoming: moved, registry: storyRegistry });
+
+    it("is valid with the story on either page", () => {
+      expect(isSiteDefinitionWithPageComponents(twoPages, storyRegistry)).toBe(true);
+      expect(isSiteDefinitionWithPageComponents(moved, storyRegistry)).toBe(true);
+    });
+
+    it("keeps this tab's photo in its section on the other page", () => {
+      const merged = merge(withValue(twoPages, "photo", "/foundry-gathering.svg"));
+
+      expect(merged.conflicts.hasConflict, "the conflict named today stays").toBe(true);
+      expect(pagesWithStory(merged.definition), "the story is on page B once").toEqual([pageB]);
+      expect(storyOnB(merged.definition).photo, "this tab's photo").toBe("/foundry-gathering.svg");
+      expect(
+        isSiteDefinitionWithPageComponents(merged.definition, storyRegistry),
+        "the merged draft passes the final check",
+      ).toBe(true);
+    });
+
+    it("keeps this tab's changed list in its section on the other page", () => {
+      const merged = merge(withoutNote(twoPages, note1));
+
+      expect(merged.conflicts.hasConflict, "the conflict named today stays").toBe(true);
+      expect(pagesWithStory(merged.definition), "the story is on page B once").toEqual([pageB]);
+      expect(
+        (storyOnB(merged.definition).notes as Notes).map(({ id }) => id),
+        "this tab's list",
+      ).toEqual([note2, note3]);
+      expect(
+        isSiteDefinitionWithPageComponents(merged.definition, storyRegistry),
+        "the merged draft passes the final check",
+      ).toBe(true);
+    });
   });
 });

@@ -19,7 +19,11 @@ import {
 } from "@humber-foundry/site-definition";
 
 import { ContentEditor } from "./content-editor";
-import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import {
+  clearContentEditorOutbox,
+  listContentEditorOutboxRecords,
+  outboxRecordEdits,
+} from "../src/content-editor-outbox";
 import { listEditorPages } from "../src/editor-page-selection";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
@@ -39,6 +43,12 @@ import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flig
  * the route. Another tab saves the story's body. This tab must keep its own
  * paper and order, show the other tab's body, and send its paper and order
  * again in the next save.
+ *
+ * The last two tests remove a different note in each tab, from a story
+ * with two notes. Together the two removals leave no note, which the save
+ * refuses. This tab must show the conflict, keep its own note on the
+ * canvas, and send no save. Typing in a canvas text that is not in the
+ * draft yet must be in the draft after the conflict locks it (#462).
  *
  * Another tab's save reaches the editor as a newer revision head, the way
  * the dashboard passes it in (as in the #427 browser test). The save route
@@ -310,6 +320,7 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
 }
 
 const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }> = [];
+type Editor = ReturnType<typeof mount>;
 
 /**
  * Mounts the editor in English, on revision 2. `receive` passes in a newer
@@ -657,6 +668,121 @@ describe("a registered section after another tab's save (#547)", () => {
           : { paper: paperOf(next, spaceNote.id), notes: noteIds(next) },
         "the next sent save body holds this tab's note paper and note order",
       ).toEqual({ paper: "yellow", notes: thisTabNoteIds });
+    } finally {
+      route.releaseSaves();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+});
+
+describe("two removals that leave a list with too few notes (#547)", () => {
+  const twoNotes = startNotes.slice(0, 2);
+  const [thisTabRemoves, otherTabRemoves] = twoNotes as unknown as [
+    (typeof startNotes)[number],
+    (typeof startNotes)[number],
+  ];
+  const conflictShown = (host: HTMLElement) =>
+    host.querySelector(".editor-publication-note")?.textContent ===
+    "Something you have not saved was changed elsewhere.";
+
+  /** The "Delete" buttons of the story's notes in the side panel, in order. */
+  function noteDeleteButtons(host: HTMLElement): HTMLButtonElement[] {
+    return [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '[class*="ArrayFieldItem"] button[title="Delete"]',
+      ),
+    ];
+  }
+
+  /** The editor on a story with two notes, and its save route. */
+  function openTwoNotes(workspaceId: string) {
+    const start = withStoryProps(withStory(installedSiteDefinition), (props) => ({
+      ...props,
+      notes: twoNotes,
+    }));
+    const route = fakeRevisionsRoute(start);
+    return { route, editor: mount(workspaceId, start) };
+  }
+
+  /**
+   * This tab's saves wait at the route, and this tab removes the first note
+   * with its "Delete" button.
+   */
+  async function removeOneNote(route: ReturnType<typeof fakeRevisionsRoute>, editor: Editor) {
+    await enterEditMode(editor.host);
+    await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title");
+    await userEvent.click(canvasText(editor.host, storyTitle)!);
+    await waitFor(() => noteHandlesOf(editor.host).length === 2, "the notes in the side panel");
+    route.holdSaves();
+    await waitFor(() => noteDeleteButtons(editor.host).length === 2, "the Delete buttons");
+    await userEvent.click(noteDeleteButtons(editor.host)[0]!);
+    await waitFor(
+      () =>
+        JSON.stringify(canvasNoteOrder(editor.host)) ===
+        JSON.stringify([otherTabRemoves.body]),
+      "this tab's removal in the draft",
+    );
+    await waitFor(() => route.heldSaves() === 1, "this tab's save to wait at the route");
+  }
+
+  /** Another tab saves the story without the second note. */
+  function otherTabSaves(route: ReturnType<typeof fakeRevisionsRoute>, editor: Editor) {
+    const elsewhere = withStoryProps(route.stored(), (props) => ({
+      ...props,
+      notes: (props.notes as ReadonlyArray<{ id: string }>).filter(
+        (note) => note.id !== otherTabRemoves.id,
+      ),
+    }));
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    route.releaseSaves();
+  }
+
+  // The autosave waits 250 ms after an edit, and a retry 500 ms. A save
+  // the editor would still send starts within this time.
+  const autosaveTime = () => new Promise((resolve) => window.setTimeout(resolve, 1500));
+
+  it("shows the conflict, keeps this tab's note on the canvas, and sends no save", async () => {
+    const workspaceId = "workspace_registered_merge_too_few_notes";
+    await clearContentEditorOutbox(workspaceId);
+    const { route, editor } = openTwoNotes(workspaceId);
+    try {
+      await removeOneNote(route, editor);
+      otherTabSaves(route, editor);
+
+      await waitFor(() => conflictShown(editor.host), "the conflict message");
+      expect(canvasNoteOrder(editor.host), "the canvas shows this tab's note").toEqual([
+        otherTabRemoves.body,
+      ]);
+      await autosaveTime();
+      expect(
+        route.bodies().length,
+        "no save is sent after the other tab's save; only the refused waiting save was",
+      ).toBe(1);
+    } finally {
+      route.releaseSaves();
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  it("keeps typing that is not in the draft yet when the conflict locks the text", async () => {
+    const workspaceId = "workspace_registered_merge_too_few_notes_typing";
+    await clearContentEditorOutbox(workspaceId);
+    const { route, editor } = openTwoNotes(workspaceId);
+    try {
+      await removeOneNote(route, editor);
+      const typed = "A title typed before the conflict";
+      typeWithoutLeaving(editor.host, storyTitle, typed);
+      otherTabSaves(route, editor);
+
+      await waitFor(() => conflictShown(editor.host), "the conflict message");
+      expect(canvasText(editor.host, storyTitle)?.textContent, "the typing on the canvas").toBe(
+        typed,
+      );
+      const records = await listContentEditorOutboxRecords(workspaceId);
+      expect(
+        JSON.stringify(records.map((record) => outboxRecordEdits(record))),
+        "the recovery record, made from the draft, holds the typing",
+      ).toContain(typed);
     } finally {
       route.releaseSaves();
       await clearContentEditorOutbox(workspaceId);

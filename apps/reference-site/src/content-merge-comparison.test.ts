@@ -1164,4 +1164,38 @@ describe("the second set: a registered section's photo, url, choice and list (#5
   });
 
   it.each(propsToRun)("$name", compareWithTable);
+
+  // K10: two removals that leave a list under its smallest number of items
+  // fail the final check together. The walk names the list a conflict; the
+  // old merge kept the other tab's list with no message (#547).
+  it("names the list a conflict when the two tabs' removals leave it too short", () => {
+    const plain = siteWith(["en", "fr"], [["page_a", "alpha"]]);
+    const story = withPage(plain, "page_a", (page) => ({
+      ...page,
+      sections: [...page.sections, registry.createDefault("attentionStory", storyId)],
+    }));
+    const base = withNotes(story, (notes) => notes.slice(0, 2));
+    const [first, second] = noteIds(base) as [string, string];
+    const without = (id: string) => withNotes(base, (notes) => notes.filter((n) => n.id !== id));
+    const state = compose(start(base), without(first));
+    const { now, before } = bothMerges(state, without(second));
+
+    expect(JSON.stringify(now), "K10: the walk differs from the old merge").not.toBe(
+      JSON.stringify(before),
+    );
+    if (!("state" in now)) throw new Error(now.error);
+    if (!("state" in before)) throw new Error(before.error);
+    expect(before.state.status, "the old merge: no conflict").not.toBe("conflict");
+    expect(noteIds(before.state.workingDefinition), "the old merge: the other tab's list").toEqual(
+      [first],
+    );
+    expect(now.state.status, "a conflict").toBe("conflict");
+    expect(concurrentConflicts(state, without(second)).fieldConflicts, "the list").toEqual([
+      notesPath,
+    ]);
+    expect(noteIds(now.state.workingDefinition), "this tab's own list").toEqual([second]);
+    expect(passesFinalCheck(now.state.workingDefinition), "the draft passes the final check").toBe(
+      true,
+    );
+  });
 });
