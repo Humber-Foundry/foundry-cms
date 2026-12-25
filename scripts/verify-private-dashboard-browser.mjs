@@ -556,18 +556,19 @@ async function main() {
     await editorFrame.getByRole("heading", {
       name: editedStoryTitle,
     }).waitFor({ state: "visible" });
-    await page
+    // At this width the failed save's sentence and its Save button are in the
+    // notice under Done, while the panel is open (#550). The Owner presses
+    // Save there, without opening the Menu.
+    const panelNotice = page.locator(".editor-side .editor-save-notice");
+    await panelNotice
       .getByText("The save did not finish. Press Save to try again", {
         exact: false,
       })
-      .waitFor({ state: "attached" });
-    // Save lives in the Menu sheet at this width; open it (which closes the
-    // side panel) so the control is in reach.
-    await openControls();
+      .waitFor({ state: "visible" });
     const savedResponse = page.waitForResponse((response) =>
       isRevisionSave(response.request()),
     );
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await panelNotice.getByRole("button", { name: "Save", exact: true }).click();
     const saved = await savedResponse;
     await page.unroute(revisionsUrl);
     // The press sent the refused attempt again under its own key, so a server
@@ -585,6 +586,8 @@ async function main() {
       throw new Error("private_dashboard_saved_revision_missing");
     }
     const savedRevision = savedPayload.revision;
+    // The state label and Preview are in the Menu sheet.
+    await openControls();
     await page.locator(
       `.state-label.state-saved[data-revision="${savedRevision}"]`,
     ).waitFor();

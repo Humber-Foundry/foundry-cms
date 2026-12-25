@@ -2268,7 +2268,8 @@
   cursor: pointer;
 }
 
-.editor-toolbar button:disabled {
+.editor-toolbar button:disabled,
+.editor-menu-page-options:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
@@ -3181,6 +3182,38 @@ button.check-translation-mark[aria-expanded="true"] {
   margin: 0;
 }
 
+/* What needs the Owner, on a phone only (#550). It takes its own room above
+ * the page, under Done or first in Browse, and never floats, so it never
+ * covers the text the Owner types in. It takes at most 40% of the screen,
+ * and at most 35% in the panel sheet.
+ * Its sentences are in one box that scrolls inside, so every sentence can be
+ * read, and its button is below that box, whole and never over the text. */
+.editor-save-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-shrink: 0;
+  max-height: 40vh;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--dash-line);
+  background: var(--dash-warn-tint);
+  color: var(--dash-warn-ink);
+}
+
+.editor-save-notice:empty {
+  display: none;
+}
+
+.editor-save-notice p {
+  margin: 0 0 0.5rem;
+}
+
+.editor-save-notice-text {
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* The canvas is a tall scrollable viewport onto the real page, the way any
  * mature CMS presents it. Replacing Puck's own layout removed its height
  * chain, so the frame takes its height here. */
@@ -4087,12 +4120,20 @@ button.check-translation-mark[aria-expanded="true"] {
    * never covers it (#555). The button starts 0.6rem from the top and is at
    * least 2.5rem high, so it ends at about 3.1rem. 3.75rem leaves a gap below
    * it. */
-  .editor-empty-page {
+  .editor-empty-page,
+  .visual-component-editor > .editor-save-notice {
     padding-top: 3.75rem;
   }
 
+  /* With the notice above it, the empty page's sentence is already below the
+   * Menu button, so it needs only a small gap (#550). */
+  .visual-component-editor:has(> .editor-save-notice:not(:empty)) .editor-empty-page {
+    padding-top: 1rem;
+  }
+
   /* The save-state dot on the collapsed Menu button: green when saved, amber
-   * while there is unsaved or in-flight work. */
+   * while there is unsaved or in-flight work, red when the Owner must act
+   * (#550). */
   .editor-mobile-menu-status {
     width: 0.55rem;
     height: 0.55rem;
@@ -4101,10 +4142,12 @@ button.check-translation-mark[aria-expanded="true"] {
   }
 
   .editor-mobile-menu-status[data-status="dirty"],
-  .editor-mobile-menu-status[data-status="saving"],
-  .editor-mobile-menu-status[data-status="conflict"],
-  .editor-mobile-menu-status[data-status="stale"] {
+  .editor-mobile-menu-status[data-status="saving"] {
     background: #b8860b;
+  }
+
+  .editor-mobile-menu-status[data-needs-owner] {
+    background: var(--dash-warn-ink);
   }
 
   .editor-immersive[data-mobile-controls-open="true"] .editor-mobile-menu,
@@ -4136,12 +4179,14 @@ button.check-translation-mark[aria-expanded="true"] {
     overflow-y: auto;
     background: var(--dash-surface);
     border-bottom: 1px solid var(--dash-line);
-    box-shadow: 0 14px 26px -14px rgb(16 24 29 / 50%);
     transform: translateY(-100%);
     transition: transform 0.18s ease;
   }
 
+  /* Only the open sheet has a shadow: a closed sheet's shadow showed as a
+   * grey line along the top of the screen (#550). */
   .editor-immersive[data-mobile-controls-open="true"] .editor-controls {
+    box-shadow: 0 14px 26px -14px rgb(16 24 29 / 50%);
     transform: translateY(0);
   }
 
@@ -4304,14 +4349,26 @@ button.check-translation-mark[aria-expanded="true"] {
     transition: transform 0.2s ease, visibility 0s;
   }
 
+  /* The top of the sheet: Done and the notice stay at the top while the
+   * sheet scrolls (#550). In the sheet, the notice has a smaller height, and
+   * its sentences scroll inside it, so the field with the caret has room when
+   * the keyboard is open. */
+  .editor-side-top {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .editor-side-top > .editor-save-notice {
+    max-height: 35vh;
+  }
+
   /* The sheet's grab handle and Done button. */
   .editor-side-handle {
     display: flex;
     align-items: center;
     justify-content: center;
-    position: sticky;
-    top: 0;
-    z-index: 1;
+    position: relative;
     padding: 0.9rem 1rem 0.6rem;
     background: var(--dash-surface);
     border-bottom: 1px solid var(--dash-line);

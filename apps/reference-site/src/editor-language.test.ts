@@ -242,20 +242,20 @@ describe("the note a conflict shows (#299)", () => {
         '["fr","section_proof.quote"]': "French conflict",
       }),
     ).toBe(
-      "Text you have not saved was changed elsewhere. Some of it is in French.",
+      "Something you have not saved was changed elsewhere. Some of it is in French.",
     );
   });
 
   // #456: an English conflict needs words too. The status and the
-  // "Reload latest" button alone do not say that text changed elsewhere.
-  it("says text changed elsewhere when every conflict is in the default language", () => {
+  // "Reload latest" button alone do not say that something changed elsewhere.
+  it("says something changed elsewhere when every conflict is in the default language", () => {
     expect(conflictNote({ "section_hero.title": "English conflict" })).toBe(
-      "Text you have not saved was changed elsewhere.",
+      "Something you have not saved was changed elsewhere.",
     );
   });
 
-  it("says text changed elsewhere for a conflict with no field named", () => {
-    expect(conflictNote({})).toBe("Text you have not saved was changed elsewhere.");
+  it("says something changed elsewhere for a conflict with no field named", () => {
+    expect(conflictNote({})).toBe("Something you have not saved was changed elsewhere.");
   });
 });
 
