@@ -3156,7 +3156,8 @@ button.check-translation-mark[aria-expanded="true"] {
   font-size: var(--dash-text-small);
 }
 
-.section-actions-label {
+.section-actions-label,
+.section-actions-name {
   font-size: var(--dash-text-small);
   font-weight: 600;
 }
@@ -3172,10 +3173,6 @@ button.check-translation-mark[aria-expanded="true"] {
   color: var(--dash-ink);
   font-size: var(--dash-text-small);
   cursor: pointer;
-}
-
-.section-actions-back:hover {
-  background: var(--white);
 }
 
 .section-actions-name {
@@ -4279,8 +4276,6 @@ button.check-translation-mark[aria-expanded="true"] {
 
   .section-actions-name {
     display: inline;
-    font-size: var(--dash-text-small);
-    font-weight: 600;
   }
 
   /* Puck draws its own floating action bar on the selected section, inside the

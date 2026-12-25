@@ -14,10 +14,12 @@ import "@puckeditor/core/no-external.css";
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
+  backButton,
   editorStatus,
   enterEditMode,
   fakeRevisionsRoute,
   mount,
+  pageFieldList,
   selectSectionByClick,
   sidePanelTextControl,
   unmountAll,
@@ -142,16 +144,6 @@ function startSite(language: Language): SiteDefinition {
   const site = withSections(installedSiteDefinition, [invitation, story, imageStory]);
   if (language === "en") return site;
   return withFieldText(withFrench(site), heroTitle, "fr", "Un site qui évolue avec vous");
-}
-
-/** The side panel's back button to the page field list, or null. */
-function backButton(host: HTMLElement): HTMLButtonElement | null {
-  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
-}
-
-/** The page field list's box in the side panel, or null while a section is selected. */
-function pageFieldList(host: HTMLElement): HTMLElement | null {
-  return host.querySelector<HTMLElement>(".editor-side-page");
 }
 
 /** The side panel. */

@@ -21,10 +21,12 @@ import {
 } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
+  backButton,
   editorStatus,
   fakeRevisionsRoute,
   fieldText,
   mount,
+  pageFieldList,
   savesOfPathDetails,
   savesOfPathSince,
   savesOfPathSoFar,
@@ -1249,6 +1251,7 @@ describe.each([
     expect(await savesOfPathSince(editor.host, route, language, mark, invitationTitle)).toBe(1);
     expect(fieldText(route.stored(), invitationTitle, language)).toBe(typed);
     expect(editor.host.querySelector("[data-panel-not-saved]")).toBeNull();
+    expect(statusLine(editor.host).some((text) => text.includes("Not saved"))).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -2119,13 +2122,3 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 });
-
-/** The side panel's back button to the page field list (#512), or null. */
-function backButton(host: HTMLElement): HTMLButtonElement | null {
-  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
-}
-
-/** The page field list in the side panel, or null while a section is selected. */
-function pageFieldList(host: HTMLElement): HTMLElement | null {
-  return host.querySelector<HTMLElement>(".editor-side-page");
-}

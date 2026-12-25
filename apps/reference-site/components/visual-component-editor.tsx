@@ -1304,7 +1304,6 @@ function SelectedSectionActions({
   const label =
     installedPageComponentRegistry.components[item.type]?.label ?? item.type;
   const id = String(item.props.id);
-  const goBack = () => goBackToPageSettings(backContext, dispatch);
   const moveSelected = (destinationIndex: number) => {
     dispatch({
       type: "move",
@@ -1336,7 +1335,7 @@ function SelectedSectionActions({
         className="section-actions-back"
         aria-label={`${label}: back to page settings`}
         title="Back to page settings"
-        onClick={goBack}
+        onClick={() => goBackToPageSettings(backContext, dispatch)}
       >
         <span aria-hidden="true">‹</span>{" "}
         <span className="section-actions-label">{label}</span>

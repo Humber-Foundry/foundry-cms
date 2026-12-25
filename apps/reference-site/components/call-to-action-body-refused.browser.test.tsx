@@ -20,10 +20,12 @@ import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
+  backButton,
   editorStatus,
   enterEditMode,
   fakeRevisionsRoute,
   mount,
+  pageFieldList,
   savesOfPathSoFar,
   selectSectionByClick,
   unmountAll,
@@ -669,13 +671,3 @@ describe.each([
     });
   });
 });
-
-/** The side panel's back button to the page field list (#512), or null. */
-function backButton(host: HTMLElement): HTMLButtonElement | null {
-  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
-}
-
-/** The page field list in the side panel, or null while a section is selected. */
-function pageFieldList(host: HTMLElement): HTMLElement | null {
-  return host.querySelector<HTMLElement>(".editor-side-page");
-}

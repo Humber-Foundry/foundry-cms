@@ -340,6 +340,16 @@ export function inField<T extends HTMLElement>(
   return host.querySelector<T>(`.editor-side-page [data-field-path="${path}"] ${selector}`);
 }
 
+/** The side panel's back button to the page field list (#512), or null. */
+export function backButton(host: HTMLElement): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
+}
+
+/** The page field list's box in the side panel, or null while a section is selected. */
+export function pageFieldList(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>(".editor-side-page");
+}
+
 export function editorStatus(host: HTMLElement): string | null {
   return host.querySelector("[data-status]")?.getAttribute("data-status") ?? null;
 }
