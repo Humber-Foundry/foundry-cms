@@ -508,6 +508,10 @@ export function BlogPostComposer({
           />
         </div>
       )}
+      {/* While a change waits for its answer, or its result is not known,
+        * every field is off, so a retry saves the text the Owner sees. The
+        * language switch is outside: it changes no text. */}
+      <fieldset className="composer-lock" disabled={busy}>
       <ComposerTextField
         id={`${editorId}-title`}
         label="Title"
@@ -777,6 +781,7 @@ export function BlogPostComposer({
         blocked={bodyInvalid || tooManyKeywords}
         onCancel={onCancel}
       />
+      </fieldset>
     </form>
   );
 }
