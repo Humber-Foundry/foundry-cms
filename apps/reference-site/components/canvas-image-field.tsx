@@ -12,7 +12,9 @@ import type { ChosenPhoto } from "./media-gallery-item";
  * The canvas passes what to do with the chosen photo, and keeps its own copy so
  * the picked photo shows on the image at once.
  */
-export type OpenPhotoPicker = (onChoose: (photo: ChosenPhoto) => void) => void;
+export type OpenPhotoPicker = (
+  onChoose: (photo: ChosenPhoto) => string | undefined,
+) => void;
 
 /**
  * A photo on the page canvas, editable where it stands. The image renders as it
@@ -35,7 +37,8 @@ export function CanvasImageField({
   displaySrc: string;
   alt: string;
   openPhotoPicker: OpenPhotoPicker;
-  onChange(next: string): void;
+  /** Takes the photo, or gives the sentence that says why it was not taken. */
+  onChange(next: string): string | undefined;
 }) {
   const [chosen, setChosen] = useState<ChosenPhoto | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -74,8 +77,9 @@ export function CanvasImageField({
           className="button canvas-image-change"
           onClick={() =>
             openPhotoPicker((photo) => {
-              setChosen(photo);
-              onChange(photo.imageSrc);
+              const notTaken = onChange(photo.imageSrc);
+              if (notTaken === undefined) setChosen(photo);
+              return notTaken;
             })
           }
         >

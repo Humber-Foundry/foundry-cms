@@ -2364,6 +2364,13 @@
   font-size: var(--dash-text-small);
 }
 
+/* The editor's message line above the canvas starts where the notes line
+ * above it shows its text: that strip has 0.9rem of padding, and its text
+ * comes after its empty status line and the 1rem gap (#581). */
+.visual-component-editor > .editor-message {
+  padding: 0.5rem 1.9rem;
+}
+
 .visual-component-editor {
   margin: 1rem 0 1.5rem;
 }
@@ -4125,9 +4132,26 @@ button.check-translation-mark[aria-expanded="true"] {
     padding-top: 3.75rem;
   }
 
-  /* With the notice above it, the empty page's sentence is already below the
-   * Menu button, so it needs only a small gap (#550). */
-  .visual-component-editor:has(> .editor-save-notice:not(:empty)) .editor-empty-page {
+  /* The editor's message line, such as a photo that was not changed or a
+   * text that was not saved, also starts below the Menu button, with space
+   * at the screen's edges (#581). It has no background, so the space above
+   * it is a margin: the line itself starts below the button. */
+  .visual-component-editor > .editor-message {
+    margin-top: 3.75rem;
+    padding: 0 1rem 0.75rem;
+  }
+
+  /* Under a notice or another message line, the line is already below the
+   * Menu button, so it needs only a small gap (#581). */
+  .visual-component-editor > .editor-save-notice:not(:empty) ~ .editor-message,
+  .visual-component-editor > .editor-message ~ .editor-message {
+    margin-top: 0.75rem;
+  }
+
+  /* With the notice or a message line above it, the empty page's sentence is
+   * already below the Menu button, so it needs only a small gap (#550, #581). */
+  .visual-component-editor:has(> .editor-save-notice:not(:empty)) .editor-empty-page,
+  .visual-component-editor:has(> .editor-message) .editor-empty-page {
     padding-top: 1rem;
   }
 
