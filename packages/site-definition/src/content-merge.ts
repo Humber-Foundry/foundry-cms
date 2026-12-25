@@ -34,6 +34,7 @@ import type { PageSection, SiteDefinition, SitePage, Translation } from "./index
 import {
   clearTranslation,
   findTranslation,
+  pruneTranslations,
   setTranslationEntry,
   translationChanges,
   translationOfField,
@@ -392,7 +393,10 @@ export function contentMergeConflicts(drafts: ContentMergeDrafts): ContentMergeC
 export function mergeContent(drafts: ContentMergeDrafts): ContentMerge {
   const { structure, pages } = structureConflicts(drafts);
   const conflicts = conflictsOf(drafts, pages);
-  return { conflicts, ...mergedDraft(drafts, structure, pages.length > 0) };
+  const { owned, ...merged } = mergedDraft(drafts, structure, pages.length > 0);
+  const fields = [...new Set([...conflicts.fields, ...owned])].sort();
+  const hasConflict = conflicts.hasConflict || owned.length > 0;
+  return { conflicts: { ...conflicts, fields, hasConflict }, ...merged };
 }
 
 /**
@@ -411,7 +415,8 @@ export function mergeContentStep(drafts: ContentMergeDrafts): SiteDefinition | n
     return null;
   }
   const merged = mergedDraft(drafts, structure, false);
-  return merged.leftOut.length > 0 ||
+  return merged.owned.length > 0 ||
+    merged.leftOut.length > 0 ||
     breaksFinalCheck(drafts.incoming, merged.definition, [], drafts.registry)
     ? null
     : merged.definition;
@@ -429,7 +434,7 @@ function mergedDraft(
   drafts: ContentMergeDrafts,
   structure: ReturnType<typeof partTable>,
   structureConflict: boolean,
-): Omit<ContentMerge, "conflicts"> {
+): Omit<ContentMerge, "conflicts"> & Readonly<{ owned: ReadonlyArray<string> }> {
   const { working, incoming, registry } = drafts;
   const fieldTable = partTable(drafts, (definition) => fieldValues(definition, registry), false);
   const workingFields = listEditableSiteFields(working, registry);
@@ -454,7 +459,8 @@ function mergedDraft(
       ),
     });
   }, incoming);
-  const structured = withLocalProps(withLocalSectionLanguages(merged, drafts), drafts);
+  const owned = new Set<string>();
+  const structured = withLocalProps(withLocalSectionLanguages(merged, drafts), drafts, owned);
   // The local values: each unsaved default-language text, then each unsaved
   // translation, then each translation the Owner took out. Clears come last,
   // as a save takes a translation out after it writes (#299, #326). A
@@ -484,14 +490,28 @@ function mergedDraft(
     else first = result;
   }
   if (!breaksFinalCheck(incoming, first, [], registry)) {
-    return { definition: first, leftOut: leftOutValues(first, refusedFirst, working, registry) };
+    const leftOut = leftOutValues(first, refusedFirst, working, registry);
+    return { definition: first, leftOut, owned: ownedParts(drafts, owned) };
+  }
+  // The merged values that are not text must pass the final check too
+  // (#547). A translation whose text the merge took away is taken out: it
+  // is already a conflict. Each section the registry then refuses takes
+  // this tab's own section.
+  let repaired = structured;
+  if (breaksFinalCheck(incoming, structured, [], registry)) {
+    repaired = pruneTranslations(structured, registry);
+    for (const section of repaired.pages.flatMap(({ sections }) => sections)) {
+      if (section.type === "registered" && !registry.validate(section).ok) {
+        repaired = withOwnSection(repaired, drafts, section.id, owned);
+      }
+    }
   }
   // A local value no longer fits beside the other tab's save. Start again
   // from the other tab's draft and put each local value back with the rule
   // for one edit, in passes, as long as a pass takes at least one more, so
   // the order of the values does not decide the result. The values still
   // refused are left out.
-  let current = structured;
+  let current = repaired;
   let pending = locals;
   for (;;) {
     const refused: LocalValue[] = [];
@@ -504,7 +524,58 @@ function mergedDraft(
     pending = refused;
     if (!progressed || pending.length === 0) break;
   }
-  return { definition: current, leftOut: leftOutValues(current, pending, working, registry) };
+  const leftOut = leftOutValues(current, pending, working, registry);
+  return { definition: current, leftOut, owned: ownedParts(drafts, owned) };
+}
+
+/**
+ * `definition` with this tab's own copy of a section, on the page that
+ * holds it now (#547). It replaces what the other tab saved there, so the
+ * section is recorded in `owned`, and its changed parts are conflicts.
+ */
+function withOwnSection(
+  definition: SiteDefinition,
+  drafts: ContentMergeDrafts,
+  sectionId: string,
+  owned: Set<string>,
+): SiteDefinition {
+  owned.add(sectionId);
+  const own = drafts.working.pages
+    .flatMap(({ sections }) => sections)
+    .find(({ id }) => id === sectionId);
+  return {
+    ...definition,
+    pages: definition.pages.map((page) => ({
+      ...page,
+      sections: page.sections.map((section) =>
+        section.id === sectionId && own !== undefined ? own : section,
+      ),
+    })),
+  };
+}
+
+/**
+ * The conflicts for the sections given this tab's own copy (#547): each of
+ * their lists that either side changed, or else each changed value. The
+ * result is never empty when `owned` is not: a section the registry refuses
+ * differs from both valid sides, so a value or list in it changed, and a
+ * moved section is given this tab's copy only for a value this tab changed.
+ */
+function ownedParts(drafts: ContentMergeDrafts, owned: ReadonlySet<string>): string[] {
+  if (owned.size === 0) return [];
+  const table = propTable(drafts);
+  const changed = ([path, place]: readonly [string, PropPlace]) =>
+    owned.has(place.sectionId) &&
+    table.keys.some((key) => {
+      const sides = table.at(key);
+      const under = key === path || key.startsWith(`${path}.`);
+      return under && (changedHere(sides) || sides.incoming !== sides.base);
+    });
+  const sides = [table.working, table.incoming];
+  const lists = sides.flatMap(({ lists }) => [...lists].filter(changed));
+  const parts =
+    lists.length > 0 ? lists : sides.flatMap(({ values }) => [...values].filter(changed));
+  return [...new Set(parts.map(([path]) => path))];
 }
 
 /**
@@ -515,7 +586,11 @@ function mergedDraft(
  * order. Each item only one side holds goes after the item before it on that
  * side, the other tab's first.
  */
-function withLocalProps(definition: SiteDefinition, drafts: ContentMergeDrafts): SiteDefinition {
+function withLocalProps(
+  definition: SiteDefinition,
+  drafts: ContentMergeDrafts,
+  owned: Set<string>,
+): SiteDefinition {
   const table = propTable(drafts);
   const changed = table.keys.filter((key) => changedHere(table.at(key)));
   const { values, lists } = table.working;
@@ -527,6 +602,12 @@ function withLocalProps(definition: SiteDefinition, drafts: ContentMergeDrafts):
       values.get(key) ?? lists.get(key) ?? lists.get(key.slice(0, key.lastIndexOf(".")));
     const page = place && findPageById(result, place.pageId);
     if (page === undefined || page.sections.some(({ id }) => id === place!.sectionId)) continue;
+    // The other tab moved the section to another page: this tab's own
+    // section takes its place there, so a section id stays unique (#547).
+    if (result.pages.some(({ sections }) => sections.some(({ id }) => id === place!.sectionId))) {
+      result = withOwnSection(result, drafts, place!.sectionId, owned);
+      continue;
+    }
     const sections = findPageById(drafts.working, place!.pageId)!.sections;
     const at = sections.findIndex(({ id }) => id === place!.sectionId);
     result = replacePage(result, {

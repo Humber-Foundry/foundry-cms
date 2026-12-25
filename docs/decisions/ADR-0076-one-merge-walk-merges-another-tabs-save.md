@@ -60,7 +60,13 @@ whose place is gone), #543 (sections that fail the final check) and #547
      the incoming value also differs from both, and from the Owner's value.
    - **Final check.** The merged draft is judged once. When it fails, the
      local values are put back one at a time in passes, and the values still
-     refused are left out (ADR-0074, #525).
+     refused are left out (ADR-0074, #525). The left-out rule covers texts and
+     translations. Since #547, the merged values that are not text must pass
+     the final check too: a section whose merged values fail it takes this
+     tab's own copy, and its changed lists, or else its changed values, are
+     conflicts. A section the other tab moved to another page also takes this
+     tab's own copy there, with the same conflicts. A translation whose text
+     the merge took away is taken out of the draft.
 4. **No new rule in the first step.** The first pull request gives exactly
    the results of the merge before it. A generated old/new comparison in the
    reference site proves it for every case: every pair of the #525 general
