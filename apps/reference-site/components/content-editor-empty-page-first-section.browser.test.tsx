@@ -19,6 +19,10 @@ import {
 } from "../src/test-support/page-field-harness";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import { SiteRenderer } from "./site-renderer";
+// The editor's own styles: without them the phone panel is no sheet.
+import "../app/globals.css";
+import "../app/dash/dashboard.css";
+import "@puckeditor/core/no-external.css";
 
 /**
  * Issue #555 in a real browser: on an empty page in Edit mode, the canvas
@@ -142,6 +146,10 @@ describe("the first section of an empty page (#555)", () => {
     const { route, editor } = await openEmptyPage("workspace_555_wide");
 
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
+    // The empty canvas takes height from the frame, so both must stay in view.
+    const frame = editor.host.querySelector<HTMLElement>(".editor-canvas iframe")!;
+    await expect.element(frame, { message: "the canvas frame" }).toBeInViewport();
+    await expect.element(canvasAddButton(editor.host)!, { message: "the canvas's Add section button" }).toBeInViewport();
     expect(canvas(editor.host).getAttribute("aria-label"), "the canvas label").toBe(emptyCanvasLabel);
     expect(panelHintText(editor.host), "the panel's top line").toBe(panelHint);
 
@@ -156,6 +164,9 @@ describe("the first section of an empty page (#555)", () => {
   it("opens the panel sheet with the menu open and the focus in it, and adds the first section at phone width", async () => {
     await page.viewport(390, 844);
     const { route, editor } = await openEmptyPage("workspace_555_phone");
+    // The panel must be styled as the phone sheet, or the checks below say nothing about it.
+    const side = editor.host.querySelector<HTMLElement>(".editor-stage .editor-side")!;
+    expect(getComputedStyle(side).position, "the panel's position at phone width").toBe("fixed");
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
 
     await addFirstSectionFromCanvas(editor.host, route, async () => {
