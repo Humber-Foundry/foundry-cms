@@ -16,6 +16,7 @@ import {
   listEditableSiteFields,
   referenceSiteDefinition,
   type BlogPost,
+  type BlogPostId,
 } from "@humber-foundry/site-definition";
 
 import { BlogPostScreen } from "./blog-post-screen";
@@ -112,6 +113,7 @@ describe("one blog post's own screen", () => {
     postSummary: BlogPostOperationalSummary = summary(),
     pendingScheduleRequestAgentName: string | null = null,
     shownPost: BlogPost = post(),
+    verifiedPublicPostIds: ReadonlyArray<BlogPostId> = [],
   ) {
     const host = document.createElement("div");
     document.body.append(host);
@@ -123,7 +125,7 @@ describe("one blog post's own screen", () => {
           post: shownPost,
           csrfToken: "csrf-token",
           siteImages: [],
-          verifiedPublicPostIds: [],
+          verifiedPublicPostIds,
           summary: postSummary,
           pendingScheduleRequestAgentName,
         }),
@@ -445,6 +447,36 @@ describe("one blog post's own screen", () => {
         (button) => button.textContent === "Retry the last change",
       ),
     ).toBe(false);
+  });
+
+  it("keeps the text and gives no advice to refresh when another change is refused", async () => {
+    stubPublishingReadiness((url) =>
+      url === "/api/foundry-cms/revisions"
+        ? Response.json(
+            { error: "revision_conflict", currentRevision: 5 },
+            { status: 409 },
+          )
+        : null,
+    );
+    const sentence =
+      "The change was not accepted. Your text is not saved. Copy your text " +
+      "before you refresh.";
+
+    render(summary(), null, { ...post(), targetVisibility: "public" }, [postId]);
+    await bodyEditorShown();
+    await typeTitle("Tide notes at dawn");
+    await userEvent.click(page.getByRole("button", { name: "Unpublish" }));
+
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll('[role="alert"]')).some(
+          (alert) => alert.textContent === sentence,
+        ),
+      "the sentence for a refused change while the text is not saved",
+    );
+    expect(titleInput().value).toBe("Tide notes at dawn");
+    expect(document.body.textContent).not.toContain("Refresh");
+    expect(leaveIsWarned(), "a warning after the refused change").toBe(true);
   });
 
   it("saves the main image description to the post's main image description field", async () => {

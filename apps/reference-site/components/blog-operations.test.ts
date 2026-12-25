@@ -18,7 +18,9 @@ import {
   openArchiveWithdrawalPreview,
   pendingScheduleRequestNote,
   refusedSaveSentence,
+  withUnsavedTextNote,
 } from "./blog-operations";
+import * as blogOperations from "./blog-operations";
 
 describe("blog post lifecycle controls", () => {
   const postId = createBlogPostId(
@@ -541,5 +543,49 @@ describe("the sentence for a refused save", () => {
     expect(
       refusedSaveSentence(503, { error: "request_check_unavailable" }, false),
     ).toBeNull();
+  });
+});
+
+describe("a message while the form holds unsaved text", () => {
+  const notSaved = "Your text is not saved. Copy your text before you refresh.";
+  // Every message the module exports, read from the module itself, so a
+  // message added later is checked too.
+  const messages = [
+    ...Object.values(blogOperations),
+    ...Object.values(blogOperations.blogOperationErrorMessages),
+  ].filter((value): value is string => typeof value === "string");
+  const withAdvice = messages.filter((message) => /Refresh/u.test(message));
+
+  it("takes out the advice to refresh and says the text is not saved", () => {
+    expect(withUnsavedTextNote("The change was not accepted. Refresh and try again.", true)).toBe(
+      "The change was not accepted. Your text is not saved. Copy your text before you refresh.",
+    );
+    expect(
+      withUnsavedTextNote(
+        "The site changed since this archive started. Refresh the page and try again.",
+        true,
+      ),
+    ).toBe(
+      "The site changed since this archive started. Your text is not saved. Copy your text before you refresh.",
+    );
+  });
+
+  it("gives every message with the advice the same form", () => {
+    // The five known today; a message added later is checked as well.
+    expect(withAdvice.length).toBeGreaterThanOrEqual(5);
+    for (const message of withAdvice) {
+      const reason = message.slice(0, message.indexOf(" Refresh"));
+      expect(withUnsavedTextNote(message, true)).toBe(`${reason} ${notSaved}`);
+      expect(withUnsavedTextNote(message, false)).toBe(message);
+    }
+  });
+
+  it("keeps a message with no advice to refresh, and every save refusal", () => {
+    for (const message of messages.filter((value) => !withAdvice.includes(value))) {
+      expect(withUnsavedTextNote(message, true)).toBe(message);
+    }
+    const refusal = refusedSaveSentence(409, { error: "revision_stale" }, false)!;
+    expect(withUnsavedTextNote(refusal, true)).toBe(refusal);
+    expect(withUnsavedTextNote(notSaved, true)).toBe(notSaved);
   });
 });
