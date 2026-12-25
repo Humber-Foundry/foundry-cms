@@ -393,9 +393,9 @@ export function contentMergeConflicts(drafts: ContentMergeDrafts): ContentMergeC
 export function mergeContent(drafts: ContentMergeDrafts): ContentMerge {
   const { structure, pages } = structureConflicts(drafts);
   const conflicts = conflictsOf(drafts, pages);
-  const { owned, ...merged } = mergedDraft(drafts, structure, pages.length > 0);
+  const { owned, failed, ...merged } = mergedDraft(drafts, structure, pages.length > 0);
   const fields = [...new Set([...conflicts.fields, ...owned])].sort();
-  const hasConflict = conflicts.hasConflict || owned.length > 0;
+  const hasConflict = conflicts.hasConflict || owned.length > 0 || failed;
   return { conflicts: { ...conflicts, fields, hasConflict }, ...merged };
 }
 
@@ -434,7 +434,8 @@ function mergedDraft(
   drafts: ContentMergeDrafts,
   structure: ReturnType<typeof partTable>,
   structureConflict: boolean,
-): Omit<ContentMerge, "conflicts"> & Readonly<{ owned: ReadonlyArray<string> }> {
+): Omit<ContentMerge, "conflicts"> &
+  Readonly<{ owned: ReadonlyArray<string>; failed: boolean }> {
   const { working, incoming, registry } = drafts;
   const fieldTable = partTable(drafts, (definition) => fieldValues(definition, registry), false);
   const workingFields = listEditableSiteFields(working, registry);
@@ -491,7 +492,7 @@ function mergedDraft(
   }
   if (!breaksFinalCheck(incoming, first, [], registry)) {
     const leftOut = leftOutValues(first, refusedFirst, working, registry);
-    return { definition: first, leftOut, owned: ownedParts(drafts, owned) };
+    return { definition: first, leftOut, owned: ownedParts(drafts, owned), failed: false };
   }
   // The merged values that are not text must pass the final check too
   // (#547). A translation whose text the merge took away is taken out: it
@@ -525,7 +526,10 @@ function mergedDraft(
     if (!progressed || pending.length === 0) break;
   }
   const leftOut = leftOutValues(current, pending, working, registry);
-  return { definition: current, leftOut, owned: ownedParts(drafts, owned) };
+  // A section this tab owns, or a merged draft that still fails the final
+  // check, is a conflict even when no field can be named for it.
+  const failed = owned.size > 0 || breaksFinalCheck(incoming, current, [], registry);
+  return { definition: current, leftOut, owned: ownedParts(drafts, owned), failed };
 }
 
 /**
