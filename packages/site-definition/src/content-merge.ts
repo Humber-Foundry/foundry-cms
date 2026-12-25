@@ -274,6 +274,20 @@ function registeredSectionValues(definition: SiteDefinition, registry: PageCompo
   return { values, lists };
 }
 
+type SectionValues = ReturnType<typeof registeredSectionValues>;
+// Each merge and each Undo step reads the same drafts again. The reader's
+// result is kept for each registry and draft, as editableFieldBindings keeps
+// its lists. A draft is never changed in place.
+const valueReads = new WeakMap<PageComponentRegistry, WeakMap<SiteDefinition, SectionValues>>();
+
+function sectionValuesOf(definition: SiteDefinition, registry: PageComponentRegistry) {
+  const reads = valueReads.get(registry) ?? new WeakMap<SiteDefinition, SectionValues>();
+  valueReads.set(registry, reads);
+  const read = reads.get(definition) ?? registeredSectionValues(definition, registry);
+  reads.set(definition, read);
+  return read;
+}
+
 /**
  * The values of the registered sections in each draft, as parts (#547).
  * Each value is one part. Each list is an item set and an order, by item id:
@@ -283,9 +297,7 @@ function registeredSectionValues(definition: SiteDefinition, registry: PageCompo
  */
 function propTable(drafts: ContentMergeDrafts) {
   const definitions = [drafts.base, drafts.sent ?? drafts.base, drafts.working, drafts.incoming];
-  const found = definitions.map((definition) =>
-    registeredSectionValues(definition, drafts.registry),
-  );
+  const found = definitions.map((definition) => sectionValuesOf(definition, drafts.registry));
   const parts = found.map(
     ({ values }) =>
       new Map(
