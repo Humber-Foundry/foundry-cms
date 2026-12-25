@@ -77,6 +77,7 @@ import {
   translationsToCheckNote,
   withFieldCheckedBasis,
   applyStructuralRecovery,
+  choiceNotOffered,
   clearStaleEdits,
   comparableRecoveryBaseValue,
   comparableRecoveryValue,
@@ -1082,7 +1083,12 @@ export function ContentEditor({
               alreadyAppliedCount += 1;
               continue;
             }
-            if (currentValue !== comparableRecoveryBaseValue(edit)) {
+            // A choice the site no longer offers is never a row: it goes on
+            // to be set aside with its sentence (#576).
+            if (
+              currentValue !== comparableRecoveryBaseValue(edit) &&
+              !choiceNotOffered(recoveryDefinition, edit)
+            ) {
               conflicts.push({
                 ...edit,
                 currentValue,

@@ -290,6 +290,26 @@ export type RecoveredFieldEditOutcome =
   | Readonly<{ kind: "conflict" }>;
 
 /**
+ * Whether a recovered part is a choice that none of the field's options
+ * holds: one the site no longer offers (#576). "Use my value" could never put
+ * it in, so it is never a row, also when another tab changed the field. The
+ * editor names it and sets it aside.
+ */
+export function choiceNotOffered(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): boolean {
+  const field =
+    edit.part === true
+      ? recoveredPartPlace(definition, edit.path)?.field
+      : undefined;
+  return (
+    field?.control === "select" &&
+    !field.options.some(({ value }) => value === edit.value)
+  );
+}
+
+/**
  * Puts one recovered field edit into the draft. Both recovery paths use
  * it: the browser recovery record of this workspace, and that of a stale
  * workspace.
@@ -302,16 +322,7 @@ export function applyRecoveredFieldEdit(
   if (updated !== null) return { kind: "applied", definition: updated };
   // A choice that none of the field's options holds is one the site no
   // longer offers (#576). Any other refusal is a conflict.
-  const field =
-    edit.part === true
-      ? recoveredPartPlace(definition, edit.path)?.field
-      : undefined;
-  if (
-    field?.control === "select" &&
-    !field.options.some(({ value }) => value === edit.value)
-  ) {
-    return { kind: "notOffered", edit };
-  }
+  if (choiceNotOffered(definition, edit)) return { kind: "notOffered", edit };
   const reason = blankRichTextRecoveryRefusal(definition, edit);
   return reason === null
     ? { kind: "conflict" }
@@ -1567,7 +1578,12 @@ export function recoverStaleEdits(
         (destination === undefined || recoveryBasisApplied(destination, edit))
       ) {
         continue;
-      } else if (currentValue === comparableRecoveryBaseValue(edit)) {
+      } else if (
+        currentValue === comparableRecoveryBaseValue(edit) ||
+        (destination !== undefined && choiceNotOffered(destination, edit))
+      ) {
+        // A choice the site no longer offers goes on, so the editor sets it
+        // aside with its sentence (#576).
         recovered.push(edit);
       } else {
         conflicts.push({ ...edit, currentValue, reason: "changed" });
