@@ -1,5 +1,6 @@
 import {
   blogPostThumbnail,
+  newestBlogPostsFirst,
   type BlogPost,
   type MediaImageDelivery,
   type SiteDefinition,
@@ -14,6 +15,7 @@ import {
   type PublicLanguageContext,
 } from "@/src/public-language";
 
+import { BlogPostDate } from "./blog-post-date";
 import { langAttribute, languageMarkedText } from "./language-text";
 import { publicLinkElement } from "./public-link";
 import { SitePhoto } from "./site-photo";
@@ -21,8 +23,9 @@ import { SitePhoto } from "./site-photo";
 export function publicBlogPosts(
   definition: SiteDefinition,
 ): ReadonlyArray<BlogPost> {
-  return definition.blog.posts.filter(
-    (post) => post.targetVisibility === "public",
+  // Newest first, by the date shown on the post (ADR-0077).
+  return newestBlogPostsFirst(
+    definition.blog.posts.filter((post) => post.targetVisibility === "public"),
   );
 }
 
@@ -61,6 +64,7 @@ export function PublicBlogPostList({
   mediaAccessToken,
   layout,
   firstPhotoLoading,
+  language,
   publicLanguage,
 }: {
   posts: ReadonlyArray<BlogPost>;
@@ -74,6 +78,8 @@ export function PublicBlogPostList({
    * first photo on the page. Every other card photo loads lazily.
    */
   firstPhotoLoading: "lazy" | "eager";
+  /** The language of the page, for the words of each post's date. */
+  language: string;
   /**
    * On a page with a language in its address: each link is
    * `publicLanguage.postLink`, not `postHref`. It goes to the post in the
@@ -112,6 +118,7 @@ export function PublicBlogPostList({
             <Heading>
               {publicLinkElement(link, [languageMarkedText(textLanguages.title, post.title)])}
             </Heading>
+            <BlogPostDate publishedOn={post.publishedOn} language={language} />
             <p {...langAttribute(textLanguages.excerpt)}>{post.excerpt}</p>
           </li>
         );
@@ -168,6 +175,7 @@ export function BlogIndex({
           headingTag="h2"
           layout="fullWidth"
           firstPhotoLoading="eager"
+          language={language}
           publicLanguage={publicLanguage}
         />
       )}

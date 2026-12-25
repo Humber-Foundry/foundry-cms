@@ -5,6 +5,7 @@ import {
   blogIndexPath,
   blogPostPath,
   findPageById,
+  fullBlogPostDate,
   homePage,
   homePageSlug,
   isShownInLanguage,
@@ -719,6 +720,8 @@ export function languageBlogPostMetadata(
     seo: resolveBlogPostSeo(view, post, blogPostPath(definition, language, post.slug)),
     alternates: blogPostAlternatePaths(definition, postId),
     kind: "article",
+    // `article:published_time` needs a full date (ADR-0077).
+    publishedTime: fullBlogPostDate(post.publishedOn),
   });
 }
 
@@ -735,10 +738,13 @@ function languageHead(
     seo,
     alternates,
     kind,
+    publishedTime,
   }: Readonly<{
     seo: ResolvedSeo;
     alternates: Readonly<Record<string, `/${string}`>>;
     kind: "website" | "article";
+    /** `article:published_time`, for a post with a full date (ADR-0077). */
+    publishedTime?: string;
   }>,
 ): Metadata {
   const otherLocales = definition.site.languages.available
@@ -757,6 +763,7 @@ function languageHead(
     ...languageAddresses(definition, seo.canonicalUrl, alternates),
     openGraph: {
       type: kind,
+      ...(publishedTime === undefined ? {} : { publishedTime }),
       ...(siteName === "" ? {} : { siteName }),
       title,
       ...description,

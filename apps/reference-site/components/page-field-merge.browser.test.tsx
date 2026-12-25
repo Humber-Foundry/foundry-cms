@@ -454,7 +454,7 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
-    // The #427 option A rule, which the orchestrator accepted for every
+    // The #427 option A rule, which holds for every
     // field that sends each keystroke: nothing is unsent, so with no
     // keystroke after the message, the other tab's text stands, and
     // leaving makes zero saves.

@@ -272,6 +272,7 @@ export function SiteRenderer({
               mediaAccessToken={mediaAccessToken}
               layout="homeGrid"
               firstPhotoLoading={photoLoading.postListFirstPhoto}
+              language={language}
               publicLanguage={publicLanguage}
             />
           </section>

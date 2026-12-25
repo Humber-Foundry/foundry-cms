@@ -718,6 +718,18 @@
   font-size: 1.5rem;
 }
 
+/* The date shown on a post, on its own line. Colour, not a third text
+   size, sets it apart from the excerpt (ADR-0077). */
+.blog-post-date {
+  display: block;
+  color: var(--design-ink-soft);
+  font-size: 1rem;
+}
+
+.blog-post h1 + .blog-post-date {
+  margin-top: 1.25rem;
+}
+
 .blog-post article {
   max-width: 48rem;
   margin-inline: auto;

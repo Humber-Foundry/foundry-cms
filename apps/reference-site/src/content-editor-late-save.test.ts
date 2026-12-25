@@ -480,7 +480,7 @@ describe("a late save answer after another tab's revision that does not conflict
   });
 
   // Layer: the editor's reducer. The content editor drops a late answer
-  // with this action (Codex round 1 on #456, finding 1). It only ends
+  // with this action (#456). It only ends
   // "saving": the errors, the revision and the drafts stay, and a conflict
   // is never changed.
   it("keeps the errors and the conflict when a late answer is dropped", () => {

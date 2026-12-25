@@ -19,6 +19,7 @@ import {
   createUsePuck,
   Puck,
   registerOverlayPortal,
+  useGetPuck,
   type Config,
   type Data,
   type PuckAction,
@@ -140,6 +141,8 @@ type CanvasTextContext = Readonly<{
   onTextFocus(fieldPath: string): void;
   /** True while the editor takes no edits: canvas texts take no typing. */
   locked: boolean;
+  /** Whether the editor is locked now, for a commit that comes after the render. */
+  isLocked(): boolean;
   /** The field paths a conflict lists as changed elsewhere (#462). */
   conflictPaths: ReadonlySet<string>;
   /** Where the canvas text with the caret puts its flush (#462). */
@@ -167,6 +170,7 @@ const CanvasText = createContext<CanvasTextContext>({
   onSectionShown: () => undefined,
   onTextFocus: () => undefined,
   locked: false,
+  isLocked: () => false,
   conflictPaths: new Set(),
   typing: undefined,
 });
@@ -756,6 +760,7 @@ function EditableTypedSection({
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const textProps = useCanvasTextProps(section);
   const { page } = useContext(CanvasText);
+  const commitTarget = useCommitTarget(section.id, registration.type);
 
   const selector = getSelectorForId(section.id);
   const isSelected =
@@ -766,9 +771,9 @@ function EditableTypedSection({
     (selected.zone ?? rootZone) === (selector.zone ?? rootZone);
 
   /** The section's props and the section with one text changed. */
-  const withText = (path: string, next: string) => {
+  const withText = (path: string, next: string, props = puckProps) => {
     const nextProps = setAtPath(
-      puckProps,
+      props,
       path.split("."),
       next,
     ) as Record<string, unknown>;
@@ -792,22 +797,22 @@ function EditableTypedSection({
   // malformed destination — is not taken: the text says why and shows the
   // draft's text again (#488), rather than the value entering the canvas and
   // breaking the section's render.
-  const commitField = (path: string, next: string): boolean => {
-    // A locked editor takes no change from the canvas (#462).
-    if (disabled) return false;
-    const liveSelector = getSelectorForId(section.id);
-    if (liveSelector === undefined) return false;
-    const { nextProps, nextSection } = withText(path, next);
+  // A locked editor takes no change from the canvas (#462). Gives why a
+  // change was not taken, or undefined when it was.
+  const commitField = (path: string, next: string): string | undefined => {
+    const target = commitTarget();
+    if (typeof target === "string") return target;
+    const { nextProps, nextSection } = withText(path, next, target.props);
     // A deliberate guard: the commit does not trust the text's own refusal state.
-    if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
+    if (!installedPageComponentRegistry.validate(nextSection).ok) return photoNotChanged.refused;
     dispatch({
       type: "replace",
-      destinationIndex: liveSelector.index,
-      destinationZone: liveSelector.zone,
+      destinationIndex: target.selector.index,
+      destinationZone: target.selector.zone,
       data: { type: registration.type, props: { ...nextProps, id: section.id } },
       recordHistory: true,
     });
-    return true;
+    return undefined;
   };
 
   const selectSection = () => {
@@ -834,7 +839,7 @@ function EditableTypedSection({
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
-        onCommit={(next) => commitField(path, next)}
+        onCommit={(next) => commitField(path, next) === undefined}
         refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -902,6 +907,7 @@ function EditableRegisteredSection({
   const getSelectorForId = useVisualPuck((state) => state.getSelectorForId);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const textProps = useCanvasTextProps(section);
+  const commitTarget = useCommitTarget(section.id, section.component);
 
   const selector = getSelectorForId(section.id);
   const isSelected =
@@ -921,13 +927,16 @@ function EditableRegisteredSection({
   // destination — is not taken. A text then says why and shows the draft's
   // text again (#488), instead of the value entering the canvas and breaking
   // the section's render.
-  const commitField = (path: string, next: string): boolean => {
-    // A locked editor takes no change from the canvas (#462).
-    if (disabled) return false;
-    const liveSelector = getSelectorForId(section.id);
-    if (liveSelector === undefined) return false;
+  // A locked editor takes no change from the canvas (#462). Gives why a
+  // change was not taken, or undefined when it was.
+  const commitField = (path: string, next: string): string | undefined => {
+    const target = commitTarget();
+    if (typeof target === "string") return target;
+    // The section's fields as the render reads them. The page id builds only
+    // the section id, which the commit does not take from here.
+    const current = asRegisteredPageSection(section.component, target.props, "").props;
     const nextProps = setAtPath(
-      section.props,
+      current,
       path.split("."),
       next,
     ) as Record<string, unknown>;
@@ -937,12 +946,12 @@ function EditableRegisteredSection({
       registration === undefined ||
       !registration.validate({ ...section, props: nextProps }).ok
     ) {
-      return false;
+      return photoNotChanged.refused;
     }
     dispatch({
       type: "replace",
-      destinationIndex: liveSelector.index,
-      destinationZone: liveSelector.zone,
+      destinationIndex: target.selector.index,
+      destinationZone: target.selector.zone,
       data: {
         type: section.component,
         props: {
@@ -954,7 +963,7 @@ function EditableRegisteredSection({
       },
       recordHistory: true,
     });
-    return true;
+    return undefined;
   };
 
   const selectSection = () => {
@@ -981,7 +990,7 @@ function EditableRegisteredSection({
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
-        onCommit={(next) => commitField(path, next)}
+        onCommit={(next) => commitField(path, next) === undefined}
         refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -1033,6 +1042,38 @@ function EditableRegisteredSection({
 }
 
 const useVisualPuck = createUsePuck();
+
+/** Why a canvas commit was not taken, in the words the Owner reads (#581). */
+const photoNotChanged = {
+  gone: "The photo was not changed, because its section is no longer on this page.",
+  locked: "The photo was not changed, because the page cannot be edited right now.",
+  refused: "The photo was not changed, because it cannot be used here.",
+} as const;
+
+/**
+ * Where a canvas commit lands, and the section props it builds on: Puck's
+ * data at the commit, not the render's. A photo is chosen long after the
+ * render that opened the picker, and another tab's merge, a removed section
+ * or a lock can come between (#581). Gives the reason instead when the
+ * editor is locked, or the section is gone or is now another kind.
+ */
+function useCommitTarget(id: string, puckType: string) {
+  const getPuck = useGetPuck();
+  const { isLocked } = useContext(CanvasText);
+  return () => {
+    if (isLocked()) return photoNotChanged.locked;
+    const puck = getPuck();
+    const selector = puck.getSelectorForId(id);
+    // After setData, Puck keeps a removed section in its index, and its
+    // selector then has index -1. A node Puck never had also throws in
+    // getItemById, so the selector is checked first.
+    if (selector === undefined || selector.index < 0) return photoNotChanged.gone;
+    const item = puck.getItemById(id);
+    if (item?.type !== puckType) return photoNotChanged.gone;
+    return { selector, props: item.props as Record<string, unknown> };
+  };
+}
+
 const ignoreRichTextValidation = () => undefined;
 const ignoreTextFocus = () => undefined;
 const ignoreSectionShown = () => undefined;
@@ -1069,6 +1110,7 @@ function RenderedCallToActionSection({
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const textProps = useCanvasTextProps(section);
   const bodyText = textProps("body");
+  const commitTarget = useCommitTarget(section.id, "callToAction");
   const portalRef = useRef<HTMLDivElement>(null);
   // A body that the section's check refused (#516). It is not sent to Puck,
   // so the canvas never draws a section that fails its check. The body says
@@ -1105,26 +1147,27 @@ function RenderedCallToActionSection({
   // The eyebrow and title sit beside the rich-text body as plain text, so they
   // edit on the page like every other section's words. The body keeps its own
   // rich-text island below.
-  const commitField = (path: string, next: string): boolean => {
-    // A locked editor takes no change from the canvas (#462).
-    if (disabled) return false;
-    const liveSelector = getSelectorForId(section.id);
-    if (liveSelector === undefined) return false;
+  // A locked editor takes no change from the canvas (#462). Gives why a
+  // change was not taken, or undefined when it was.
+  const commitField = (path: string, next: string): string | undefined => {
+    const target = commitTarget();
+    if (typeof target === "string") return target;
+    // Puck holds this section's props as the whole section.
     const nextSection = setAtPath(
-      section,
+      target.props,
       path.split("."),
       next,
     ) as CallToActionSection;
     // A deliberate guard: the commit does not trust the text's own refusal state.
-    if (!installedPageComponentRegistry.validate(nextSection).ok) return false;
+    if (!installedPageComponentRegistry.validate(nextSection).ok) return photoNotChanged.refused;
     dispatch({
       type: "replace",
-      destinationIndex: liveSelector.index,
-      destinationZone: liveSelector.zone,
+      destinationIndex: target.selector.index,
+      destinationZone: target.selector.zone,
       data: { type: "callToAction", props: { ...nextSection } },
       recordHistory: true,
     });
-    return true;
+    return undefined;
   };
 
   const selectSection = () => {
@@ -1151,7 +1194,7 @@ function RenderedCallToActionSection({
         fieldPath={fieldPath}
         needsTranslation={needsTranslation}
         outOfDateMark={outOfDateMark}
-        onCommit={(next) => commitField(path, next)}
+        onCommit={(next) => commitField(path, next) === undefined}
         refusal={(next) => checkText(path, next)}
         onSelectSection={() => {
           selectSection();
@@ -1544,6 +1587,39 @@ function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSect
       <Puck.Preview />
     </div>
   );
+}
+
+/**
+ * What needs the Owner, above the page on a phone (#550). It is outside the
+ * canvas frame, which is inert while the editor is locked, so its button can
+ * be pressed. The page in the frame moves down or up by the notice's height
+ * when it comes, goes or changes. While a canvas text has the caret, the
+ * frame scrolls by the same height, so that text stays where it is on the
+ * screen; when the line with the caret would then be above the frame's top
+ * edge, the frame scrolls back until that line is in view. With no caret on
+ * the canvas the frame does not scroll, so nothing goes out of view.
+ */
+function CanvasNotice({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current!;
+    let height = box.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const moved = box.offsetHeight - height;
+      height += moved;
+      const frame = box.parentElement?.querySelector("iframe");
+      const canvas = frame?.contentDocument;
+      const caret = canvas?.activeElement?.closest("[data-inline-edit]");
+      if (document.activeElement !== frame || !canvas || !caret) return;
+      canvas.defaultView?.scrollBy({ top: moved, behavior: "instant" });
+      const range = canvas.getSelection()?.rangeCount ? canvas.getSelection()!.getRangeAt(0) : undefined;
+      const line = range?.getClientRects()[0] ?? caret.getBoundingClientRect();
+      if (line.top < 0) canvas.defaultView?.scrollBy({ top: line.top, behavior: "instant" });
+    });
+    observer.observe(box, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} className="editor-save-notice">{children}</div>;
 }
 
 /**
@@ -2492,6 +2568,44 @@ function PanelFields() {
   );
 }
 
+// The free space under the top. A key brings the caret to the edge of the
+// scroll padding, and the caret is shorter than its line, so without this
+// space the top of the caret's line would be under the notice.
+const panelSheetTopGap = 4;
+
+/**
+ * The top of the panel sheet on a phone: Done and the notice (#550). It stays
+ * at the top of the sheet while the sheet scrolls. The sheet keeps the field
+ * with the caret below it: when the top's height changes, the sheet's scroll
+ * padding becomes the new height plus a small free space, and the field with
+ * the caret scrolls into view under it. With no field focused, the sheet does
+ * not scroll.
+ */
+function PanelSheetTop({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const top = ref.current!;
+    const panel = top.parentElement!;
+    const observer = new ResizeObserver(() => {
+      // The top is sticky only in the phone styles. Its own style says
+      // whether this is a phone, so this check follows the stylesheet's
+      // breakpoint and cannot drift from it.
+      const phone = getComputedStyle(top).position === "sticky";
+      panel.style.scrollPaddingTop = phone ? `${top.offsetHeight + panelSheetTopGap}px` : "";
+      const field = document.activeElement;
+      const isField = field instanceof HTMLElement && field.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+      if (!phone || !isField || !panel.contains(field) || top.contains(field)) return;
+      field.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+    observer.observe(top, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      panel.style.scrollPaddingTop = "";
+    };
+  }, []);
+  return <div ref={ref} className="editor-side-top">{children}</div>;
+}
+
 /**
  * The sheet's header on a phone: a grab handle and a Done button. Done clears
  * the selection and closes the sheet, so the canvas returns to the plain site
@@ -2544,6 +2658,7 @@ export function VisualComponentEditor({
   conflictPaths = noMissingPaths,
   typing,
   workingDefinition,
+  notice,
 }: {
   definition: SiteDefinition;
   /**
@@ -2636,6 +2751,11 @@ export function VisualComponentEditor({
    * that "Duplicate" makes takes its texts from this draft (#506).
    */
   workingDefinition?: SiteDefinition;
+  /**
+   * What needs the Owner on a phone (#550). It is above the page while the
+   * panel sheet is closed, and under Done while the sheet is open.
+   */
+  notice?: ReactNode;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -2643,6 +2763,8 @@ export function VisualComponentEditor({
   workingDefinitionRef.current = workingDefinition;
   const sectionShownRef = useRef(onSectionShown);
   sectionShownRef.current = onSectionShown;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   const canvasText = useMemo<CanvasTextContext>(
     () => ({
       page,
@@ -2659,6 +2781,7 @@ export function VisualComponentEditor({
         sectionShownRef.current(sectionId, tag, shown),
       onTextFocus: (fieldPath) => textFocusRef.current(fieldPath),
       locked: disabled,
+      isLocked: () => disabledRef.current,
       conflictPaths,
       typing,
     }),
@@ -2689,8 +2812,6 @@ export function VisualComponentEditor({
   pageRef.current = page;
   const getPage = useCallback(() => pageRef.current, []);
   const canvasLanguage = useRef(language);
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
   const validationRef = useRef(onValidationChange);
   validationRef.current = onValidationChange;
   const mediaRef = useRef(media);
@@ -2699,7 +2820,7 @@ export function VisualComponentEditor({
   // full-screen dialog. A "Change photo" control on a canvas image asks to open
   // it and says what to do with the chosen photo.
   const [photoPickerChoose, setPhotoPickerChoose] = useState<
-    ((photo: ChosenPhoto) => void) | null
+    ((photo: ChosenPhoto) => string | undefined) | null
   >(null);
   const openPhotoPickerRef = useRef<OpenPhotoPicker>(() => undefined);
   openPhotoPickerRef.current = (onChoose) =>
@@ -2765,8 +2886,8 @@ export function VisualComponentEditor({
     const kind = '[role="group"] button:not(:disabled)';
     const firstKind = sheetFromCanvas.current ? (menu?.querySelector<HTMLElement>(kind) ?? null) : null;
     // The menu is at the foot of the sheet, below its visible part, so the
-    // focus on the first kind scrolls the sheet to it. Done stays in its
-    // sticky bar.
+    // focus on the first kind scrolls the sheet to it. Done stays at the top
+    // of the sheet.
     if (firstKind !== null) firstKind.focus();
     else done.focus({ preventScroll: true });
   }, [panelOpen]);
@@ -2880,9 +3001,12 @@ export function VisualComponentEditor({
       aria-label="Page editor"
       data-panel-open={panelOpen ? "true" : "false"}
     >
-      {message !== "" ? (
-        <p className="editor-message" role="status" aria-live="polite">{message}</p>
-      ) : null}
+      <CanvasNotice>{panelOpen ? null : notice}</CanvasNotice>
+      {/* The status region is always on the page, so a screen reader reads
+        * each new message once. The line the Owner sees shows only with a
+        * message (#581, as for the panel message below). */}
+      <FieldAnnouncer text={message} />
+      {message !== "" ? <p className="editor-message">{message}</p> : null}
       {/* The status region is always on the page, so a screen reader reads
         * each new message once. The line the Owner sees shows only with a
         * message (#506). */}
@@ -2946,7 +3070,10 @@ export function VisualComponentEditor({
                 className="editor-side"
                 aria-label="Page settings and selected section"
               >
-                <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                <PanelSheetTop>
+                  <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                  <div className="editor-save-notice">{notice}</div>
+                </PanelSheetTop>
                 <SelectedSectionActions
                   disabled={disabled}
                   protectedComponentIds={referencedPageComponentIds(
@@ -2974,8 +3101,10 @@ export function VisualComponentEditor({
           siteImages={media.siteImages}
           confirmLabel="Use this photo"
           onChoose={(photo) => {
-            photoPickerChoose?.(photo);
+            // The picker closes first, whatever the choice does.
             setPhotoPickerChoose(null);
+            const notTaken = photoPickerChoose?.(photo);
+            if (notTaken !== undefined) setMessage(notTaken);
           }}
           onClose={() => setPhotoPickerChoose(null)}
         />

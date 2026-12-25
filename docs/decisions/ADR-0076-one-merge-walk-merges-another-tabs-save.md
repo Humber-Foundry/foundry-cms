@@ -40,13 +40,17 @@ whose place is gone), #543 (sections that fail the final check) and #547
    (the base, the sent draft while a save runs, the Owner's draft or an Undo
    or Redo step, and the incoming draft) and the page component registry. It
    imports no registry and no editor state, so the server can call it too.
-   `contentMergeConflicts` gives the conflicts alone, and `mergeContentStep`
-   merges one Undo or Redo step.
+   `mergeContentStep` merges one Undo or Redo step. The editor reads the
+   conflicts of `mergeContent` before it applies another tab's save, so the
+   typing in the canvas goes into the draft before a conflict locks it
+   (#547).
 2. **Parts.** Each kind of part is compared as a table: the structure of
    each page by page id, each default-language field by path, and each
-   translation by language and path. A translation's text and its basis are
-   one value (#300, #391). A section's hidden languages are merged language
-   by language (#431).
+   translation by language and path. Since #547, also each value of a
+   registered section that is not text, by path, the order of each list in a
+   registered section, and the presence of each item of that list, by item
+   id. A translation's text and its basis are one value (#300, #391). A
+   section's hidden languages are merged language by language (#431).
 3. **Three rules stay.**
    - **Put-back.** A field whose section the other tab removed, on a page
      that stays, and a navigation item, are put back and reported as a
@@ -58,7 +62,19 @@ whose place is gone), #543 (sections that fail the final check) and #547
      the incoming value also differs from both, and from the Owner's value.
    - **Final check.** The merged draft is judged once. When it fails, the
      local values are put back one at a time in passes, and the values still
-     refused are left out (ADR-0074, #525).
+     refused are left out (ADR-0074, #525). The left-out rule covers texts and
+     translations. Since #547, the merged values that are not text must pass
+     the final check too: a section whose merged values fail it takes this
+     tab's own copy. The changed lists of these sections are conflicts; only
+     when none of them has a changed list, their changed values are. A section the other tab moved to another page also takes this
+     tab's own copy there, with the same conflicts. A translation whose text
+     the merge took away is taken out of the draft. A section that takes this
+     tab's own copy is a conflict on every path, also when the first merged
+     draft passes the final check. If the merged draft still fails the final
+     check after the passes, it is a conflict too, even when no field is
+     named for it. The draft is not changed for this. This rule gives the
+     cases of #543 a conflict; #543 adds the name of their page as a
+     structure conflict.
 4. **No new rule in the first step.** The first pull request gives exactly
    the results of the merge before it. A generated old/new comparison in the
    reference site proves it for every case: every pair of the #525 general

@@ -79,3 +79,4 @@
 | [ADR-0074](ADR-0074-the-field-check-runs-the-save-final-check.md) | The field check runs the save's own final check, and a batch is judged once | Accepted | 2026-12-24 |
 | [ADR-0075](ADR-0075-a-section-brought-back-is-judged-against-the-stored-revisions.md) | A section brought back after a saved deletion is judged against the stored revisions | Accepted | 2026-12-24 |
 | [ADR-0076](ADR-0076-one-merge-walk-merges-another-tabs-save.md) | One merge walk merges another tab's save, and the first step gives today's results | Accepted | 2026-12-24 |
+| [ADR-0077](ADR-0077-a-blog-post-stores-the-date-it-shows.md) | A blog post stores the date it shows, as a full date or a month | Accepted | 2026-12-25 |

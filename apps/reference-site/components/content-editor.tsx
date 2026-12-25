@@ -329,11 +329,18 @@ export function ContentEditor({
   const latestPersistedRevision = useRef<LatestPersistedRevision>({
     current: state.persistedRevision,
   });
-  const [message, setMessage] = useState(
-    initialStale
+  // The message, and whether it needs the Owner: a refused or failed save,
+  // a conflict or a stale draft. It is one value, set in one call, so the
+  // two never differ. On a phone such a message is also on the screen (#550).
+  const [shownMessage, showMessage] = useState({
+    text: initialStale
       ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
       : "",
-  );
+    needsOwner: initialStale,
+  });
+  const message = shownMessage.text;
+  const setMessage = useCallback((text: string) => showMessage({ text, needsOwner: false }), []);
+  const setOwnerMessage = (text: string) => showMessage({ text, needsOwner: true });
   // Technical detail for the current message, shown behind "Technical
   // details" (ADR-0046 section 2). It belongs to one message only, so it
   // shows only while that message is the one on screen.
@@ -871,7 +878,7 @@ export function ContentEditor({
 
   // The fields a conflict lists as changed elsewhere, in the language the
   // owner edits in. The canvas text with the caret shows its message for
-  // one of them while the conflict lasts (#462, the orchestrator's ruling).
+  // one of them while the conflict lasts (#462).
   const canvasConflictPaths = useMemo<ReadonlySet<string>>(() => {
     if (state.status !== "conflict") return new Set();
     const errors = errorsInLanguage(state.errors, language, siteLanguages.default);
@@ -891,8 +898,20 @@ export function ContentEditor({
     setHighlight(undefined);
   }, [language, selectedPage.id]);
   useEffect(() => {
-    if (recoveryOpen) setHighlight(undefined);
+    if (!recoveryOpen) return;
+    setHighlight(undefined);
+    // The locked canvas frame is inert, Done with it, so the phone panel
+    // sheet closes, and the notice above the page shows its button (#550).
+    setEditorPanelOpen(false);
   }, [recoveryOpen]);
+
+  // A message that needs the Owner ends when the draft is saved, by any
+  // path: an answer, a newer revision first, or Undo back to the stored
+  // draft. Other messages stay (#550).
+  useEffect(() => {
+    if (state.status !== "saved") return;
+    showMessage((shown) => (shown.needsOwner ? { text: "", needsOwner: false } : shown));
+  }, [state.status]);
 
   useEffect(() => {
     if (revisionHead.revision > state.persistedRevision) {
@@ -910,7 +929,7 @@ export function ContentEditor({
       // with the caret goes into the draft first, and then the conflict locks
       // it. The check is the reducer's own function on the committed draft,
       // so typing that is not sent yet never makes a conflict: that case
-      // stays with the #427 message (#462, the orchestrator's ruling). The
+      // stays with the #427 message (#462). The
       // reducer then runs the same check again on the draft with the typing.
       if (
         concurrentConflicts(state, revisionHead.definition, sent).hasConflict
@@ -1489,7 +1508,7 @@ export function ContentEditor({
    * Ends a save the route refused as a conflict or as stale. Both lock the
    * editor. Typing not sent yet in the canvas text with the caret goes into
    * the draft first, as leaving the text puts it there, and then the refusal
-   * locks the editor, in the same step (#462, the orchestrator's rulings).
+   * locks the editor, in the same step (#462).
    */
   function lockAfterRefusal(refusal: {
     baseRevision: number | undefined;
@@ -1555,7 +1574,8 @@ export function ContentEditor({
       !saveAnswerIsCurrent(latestPersistedRevision.current.current, { sentFrom });
     /**
      * A late answer (#456) changes no revision, no draft, no conflict and no
-     * error, and shows no message. It only ends "saving". Its attempt is
+     * error, and shows no message. It only ends "saving"; if that makes the
+     * status "saved", a message that needs the Owner ends. Its attempt is
      * dropped, so the next save is built again on the newer revision and
      * this one is not sent again. No newer attempt can exist yet: a save
      * starts only after this one ends.
@@ -1612,7 +1632,7 @@ export function ContentEditor({
           baseRevision: sentFrom,
           errors: body.fields as Record<string, string>,
         });
-        setMessage(
+        setOwnerMessage(
           saveRefusalMessage(
             body.fields as Record<string, string>,
             draftAtStart,
@@ -1632,7 +1652,7 @@ export function ContentEditor({
       ) {
         persistence.discardAttempt();
         lockAfterRefusal({ baseRevision: sentFrom, conflict: "conflict" });
-        setMessage(
+        setOwnerMessage(
           "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.",
         );
         return;
@@ -1660,7 +1680,7 @@ export function ContentEditor({
           acknowledgedRevision,
         });
         onContentStale();
-        setMessage(
+        setOwnerMessage(
           acknowledgedRevision === undefined
             ? "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved."
             : `Revision ${acknowledgedRevision} was saved, but the current deployment cannot render it. Start a fresh workspace to recover those edits; the saved revision remains preserved.`,
@@ -1681,7 +1701,7 @@ export function ContentEditor({
         // Keeping it would re-send the same refused request for ever.
         persistence.discardAttempt();
         dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
-        setMessage("The save did not finish. Press Save to try again.");
+        setOwnerMessage("The save did not finish. Press Save to try again.");
         return;
       }
       if (!response.ok) {
@@ -1693,7 +1713,8 @@ export function ContentEditor({
         // this save's own revision before the answer came. It only ends
         // "saving", and browser recovery storage takes the acknowledgement
         // as for any answer (#456). A failed acknowledgement is shown as for
-        // any answer. Nothing else on the page changes.
+        // any answer. The "saved" status ends a message that needs the
+        // Owner, as for any save. Nothing else on the page changes.
         const acknowledged = persistence
           .acknowledge(
             attempt.idempotencyKey,
@@ -1796,7 +1817,7 @@ export function ContentEditor({
         return;
       }
       dispatch({ type: "failed", baseRevision: sentFrom, errors: {} });
-      setMessage(
+      setOwnerMessage(
         "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.",
       );
     }
@@ -2656,7 +2677,9 @@ export function ContentEditor({
     </details>
   );
 
-  const workflowButtons = (
+  // Reload latest, Start a fresh draft and Save: the Menu sheet shows them,
+  // and so does the notice on a phone (#550).
+  const ownerButtons = (
     <>
       {state.status === "conflict" || state.status === "stale" ? (
         <button
@@ -2701,6 +2724,11 @@ export function ContentEditor({
           {state.status === "saving" ? "Saving…" : "Save"}
         </button>
       ) : null}
+    </>
+  );
+  const workflowButtons = (
+    <>
+      {ownerButtons}
       {state.status === "stale" ? null : (
         <button
           type="button"
@@ -2768,6 +2796,28 @@ export function ContentEditor({
     </p>
   ));
 
+  const staleNote =
+    "This draft was made against an older version of the site. Start a fresh workspace to keep editing; these edits stay preserved.";
+  // The Owner must act: a save the message says was refused or failed, or a
+  // conflict, also one that came with another tab's save and has no message
+  // of its own, or a stale draft (#550). Recovered edits that overlap newer
+  // values have their own list above the page, with its buttons.
+  const ownerMustAct = shownMessage.needsOwner || state.status === "conflict" || state.status === "stale";
+  // On a phone the Menu sheet is closed most of the time. So what needs the
+  // Owner is also on the screen, with its button: above the page, in the
+  // panel sheet, or first in Browse (#550). Its sentence is the message, or
+  // with no message, the Menu sheet's sentence for the state. It is not a
+  // live region: the status line in the Menu sheet reads each message once.
+  const ownerNotice = onPhone && (ownerMustAct || refusalsOffScreen.length > 0) ? (
+    <>
+      <div className="editor-save-notice-text">
+        {ownerMustAct ? <p>{message || (state.status === "stale" ? staleNote : publicationNote)}</p> : null}
+        {refusalsOffScreen.map((entry) => <p key={entry.key}>{refusalSentence(entry)}</p>)}
+      </div>
+      {ownerButtons}
+    </>
+  ) : null;
+
   const notesNode =
     publicationNote !== "" ||
     message !== "" ||
@@ -2782,10 +2832,7 @@ export function ContentEditor({
         {refusalsNode}
         {technicalDetails}
         {state.status === "stale" ? (
-          <p className="editor-message">
-            This draft was made against an older version of the site. Start a
-            fresh workspace to keep editing; these edits stay preserved.
-          </p>
+          <p className="editor-message">{staleNote}</p>
         ) : publicationNote !== "" ? (
           <p className="editor-publication-note">{publicationNote}</p>
         ) : null}
@@ -3234,6 +3281,7 @@ export function ContentEditor({
         <span
           className="editor-mobile-menu-status"
           data-status={state.status}
+          data-needs-owner={ownerMustAct ? "" : undefined}
           aria-hidden="true"
         />
       </button>
@@ -3296,6 +3344,9 @@ export function ContentEditor({
             <button
               type="button"
               className="editor-menu-page-options"
+              // The canvas frame is inert while the editor is locked, so
+              // the panel's Done and its notice would be out of reach.
+              disabled={editorLocked}
               onClick={() => {
                 setEditorPanelOpen(true);
                 setMobileControlsOpen(false);
@@ -3323,10 +3374,7 @@ export function ContentEditor({
           {refusalsNode}
           {technicalDetails}
           {state.status === "stale" ? (
-            <p className="editor-message">
-              This draft was made against an older version of the site. Start a
-              fresh workspace to keep editing; these edits stay preserved.
-            </p>
+            <p className="editor-message">{staleNote}</p>
           ) : (
             <p className="editor-publication-note">{publicationNote}</p>
           )}
@@ -3341,6 +3389,7 @@ export function ContentEditor({
           onClickCapture={(event) => browseNavigation(event)}
           onAuxClickCapture={(event) => browseNavigation(event)}
         >
+          <div className="editor-save-notice">{ownerNotice}</div>
           <SiteRenderer
             definition={languageView.definition}
             page={viewPage}
@@ -3398,6 +3447,7 @@ export function ContentEditor({
             onValidationChange={updateVisualRichTextValidation}
             panelOpen={editorPanelOpen}
             onPanelOpenChange={setEditorPanelOpen}
+            notice={ownerNotice}
             panelWhenEmpty={
               <>
                 {editorBodyNode}

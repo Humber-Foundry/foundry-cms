@@ -50,6 +50,7 @@ describe("the screen for a new blog post", () => {
           revision,
           csrfToken: "csrf-token",
           siteImages: [],
+          today: "2026-12-25",
         }),
       );
     });

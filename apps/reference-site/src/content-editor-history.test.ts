@@ -11,10 +11,12 @@ import {
   serializeRichTextDocument,
   setTranslation,
   setTranslationEntry,
+  toPageComposition,
   type SiteDefinition,
   type Translation,
 } from "@humber-foundry/site-definition";
 
+import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   draftRecoveryEdits,
@@ -1565,7 +1567,7 @@ describe("French text edited while a save is running (#299)", () => {
 });
 
 /**
- * Codex round 1 on #391, finding 1: a merge with a revision saved elsewhere
+ * A #391 case: a merge with a revision saved elsewhere
  * judges each translation as a whole entry, its text and its basis, with an
  * absent basis counted as a value. "Still correct" changes only the basis.
  * If both tabs changed the same entry in different ways, it is a conflict.
@@ -1676,4 +1678,91 @@ describe("a translation entry changed in two tabs (#391)", () => {
       });
     });
   }
+});
+
+describe("a registered section's photo when another tab saves (#547)", () => {
+  const storyId = "section_story";
+  const photoPath = `${storyId}.props.imageSrc`;
+  const withStory = (definition: SiteDefinition): SiteDefinition =>
+    replacePage(definition, {
+      ...homePage(definition),
+      sections: [
+        ...homePage(definition).sections,
+        installedPageComponentRegistry.createDefault("attentionStory", storyId),
+      ],
+    });
+  const site = withStory(installedSiteDefinition);
+  const withPhoto = (definition: SiteDefinition, photo: string): SiteDefinition =>
+    replacePage(definition, {
+      ...homePage(definition),
+      sections: homePage(definition).sections.map((section) =>
+        section.id === storyId && section.type === "registered"
+          ? { ...section, props: { ...section.props, imageSrc: photo } }
+          : section,
+      ),
+    });
+  const photoOf = (definition: SiteDefinition) => {
+    const story = homePage(definition).sections.find(({ id }) => id === storyId);
+    return story?.type === "registered" ? story.props.imageSrc : undefined;
+  };
+  const edited = () =>
+    contentEditorReducer(createContentEditorState({ definition: site, revision: 1 }), {
+      type: "compose",
+      definition: withPhoto(site, "/foundry-gathering.svg"),
+    });
+  /** The photo in the home page's composition record, if there is one. */
+  const recordedPhoto = (state: ReturnType<typeof contentEditorReducer>) => {
+    const record = draftRecoveryEdits(
+      state.persistedDefinition,
+      state.workingDefinition,
+      state.conflictBaseDefinition,
+    ).find(({ path }) => path === toPageComposition(homePage(site)).slotId);
+    if (record === undefined) return undefined;
+    const composition = JSON.parse(record.value) as ReturnType<typeof toPageComposition>;
+    const story = composition.components.find(({ id }) => id === storyId);
+    return story?.type === "registered" ? story.props.imageSrc : undefined;
+  };
+
+  it("keeps the Owner's unsaved photo when another tab saves something else", () => {
+    const elsewhere = { ...site, site: { ...site.site, footer: "Saved in another tab." } };
+
+    const merged = contentEditorReducer(edited(), {
+      type: "externalRevision",
+      definition: elsewhere,
+      revision: 2,
+    });
+
+    expect(photoOf(merged.workingDefinition), "the Owner's photo").toBe("/foundry-gathering.svg");
+    expect(merged.workingDefinition.site.footer).toBe("Saved in another tab.");
+    expect(merged.status).toBe("dirty");
+  });
+
+  it("keeps the page composition with the unsaved photo in the recovery record", () => {
+    const state = edited();
+
+    expect(
+      draftRecoveryEdits(state.persistedDefinition, state.workingDefinition),
+    ).toContainEqual(
+      expect.objectContaining({
+        path: toPageComposition(homePage(site)).slotId,
+        value: JSON.stringify(toPageComposition(homePage(state.workingDefinition))),
+      }),
+    );
+    expect(recordedPhoto(state), "the record holds the photo").toBe("/foundry-gathering.svg");
+  });
+
+  it("reports a conflict when another tab saved another photo, and records the Owner's", () => {
+    const merged = contentEditorReducer(edited(), {
+      type: "externalRevision",
+      definition: withPhoto(site, "/foundry-workshop-two.svg"),
+      revision: 2,
+    });
+
+    expect(merged.status).toBe("conflict");
+    expect(Object.keys(merged.errors)).toContain(photoPath);
+    // What "Reload latest" stores before the reload.
+    expect(recordedPhoto(merged), "the record holds the Owner's photo").toBe(
+      "/foundry-gathering.svg",
+    );
+  });
 });
