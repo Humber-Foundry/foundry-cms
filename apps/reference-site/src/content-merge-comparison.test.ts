@@ -1132,18 +1132,23 @@ function expectMovedFromReorderedPage({ state, incoming, sent, later }: MergeCas
 }
 
 /**
- * A case gives the old merge's result, or it is of a named kind: K12 and
- * K13 above, or K11, the safety net (#543): the old merge kept a draft that
+ * A case of the first set's generated pairs. K13 names cases of this set
+ * only: the second set has cases with the same names and no later save.
+ */
+function compareFirstSet(mergeCase: MergeCase) {
+  if (!movedFromReorderedPage.includes(mergeCase.name)) return compare(mergeCase);
+  expectMovedFromReorderedPage(mergeCase);
+  namedCases.K13.push(mergeCase.name);
+}
+
+/**
+ * A case gives the old merge's result, or it is of a named kind: K12
+ * above, or K11, the safety net (#543): the old merge kept a draft that
  * fails the final check and gave no conflict, and the walk gives a
  * conflict. A case that differs in any other way fails.
  */
 function compare(mergeCase: MergeCase) {
   const { name, state, incoming, sent, later } = mergeCase;
-  if (movedFromReorderedPage.includes(name)) {
-    expectMovedFromReorderedPage(mergeCase);
-    namedCases.K13.push(name);
-    return;
-  }
   const merges = bothMerges(state, incoming, sent);
   if (sameValueSaved.includes(name)) {
     expectSameValueSaved(state, merges);
@@ -1267,7 +1272,9 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
   });
 
   describe("generated pairs of the Owner's changes and the other tab's saves", () => {
-    for (const mergeCase of generatedToRun) it(mergeCase.name, () => compare(mergeCase));
+    for (const mergeCase of generatedToRun) {
+      it(mergeCase.name, () => compareFirstSet(mergeCase));
+    }
   });
 
   // K0: a value merge 1 left out is compared with the stored draft only, so
