@@ -8,6 +8,7 @@ import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import {
+  editButton,
   editorStatus,
   enterEditMode,
   fakeRevisionsRoute,
@@ -104,11 +105,19 @@ function publicPageText(definition: SiteDefinition): string {
  * Opens the editor on the empty home page in Edit mode, and waits for the
  * canvas frame.
  */
-async function openEmptyPage(workspaceId: string) {
+async function openEmptyPage(workspaceId: string, { phone = false } = {}) {
   await clearContentEditorOutbox(workspaceId);
   const route = fakeRevisionsRoute(emptyHomeSite());
   const editor = mount(workspaceId, emptyHomeSite(), "en");
-  await enterEditMode(editor.host);
+  if (phone) {
+    // At 390×844 the Edit button is outside the viewport, on main too, so a
+    // real click cannot reach it. The script clicks it.
+    const edit = editButton(editor.host);
+    expect(edit, "the Edit button").toBeDefined();
+    edit!.click();
+  } else {
+    await enterEditMode(editor.host);
+  }
   await waitFor(() => editor.host.querySelector(".editor-canvas iframe") !== null, "the canvas frame");
   return { route, editor };
 }
@@ -163,7 +172,7 @@ describe("the first section of an empty page (#555)", () => {
 
   it("opens the panel sheet with the menu open and the focus in it, and adds the first section at phone width", async () => {
     await page.viewport(390, 844);
-    const { route, editor } = await openEmptyPage("workspace_555_phone");
+    const { route, editor } = await openEmptyPage("workspace_555_phone", { phone: true });
     // The panel must be styled as the phone sheet, or the checks below say nothing about it.
     const side = editor.host.querySelector<HTMLElement>(".editor-stage .editor-side")!;
     expect(getComputedStyle(side).position, "the panel's position at phone width").toBe("fixed");
