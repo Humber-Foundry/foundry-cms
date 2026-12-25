@@ -23,8 +23,11 @@ import { BlogPostComposer } from "./blog-post-composer";
  * reason at its field, switches to the language of the first refused
  * field, opens its section, and puts the focus in it. All typed text stays.
  *
- * Each test checks first that nothing was sent. The form before #521 sent
- * these saves, so each test fails there at once, at that check.
+ * Each test's first check after Save fails at once on the form before
+ * #521, never at a wait. Most tests check first that nothing was sent,
+ * because that form sent these saves. The web address test checks first
+ * that the address is marked refused: there the browser's own pattern
+ * check stopped the save, and showed no mark at the field.
  */
 
 const workspaceId = createContentWorkspaceId("workspace_post_field_checks");
@@ -234,12 +237,12 @@ describe("the blog form's checks on Save (#521)", () => {
 
     await save();
 
+    const slug = field("post-body-slug");
+    expect(slug.getAttribute("aria-invalid"), "the address is marked refused").toBe("true");
     expect(saves, "the save sent nothing").toEqual([]);
     await focusIsOn("post-body-slug");
-    const slug = field("post-body-slug");
     expect(slug.closest("details")!.open).toBe(true);
     expect(slug.value).toBe("Tide Notes");
-    expect(slug.getAttribute("aria-invalid")).toBe("true");
     expect(describedText(slug)).toContain(slugSentence);
 
     // After the Save, the sentence follows the typing: it goes as soon as
