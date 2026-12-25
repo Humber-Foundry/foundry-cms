@@ -12,6 +12,10 @@ import {
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
+import "../app/globals.css";
+import "../app/dash/dashboard.css";
+import "@puckeditor/core/no-external.css";
+
 import {
   clearContentEditorOutbox,
   outboxRecordEdits,
