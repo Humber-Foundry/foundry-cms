@@ -2529,9 +2529,15 @@ function PanelFields() {
  * The top of the panel sheet on a phone: Done and the notice (#550). It stays
  * at the top of the sheet while the sheet scrolls. The sheet keeps the field
  * with the caret below it: when the top's height changes, the sheet's scroll
- * padding takes the new height, and the field with the caret scrolls into
- * view under it. With no field focused, the sheet does not scroll.
+ * padding becomes the new height plus a small free space, and the field with
+ * the caret scrolls into view under it. With no field focused, the sheet does
+ * not scroll.
  */
+// The free space under the top. A key brings the caret to the edge of the
+// scroll padding, and the caret is shorter than its line, so without this
+// space the top of the caret's line would be under the notice.
+const panelSheetTopGap = 4;
+
 function PanelSheetTop({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2542,7 +2548,7 @@ function PanelSheetTop({ children }: { children: ReactNode }) {
       // whether this is a phone, so this check follows the stylesheet's
       // breakpoint and cannot drift from it.
       const phone = getComputedStyle(top).position === "sticky";
-      panel.style.scrollPaddingTop = phone ? `${top.offsetHeight}px` : "";
+      panel.style.scrollPaddingTop = phone ? `${top.offsetHeight + panelSheetTopGap}px` : "";
       const field = document.activeElement;
       const isField = field instanceof HTMLElement && field.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
       if (!phone || !isField || !panel.contains(field) || top.contains(field)) return;
