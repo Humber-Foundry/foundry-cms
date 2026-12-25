@@ -626,13 +626,13 @@ describe("a registered section after another tab's save (#547)", () => {
       editor.receive(elsewhere, route.saveElsewhere(elsewhere));
       route.releaseSaves();
 
-      // The wait ends early when all three show. The checks after it name
-      // what did not show.
-      await becomes(
-        () =>
-          canvasNotePapers(editor.host)[spaceNote.body] === "yellow" &&
-          JSON.stringify(canvasNoteOrder(editor.host)) === JSON.stringify(thisTabNoteOrder) &&
-          canvasText(editor.host, storyBody)?.textContent === otherTabBody,
+      // The merge draws the other tab's body, this tab's paper and this
+      // tab's order in the same step. So the test waits for the body only,
+      // and the checks read the paper and the order at once. A long wait for
+      // all three runs out of test time when the merge has lost them.
+      await waitFor(
+        () => canvasText(editor.host, storyBody)?.textContent === otherTabBody,
+        "the other tab's body on the canvas",
       );
       expect(
         canvasNotePapers(editor.host)[spaceNote.body],
