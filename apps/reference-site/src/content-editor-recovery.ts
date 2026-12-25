@@ -9,6 +9,7 @@ import {
   siteFieldEditRefusal,
   translationBasisRefusal,
   translationChanges,
+  translationOfField,
   updateEditableSiteField,
   createRichTextDocumentFromPlainText,
   createSerializedRichTextDocument,
@@ -339,12 +340,8 @@ export function translationRecoveryValues(
     .filter((language) => language !== languages.default)
     .flatMap((language) =>
       fields.map((field) => {
-        const translation = findTranslation(
-          definition,
-          language,
-          field.path,
-          installedPageComponentRegistry,
-        );
+        // The field is already found, so the field list is not built again.
+        const translation = translationOfField(definition, field, language);
         return [
           recoveryEditKey({ path: field.path, language }),
           translation === undefined
