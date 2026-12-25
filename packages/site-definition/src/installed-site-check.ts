@@ -1,5 +1,6 @@
 import type { PageSection, SiteDefinition, SitePage } from "./index";
 import { translatedDefinition } from "./languages";
+import { requireTranslationType } from "./translation-type";
 import { listTranslatableSiteFields } from "./editable-fields";
 import {
   hasImplicitItemId,
@@ -86,25 +87,32 @@ function failingSectionsSentence(
 
 /**
  * A translation stored at the path of a field the component no longer has,
- * or that is no longer text.
+ * or that is no longer text, or whose value or basis has the wrong text type.
  */
 function translationAtUnregisteredPathSentence(
   definition: SiteDefinition,
   pageComponents: PageComponentRegistry,
 ): string | null {
-  const fields = new Set(
-    listTranslatableSiteFields(definition, pageComponents).map(({ path }) => path),
+  const fields = new Map(
+    listTranslatableSiteFields(definition, pageComponents).map((field) => [field.path, field]),
   );
   for (const page of definition.pages) {
     for (const [language, entries] of Object.entries(page.translations ?? {})) {
-      for (const path of Object.keys(entries)) {
+      for (const [path, translation] of Object.entries(entries)) {
         const section = page.sections.find(
           (candidate) =>
             candidate.type === "registered" &&
             path.startsWith(pageFieldPath(page, `${candidate.id}.props.`)),
         );
-        if (section !== undefined && !fields.has(path)) {
+        if (section === undefined) continue;
+        const field = fields.get(path);
+        if (field === undefined) {
           return `The ${language} translation at ${path} is not at a registered text field of section "${section.id}" (component ${pageComponents.keyFor(section)}) on ${pageLabel(definition, page)}. ${fixSentence}`;
+        }
+        try {
+          requireTranslationType(field, translation);
+        } catch {
+          return `The ${language} translation at ${path} of section "${section.id}" (component ${pageComponents.keyFor(section)}) on ${pageLabel(definition, page)} is not valid. Its value and its basis must be ${field.format === "plainText" ? "plain text" : "valid rich-text documents"}. ${fixSentence}`;
         }
       }
     }

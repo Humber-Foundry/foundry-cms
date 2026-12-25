@@ -88,8 +88,9 @@ export function requireUniqueSectionIdsIfReadable(
  *
  * Give `pageComponents`, the installation's component registry, and the
  * message also names the first section that fails its component check: its
- * page, its component and its fields (#546). Without it, only a repeated
- * section id is named.
+ * page, its component and its fields (#546). When there is also a repeated
+ * section id, that sentence comes first. Without the registry, only a
+ * repeated section id is named.
  */
 export function installedSiteDefinitionError(
   value: unknown,
@@ -103,8 +104,9 @@ export function installedSiteDefinitionError(
   } catch {
     // A definition this malformed has no sections to name.
   }
-  if (sentence === null && pageComponents !== undefined) {
-    sentence = failingInstalledSiteSentence(value, pageComponents);
+  if (pageComponents !== undefined) {
+    const parts = [sentence, failingInstalledSiteSentence(value, pageComponents)];
+    sentence = parts.filter((part) => part !== null).join(" ") || null;
   }
   return new TypeError(
     sentence === null

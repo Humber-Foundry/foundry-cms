@@ -25,10 +25,10 @@ import type { PageComponentRegistry } from "./page-component-registry";
 import { homePageSlug, pageFieldPath, reservedPageSlugs } from "./pages";
 import {
   serializeRichTextDocument,
-  validateRichTextDocument,
   type RichTextDocument,
 } from "./rich-text";
 import { siteHrefPageId } from "./site-href";
+import { requireTranslationType } from "./translation-type";
 
 /**
  * Site languages, translations and the language view. See ADR-0052 and
@@ -666,24 +666,6 @@ export function assertSiteLanguagesValid(
   }
   if (languageTagSlug(definition) !== null) {
     refuse("site_page_slug_language");
-  }
-}
-
-function requireTranslationType(
-  field: Pick<TranslatableSiteField, "format">,
-  translation: Translation,
-): void {
-  const texts =
-    translation.basis === undefined
-      ? [translation.value]
-      : [translation.value, translation.basis];
-  for (const text of texts) {
-    if (field.format === "plainText") {
-      if (typeof text !== "string") refuse("translation_type_invalid");
-    } else {
-      if (typeof text === "string") refuse("translation_type_invalid");
-      validateRichTextDocument(text as RichTextDocument);
-    }
   }
 }
 

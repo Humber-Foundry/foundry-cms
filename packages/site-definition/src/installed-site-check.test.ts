@@ -4,6 +4,7 @@ import {
   createPageComponentRegistry,
   createReferenceSiteDefinition,
   createRegisteredPageComponent,
+  createRichTextDocumentFromPlainText,
   foundationPageComponentRegistry,
   homePage,
   installedSiteDefinitionError,
@@ -11,6 +12,7 @@ import {
   type PageSection,
   type RegisteredPageSection,
   type SiteDefinition,
+  type SitePage,
 } from "./index";
 
 /**
@@ -47,9 +49,22 @@ const cardListComponent = createRegisteredPageComponent({
   },
 });
 
+const cardStoryComponent = createRegisteredPageComponent({
+  type: "cardStory",
+  label: "Card story",
+  fields: {
+    story: {
+      control: "richText",
+      label: "Story",
+      defaultValue: createRichTextDocumentFromPlainText("A long story."),
+    },
+  },
+});
+
 const registry = createPageComponentRegistry(foundationPageComponentRegistry, [
   cardGridComponent,
   cardListComponent,
+  cardStoryComponent,
 ]);
 
 const homeId = homePage(referenceSiteDefinition).id;
@@ -76,6 +91,31 @@ function withoutKey(key: string) {
   return (props: Record<string, unknown>) => {
     const { [key]: _removed, ...rest } = props;
     return rest;
+  };
+}
+
+/** The site with French added, and `translations` on its home page. */
+function withFrench(site: SiteDefinition, translations: SitePage["translations"]): SiteDefinition {
+  return {
+    ...site,
+    site: {
+      ...site.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+    pages: site.pages.map((page) => ({ ...page, translations })),
+  };
+}
+
+/** The site with its second card grid given the id of the first. */
+function withRepeatedId(site: SiteDefinition): SiteDefinition {
+  return {
+    ...site,
+    pages: site.pages.map((page) => ({
+      ...page,
+      sections: page.sections.map((section) =>
+        section.id === "section_cards_2" ? { ...section, id: "section_cards_1" } : section,
+      ),
+    })),
   };
 }
 
@@ -226,6 +266,48 @@ describe("the build message for a component change (#546)", () => {
     };
     expect(loadError(site)).toBe(
       `installed_site_definition_invalid: Section "section_cards_about" (component cardGrid) on page /en/about (page_about) fails its check. Fields that are not registered: note. ${fix}`,
+    );
+  });
+
+  it("names a translation of a plain-text field whose value is not plain text", () => {
+    const site = withFrench(siteWithCards((props) => props), {
+      fr: {
+        "section_cards_1.props.title": {
+          value: createRichTextDocumentFromPlainText("Notre travail"),
+          basis: "Our work",
+        },
+      },
+    });
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: The fr translation at section_cards_1.props.title of section "section_cards_1" (component cardGrid) on page / (${homeId}) is not valid. Its value and its basis must be plain text. ${fix}`,
+    );
+  });
+
+  it("names a translation of a rich-text field whose value is not a rich-text document", () => {
+    const home = homePage(referenceSiteDefinition);
+    const story = cardStoryComponent.createDefault("section_story") as PageSection;
+    const site = withFrench(
+      { ...referenceSiteDefinition, pages: [{ ...home, sections: [...home.sections, story] }] },
+      { fr: { "section_story.props.story": { value: "Une longue histoire." } } },
+    );
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: The fr translation at section_story.props.story of section "section_story" (component cardStory) on page / (${homeId}) is not valid. Its value and its basis must be valid rich-text documents. ${fix}`,
+    );
+  });
+
+  it("names a repeated section id first and then the section that fails its check", () => {
+    const site = withRepeatedId(
+      siteWithCards((props) => ({ ...props, note: "Old text" }), (props) => props),
+    );
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: Section id section_cards_1 is on the home page (/, ${homeId}) twice. Remove one of these sections. ${fix} Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. Fields that are not registered: note. ${fix}`,
+    );
+  });
+
+  it("names only the repeated section id when no section fails its check, as before", () => {
+    const site = withRepeatedId(siteWithCards((props) => props, (props) => props));
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: Section id section_cards_1 is on the home page (/, ${homeId}) twice. Remove one of these sections. ${fix}`,
     );
   });
 });
