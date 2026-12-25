@@ -2747,14 +2747,19 @@ export function VisualComponentEditor({
     if (done === null || done.offsetParent === null) return;
     // The canvas's "Add section" opens the menu with the sheet. Then the
     // Owner goes on from the menu's first kind of section, not from Done.
+    // The menu is open here only then: the clean-up below closes it with the
+    // sheet.
     const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button:not(:disabled)');
     if (firstKind === null) {
       done.focus({ preventScroll: true });
-      return;
+    } else {
+      // The menu is at the foot of the sheet, below its visible part, so this
+      // focus scrolls the sheet to the first kind. Done stays in its sticky bar.
+      firstKind.focus();
     }
-    // The menu is at the foot of the sheet, below its visible part, so this
-    // focus scrolls the sheet to the first kind. Done stays in its sticky bar.
-    firstKind.focus();
+    // A menu left open would send the next "Page options" to the first kind,
+    // and scroll the sheet past the page settings.
+    return () => panel.querySelector(".add-section-menu")?.removeAttribute("open");
   }, [panelOpen]);
   const active = useRef(true);
 

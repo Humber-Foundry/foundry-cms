@@ -86,9 +86,20 @@ function buttonNamed(host: HTMLElement, text: string): HTMLButtonElement | undef
   );
 }
 
-/** The text of the page drawn in the canvas frame. */
-function canvasFrameText(host: HTMLElement): string {
-  return host.querySelector("iframe")?.contentDocument?.body.textContent ?? "";
+/**
+ * The text of the page drawn in the canvas frame. An empty home page draws no
+ * site text in the frame, so the known content is the page's drop zone that
+ * the canvas draws there. Without it the frame has not drawn the page, and a
+ * check that a text is absent would say nothing.
+ */
+async function canvasFrameText(host: HTMLElement): Promise<string> {
+  const frame = host.querySelector<HTMLIFrameElement>(".editor-canvas iframe");
+  expect(frame, "the canvas frame").not.toBeNull();
+  await waitFor(
+    () => frame!.contentDocument?.body?.querySelector('[data-puck-dropzone="root:default-zone"]') != null,
+    "the page's drop zone in the canvas frame",
+  );
+  return frame!.contentDocument!.body.textContent ?? "";
 }
 
 /** The text of the public home page drawn from `definition`. */
@@ -211,6 +222,45 @@ describe("the first section of an empty page (#555)", () => {
     await clearContentEditorOutbox("workspace_555_phone");
   });
 
+  it("starts Page options at Done after the canvas's Add section was closed without a choice at phone width", async () => {
+    await page.viewport(390, 844);
+    const { editor } = await openEmptyPage("workspace_555_phone_options", { phone: true });
+    const host = editor.host;
+    const sheetOpen = () => host.querySelector('.visual-component-editor[data-panel-open="true"]') !== null;
+    const done = () => host.querySelector<HTMLButtonElement>(".editor-side-done")!;
+    const firstKind = () => addMenu(host).querySelector<HTMLButtonElement>('[role="group"] button')!;
+    // The effect that opens the sheet moves the focus into it.
+    const focusInSheet = () => waitFor(() => document.activeElement === done() || document.activeElement === firstKind(), "the focus in the sheet");
+
+    // The Owner presses the canvas's "Add section", then closes the sheet with Done.
+    expect(canvasAddButton(host), "the canvas's Add section button").not.toBeNull();
+    await userEvent.click(canvasAddButton(host)!);
+    await waitFor(sheetOpen, "the open panel sheet");
+    await userEvent.click(done());
+    await waitFor(() => !sheetOpen(), "the closed panel sheet");
+
+    // Then Menu, then Page options.
+    await userEvent.click(host.querySelector<HTMLButtonElement>(".editor-mobile-menu")!);
+    const options = host.querySelector<HTMLButtonElement>(".editor-menu-page-options");
+    expect(options, "the Page options button").not.toBeNull();
+    await expect.element(options!, { message: "Page options on screen" }).toBeInViewport();
+    await userEvent.click(options!);
+    await waitFor(sheetOpen, "the sheet after Page options");
+    await focusInSheet();
+    expect(document.activeElement, "the focus after Page options is on Done").toBe(done());
+    expect(addMenu(host).open, "the menu is closed").toBe(false);
+
+    // A second press of the canvas's "Add section" opens the menu again.
+    await userEvent.click(done());
+    await waitFor(() => !sheetOpen(), "the sheet closed again");
+    await userEvent.click(canvasAddButton(host)!);
+    await waitFor(sheetOpen, "the sheet after the second canvas button");
+    expect(addMenu(host).open, "the menu after the second canvas button").toBe(true);
+    await focusInSheet();
+    expect(document.activeElement, "the focus after the second canvas button").toBe(firstKind());
+    await clearContentEditorOutbox("workspace_555_phone_options");
+  });
+
   it("shows the sentence again after Undo to an empty page, and accepts the next save", async () => {
     await page.viewport(1440, 900);
     const { route, editor } = await openEmptyPage("workspace_555_undo");
@@ -243,8 +293,9 @@ describe("the first section of an empty page (#555)", () => {
 
     expect(JSON.stringify(route.stored())).not.toContain(emptySentence);
     expect(JSON.stringify(route.stored())).not.toContain("Add section");
-    expect(canvasFrameText(editor.host)).not.toContain(emptySentence);
-    expect(canvasFrameText(editor.host)).not.toContain("Add section");
+    const frameText = await canvasFrameText(editor.host);
+    expect(frameText, "the canvas frame").not.toContain(emptySentence);
+    expect(frameText, "the canvas frame").not.toContain("Add section");
     expect(publicPageText(route.stored()), "the public page").not.toContain(emptySentence);
     expect(publicPageText(route.stored()), "the public page").not.toContain("Add section");
     await clearContentEditorOutbox("workspace_555_not_saved");
