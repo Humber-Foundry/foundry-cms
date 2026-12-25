@@ -29,7 +29,13 @@ export function NewBlogPostScreen({
   siteImages: ReadonlyArray<SiteImageTile>;
 }) {
   const listHref = blogListHref(revision.workspaceId);
-  const commands = useBlogCommands({ csrfToken, returnTo: listHref });
+  const [unsavedText, setUnsavedText] = useState(false);
+  const commands = useBlogCommands({
+    csrfToken,
+    returnTo: listHref,
+    unsavedText,
+    newPost: true,
+  });
   // The new post's id, made once for this screen. The composer needs it
   // before the first save, so the owner can write the post in each site
   // language from the start (#398). A retry of the save sends the same id.
@@ -64,6 +70,7 @@ export function NewBlogPostScreen({
           );
         }}
         onCancel={() => window.location.assign(listHref)}
+        onUnsavedChange={setUnsavedText}
       />
       <BlogCommandFeedback commands={commands} />
     </section>

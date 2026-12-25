@@ -1299,6 +1299,17 @@
   max-width: 46rem;
 }
 
+/* Holds the blog composer's fields only so that `disabled` turns them all
+ * off. It keeps the composer's own grid and adds no frame. */
+.composer-lock {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
 .composer-title {
   display: grid;
   gap: 0.4rem;
@@ -4212,13 +4223,20 @@ button.check-translation-mark[aria-expanded="true"] {
     border-radius: 1rem 1rem 0 0;
     box-shadow: 0 -14px 26px -14px rgb(16 24 29 / 50%);
     transform: translateY(100%);
-    transition: transform 0.2s ease;
+    /* A closed sheet is hidden, not only moved off screen: its fields leave
+     * the keyboard order, and a screen reader does not read them (#525). It
+     * hides after the slide down, and shows at once when it opens, so a
+     * field in it can take the focus. */
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
   }
 
   .editor-stage
     .visual-component-editor[data-panel-open="true"]
     .editor-side {
     transform: translateY(0);
+    visibility: visible;
+    transition: transform 0.2s ease, visibility 0s;
   }
 
   /* The sheet's grab handle and Done button. */

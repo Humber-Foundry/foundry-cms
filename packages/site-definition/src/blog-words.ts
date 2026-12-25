@@ -39,8 +39,28 @@ export function assertBlogWordsValid(
   for (const [language, word] of Object.entries(blogWords)) {
     if (!available.includes(language)) refuse("site_language_unknown");
     if (tags.has(word.toLowerCase())) refuse("site_blog_word_language");
-    if (pageSlugsIn(language).has(word)) refuse("site_blog_word_page");
   }
+  if (blogWordPageClash(definition, pageSlugsIn) !== null) {
+    refuse("site_blog_word_page");
+  }
+}
+
+/**
+ * The first language whose blog word is also the web address of a page
+ * shown in that language, or `null` when there is none. Both would be
+ * `/<language>/<word>`. `pageSlugsIn` gives the web addresses of the pages
+ * shown in a language. The page address field reads this too, so it can
+ * name the language (#525).
+ */
+export function blogWordPageClash(
+  definition: SiteDefinition,
+  pageSlugsIn: (language: string) => ReadonlySet<string>,
+): Readonly<{ language: string; word: string }> | null {
+  const { blogWords } = definition.site.languages;
+  for (const [language, word] of Object.entries(blogWords ?? {})) {
+    if (pageSlugsIn(language).has(word)) return { language, word };
+  }
+  return null;
 }
 
 /**

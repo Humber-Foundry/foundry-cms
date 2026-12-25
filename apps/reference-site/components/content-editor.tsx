@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -45,6 +46,7 @@ import {
   saveAnswerIsCurrent,
   takeLatestRevision,
   type LatestPersistedRevision,
+  type MergeRefusal,
 } from "../src/content-editor-history";
 import { outboxRecordEdits } from "../src/content-editor-outbox";
 import {
@@ -149,6 +151,10 @@ import { HelpTip } from "./help-tip";
 import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
 import { FieldAnnouncer } from "./changed-elsewhere-notice";
 import {
+  refusedInFieldStatusMessage,
+  refusedInLanguageStatusMessage,
+  refusedOnPageInLanguageStatusMessage,
+  refusedOnPageStatusMessage,
   refusedRichText,
   refusedRichTextAfterLeavingMessage,
   refusedWhileTypingMessage,
@@ -159,9 +165,11 @@ import {
   type PublicationRecord,
 } from "./publication-history";
 import {
+  MergeRefusalShown,
   PageFieldChangedElsewhere,
   type PageFieldEditResult,
 } from "./page-field-changed-elsewhere";
+import { phoneScreen, useScreenMatches } from "./phone-screen";
 import { SiteHrefField } from "./site-href-field";
 import { SiteRenderer } from "./site-renderer";
 import {
@@ -173,6 +181,15 @@ import {
 // Type only — erased at compile, so the server-only module is never bundled
 // into this client component.
 import type { SiteImageTile } from "../src/site-used-photos";
+
+/**
+ * A refused link as the "Not saved" message quotes it: an email address
+ * without "mailto:", which the picker adds, so the message quotes what the
+ * owner typed (#525).
+ */
+function emailAddressAsTyped(href: string): string {
+  return href.startsWith("mailto:") ? href.slice("mailto:".length) : href;
+}
 
 /**
  * Reading mode: in-page anchors work; any click that would leave the editor —
@@ -341,6 +358,7 @@ export function ContentEditor({
   // Mirrors the page editor's own side-panel sheet state up here, so the
   // floating Menu button can hide while that sheet is open (and the reverse).
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
+  const onPhone = useScreenMatches(phoneScreen);
 
   // The full-window editor covers the dashboard chrome; anything under the
   // overlay leaves the keyboard and screen-reader order unless made inert.
@@ -650,6 +668,41 @@ export function ContentEditor({
     () => fieldsForEditorPage(viewFields, selectedPage.id),
     [viewFields, selectedPage.id],
   );
+  // The keys of the left-out values a field on screen shows (#525). A
+  // field adds its key in a layout effect, which runs before this
+  // editor's, so the announcement below already knows it.
+  const shownRefusals = useRef(new Set<string>());
+  const [, setShownRefusalsVersion] = useState(0);
+  // A screen reader hears each left-out value once: at its field, or here.
+  const announcedRefusals = useRef(new WeakSet<MergeRefusal>());
+  const showRefusal = useMemo(
+    () =>
+      Object.assign(
+        (key: string) => {
+          shownRefusals.current.add(key);
+          setShownRefusalsVersion((version) => version + 1);
+          return () => {
+            shownRefusals.current.delete(key);
+            setShownRefusalsVersion((version) => version + 1);
+          };
+        },
+        { announced: (entry: MergeRefusal) => announcedRefusals.current.has(entry) },
+      ),
+    [],
+  );
+  const [refusalAnnouncement, setRefusalAnnouncement] = useState("");
+  useLayoutEffect(() => {
+    const fresh = (state.refusedByMerge ?? []).filter(
+      (entry) => !announcedRefusals.current.has(entry),
+    );
+    fresh.forEach((entry) => announcedRefusals.current.add(entry));
+    const offScreen = fresh.filter(({ key }) => !shownRefusals.current.has(key));
+    if (offScreen.length > 0) {
+      setRefusalAnnouncement(offScreen.map(refusalSentence).join(" "));
+    }
+    // A new entry is a new object, so the list alone decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.refusedByMerge]);
   const richTextPaths = useMemo(
     () =>
       new Set(
@@ -2667,6 +2720,23 @@ export function ContentEditor({
     </>
   );
 
+  /** A left-out value's sentence, naming its page and language when not shown. */
+  const refusalSentence = (entry: MergeRefusal): string => {
+    const left = { text: entry.text, reason: entry.reason };
+    const page =
+      entry.pageId === undefined || entry.pageId === selectedPage.id
+        ? undefined
+        : entry.pageName;
+    const entryLanguage = entry.language ?? siteLanguages.default;
+    const other = entryLanguage === language ? undefined : languageName(entryLanguage);
+    if (page !== undefined && other !== undefined) {
+      return refusedOnPageInLanguageStatusMessage(entry.label, page, other, left);
+    }
+    if (page !== undefined) return refusedOnPageStatusMessage(entry.label, page, left);
+    if (other !== undefined) return refusedInLanguageStatusMessage(entry.label, other, left);
+    return refusedInFieldStatusMessage(entry.label, left);
+  };
+
   // The notice that some Undo or Redo steps were dropped when another tab's
   // save merged (#339). The screen with the canvas and the screen without
   // it both show it.
@@ -2677,16 +2747,31 @@ export function ContentEditor({
       </p>
     );
 
+  // The values that merges left out and that no field on screen shows
+  // (#525). Each has its own sentence, in field order. Like the side
+  // panel's sentence, they have their own line and announcer, with no
+  // timer. "Saved", Undo, Redo and a rebuild do not end them.
+  const refusalsOffScreen = (state.refusedByMerge ?? []).filter(
+    ({ key }) => !shownRefusals.current.has(key),
+  );
+  const refusalsNode = refusalsOffScreen.map((entry) => (
+    <p key={entry.key} className="editor-message" data-merge-not-saved="">
+      {refusalSentence(entry)}
+    </p>
+  ));
+
   const notesNode =
     publicationNote !== "" ||
     message !== "" ||
     state.historyNotice !== undefined ||
+    refusalsOffScreen.length > 0 ||
     state.status === "stale" ? (
       <div className="editor-notes">
         <p role="status" aria-live="polite" className="editor-message">
           {message}
         </p>
         {historyNoticeNode}
+        {refusalsNode}
         {technicalDetails}
         {state.status === "stale" ? (
           <p className="editor-message">
@@ -3029,6 +3114,11 @@ export function ContentEditor({
       onEditMany={editMany}
     />
   ) : (
+    // On a phone a closed panel sheet hides the fields, so the status line
+    // names their left-out values (#525).
+    <MergeRefusalShown.Provider
+      value={showCanvas && onPhone && !editorPanelOpen ? null : showRefusal}
+    >
     <EditorFieldGroups
       groups={groups}
       collapsed={false}
@@ -3057,7 +3147,14 @@ export function ContentEditor({
       defaultLanguage={siteLanguages.default}
       onStillCorrect={stillCorrect}
       translatedHint={translatedHint}
+      refusedByMerge={(path) =>
+        state.refusedByMerge?.find(
+          ({ key }) =>
+            key === recoveryEditKey(inDefaultLanguage ? { path } : { path, language }),
+        )
+      }
     />
+    </MergeRefusalShown.Provider>
   );
 
   const historyPanelNode = showPublicationHistory ? (
@@ -3089,6 +3186,7 @@ export function ContentEditor({
         </div>
         {pageSwitcherNode}
         {pageSwitchPromptNode}
+        <FieldAnnouncer text={refusalAnnouncement} />
         {notesNode}
         {conflictsNode}
         {editorBodyNode}
@@ -3208,11 +3306,13 @@ export function ContentEditor({
         {/* Always rendered at a stable height: the note's text changes with
           * the autosave cycle, and mounting it in and out made the canvas jump
           * on every edit. */}
+        <FieldAnnouncer text={refusalAnnouncement} />
         <div className="editor-notes editor-notes-immersive">
           <p role="status" aria-live="polite" className="editor-message">
             {message}
           </p>
           {historyNoticeNode}
+          {refusalsNode}
           {technicalDetails}
           {state.status === "stale" ? (
             <p className="editor-message">
@@ -3355,6 +3455,7 @@ function EditorFieldGroups({
   defaultLanguage = "",
   onStillCorrect = () => undefined,
   translatedHint = () => undefined,
+  refusedByMerge = () => undefined,
 }: {
   groups: ReadonlyArray<EditableFieldGroup>;
   collapsed: boolean;
@@ -3398,6 +3499,8 @@ function EditorFieldGroups({
    * as "French exists for this text. It will be marked for checking."
    */
   translatedHint?(path: string): string | undefined;
+  /** The field's value in the language shown that a merge left out (#525). */
+  refusedByMerge?(path: string): MergeRefusal | undefined;
 }) {
   // The out-of-date fields whose old and new text the owner has opened.
   const { openChecks, toggleCheck } = useOpenTranslationChecks();
@@ -3454,11 +3557,15 @@ function EditorFieldGroups({
   const fieldGroups = (
       <div className="editor-groups">
         {cards.map((card) => {
-          // A group that holds the marked text shows it, even on a phone.
+          // A group that holds the marked text, or a value a merge left out
+          // (#525), shows it, even on a phone.
           const open =
             openGroups.has(card.key) ||
-            (highlightedPath !== undefined &&
-              card.fields.some((field) => field.path === highlightedPath));
+            card.fields.some(
+              (field) =>
+                field.path === highlightedPath ||
+                refusedByMerge(field.path) !== undefined,
+            );
           return (
           <fieldset
             key={card.key}
@@ -3748,6 +3855,12 @@ function EditorFieldGroups({
                     value={field.value}
                     locked={editorLocked}
                     onChange={editText}
+                    refusedByMerge={refusedByMerge(field.path)}
+                    // A link quotes an email address as the owner typed it,
+                    // without "mailto:" (#525).
+                    {...(field.siteHrefTargets === undefined
+                      ? {}
+                      : { quote: emailAddressAsTyped })}
                   >
                     {(text) => renderField(text.value, text.onChange, text.message)}
                   </PageFieldChangedElsewhere>

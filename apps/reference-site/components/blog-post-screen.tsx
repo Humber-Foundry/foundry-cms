@@ -108,9 +108,11 @@ export function BlogPostScreen({
    */
   pendingScheduleRequestAgentName: string | null;
 }) {
+  const [unsavedText, setUnsavedText] = useState(false);
   const commands = useBlogCommands({
     csrfToken,
     returnTo: blogPostHref(post.id, revision.workspaceId),
+    unsavedText,
   });
   // The exact content revision this browser session has opened a preview
   // for. Scheduling tells the server that a human inspected the preview. The
@@ -348,6 +350,7 @@ export function BlogPostScreen({
           );
         }}
         onCancel={() => window.location.assign(listHref)}
+        onUnsavedChange={setUnsavedText}
       />
       <BlogCommandFeedback commands={commands} />
     </section>

@@ -94,13 +94,16 @@ export async function sendContentRevisionAttempt({
  * What the editor says when a save is refused field by field. A repeated
  * section id refusal names no field the editor can highlight, so its
  * sentence, which names the id and the pages (ADR-0072), is the message.
- * Any other refusal is shown beside its field.
+ * A refusal of the whole draft (`draft`) names no field either, so its
+ * sentence is the message too (#525). Any other refusal is shown beside its
+ * field.
  */
 export function saveRefusalMessage(
   fields: Readonly<Record<string, string>>,
 ): string {
   return (
     Object.values(fields).find(isRepeatedSectionIdSentence) ??
+    (typeof fields.draft === "string" ? fields.draft : undefined) ??
     "Review the highlighted fields."
   );
 }
