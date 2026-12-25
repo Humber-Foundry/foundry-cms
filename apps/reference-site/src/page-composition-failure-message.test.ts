@@ -15,8 +15,8 @@ describe("page composition failure sentences", () => {
         "Use only fields registered by the Site Definition.",
         "This change used a field this page does not have. Reload the page and try again.",
       ],
-      // A page may have no sections, so this refusal of a section list that
-      // is not a list says only to reload (#554).
+      // This refusal is for a section list in the wrong form. A page may
+      // have no sections, so it says only to reload (#554).
       [
         "Provide the registered components for this slot.",
         "Reload the page and try again.",
