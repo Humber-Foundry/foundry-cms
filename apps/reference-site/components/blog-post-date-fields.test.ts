@@ -65,7 +65,9 @@ describe("the post date fields (#271)", () => {
   });
 
   it("finds today in the site time zone", () => {
-    const now = new Date("2027-01-01T07:30:00.000Z");
+    // Far from midnight in Vancouver, so the test does not depend on the
+    // zone's current offset rule (UTC-7 or UTC-8).
+    const now = new Date("2027-01-01T03:00:00.000Z");
     expect(todayInTimeZone(now, "America/Vancouver")).toBe("2026-12-31");
     expect(todayInTimeZone(now, "UTC")).toBe("2027-01-01");
   });
