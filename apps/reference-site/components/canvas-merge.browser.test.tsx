@@ -1071,11 +1071,13 @@ describe.each([
     expect(field.ownerDocument.activeElement).toBe(field);
 
     // The owner types in the title field. The save keeps the other tab's
-    // eyebrow.
-    await userEvent.type(field, " now");
-    expect(field.value).toBe(`${typedBefore} now`);
+    // eyebrow. One key gives one save at any speed: the editor saves 250 ms
+    // after the last edit, so a slower gap between two keys sends two saves,
+    // and this file counts saves exactly (#537).
+    await userEvent.type(field, "!");
+    expect(field.value).toBe(`${typedBefore}!`);
     await waitFor(
-      () => fieldText(route.stored(), newsletterTitle, language) === `${typedBefore} now`,
+      () => fieldText(route.stored(), newsletterTitle, language) === `${typedBefore}!`,
       "the typed title to be saved",
     );
     await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
@@ -1411,7 +1413,8 @@ describe.each([
       );
       await userEvent.click(panelInput(editor.host, newsletterTitle)!);
       const field = panelInput(editor.host, newsletterTitle)!;
-      await userEvent.type(field, " now");
+      // One key, so the typing is one save at any speed (#537).
+      await userEvent.type(field, "!");
       const typed = field.value;
       await waitFor(
         () => fieldText(route.stored(), newsletterTitle, language) === typed,
@@ -1556,9 +1559,10 @@ describe.each([
         "Title from another tab",
       );
       await waitFor(() => panelMessage(editor.host) !== null, "the message on the field");
-      const original = typed.slice(0, -" now".length);
+      const original = typed.slice(0, -"!".length);
 
-      await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
+      // One key brings back the text from before: one save at any speed.
+      await userEvent.keyboard("{Backspace}");
       expect(field.value).toBe(original);
       await waitFor(
         () => fieldText(route.stored(), newsletterTitle, language) === original,

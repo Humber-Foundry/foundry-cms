@@ -171,6 +171,8 @@ describe("the post composer in each language (#398)", () => {
       .element(page.getByRole("button", { name: "French", exact: true }))
       .toHaveAttribute("aria-pressed", "false");
     await userEvent.type(page.getByRole("textbox", { name: "Title" }), "Harbour walk");
+    // The form refuses a post with no body text on Save (#521).
+    await userEvent.fill(page.getByRole("textbox", { name: "Post body" }), "A walk by the harbour.");
 
     // French written before the first save.
     await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
@@ -218,6 +220,8 @@ describe("the post composer in each language (#398)", () => {
     });
 
     await userEvent.type(page.getByRole("textbox", { name: "Title" }), "Harbour walk");
+    // The form refuses a post with no body text on Save (#521).
+    await userEvent.fill(page.getByRole("textbox", { name: "Post body" }), "A walk by the harbour.");
     expect(host.querySelector(".language-switch")).toBeNull();
     expect(host.textContent).not.toContain("This post in");
     await userEvent.click(page.getByRole("button", { name: "Save draft" }));

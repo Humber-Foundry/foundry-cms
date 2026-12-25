@@ -1232,6 +1232,7 @@ function RenderedCallToActionSection({
             </div>
           </TranslatableTextHolder>
         }
+        editingSurface
       />
     </div>
   );
@@ -1270,6 +1271,7 @@ function SelectedSectionActions({
   const dispatch = useVisualPuck((state) => state.dispatch);
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
   const content = useVisualPuck((state) => state.appState.data.content);
+  const backContext = useContext(BackToPageSettings);
   const barRef = useRef<HTMLDivElement>(null);
 
   // On a phone the panel sits below the canvas, so selecting a section looked
@@ -1326,7 +1328,19 @@ function SelectedSectionActions({
       aria-label={`${label} section`}
       ref={barRef}
     >
-      <span className="section-actions-label">{label}</span>
+      {/* On a desktop, the section's name is the way back to the page field
+        * list (#512). A phone shows the plain name, and keeps Done. */}
+      <button
+        type="button"
+        className="section-actions-back"
+        aria-label={`${label}: back to page settings`}
+        title="Back to page settings"
+        onClick={() => goBackToPageSettings(backContext, dispatch)}
+      >
+        <span aria-hidden="true">‹</span>{" "}
+        <span className="section-actions-label">{label}</span>
+      </button>
+      <span className="section-actions-name">{label}</span>
       <span className="section-actions-buttons">
         <button
           type="button"
@@ -2138,6 +2152,134 @@ function editorDocuments(): Document[] {
 }
 
 /**
+ * What the way back to the page field list shares (#512). `focusOnShow` is
+ * true from the back action until the page field list is drawn, which then
+ * takes the focus. `locked` is true while the editor takes no edits.
+ */
+type BackToPageSettingsContext = Readonly<{
+  focusOnShow: { current: boolean };
+  locked: { current: boolean };
+}>;
+
+const BackToPageSettings = createContext<BackToPageSettingsContext>({
+  focusOnShow: { current: false },
+  locked: { current: false },
+});
+
+/**
+ * Ends the selection and shows the page field list again (#512). The back
+ * button and Escape both call it.
+ *
+ * It first takes the focus out of the text the Owner is in. Some browsers
+ * (Safari on macOS) do not give a clicked button the focus, so the press
+ * alone may not leave the text. Leaving the text runs its own rules before
+ * the selection ends: a valid text is sent, and a refused text shows the
+ * draft's text with a "Not saved" message (#427, #485, #488, #506, #516).
+ */
+function goBackToPageSettings(
+  context: BackToPageSettingsContext,
+  dispatch: (action: PuckAction) => void,
+): void {
+  for (const doc of editorDocuments()) {
+    if (doc === document) continue;
+    const active = doc.activeElement as HTMLElement | null;
+    if (active !== null && active !== doc.body) active.blur();
+  }
+  const active = document.activeElement as HTMLElement | null;
+  if (active !== null && active !== document.body && active.tagName !== "IFRAME") {
+    active.blur();
+  }
+  context.focusOnShow.current = true;
+  dispatch({ type: "setUi", ui: { itemSelector: null } });
+}
+
+/**
+ * The menus that take Escape while they are open (#512). Escape then does
+ * not go back to the page field list. The menus are "Publish", the
+ * section's languages and "+ Add section". Add a new menu of the editor
+ * here. A disclosure that is not a menu, such as "Technical details", is
+ * not in the list: the Owner can leave it open.
+ */
+const openEditorMenus =
+  "details.publish-menu[open], details.section-language-menu[open], details.add-section-menu[open], [aria-haspopup][aria-expanded=\"true\"], .help-tip-trigger[aria-expanded=\"true\"]";
+
+/** An open dialog in the dashboard, such as the photo picker. */
+const openDialogs = "dialog[open], [aria-modal=\"true\"]";
+
+/** True when `target` is a place to type: Escape there is not "go back". */
+function isTypingPlace(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (element === null || typeof element.closest !== "function") return false;
+  if (element.isContentEditable) return true;
+  return element.closest("input, textarea, select, [role=\"textbox\"]") !== null;
+}
+
+/**
+ * Escape goes back to the page field list on a desktop, when nothing is
+ * being typed and no menu or dialog is open (#512). One is drawn for the
+ * editor's document, and one in each canvas document.
+ *
+ * Escape in a canvas text belongs to that text: it drops the typing and
+ * leaves the text (#488). So the first Escape leaves the text, and a second
+ * one goes back.
+ */
+function BackOnEscape({ doc }: { doc: Document }) {
+  const context = useContext(BackToPageSettings);
+  const dispatch = useVisualPuck((state) => state.dispatch);
+  const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  useEffect(() => {
+    // An IME composition in this document that has not ended yet.
+    let composing = false;
+    const start = () => {
+      composing = true;
+    };
+    const end = () => {
+      composing = false;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Escape during a composition cancels the composition.
+      if (event.isComposing || event.keyCode === 229 || composing) return;
+      // Another handler took the Escape, such as a menu.
+      if (event.defaultPrevented) return;
+      const current = selectedRef.current;
+      if (current === null || (current.zone !== undefined && current.zone !== rootZone)) {
+        return;
+      }
+      // A desktop only: the back button is hidden on a phone, which keeps Done.
+      const back = document.querySelector<HTMLElement>(".section-actions-back");
+      if (back === null || back.offsetParent === null) return;
+      if (context.locked.current) return;
+      if (isTypingPlace(event.target)) return;
+      if (document.querySelector(openEditorMenus) !== null) return;
+      if (document.querySelector(openDialogs) !== null) return;
+      // An Escape for another part of the dashboard does not change the editor.
+      if (doc === document) {
+        const target = event.target as HTMLElement | null;
+        const inEditor =
+          target === document.body ||
+          (target !== null &&
+            typeof target.closest === "function" &&
+            target.closest(".content-editor") !== null);
+        if (!inEditor) return;
+      }
+      goBackToPageSettings(context, dispatch);
+    };
+    doc.addEventListener("compositionstart", start, true);
+    doc.addEventListener("compositionend", end, true);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => {
+      doc.removeEventListener("compositionstart", start, true);
+      doc.removeEventListener("compositionend", end, true);
+      doc.removeEventListener("keydown", onKeyDown);
+    };
+  }, [context, dispatch, doc]);
+  return null;
+}
+
+/**
  * Whether one field is the marked text, and a ref that scrolls the field
  * into view when it is drawn as the marked text. The ref changes with each
  * press of "Next missing text", so each press scrolls once.
@@ -2247,7 +2389,10 @@ function CanvasFrame({
   return (
     <>
       {frameDocument === undefined ? null : (
-        <EndHighlightOnAction doc={frameDocument} />
+        <>
+          <EndHighlightOnAction doc={frameDocument} />
+          <BackOnEscape doc={frameDocument} />
+        </>
       )}
       {fieldPath === undefined ? null : (
         <style>{`[data-inline-edit][data-field-path="${CSS.escape(fieldPath)}"] {
@@ -2260,11 +2405,36 @@ function CanvasFrame({
   );
 }
 
-/** The side panel body when no section is selected. */
+/**
+ * The side panel body when no section is selected. After the back action
+ * (#512) it takes the focus, so the focus never falls to nowhere, and the
+ * side panel scrolls to its top. The next Tab goes to the first control in
+ * the page field list.
+ */
 function PanelWhenEmpty({ children }: { children?: ReactNode }) {
   const selected = useVisualPuck((state) => state.appState.ui.itemSelector);
-  if (selected !== null) return null;
-  return <div className="editor-side-page">{children}</div>;
+  const { focusOnShow } = useContext(BackToPageSettings);
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = selected === null;
+  useEffect(() => {
+    const box = ref.current;
+    if (!shown || box === null || !focusOnShow.current) return;
+    focusOnShow.current = false;
+    box.focus({ preventScroll: true });
+    box.closest(".editor-side")?.scrollTo({ top: 0 });
+  }, [shown, focusOnShow]);
+  if (!shown) return null;
+  return (
+    <div
+      ref={ref}
+      className="editor-side-page"
+      tabIndex={-1}
+      role="group"
+      aria-label="Page settings"
+    >
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -2528,6 +2698,14 @@ export function VisualComponentEditor({
   // just slid off screen, leaving a keyboard or screen-reader user tabbing
   // through the page from a place they cannot see. Move it into the sheet.
   const panelRef = useRef<HTMLElement | null>(null);
+  // The way back to the page field list (#512).
+  const focusPageSettingsOnShow = useRef(false);
+  const lockedForBack = useRef(disabled);
+  lockedForBack.current = disabled;
+  const backToPageSettings = useMemo<BackToPageSettingsContext>(
+    () => ({ focusOnShow: focusPageSettingsOnShow, locked: lockedForBack }),
+    [],
+  );
   useEffect(() => {
     if (!panelOpen) return;
     const panel = panelRef.current;
@@ -2663,6 +2841,7 @@ export function VisualComponentEditor({
         <CanvasText.Provider value={canvasText}>
         <PanelRefusals.Provider value={panelRefusals}>
         <HighlightContext.Provider value={missingTextHighlight}>
+        <BackToPageSettings.Provider value={backToPageSettings}>
         <Puck
           config={config as Config}
           data={initialData as Data}
@@ -2683,6 +2862,7 @@ export function VisualComponentEditor({
             <FieldEditSync fieldEditVersion={fieldEditVersion} getPage={getPage} />
             <MissingTextSelection />
             <EndHighlightOnAction doc={document} />
+            <BackOnEscape doc={document} />
             {/* The page is the editing surface: the live preview dominates,
               * and everything about the selected section sits beside it. */}
             <div className="editor-workbench">
@@ -2718,6 +2898,7 @@ export function VisualComponentEditor({
             </div>
           </Puck.Layout>
         </Puck>
+        </BackToPageSettings.Provider>
         </HighlightContext.Provider>
         </PanelRefusals.Provider>
         </CanvasText.Provider>

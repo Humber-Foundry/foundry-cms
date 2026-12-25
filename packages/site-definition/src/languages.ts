@@ -562,14 +562,8 @@ export function assertSiteLanguagesValid(
   for (const post of definition.blog.posts) {
     requireSiteLanguages(post.languages ?? [], available);
   }
-  assertBlogWordsValid(
-    definition,
-    (language) =>
-      new Set(
-        translatedDefinition(definition, language)
-          .pages.filter((page) => isShownInLanguage(page, language))
-          .map(({ slug }) => slug),
-      ),
+  assertBlogWordsValid(definition, (language) =>
+    shownPageSlugsIn(definition, language),
   );
 
   const fields = new Map(
@@ -631,11 +625,6 @@ export function assertSiteLanguagesValid(
     checkOwner(otherTranslations, ownsPostField);
   }
 
-  const usesLanguageAddresses =
-    languages.addressMode === "prefixed" || available.size > 1;
-  const languageTags = new Set(
-    languages.available.map((language) => language.toLowerCase()),
-  );
   for (const language of languages.available) {
     // A language with no translation shows the default text and the default
     // addresses, which the ordinary rules have checked already. Skipping it
@@ -671,12 +660,12 @@ export function assertSiteLanguagesValid(
     if (!isDefinition(plain)) {
       refuse("translation_value_invalid");
     }
-    if (usesLanguageAddresses) {
-      requireNoLanguageSlug(translated, languageTags);
+    if (languageTagSlug(definition, language) !== null) {
+      refuse("site_page_slug_language");
     }
   }
-  if (usesLanguageAddresses) {
-    requireNoLanguageSlug(definition, languageTags);
+  if (languageTagSlug(definition) !== null) {
+    refuse("site_page_slug_language");
   }
 }
 
@@ -770,19 +759,85 @@ export function assertRegisteredTranslationsValid(
 }
 
 /**
+ * Whether a site's addresses have a language segment: it has more than one
+ * language, or it puts the language in its addresses (ADR-0056).
+ */
+export function usesLanguageAddresses(definition: SiteDefinition): boolean {
+  const { languages } = definition.site;
+  return languages.addressMode === "prefixed" || new Set(languages.available).size > 1;
+}
+
+/**
+ * A page web address in `language` (the default language when absent) that
+ * is a site language tag, or `null` when there is none (#525).
+ *
  * A language tag is a reserved first path segment once a site has more than
  * one language or puts the language in its addresses, so no page may take one
  * as its web address in any language. A site with one language and today's
  * addresses has no language segment, so an upgraded page keeps its slug
  * (ADR-0056).
  */
-function requireNoLanguageSlug(
+export function languageTagSlug(
   definition: SiteDefinition,
-  languageTags: ReadonlySet<string>,
-): void {
-  if (definition.pages.some(({ slug }) => languageTags.has(slug))) {
-    refuse("site_page_slug_language");
+  language: string = definition.site.languages.default,
+): string | null {
+  if (!usesLanguageAddresses(definition)) return null;
+  const tags = new Set(
+    definition.site.languages.available.map((tag) => tag.toLowerCase()),
+  );
+  for (const slug of pageSlugsByLanguage(definition).get(language)?.values() ?? []) {
+    if (tags.has(slug)) return slug;
   }
+  return null;
+}
+
+/**
+ * A page's web address in `language`: its own translation of the address,
+ * or its default-language address when it has none. It is written as the
+ * field's write step writes it, trimmed (#525).
+ */
+export function pageSlugInLanguage(
+  definition: SiteDefinition,
+  page: SitePage,
+  language: string,
+): string {
+  if (language === definition.site.languages.default) return page.slug;
+  const own = page.translations?.[language]?.[`${page.id}.slug`]?.value;
+  return typeof own === "string" ? own.trim() : page.slug;
+}
+
+/**
+ * Each page's web address in each site language, by language and then by
+ * page id (#525). This reads the stored translations only, so it is cheap.
+ * It gives the same addresses as the translated definition each language's
+ * check reads.
+ */
+export function pageSlugsByLanguage(
+  definition: SiteDefinition,
+): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  return new Map(
+    definition.site.languages.available.map((language) => [
+      language,
+      new Map(
+        definition.pages.map((page) => [
+          page.id,
+          pageSlugInLanguage(definition, page, language),
+        ]),
+      ),
+    ]),
+  );
+}
+
+/** The web addresses of the pages shown in `language` (#525). */
+export function shownPageSlugsIn(
+  definition: SiteDefinition,
+  language: string,
+): ReadonlySet<string> {
+  return new Set(
+    definition.pages
+      .filter((page) => isShownInLanguage(page, language))
+      .map((page) => pageSlugInLanguage(definition, page, language)),
+  );
 }
 
 /**

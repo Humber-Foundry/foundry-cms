@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
+  blankTextRefusal,
   formatSeoKeywords,
   imageDescriptionHint,
   languageName,
   parseSeoKeywords,
   parseSerializedRichTextDocument,
+  postSlugRefusal,
   seoFieldHints,
-  seoKeywordLimit,
   serializeRichTextDocument,
   toSeoShareImage,
   translationSaveChanges,
@@ -33,6 +34,8 @@ import {
 import {
   postLanguageView,
   postTextPath,
+  postTextRefusals,
+  sentPostTranslations,
   trimmedPostTranslations,
   withComposerPost,
   writePostText,
@@ -108,6 +111,7 @@ function ComposerTextField({
   className,
   hint,
   language,
+  refusal,
   input,
 }: {
   id: string;
@@ -115,27 +119,46 @@ function ComposerTextField({
   className?: string;
   hint?: string;
   language: FieldLanguage | undefined;
-  /** The control. It gets the ids of the marks that describe it. */
-  input(describedBy: string | undefined): ReactNode;
+  /** Why the form refuses the text, said under the field (#521). */
+  refusal?: string;
+  /**
+   * The control. It gets the ids of the marks and of the refusal that
+   * describe it, and whether the text is refused.
+   */
+  input(describedBy: string | undefined, invalid: boolean): ReactNode;
 }) {
   const hintNode =
     hint === undefined || hint === "" ? null : (
       <small className="composer-hint">{hint}</small>
     );
+  const invalid = refusal !== undefined;
+  const refusalId = `${id}-refusal`;
+  // Outside the label, so the sentence is not part of the field's name.
+  const refusalNode = invalid ? (
+    <small className="composer-error" id={refusalId}>
+      {refusal}
+    </small>
+  ) : null;
   if (language === undefined) {
     return (
-      <label className={className}>
-        <span>{label}</span>
-        {hintNode}
-        {input(undefined)}
-      </label>
+      <>
+        <label className={className}>
+          <span>{label}</span>
+          {hintNode}
+          {input(invalid ? refusalId : undefined, invalid)}
+        </label>
+        {refusalNode}
+      </>
     );
   }
-  const describedBy = translationMarkIds(
-    language.path,
-    language.missing,
-    language.check !== undefined,
-  ).join(" ");
+  const describedBy = [
+    ...translationMarkIds(
+      language.path,
+      language.missing,
+      language.check !== undefined,
+    ),
+    ...(invalid ? [refusalId] : []),
+  ].join(" ");
   return (
     <div
       className={[className, "composer-field", language.missing ? "editor-field-missing" : ""]
@@ -167,7 +190,8 @@ function ComposerTextField({
         disabled={language.disabled}
         onStillCorrect={language.onStillCorrect}
       />
-      {input(describedBy === "" ? undefined : describedBy)}
+      {input(describedBy === "" ? undefined : describedBy, invalid)}
+      {refusalNode}
     </div>
   );
 }
@@ -221,6 +245,7 @@ export function BlogPostComposer({
   saveLabel,
   onSave,
   onCancel,
+  onUnsavedChange,
 }: {
   editorId: string;
   initialPost?: Pick<
@@ -250,6 +275,8 @@ export function BlogPostComposer({
   onSave(post: BlogPostDraft, translations?: TranslationSaveChanges): void;
   /** What the "Cancel" control does. Every Blog screen gives it one. */
   onCancel(): void;
+  /** Told whether the form now differs from the text it opened with. */
+  onUnsavedChange?(unsaved: boolean): void;
 }) {
   const [title, setTitle] = useState(initialPost?.title ?? "");
   const [slug, setSlug] = useState(initialPost?.slug ?? "");
@@ -280,6 +307,10 @@ export function BlogPostComposer({
       : serializeRichTextDocument(initialPost.body),
   );
   const [bodyInvalid, setBodyInvalid] = useState(false);
+  // A blank text is said only after a Save (#521).
+  const [saveTried, setSaveTried] = useState(false);
+  // The field the focus goes to after a refused Save.
+  const [focusKey, setFocusKey] = useState<PostTextKey | null>(null);
   const effectiveSlug = slugEdited ? slug : blogPostSlugFromTitle(title);
 
   // The site languages, when the composer has the draft and the site has
@@ -307,6 +338,17 @@ export function BlogPostComposer({
     initialPost?.languages ?? siteLanguages?.available ?? [],
   );
   const { openChecks, toggleCheck } = useOpenTranslationChecks();
+  // Every value the Owner can change, with the body in one written form, so
+  // the same text typed again does not count as a change.
+  const formText = JSON.stringify([
+    title, effectiveSlug, summary, seoTitle, seoDescription, keywords,
+    shareImageUrl, shareImageAlt, mainImageUrl, mainImageAlt,
+    serializeRichTextDocument(parseSerializedRichTextDocument(body)),
+    translations, shownIn,
+  ]);
+  const [openedText] = useState(formText);
+  const unsaved = formText !== openedText;
+  useEffect(() => onUnsavedChange?.(unsaved), [unsaved, onUnsavedChange]);
 
   /** The default-language post the form holds now. */
   function defaultLanguagePost(): BlogPostDraft {
@@ -409,6 +451,101 @@ export function BlogPostComposer({
     return parts.length === 0 ? undefined : parts.join(" ");
   }
 
+  // The translations a save sends: a blank title, web address, summary or
+  // body the draft did not have when the form opened is not sent (#521).
+  const sentTranslations =
+    draft === undefined
+      ? translations
+      : sentPostTranslations(translations, initialPost?.translations, draft.postId);
+
+  /**
+   * The texts a save sends in another language: the translations it sends
+   * in it (#521). A text with no translation is not sent.
+   */
+  function sentTexts(tag: string): Partial<Record<PostTextKey, string>> {
+    if (working === undefined || draft === undefined) return {};
+    const { texts } = postLanguageView(working, draft.postId, tag);
+    const sent = sentTranslations?.[tag] ?? {};
+    return Object.fromEntries(
+      Object.entries(texts).filter(
+        ([key]) => sent[postTextPath(draft.postId, key as PostTextKey)] !== undefined,
+      ),
+    );
+  }
+
+  /**
+   * The default-language texts of the form. The summary is not checked
+   * here: left empty, it is filled from the text (`blogPostSummary`).
+   */
+  const defaultTexts: Partial<Record<PostTextKey, string>> = {
+    title,
+    mainImageAlt,
+    body,
+    slug: effectiveSlug,
+    seoTitle,
+    seoDescription,
+    seoKeywords: keywords,
+    shareImageAlt,
+  };
+  // Every language is checked, the language shown first (#521).
+  const checkedLanguages = [
+    language,
+    ...(languages?.available ?? []).filter((tag) => tag !== language),
+  ];
+  const refusals = postTextRefusals(
+    checkedLanguages.map((tag) => ({
+      language: tag,
+      texts: tag === defaultLanguage ? defaultTexts : sentTexts(tag),
+    })),
+  );
+
+  /** Why the text shown at `key` is refused, when the form says it now. */
+  function refusalOf(key: PostTextKey): string | undefined {
+    const reason = refusals.find(
+      (refused) => refused.language === language && refused.key === key,
+    )?.reason;
+    // A blank text and a badly formed address are said after a Save.
+    const onSaveOnly = reason === blankTextRefusal || reason === postSlugRefusal;
+    return onSaveOnly && !saveTried ? undefined : reason;
+  }
+
+  // A change of any text ends the search for a field to focus, so the
+  // search cannot take the focus from the Owner while they type.
+  useEffect(() => {
+    setFocusKey(null);
+  }, [formText]);
+
+  // After a refused Save, the focus goes to the first refused field, in its
+  // section, opened. The field ids follow the text names, so "seoTitle" is
+  // `<editorId>-seo-title`. A language switch draws the body editor a little
+  // later, so the field is looked for again on the next frames. When it is
+  // not found, the search ends.
+  useEffect(() => {
+    if (focusKey === null) return;
+    const fieldId =
+      focusKey === "body"
+        ? editorId
+        : `${editorId}-${focusKey.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
+    let frame = 0;
+    let tries = 0;
+    const focus = () => {
+      const field = document.getElementById(fieldId);
+      if (field !== null) {
+        field.closest("details")?.setAttribute("open", "");
+        field.focus();
+        setFocusKey(null);
+      } else if (tries < 60) {
+        tries += 1;
+        frame = requestAnimationFrame(focus);
+      } else {
+        setFocusKey(null);
+      }
+    };
+    focus();
+    return () => cancelAnimationFrame(frame);
+  });
+  const bodyRefusal = refusalOf("body");
+
   const titleText = text("title", title, setTitle);
   const mainImageAltText = text("mainImageAlt", mainImageAlt, setMainImageAlt);
   const summaryText = text("excerpt", summary, setSummary);
@@ -429,8 +566,7 @@ export function BlogPostComposer({
   );
   // The schema refuses a longer list. Say so here, next to the box, rather
   // than letting the save come back with a generic schema complaint.
-  const tooManyKeywords =
-    parseSeoKeywords(keywordsText.value).length > seoKeywordLimit;
+  const keywordsRefusal = refusalOf("seoKeywords");
   const bodyMarks = marksOf("body");
   // Photos are shared by every language (spec #291 section 4.5), so another
   // language shows this note where the photo controls are.
@@ -444,8 +580,19 @@ export function BlogPostComposer({
   return (
     <form
       className="composer"
+      // The form checks every field itself: a closed section or another
+      // language cannot show the browser's own message (#521).
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        const first =
+          bodyInvalid ? { language, key: "body" as const } : refusals[0];
+        if (first !== undefined) {
+          setSaveTried(true);
+          setRequestedLanguage(first.language);
+          setFocusKey(first.key);
+          return;
+        }
         const chosen =
           siteLanguages?.available.filter((tag) => shownIn.includes(tag)) ?? [];
         const isNew =
@@ -463,7 +610,7 @@ export function BlogPostComposer({
             ? {}
             : { languages: chosen }),
         };
-        const saved = trimmedPostTranslations(translations);
+        const saved = trimmedPostTranslations(sentTranslations);
         const changes =
           draft === undefined
             ? undefined
@@ -494,19 +641,25 @@ export function BlogPostComposer({
           />
         </div>
       )}
+      {/* While a change waits for its answer, or its result is not known,
+        * every field is off, so a retry saves the text the Owner sees. The
+        * language switch is outside: it changes no text. */}
+      <fieldset className="composer-lock" disabled={busy}>
       <ComposerTextField
         id={`${editorId}-title`}
         label="Title"
         className="composer-title"
         hint={hintOf("title")}
         language={marksOf("title")}
-        input={(describedBy) => (
+        refusal={refusalOf("title")}
+        input={(describedBy, invalid) => (
           <input
             id={`${editorId}-title`}
             name="title"
             required
             maxLength={160}
             placeholder="Post title"
+            aria-invalid={invalid}
             aria-describedby={describedBy}
             value={titleText.value}
             onChange={(event) => titleText.onChange(event.target.value)}
@@ -584,14 +737,20 @@ export function BlogPostComposer({
                 bodyMarks.check !== undefined,
               )),
           `${editorId}-hint`,
+          ...(bodyRefusal === undefined ? [] : [`${editorId}-refusal`]),
         ].join(" ")}
         value={bodyText.value as SerializedRichTextDocument}
         disabled={busy}
-        invalid={bodyInvalid}
+        invalid={bodyInvalid || bodyRefusal !== undefined}
         media={media}
         onChange={bodyText.onChange}
         onValidationChange={setBodyInvalid}
       />
+      {bodyRefusal === undefined ? null : (
+        <small className="composer-error" id={`${editorId}-refusal`}>
+          {bodyRefusal}
+        </small>
+      )}
       <p className="composer-hint" id={`${editorId}-hint`}>
         Write the post here. Use the buttons above for headings, bold text,
         lists, links and photos.
@@ -609,12 +768,14 @@ export function BlogPostComposer({
             label="Summary — shown in the blog list"
             hint={hintOf("excerpt")}
             language={marksOf("excerpt")}
-            input={(describedBy) => (
+            refusal={refusalOf("excerpt")}
+            input={(describedBy, invalid) => (
               <textarea
                 id={`${editorId}-excerpt`}
                 name="excerpt"
                 maxLength={320}
                 placeholder="Left empty, the first lines of the post are used."
+                aria-invalid={invalid}
                 aria-describedby={describedBy}
                 value={summaryText.value}
                 onChange={(event) => summaryText.onChange(event.target.value)}
@@ -653,7 +814,8 @@ export function BlogPostComposer({
             label="Web address"
             hint={hintOf("slug")}
             language={marksOf("slug")}
-            input={(describedBy) => (
+            refusal={refusalOf("slug")}
+            input={(describedBy, invalid) => (
               <span className="composer-slug">
                 <span aria-hidden="true">/blog/</span>
                 <input
@@ -662,6 +824,7 @@ export function BlogPostComposer({
                   required
                   pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
                   maxLength={120}
+                  aria-invalid={invalid}
                   aria-describedby={describedBy}
                   value={slugText.value}
                   onChange={(event) => slugText.onChange(event.target.value)}
@@ -714,14 +877,14 @@ export function BlogPostComposer({
                   id={`${editorId}-seo-keywords`}
                   name="seoKeywords"
                   value={keywordsText.value}
-                  aria-invalid={tooManyKeywords}
+                  aria-invalid={keywordsRefusal !== undefined}
                   aria-describedby={[describedBy, "seo-keywords-error"]
                     .filter((part) => part !== undefined)
                     .join(" ")}
                   onChange={(event) => keywordsText.onChange(event.target.value)}
                 />
                 <small className="composer-error" id="seo-keywords-error">
-                  {tooManyKeywords ? seoFieldHints.tooManyKeywords : ""}
+                  {keywordsRefusal ?? ""}
                 </small>
               </>
             )}
@@ -760,9 +923,11 @@ export function BlogPostComposer({
       <ComposerActions
         busy={busy}
         saveLabel={saveLabel}
-        blocked={bodyInvalid || tooManyKeywords}
+        // Save stays usable. A refused text stops it at the field (#521).
+        blocked={false}
         onCancel={onCancel}
       />
+      </fieldset>
     </form>
   );
 }

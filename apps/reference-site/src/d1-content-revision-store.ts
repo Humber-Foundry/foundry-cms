@@ -1131,6 +1131,51 @@ export function createD1ContentRevisionStore(
             requireBookmark(session.getBookmark()),
           );
     },
+    async findSectionOriginal({
+      atOrBelow,
+      searchedRevisions,
+      pageId,
+      sectionId,
+      type,
+      component,
+    }) {
+      // Stored revisions never change (migration 0005), and a revision at or
+      // below the base is already written, so the plain connection sees the
+      // same history as the base read. `instr` skips most rows cheaply; a
+      // quote inside a text is stored as \", so a text cannot match it. The
+      // JSON check then finds the section on its page, with its kind.
+      const row = await database
+        .prepare(
+          `${revisionProjection}
+           WHERE workspace_id = ?1
+             AND revision <= ?2
+             AND (revision = 0 OR revision > ?2 - ?3)
+             AND instr(definition_json, ?4) > 0
+             AND EXISTS (
+               SELECT 1
+               FROM json_each(definition_json, '$.pages') AS page,
+                 json_each(page.value, '$.sections') AS section
+               WHERE json_extract(page.value, '$.id') = ?5
+                 AND json_extract(section.value, '$.id') = ?6
+                 AND json_extract(section.value, '$.type') = ?7
+                 AND (?8 IS NULL OR json_extract(section.value, '$.component') = ?8)
+             )
+           ORDER BY revision DESC
+           LIMIT 1`,
+        )
+        .bind(
+          workspaceId,
+          atOrBelow,
+          searchedRevisions,
+          `"id":${JSON.stringify(sectionId)}`,
+          pageId,
+          sectionId,
+          type,
+          component,
+        )
+        .first<RevisionRow>();
+      return row === null ? null : toRevision(row);
+    },
     async getBlogPostAggregate(postId) {
       const row = await database
         .prepare(

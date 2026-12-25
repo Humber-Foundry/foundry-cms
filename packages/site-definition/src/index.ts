@@ -42,7 +42,22 @@ import {
   reservedPageSlugs,
   type PageMediaSlot,
 } from "./pages";
-import { everySiteLink, siteHrefPageId } from "./site-href";
+import {
+  canonicalOriginMaxLength,
+  canonicalOriginPattern,
+  seoDescriptionMaxLength,
+  seoKeywordLimit,
+  seoKeywordMaxLength,
+  seoShareImageAltMaxLength,
+  seoShareImageUrlMaxLength,
+  seoShareImageUrlPattern,
+  seoTitleMaxLength,
+} from "./seo";
+import {
+  everySiteLink,
+  siteHrefMailtoPattern,
+  siteHrefPageId,
+} from "./site-href";
 
 export * from "./rich-text";
 
@@ -739,17 +754,17 @@ export const siteDefinitionSchema = {
     },
     canonicalOrigin: {
       type: "string",
-      maxLength: 2_000,
-      pattern: "^$|^https?://[^\\s/?#]+$",
+      maxLength: canonicalOriginMaxLength,
+      pattern: canonicalOriginPattern,
     },
     seoShareImageUrl: {
       type: "string",
       minLength: 1,
-      maxLength: 2_000,
+      maxLength: seoShareImageUrlMaxLength,
       // A leading "//" is a protocol-relative address naming another host.
       // Only a single-slash path on this site, or an explicit https
       // address, is accepted.
-      pattern: "^(?:/(?!/)[^\\s]*|https://[^\\s/?#]+[^\\s]*)$",
+      pattern: seoShareImageUrlPattern,
     },
     seoMetadata: {
       $comment:
@@ -759,16 +774,16 @@ export const siteDefinitionSchema = {
       additionalProperties: false,
       required: ["title", "description", "keywords", "shareImage"],
       properties: {
-        title: { type: "string", maxLength: 300 },
-        description: { type: "string", maxLength: 1_000 },
+        title: { type: "string", maxLength: seoTitleMaxLength },
+        description: { type: "string", maxLength: seoDescriptionMaxLength },
         keywords: {
           type: "array",
-          maxItems: 12,
+          maxItems: seoKeywordLimit,
           uniqueItems: true,
           items: {
             type: "string",
             minLength: 1,
-            maxLength: 60,
+            maxLength: seoKeywordMaxLength,
             pattern: "^[^,\\s](?:[^,]*[^,\\s])?$",
           },
         },
@@ -781,7 +796,7 @@ export const siteDefinitionSchema = {
               required: ["url", "alt"],
               properties: {
                 url: { $ref: "#/$defs/seoShareImageUrl" },
-                alt: { type: "string", maxLength: 300 },
+                alt: { type: "string", maxLength: seoShareImageAltMaxLength },
               },
             },
           ],
@@ -810,7 +825,7 @@ export const siteDefinitionSchema = {
       type: "string",
       anyOf: [
         { pattern: "^#[a-z][a-z0-9_]*$" },
-        { pattern: "^mailto:[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        { pattern: siteHrefMailtoPattern },
         { pattern: "^page:[a-z][a-z0-9_]*(#[a-z][a-z0-9_]*)?$" },
         { const: "blog" },
       ],

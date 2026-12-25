@@ -267,6 +267,57 @@ export const previewNotOpenedMessage =
 export const changeNotConfirmedMessage =
   "The change could not be confirmed. Check the post, then try again.";
 
+/** What a screen adds while the form holds text that is not saved. */
+export const textNotSavedMessage =
+  "Your text is not saved. Copy your text before you refresh.";
+
+/** A refresh loses unsaved text. So while the form holds it, the advice to
+ * refresh goes, and the sentence that the text is not saved comes in. */
+export function withUnsavedTextNote(message: string, unsavedText: boolean): string {
+  const reason = message.replace(/ Refresh (the page )?and try again\.$/u, "");
+  return !unsavedText || reason === message ? message : `${reason} ${textNotSavedMessage}`;
+}
+
+/** What a screen says when a save's result never arrived. */
+export const saveResultUnknownMessage =
+  "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.";
+
+/** What a screen says when another post already uses the web address. */
+export const slugTakenMessage =
+  "Your text is not saved. Another post already uses this web address. Change it under “SEO and sharing”, and save again.";
+
+/** The sentence for a refused save. `null` means the result is not known: a
+ * 503 can come after the save was written. A draft changed elsewhere and an
+ * archived post both give `revision_conflict`. */
+export function refusedSaveSentence(
+  status: number,
+  body: unknown,
+  newPost: boolean,
+): string | null {
+  if (status === 503) return null;
+  const error = blogOperationErrorCode(body);
+  const { fields = {} } = (body ?? {}) as {
+    fields?: Readonly<Record<string, unknown>>;
+  };
+  if (
+    (status === 409 && error === "revision_conflict") ||
+    (status === 422 && fields.blog === "post_not_found")
+  ) {
+    return newPost
+      ? "Your text is not saved, because the draft was changed somewhere else. Copy your text before you refresh."
+      : "Your text is not saved. The draft was changed somewhere else, or this post was removed. Copy your text before you refresh.";
+  }
+  if (status === 409 && error === "revision_stale") {
+    return "Your text is not saved, because the site was updated. Copy your text before you refresh.";
+  }
+  if (status === 422 && fields.blog === "slug_already_exists") {
+    return slugTakenMessage;
+  }
+  // The server's sentence for a deleted photo names the fix.
+  if (status === 422 && typeof fields.media === "string") return fields.media;
+  return textNotSavedMessage;
+}
+
 /** The one sentence the Blog screen reads under its name. */
 export const blogScreenDescription =
   "Open a post to change it, preview it privately, then publish it.";
@@ -296,7 +347,7 @@ export const scheduleNeedsApprovalMessage =
   "then schedule it. Editing the post after that clears its schedule, so " +
   "schedule it again after any later edit.";
 
-const blogOperationErrorMessages: Readonly<Record<string, string>> = {
+export const blogOperationErrorMessages: Readonly<Record<string, string>> = {
   approval_stale: scheduleNeedsApprovalMessage,
   approval_required: scheduleNeedsApprovalMessage,
   local_time_invalid: dateNotReadMessage,
@@ -315,6 +366,10 @@ const blogOperationErrorMessages: Readonly<Record<string, string>> = {
   archive_withdrawal_draft_conflict:
     "Another change to this post is in progress. Refresh the page and try again.",
 };
+
+/** What a screen says when the site could not confirm an archive step. */
+export const archiveStepNotConfirmedMessage =
+  "The site could not confirm this archive step. Refresh the page and try again.";
 
 export function blogOperationErrorMessage(code: string): string {
   return blogOperationErrorMessages[code] ?? changeNotAcceptedMessage;
@@ -508,8 +563,7 @@ export async function confirmArchiveWithdrawal({
   if (!approved.response.ok || approvalId === null) {
     return {
       outcome: "failed",
-      message:
-        "The site could not confirm this archive step. Refresh the page and try again.",
+      message: archiveStepNotConfirmedMessage,
       mutationToken: approved.mutationToken,
     };
   }

@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  createContext,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,6 +30,18 @@ import {
 export type PageFieldEditResult =
   | Readonly<{ stored: string }>
   | Readonly<{ refused: string | null }>;
+
+/**
+ * Marks a left-out value of a merge as on screen (#525). A field that shows
+ * one calls it with the value's key while it is mounted, and calls the
+ * function it gets back when it stops. The editor's status line names only
+ * the left-out values that no field shows. `announced` says whether a
+ * screen reader already heard a left-out value, at a field or in the status
+ * line.
+ */
+export const MergeRefusalShown = createContext<
+  (((key: string) => () => void) & Readonly<{ announced(entry: object): boolean }>) | null
+>(null);
 
 /**
  * A text field in the page field list beside the canvas: a plain text
@@ -74,10 +88,24 @@ export function PageFieldChangedElsewhere({
   value,
   locked,
   onChange,
+  quote,
+  refusedByMerge,
   children,
 }: {
   value: string;
   locked: boolean;
+  /**
+   * This field's value that a merge of another tab's save left out (#525).
+   * With the caret in the field, the field keeps the text with the typing
+   * message. Otherwise it shows the draft's text and quotes the value.
+   */
+  refusedByMerge?: Readonly<{ key: string }> & RefusedText;
+  /**
+   * The words the "Not saved" message quotes for a refused text, when they
+   * are not the text itself. A link field quotes an email address without
+   * "mailto:", so the message quotes what the owner typed (#525).
+   */
+  quote?(text: string): string;
   /**
    * Sends the text to the draft. Returns the text the draft stores for the
    * field, which can be a tidied copy of the text sent, or why the draft
@@ -118,6 +146,9 @@ export function PageFieldChangedElsewhere({
   refusedRef.current = refused;
   // The refused text the owner left, quoted until the next keystroke.
   const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
+  // A left-out value that a screen reader already heard, in the status line
+  // or at this field before. The field's announcer does not read it (#525).
+  const [heardBefore, setHeardBefore] = useState<RefusedText | null>(null);
 
   const ownerIsHere = (): boolean => {
     const element = holder.current;
@@ -208,6 +239,38 @@ export function PageFieldChangedElsewhere({
     showDraftText();
   };
 
+  const showRefusal = useContext(MergeRefusalShown);
+  useLayoutEffect(() => {
+    if (refusedByMerge === undefined) return;
+    const left = { text: refusedByMerge.text, reason: refusedByMerge.reason };
+    // The other tab did not change this field, so it is not "changed
+    // elsewhere".
+    setChangedElsewhere(false);
+    // A refused text the Owner is still typing is newer than the left-out
+    // value, so the field keeps it. The field already says that it is not
+    // saved. A quote of a text the Owner left is replaced: the left-out
+    // value is the one the Owner has not been told about.
+    setRefused(ownerIsHere() && !locked ? (refusedRef.current ?? left) : null);
+    setNotSaved(ownerIsHere() && !locked ? null : left);
+    // `showRefusal` is null while no one can see this field (a phone's
+    // closed panel sheet), so the status line reads the value. It is the
+    // value of this render, the same one the registration below gives the
+    // editor. An entry that this field gets later, for example after a
+    // switch of language, was already announced.
+    setHeardBefore(showRefusal === null || showRefusal.announced(refusedByMerge) ? left : null);
+    // ownerIsHere reads the element only. A new entry is a new object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refusedByMerge]);
+  // Only the mark "on screen" follows whether the Owner can see the field: a
+  // phone group or panel that opens or closes changes no other field state.
+  useLayoutEffect(
+    () =>
+      refusedByMerge === undefined
+        ? undefined
+        : (showRefusal?.(refusedByMerge.key) ?? undefined),
+    [refusedByMerge, showRefusal],
+  );
+
   // A lock (a conflict, a stale draft, a publication) counts as leaving: a
   // refused text never stays in a field the owner cannot change (#485).
   useLayoutEffect(() => {
@@ -220,8 +283,13 @@ export function PageFieldChangedElsewhere({
     refused !== null
       ? refusedWhileTypingMessage(refused.reason)
       : notSaved !== null
-        ? refusedAfterLeavingMessage(notSaved)
+        ? refusedAfterLeavingMessage({
+            ...notSaved,
+            text: quote === undefined ? notSaved.text : quote(notSaved.text),
+          })
         : undefined;
+  // A new message, such as one after more typing, is a new object.
+  const silent = heardBefore !== null && [refused, notSaved].includes(heardBefore);
 
   /**
    * The button loads the other tab's text. When the owner typed after the
@@ -259,7 +327,7 @@ export function PageFieldChangedElsewhere({
       }}
     >
       <ChangedElsewhereAnnouncer shown={changedElsewhere} />
-      <FieldAnnouncer text={message ?? ""} />
+      <FieldAnnouncer text={silent ? "" : (message ?? "")} />
       {children({ value: shown, onChange: (next) => void change(next), message })}
       {changedElsewhere ? (
         <ChangedElsewhereNotice

@@ -33,6 +33,14 @@ publishes the same files it published before. See ADR-0017. The text of an
 installation-registered section is at `<sectionId>.props.<key>`, and the text
 of one list item at `<sectionId>.props.<key>.<itemId>.<field>` (ADR-0059).
 
+**Page field list** — The list of fields in the page editor's side panel, such
+as the page's name, the texts of its sections, the navigation labels and the
+SEO fields. Some of these fields, such as the navigation and the footer, belong
+to the whole site. It shows while no section is selected. The Owner reads it as
+"page settings", for example on the button "back to page settings". It is a
+different thing from the "Page settings" dialog, which opens from a page's menu
+on the Pages list on a site with more than one language.
+
 **Item id** — The stable id of one item in a list inside a section, such as
 one service, one metric or one card of an installation-registered section. It
 never changes when the list is reordered, so a translation stays with its

@@ -1704,3 +1704,54 @@ describe("taking blank texts out of a stale-workspace record (#516)", () => {
     expect(stored).not.toContain("section_contact.body");
   });
 });
+
+describe("a recovered edit the save would refuse (#525)", () => {
+  it("is not put into the draft", () => {
+    expect(
+      applyRecoveryEdit(referenceSiteDefinition, {
+        path: "nav_work.href",
+        value: "mailto:name@",
+        baseValue: "#section_services",
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("a section brought back after a saved deletion (#548)", () => {
+  const home = homePage(installedSiteDefinition);
+  const afterDeletion: SiteDefinition = {
+    ...installedSiteDefinition,
+    pages: installedSiteDefinition.pages.map((page) =>
+      page.id === home.id
+        ? { ...page, sections: page.sections.filter(({ id }) => id !== "section_hero") }
+        : page,
+    ),
+  };
+  // The record a reload finds after Undo brought the hero back and before
+  // the save stored it.
+  const record = draftRecoveryEdits(afterDeletion, installedSiteDefinition).find(
+    ({ path }) => path === "slot_home_sections",
+  )!;
+
+  it("restores the section and leaves it to the save to judge", () => {
+    const result = applyStructuralRecovery(afterDeletion, record);
+
+    expect(result.ok, "the hero is restored").toBe(true);
+    if (result.ok) {
+      expect(homePage(result.definition).sections).toEqual(home.sections);
+    }
+  });
+
+  it("restores it again with 'Use my value' when the page changed elsewhere", () => {
+    const reordered: SiteDefinition = {
+      ...afterDeletion,
+      pages: afterDeletion.pages.map((page) =>
+        page.id === home.id ? { ...page, sections: [...page.sections].reverse() } : page,
+      ),
+    };
+
+    const result = resolveStructuralRecovery(reordered, record, "the latest structure");
+
+    expect(result.ok, "the hero is restored").toBe(true);
+  });
+});

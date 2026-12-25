@@ -10,7 +10,7 @@ import {
   setTranslation,
   translationSaveChanges,
   translationWork,
-  updateEditableSiteField,
+  applyEditableSiteFieldStep,
   type TranslationClear,
   type TranslationSaveChanges,
   createBlogPostId,
@@ -701,6 +701,7 @@ const blogRefusalSentences: Readonly<
   cross_site_identifier: "That post belongs to another site.",
   post_already_exists: "This draft already has a post with that id.",
   post_already_live: "That post is already on the site.",
+  post_body_blank: "Enter at least one visible character in the post body.",
   post_not_found: "This draft has no post with that id.",
   post_not_live: "That post is not on the site.",
   post_not_unpublished: "That post is not waiting to go back on the site.",
@@ -1214,8 +1215,12 @@ function contentPatch(
       operation.language === working.site.languages.default
     ) {
       defaultEdits.push(edit!);
+      // Each edit is written by the field's own rules only. The save judges
+      // the whole patch once, so an English text that fits only with a
+      // later edit of this patch is written here, and a later translation
+      // of that field keeps this patch's English as its basis (#525).
       working =
-        updateEditableSiteField(working, edit!, pageComponents) ?? working;
+        applyEditableSiteFieldStep(working, edit!, pageComponents) ?? working;
       continue;
     }
     requireTranslationLanguage(working, operation.language, "write");

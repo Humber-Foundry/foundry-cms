@@ -12,6 +12,7 @@ import { siteDesignAttributes } from "@humber-foundry/site-definition";
 import {
   installedPageComponentRegistry,
   sectionDrawsPhoto,
+  type InstalledPageComponentRegistration,
 } from "@/foundry/page-components";
 import type { PageComponentRenderContext } from "@/foundry/page-component-renderers";
 import { SiteHeader } from "@/foundry/site-shell";
@@ -25,19 +26,71 @@ import {
   publicBlogPosts,
 } from "./blog-index";
 import { languageMarkedText } from "./language-text";
+import {
+  SectionUnavailable,
+  SectionUnavailableBoundary,
+} from "./section-unavailable";
 
+/**
+ * One section of a page.
+ *
+ * A section that fails its check, or has no registered component, is
+ * refused with a `page_component_renderer_unregistered` error on the public
+ * site and in the exact preview. On an editing surface it draws a
+ * placeholder instead, and an error its own renderer throws is held to that
+ * section, so the rest of the page editor keeps working (#522).
+ *
+ * The save refuses a section that fails its check, but a stored draft can
+ * still hold one. A draft in the installed schema version is loaded with no
+ * section check (`readStoredDraft`), so a section that was valid when it was
+ * saved fails after a developer changes its component's registration. The
+ * editor's working draft also goes through more steps than the save
+ * (canvas actions, merges, Undo). In each case the editor loses that one
+ * section, not the whole page.
+ */
 export function SiteSection(context: PageComponentRenderContext) {
   const validation = installedPageComponentRegistry.validate(context.section);
   const registration = installedPageComponentRegistry.components[
     installedPageComponentRegistry.keyFor(context.section)
   ];
   if (!validation.ok || registration === undefined) {
-    throw new TypeError(
-      validation.ok
-        ? "page_component_renderer_unregistered"
-        : `page_component_renderer_unregistered:${JSON.stringify(validation.errors)}`,
-    );
+    const reason = validation.ok
+      ? "page_component_renderer_unregistered"
+      : `page_component_renderer_unregistered:${JSON.stringify(validation.errors)}`;
+    if (context.editingSurface === true) {
+      return <SectionUnavailable sectionId={context.section.id} reason={reason} />;
+    }
+    throw new TypeError(reason);
   }
+  if (context.editingSurface !== true) {
+    return drawSection(context, registration);
+  }
+  // The renderer runs in a child component, so a throw from it reaches the
+  // boundary. The key is computed only here, on an editing surface.
+  return (
+    <SectionUnavailableBoundary
+      sectionId={context.section.id}
+      resetKey={JSON.stringify(context.section)}
+    >
+      <DrawnSection context={context} registration={registration} />
+    </SectionUnavailableBoundary>
+  );
+}
+
+function DrawnSection({
+  context,
+  registration,
+}: Readonly<{
+  context: PageComponentRenderContext;
+  registration: InstalledPageComponentRegistration;
+}>) {
+  return drawSection(context, registration);
+}
+
+function drawSection(
+  context: PageComponentRenderContext,
+  registration: InstalledPageComponentRegistration,
+) {
   const drawn = registration.renderer(context);
   const wrapperLanguage = sectionDefaultTextLanguage(
     context,
@@ -142,7 +195,10 @@ export function SiteRenderer({
    * preview the same way `homeHref` already lets a home-page link do.
    */
   pageHref?: PageHrefBuilder;
-  /** Set inside the editor: embeds sandbox and the main landmark defers. */
+  /**
+   * Set on an editing surface: embeds sandbox, the main landmark defers, and
+   * a section that cannot be drawn shows a placeholder (`SiteSection`).
+   */
   editingSurface?: boolean;
   /**
    * The language of the page, for the product strings (`src/product-strings.ts`).
