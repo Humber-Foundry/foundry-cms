@@ -11,6 +11,7 @@ import {
   homePage,
   isSiteDefinitionWithPageComponents,
   mintedPageId,
+  pageCompositionSlotId,
   referenceSiteDefinition,
   createSerializedRichTextDocument,
   remapPageSectionNestedIds,
@@ -20,6 +21,7 @@ import {
   toPageCompositionIdentity,
   type SerializedRichTextDocument,
   type SiteDefinition,
+  type SitePage,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -1825,5 +1827,102 @@ describe("a structural recovery whose draft fails the final check (#543)", () =>
       result.ok && homePage(result.definition).sections.map(({ id }) => id),
       "the hero is back",
     ).toEqual(home.sections.map(({ id }) => id));
+  });
+});
+
+// #543: a record that deletes a section with French text. The composition
+// step keeps the section's French entries, and the save removes them later.
+// So the final check of a recovered step looks at the draft as the save
+// would store it.
+describe("a structural recovery that deletes a section with French text (#543)", () => {
+  const registry = installedPageComponentRegistry;
+  const fits = (value: unknown) => isSiteDefinitionWithPageComponents(value, registry);
+  const twoLanguages = (definition: SiteDefinition): SiteDefinition => ({
+    ...definition,
+    site: {
+      ...definition.site,
+      languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+    },
+  });
+  type Sections = SiteDefinition["pages"][number]["sections"];
+  const pageRecord = (page: SitePage, sections: Sections): StaleRecoveryEdit => ({
+    path: pageCompositionSlotId(page),
+    baseValue: JSON.stringify(toPageComposition(page)),
+    value: JSON.stringify(toPageComposition({ ...page, sections })),
+  });
+  const deleting = (definition: SiteDefinition, sectionId: string) => {
+    const home = homePage(definition);
+    return pageRecord(home, home.sections.filter(({ id }) => id !== sectionId) as Sections);
+  };
+
+  it.each([
+    ["a built-in section", "section_hero", "section_hero.title"],
+    ["a registered section", "section_newsletter", "section_newsletter.props.title"],
+  ])("applies the deletion of %s with French text", (_kind, sectionId, path) => {
+    const stored = setTranslation(
+      twoLanguages(installedSiteDefinition),
+      "fr",
+      path,
+      "Un titre en français",
+      registry,
+    );
+    expect(fits(stored), "the draft before the recovery passes the final check").toBe(true);
+
+    const result = applyStructuralRecovery(stored, deleting(stored, sectionId));
+
+    expect(result.ok, "the Owner's deletion is applied").toBe(true);
+    expect(
+      result.ok && homePage(result.definition).sections.some(({ id }) => id === sectionId),
+      "the section is gone",
+    ).toBe(false);
+  });
+
+  it("still refuses a later record that links to a removed page", () => {
+    const pageP = mintedPageId("e".repeat(20));
+    const pageQ = mintedPageId("f".repeat(20));
+    const add = (definition: SiteDefinition, pageId: string, title: string, slug: string) =>
+      addPageToDefinition(
+        definition,
+        { pageId, title, slug, startingLayout: "introduction" },
+        (value): value is SiteDefinition => fits(value),
+        registry,
+      );
+    const withPages = add(
+      add(
+        setTranslation(
+          twoLanguages(installedSiteDefinition),
+          "fr",
+          "section_hero.title",
+          "Un titre en français",
+          registry,
+        ),
+        pageP,
+        "Page P",
+        "page-p",
+      ),
+      pageQ,
+      "Page Q",
+      "page-q",
+    );
+    const stored = {
+      ...withPages,
+      pages: withPages.pages.filter(({ id }) => id !== pageP),
+    } as SiteDefinition;
+    expect(fits(stored), "the draft before the recovery passes the final check").toBe(true);
+    const pageQNow = stored.pages.find(({ id }) => id === pageQ)!;
+    const linkedToP = pageQNow.sections.map((section) =>
+      section.type === "hero"
+        ? { ...section, primaryAction: { ...section.primaryAction, href: `page:${pageP}` } }
+        : section,
+    ) as Sections;
+
+    const first = applyStructuralRecovery(stored, deleting(stored, "section_hero"));
+    expect(first.ok, "the first record, the Owner's deletion, is applied").toBe(true);
+    const afterFirst = first.ok ? first.definition : stored;
+
+    expect(
+      applyStructuralRecovery(afterFirst, pageRecord(pageQNow, linkedToP)),
+      "the second record, with the link to the removed page, is refused",
+    ).toEqual({ ok: false });
   });
 });

@@ -535,3 +535,67 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+// #543: the Owner deletes the hero, which has French text, and the tab
+// closes before the save is stored. After the reload, browser recovery
+// brings the deletion back. The hero's French entries leave with the save,
+// so the recovered deletion is no conflict.
+describe("a recovered deletion of a section with French text (#543)", () => {
+  /** Waits until browser recovery storage holds the page without the hero. */
+  async function waitForRecordWithoutHero(workspaceId: string): Promise<void> {
+    const end = performance.now() + 5_000;
+    while (performance.now() < end) {
+      const record = await readContentEditorOutbox(workspaceId);
+      const edits = record === null ? [] : outboxRecordEdits(record);
+      if (edits.some(({ path, value }) => path === "slot_home_sections" && !value.includes(heroId))) {
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    throw new Error("timed out waiting for the deletion in browser recovery storage");
+  }
+
+  it("keeps the section deleted after a reload, with no row, and stores the next save", async () => {
+    const workspaceId = "workspace_543_french_deletion";
+    await clearContentEditorOutbox(workspaceId);
+    const start = frenchSite();
+    const route = fakeRevisionsRoute(start);
+    const first = mount(workspaceId, start, "en");
+    await enterEditMode(first.host);
+    // The save of the deletion does not land, so the deletion stays only in
+    // browser recovery storage. Then the tab closes.
+    route.refuseNextWithConflict();
+    const sentBefore = route.bodies().length;
+    await removeHero(first.host);
+    await waitFor(() => route.bodies().length > sentBefore, "the save of the deletion");
+    await waitForRecordWithoutHero(workspaceId);
+    first.unmount();
+    await waitForSavesInFlight();
+    expect(heroOf(route.stored()), "the hero is still stored").toBeDefined();
+    const refusedBefore = route.fieldRefusals();
+
+    const second = mount(workspaceId, route.stored(), "en", undefined, route.revision());
+    const row = () =>
+      [...second.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (candidate) => candidate.querySelector("code")?.textContent === "slot_home_sections",
+      );
+    // The recovery has ended when it shows a row or a message.
+    await waitFor(
+      () =>
+        row() !== undefined ||
+        [...second.host.querySelectorAll(".editor-message")].some(({ textContent }) => textContent),
+      "the end of the recovery",
+    );
+    expect(
+      row()?.textContent,
+      "no row for the Owner's own deletion; the messages: " + messages(second.host),
+    ).toBeUndefined();
+    await waitFor(() => heroOf(route.stored()) === undefined, "the deletion stored");
+    expect(route.fieldRefusals(), "no save is refused").toBe(refusedBefore);
+    expect(
+      findTranslation(route.stored(), "fr", heroTitle, registry),
+      "the hero's French left with it",
+    ).toBeUndefined();
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
