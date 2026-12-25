@@ -9,6 +9,7 @@ import {
   installedSiteDefinitionError,
   referenceSiteDefinition,
   type PageSection,
+  type RegisteredPageSection,
   type SiteDefinition,
 } from "./index";
 
@@ -46,7 +47,9 @@ function siteWithCards(
 ): SiteDefinition {
   const home = homePage(referenceSiteDefinition);
   const sections = cards.map((change, index) => {
-    const section = cardGridComponent.createDefault(`section_cards_${index + 1}`);
+    const section = cardGridComponent.createDefault(
+      `section_cards_${index + 1}`,
+    ) as RegisteredPageSection;
     return { ...section, props: change({ ...section.props }) } as PageSection;
   });
   return {
