@@ -124,6 +124,34 @@ describe("saveRefusalMessage (#434)", () => {
     );
   });
 
+  it("names the section from the sent attempt, or says a deleted section when no label is found (#548)", () => {
+    const hero = installedSiteDefinition.pages[0]!.sections.find(({ id }) => id === "section_hero")!;
+    // The draft no longer holds the hero: the save resent an older attempt.
+    const draft = {
+      ...installedSiteDefinition,
+      pages: installedSiteDefinition.pages.map((candidate) => ({
+        ...candidate,
+        sections: candidate.sections.filter(({ id }) => id !== "section_hero"),
+      })),
+    };
+    const retired = { id: "section_retired", type: "registered", component: "retiredWidget", props: {} };
+    const sent = [{ slotId: "slot_home_sections", components: [hero, retired] }] as never;
+    const refusal = "This component scaffolding is protected by the Site Definition.";
+
+    expect(
+      saveRefusalMessage({ "section_hero.primaryAction": refusal }, draft, installedPageComponentRegistry, sent),
+      "the sentence for a section only the attempt holds",
+    ).toBe(
+      "The section \u201cHero\u201d could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.",
+    );
+    expect(
+      saveRefusalMessage({ "section_retired.component": refusal }, draft, installedPageComponentRegistry, sent),
+      "the sentence for a section with no label",
+    ).toBe(
+      "A deleted section could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.",
+    );
+  });
+
   // A guard: this passes on the code before #548 too. A refusal of a field
   // the editor shows is shown beside that field.
   it("points at the highlighted field when the refusal names a field of the section", () => {
