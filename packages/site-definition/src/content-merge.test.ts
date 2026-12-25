@@ -944,3 +944,71 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
     });
   });
 });
+
+describe("the merge walk with a Recent posts section (#272)", () => {
+  const recentId = "section_recent_posts";
+  const registry = foundationPageComponentRegistry;
+
+  /** The reference site with a Recent posts section on the home page. */
+  function recentSite(): SiteDefinition {
+    expect(registry.allowedComponents, "the Recent posts section is registered").toContain(
+      "recentPosts",
+    );
+    const home = homePage(referenceSiteDefinition);
+    return {
+      ...referenceSiteDefinition,
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id === home.id
+          ? { ...page, sections: [...page.sections, registry.createDefault("recentPosts", recentId)] }
+          : page,
+      ),
+    } as SiteDefinition;
+  }
+
+  function withRecent(definition: SiteDefinition, key: string, value: string): SiteDefinition {
+    return {
+      ...definition,
+      pages: definition.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) =>
+          section.id === recentId && section.type === "registered"
+            ? { ...section, props: { ...section.props, [key]: value } }
+            : section,
+        ),
+      })),
+    } as SiteDefinition;
+  }
+
+  function recentProps(definition: SiteDefinition): Readonly<Record<string, unknown>> {
+    const section = homePage(definition).sections.find(({ id }) => id === recentId);
+    return section?.type === "registered" ? section.props : {};
+  }
+
+  it("keeps the Owner's number of posts and the other tab's heading", () => {
+    const base = recentSite();
+    const merged = mergeContent({
+      base,
+      working: withRecent(base, "count", "5"),
+      incoming: withRecent(base, "heading", "Their heading"),
+      registry,
+    });
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(recentProps(merged.definition)).toMatchObject({ count: "5", heading: "Their heading" });
+  });
+
+  it("names the number of posts and the link text both tabs changed as conflicts", () => {
+    const base = recentSite();
+    const merged = mergeContent({
+      base,
+      working: withRecent(withRecent(base, "count", "5"), "linkLabel", "Our link"),
+      incoming: withRecent(withRecent(base, "count", "2"), "linkLabel", "Their link"),
+      registry,
+    });
+    expect(merged.conflicts.fields).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(`${recentId}.props.count`),
+        expect.stringContaining(`${recentId}.props.linkLabel`),
+      ]),
+    );
+  });
+});

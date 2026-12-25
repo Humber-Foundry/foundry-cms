@@ -672,6 +672,59 @@ describe("visual component editor browser acceptance", () => {
     ).toBe(true);
   });
 
+  it("adds a Recent posts section from the menu, in the site's default language (#272)", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    mounted.push(root);
+    const site: SiteDefinition = {
+      ...referenceSiteDefinition,
+      blog: { ...referenceSiteDefinition.blog, posts: [] },
+    };
+    let latest: SiteDefinition = site;
+    flushSync(() => {
+      root.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(VisualComponentEditor, {
+            definition: site,
+            page: homePage(site),
+            disabled: false,
+            iframeEnabled: false,
+            onChange: (definition) => {
+              latest = definition;
+            },
+          }),
+        ),
+      );
+    });
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+
+    host.querySelector<HTMLElement>(".add-section-menu summary")!.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    const recentButton = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".add-section-menu button"),
+    ).find((button) => button.textContent === "Recent posts");
+    expect(recentButton, "the menu has a Recent posts button").toBeDefined();
+    recentButton!.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+
+    const added = homePage(latest).sections.find(
+      (section) => section.type === "registered" && section.component === "recentPosts",
+    );
+    expect(added?.type === "registered" ? added.props : undefined).toEqual({
+      heading: "Latest posts",
+      count: "3",
+      linkLabel: "All posts",
+    });
+    expect(host.textContent, "the note on the canvas").toContain(
+      "No published posts yet. Visitors do not see this section.",
+    );
+  });
+
   it("adds, edits, reorders, duplicates, and removes an installation-owned component through Puck", async () => {
     const host = document.createElement("div");
     document.body.append(host);

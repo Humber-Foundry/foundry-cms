@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createContentWorkspaceId } from "@humber-foundry/application";
@@ -64,6 +66,8 @@ import {
   buildRevisionPreviewLinks,
   loadRevisionPreview,
 } from "./revision-preview-page";
+import { SiteRenderer } from "@/components/site-renderer";
+import { installedPageComponentRegistry } from "@/foundry/page-components";
 
 describe("revision preview page", () => {
   beforeEach(() => {
@@ -366,5 +370,36 @@ describe("buildRevisionPreviewLinks with a language (#301)", () => {
     expect(withNone.pageHref(about)).toBe(
       `/__foundry/preview/workspace_home/5/about${query}`,
     );
+  });
+});
+
+describe("the preview's Blog link with a Recent posts section (#272)", () => {
+  it("goes to an id that exists on the preview home page", () => {
+    expect(
+      installedPageComponentRegistry.allowedComponents,
+      "the Recent posts section is registered",
+    ).toContain("recentPosts");
+    const section = installedPageComponentRegistry.createDefault("recentPosts", "section_recent_posts");
+    const base = siteWithBlog();
+    const definition = {
+      ...base,
+      pages: base.pages.map((page) =>
+        page.id === homePage(base).id ? { ...page, sections: [...page.sections, section] } : page,
+      ),
+    };
+    const links = buildRevisionPreviewLinks(
+      { workspaceId: createContentWorkspaceId("workspace_home"), revision: 5, definition },
+      { capability: "cap-123", bookmark: "bookmark-abc" },
+    );
+    const html = renderToStaticMarkup(
+      createElement(SiteRenderer, {
+        definition,
+        page: homePage(definition),
+        blogHref: links.blogHref,
+        blogPostHref: links.blogPostHref,
+      }),
+    );
+    const target = links.blogHref.split("#")[1];
+    expect(html, "the link's target id exists on the preview home page").toContain(`id="${target}"`);
   });
 });
