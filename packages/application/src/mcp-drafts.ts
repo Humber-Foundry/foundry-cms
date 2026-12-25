@@ -575,8 +575,8 @@ const pageFieldsRefusedReason = "page_fields_refused";
 
 /**
  * The named reason for a restructure the page composition boundary refused
- * without a page lifecycle code of its own, such as a section list that is
- * empty or a section another section's button still links to. The message
+ * without a page lifecycle code of its own, such as more than 12 sections
+ * or a section another section's button still links to. The message
  * carries the boundary's own sentences.
  */
 const pageSectionsRefusedReason = "page_sections_refused";
