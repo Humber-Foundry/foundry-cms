@@ -34,6 +34,7 @@ import {
   postLanguageView,
   postTextPath,
   postTextRefusals,
+  sentPostTranslations,
   trimmedPostTranslations,
   withComposerPost,
   writePostText,
@@ -130,9 +131,12 @@ function ComposerTextField({
       <small className="composer-hint">{hint}</small>
     );
   const invalid = refusal !== undefined;
+  const refusalId = `${id}-refusal`;
   // Outside the label, so the sentence is not part of the field's name.
   const refusalNode = invalid ? (
-    <small className="composer-error" id={`${id}-refusal`}>{refusal}</small>
+    <small className="composer-error" id={refusalId}>
+      {refusal}
+    </small>
   ) : null;
   if (language === undefined) {
     return (
@@ -140,17 +144,20 @@ function ComposerTextField({
         <label className={className}>
           <span>{label}</span>
           {hintNode}
-          {input(invalid ? `${id}-refusal` : undefined, invalid)}
+          {input(invalid ? refusalId : undefined, invalid)}
         </label>
         {refusalNode}
       </>
     );
   }
-  const describedBy = translationMarkIds(
-    language.path,
-    language.missing,
-    language.check !== undefined,
-  ).concat(invalid ? [`${id}-refusal`] : []).join(" ");
+  const describedBy = [
+    ...translationMarkIds(
+      language.path,
+      language.missing,
+      language.check !== undefined,
+    ),
+    ...(invalid ? [refusalId] : []),
+  ].join(" ");
   return (
     <div
       className={[className, "composer-field", language.missing ? "editor-field-missing" : ""]
@@ -443,47 +450,91 @@ export function BlogPostComposer({
     return parts.length === 0 ? undefined : parts.join(" ");
   }
 
+  // The translations a save sends: a blank title or body the draft did not
+  // have when the form opened is not sent (#521).
+  const sentTranslations =
+    draft === undefined
+      ? translations
+      : sentPostTranslations(translations, initialPost?.translations, draft.postId);
+
   /**
-   * The texts a save sends in another language: the translations written in
-   * it (#521). A text with no translation is not sent.
+   * The texts a save sends in another language: the translations it sends
+   * in it (#521). A text with no translation is not sent.
    */
-  function writtenTexts(tag: string): Partial<Record<PostTextKey, string>> {
-    const { texts } = postLanguageView(working!, draft!.postId, tag);
-    return Object.fromEntries(Object.entries(texts).filter(([key]) =>
-      translations?.[tag]?.[postTextPath(draft!.postId, key as PostTextKey)] !== undefined));
+  function sentTexts(tag: string): Partial<Record<PostTextKey, string>> {
+    if (working === undefined || draft === undefined) return {};
+    const { texts } = postLanguageView(working, draft.postId, tag);
+    const sent = sentTranslations?.[tag] ?? {};
+    return Object.fromEntries(
+      Object.entries(texts).filter(
+        ([key]) => sent[postTextPath(draft.postId, key as PostTextKey)] !== undefined,
+      ),
+    );
   }
+
+  /** The default-language texts of the form. */
+  const defaultTexts: Partial<Record<PostTextKey, string>> = {
+    title,
+    mainImageAlt,
+    body,
+    excerpt: summary,
+    slug: effectiveSlug,
+    seoTitle,
+    seoDescription,
+    seoKeywords: keywords,
+    shareImageAlt,
+  };
   // Every language is checked, the language shown first (#521).
+  const checkedLanguages = [
+    language,
+    ...(languages?.available ?? []).filter((tag) => tag !== language),
+  ];
   const refusals = postTextRefusals(
-    [language, ...(languages?.available ?? []).filter((tag) => tag !== language)].map((tag) => ({
+    checkedLanguages.map((tag) => ({
       language: tag,
-      texts: tag !== defaultLanguage ? writtenTexts(tag) : { title, mainImageAlt, body,
-        excerpt: summary, slug: effectiveSlug, seoTitle, seoDescription, seoKeywords: keywords,
-        shareImageAlt },
+      texts: tag === defaultLanguage ? defaultTexts : sentTexts(tag),
     })),
   );
+
   /** Why the text shown at `key` is refused, when the form says it now. */
   function refusalOf(key: PostTextKey): string | undefined {
-    const reason = refusals.find((refused) => refused.language === language && refused.key === key)?.reason;
+    const reason = refusals.find(
+      (refused) => refused.language === language && refused.key === key,
+    )?.reason;
     return reason === blankTextRefusal && !saveTried ? undefined : reason;
   }
+
+  // A change of any text ends the search for a field to focus, so the
+  // search cannot take the focus from the Owner while they type.
+  useEffect(() => {
+    setFocusKey(null);
+  }, [formText]);
+
   // After a refused Save, the focus goes to the first refused field, in its
   // section, opened. The field ids follow the text names, so "seoTitle" is
   // `<editorId>-seo-title`. A language switch draws the body editor a little
-  // later, so the field is looked for again on the next frames.
+  // later, so the field is looked for again on the next frames. When it is
+  // not found, the search ends.
   useEffect(() => {
     if (focusKey === null) return;
+    const fieldId =
+      focusKey === "body"
+        ? editorId
+        : `${editorId}-${focusKey.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
     let frame = 0;
     let tries = 0;
     const focus = () => {
-      const field = document.getElementById(focusKey === "body" ? editorId
-        : `${editorId}-${focusKey.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`);
-      if (field === null) {
-        if ((tries += 1) < 60) frame = requestAnimationFrame(focus);
-        return;
+      const field = document.getElementById(fieldId);
+      if (field !== null) {
+        field.closest("details")?.setAttribute("open", "");
+        field.focus();
+        setFocusKey(null);
+      } else if (tries < 60) {
+        tries += 1;
+        frame = requestAnimationFrame(focus);
+      } else {
+        setFocusKey(null);
       }
-      field.closest("details")?.setAttribute("open", "");
-      field.focus();
-      setFocusKey(null);
     };
     focus();
     return () => cancelAnimationFrame(frame);
@@ -529,7 +580,8 @@ export function BlogPostComposer({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        const first = bodyInvalid ? { language, key: "body" as const } : refusals[0];
+        const first =
+          bodyInvalid ? { language, key: "body" as const } : refusals[0];
         if (first !== undefined) {
           setSaveTried(true);
           setRequestedLanguage(first.language);
@@ -553,7 +605,7 @@ export function BlogPostComposer({
             ? {}
             : { languages: chosen }),
         };
-        const saved = trimmedPostTranslations(translations);
+        const saved = trimmedPostTranslations(sentTranslations);
         const changes =
           draft === undefined
             ? undefined
@@ -690,7 +742,9 @@ export function BlogPostComposer({
         onValidationChange={setBodyInvalid}
       />
       {bodyRefusal === undefined ? null : (
-        <small className="composer-error" id={`${editorId}-refusal`}>{bodyRefusal}</small>
+        <small className="composer-error" id={`${editorId}-refusal`}>
+          {bodyRefusal}
+        </small>
       )}
       <p className="composer-hint" id={`${editorId}-hint`}>
         Write the post here. Use the buttons above for headings, bold text,

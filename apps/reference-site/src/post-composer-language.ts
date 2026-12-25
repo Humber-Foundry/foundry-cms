@@ -4,6 +4,7 @@ import {
   listEditableSiteFields,
   parseSeoKeywords,
   parseSerializedRichTextDocument,
+  richTextDocumentHasVisibleText,
   seoFieldHints,
   seoKeywordLimit,
   serializedRichTextHasNoVisibleText,
@@ -203,14 +204,25 @@ export function trimmedPostTranslations(
 }
 
 /** The texts of a post in the order the composer shows them. */
-const formOrder: ReadonlyArray<PostTextKey> = ["title", "mainImageAlt", "body", "excerpt",
-  "slug", "seoTitle", "seoDescription", "seoKeywords", "shareImageAlt"];
+const formOrder: ReadonlyArray<PostTextKey> = [
+  "title",
+  "mainImageAlt",
+  "body",
+  "excerpt",
+  "slug",
+  "seoTitle",
+  "seoDescription",
+  "seoKeywords",
+  "shareImageAlt",
+];
 
 /** Why the composer refuses one text on Save, or `null` (#521). */
 function postTextRefusal(key: PostTextKey, value: string): string | null {
   if (key === "title" && value.trim() === "") return blankTextRefusal;
   // The one rule for a blank rich text (#516): a picture is not text.
-  if (key === "body" && serializedRichTextHasNoVisibleText(value)) return blankTextRefusal;
+  if (key === "body" && serializedRichTextHasNoVisibleText(value)) {
+    return blankTextRefusal;
+  }
   if (key === "seoKeywords" && parseSeoKeywords(value).length > seoKeywordLimit) {
     return seoFieldHints.tooManyKeywords;
   }
@@ -224,7 +236,9 @@ function postTextRefusal(key: PostTextKey, value: string): string | null {
  * sends in it.
  */
 export function postTextRefusals(
-  languages: ReadonlyArray<Readonly<{ language: string; texts: Partial<Record<PostTextKey, string>> }>>,
+  languages: ReadonlyArray<
+    Readonly<{ language: string; texts: Partial<Record<PostTextKey, string>> }>
+  >,
 ): ReadonlyArray<Readonly<{ language: string; key: PostTextKey; reason: string }>> {
   return languages.flatMap(({ language, texts }) =>
     formOrder.flatMap((key) => {
@@ -232,5 +246,43 @@ export function postTextRefusals(
       const reason = value === undefined ? null : postTextRefusal(key, value);
       return reason === null ? [] : [{ language, key, reason }];
     }),
+  );
+}
+
+/**
+ * The translations a save sends (#521). A title or body that is blank in a
+ * language counts as no translation when the draft had no translation of
+ * it when the form opened: the Owner typed it and erased it again. It is
+ * not refused and not sent, and the form still shows it. A translation the
+ * draft had is kept, so the check refuses it when it is blank, as the field
+ * rule does.
+ */
+export function sentPostTranslations(
+  translations: Translations | undefined,
+  opened: Translations | undefined,
+  postId: BlogPostId,
+): Translations | undefined {
+  if (translations === undefined) return undefined;
+  const titlePath = postTextPath(postId, "title");
+  const bodyPath = postTextPath(postId, "body");
+  const isBlank = (path: string, value: TranslationText) => {
+    if (path === titlePath) {
+      return typeof value === "string" && value.trim() === "";
+    }
+    if (path === bodyPath) {
+      return typeof value !== "string" && !richTextDocumentHasVisibleText(value);
+    }
+    return false;
+  };
+  return Object.fromEntries(
+    Object.entries(translations).map(([language, entries]) => [
+      language,
+      Object.fromEntries(
+        Object.entries(entries).filter(
+          ([path, { value }]) =>
+            opened?.[language]?.[path] !== undefined || !isBlank(path, value),
+        ),
+      ),
+    ]),
   );
 }
