@@ -79,7 +79,7 @@ describe("the screen for a new blog post", () => {
       page.getByRole("textbox", { name: "Title", exact: true }),
       "Spring tides",
     );
-    // A post that was never saved has the most to lose.
+    // A new post has no saved copy, so all of its text is lost on a reload.
     expect(leaveIsWarned(), "a warning while the new post is not saved").toBe(
       true,
     );
