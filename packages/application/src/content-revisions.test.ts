@@ -2847,3 +2847,134 @@ describe("the photo save check runs before the photo store write (#446)", () => 
     ).resolves.toMatchObject({ revision: 1 });
   });
 });
+
+describe("a save that brings back a section a saved deletion removed (#548)", () => {
+  const home = homePage(referenceSiteDefinition);
+  const scaffoldRefusal =
+    "This component scaffolding is protected by the Site Definition.";
+
+  /** The home page's composition with `sections` in it. */
+  function homeComposition(sections: ReadonlyArray<PageSection>): PageComposition {
+    return { ...toPageComposition(home), components: [...sections] };
+  }
+
+  const withoutServices = home.sections.filter(({ id }) => id !== "section_services");
+
+  /** An application whose workspace has revision 0 and a saved deletion of the services section. */
+  async function afterSavedDeletion(store = createInMemoryContentRevisionStore()) {
+    const application = createContentRevisionApplication({
+      siteDefinition: referenceSiteDefinition,
+      store,
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-548");
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [],
+      compositions: [homeComposition(withoutServices)],
+      idempotencyKey: "save-548-delete",
+    });
+    return application;
+  }
+
+  it("stores the section again, as the earlier revision held it", async () => {
+    const application = await afterSavedDeletion();
+
+    const saved = application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [{ path: "section_hero.title", value: "Edited after Undo" }],
+      compositions: [homeComposition(home.sections)],
+      idempotencyKey: "save-548-undo",
+    });
+
+    await expect(saved, "the save that brings the section back").resolves.toEqual(
+      expect.objectContaining({ revision: 2 }),
+    );
+    const stored = homePage((await saved).definition);
+    expect(stored.sections.find(({ id }) => id === "section_services")).toEqual(
+      home.sections.find(({ id }) => id === "section_services"),
+    );
+  });
+
+  // A guard: this passes on the code before #548 too. The id was used again
+  // for a services section with another protected part, so the newest
+  // revision that holds it is not the original.
+  it("refuses the section when the newest revision with its id held another protected part", async () => {
+    const application = await afterSavedDeletion();
+    const reused = createDefaultPageSection("services", "section_services", {
+      definition: referenceSiteDefinition,
+      page: home,
+    });
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [homeComposition([...withoutServices, reused])],
+      idempotencyKey: "save-548-reuse",
+    });
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 2,
+      edits: [],
+      compositions: [homeComposition(withoutServices)],
+      idempotencyKey: "save-548-delete-again",
+    });
+
+    const refusal: unknown = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 3,
+        edits: [],
+        compositions: [homeComposition(home.sections)],
+        idempotencyKey: "save-548-undo-original",
+      })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+    expect(refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.items": scaffoldRefusal,
+    });
+  });
+
+  it("asks the store for the newest 200 revisions at or below the base, once per new section", async () => {
+    const memory = createInMemoryContentRevisionStore();
+    const queries: unknown[] = [];
+    const application = await afterSavedDeletion({
+      ...memory,
+      findSectionOriginal(query) {
+        queries.push(query);
+        return memory.findSectionOriginal(query);
+      },
+    });
+
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [homeComposition(home.sections)],
+      idempotencyKey: "save-548-undo-count",
+    });
+
+    expect(queries).toEqual([
+      {
+        pageId: home.id,
+        sectionId: "section_services",
+        type: "services",
+        component: null,
+        atOrBelow: 1,
+        newest: 200,
+      },
+    ]);
+  });
+});

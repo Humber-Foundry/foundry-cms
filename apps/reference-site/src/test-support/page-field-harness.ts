@@ -117,6 +117,10 @@ function revisionOf(workspaceId: string, definition: SiteDefinition, revision: n
 export function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
+  // Every stored draft, the oldest first. A save finds the original of a
+  // section it brings back in these, as the real save finds it in the
+  // stored revisions (#548).
+  let history: SiteDefinition[] = [initial];
   // The body of every save that reached the route, in order.
   const bodies: Array<ReadonlyArray<SiteDefinitionEdit>> = [];
   // For each save in `bodies`, at the same index: what the request carried,
@@ -174,7 +178,12 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
         });
         arrivedAt.push(Math.round(performance.now()));
         arrivedCounts.push(
-          countCompositions(stored, body, applySaveCompositions(stored, body, registry), registry),
+          countCompositions(
+            stored,
+            body,
+            applySaveCompositions(stored, body, registry, history),
+            registry,
+          ),
         );
         const index = compositionCounts.length;
         compositionCounts.push(noCompositionCount);
@@ -186,7 +195,7 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
         // The compositions are applied once, here, on the stored draft as it
         // is now, after any hold. The count of this save comes from the same
         // apply.
-        const composed = applySaveCompositions(stored, body, registry);
+        const composed = applySaveCompositions(stored, body, registry, history);
         compositionCounts[index] = countCompositions(stored, body, composed, registry);
         if (!composed.ok) {
           fieldRefusals += 1;
@@ -204,6 +213,7 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
           return Response.json({ fields: edited.errors }, { status: 422 });
         }
         stored = edited.definition;
+        history.push(stored);
         revision += 1;
         return Response.json({
           ...revisionOf(body.workspaceId, stored, revision),
@@ -215,6 +225,8 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
   );
   return {
     stored: () => stored,
+    /** The revision of the stored draft. */
+    revision: () => revision,
     /** The edits of every save that reached the route, in order. */
     bodies: () => bodies,
     /**
@@ -243,8 +255,16 @@ export function fakeRevisionsRoute(initial: SiteDefinition) {
     /** Another tab saves: the stored draft moves on by one revision. */
     saveElsewhere(next: SiteDefinition): number {
       stored = next;
+      history.push(stored);
       revision += 1;
       return revision;
+    },
+    /**
+     * From now on, a save finds no section in the drafts stored before:
+     * as when they are past the revisions the real save reads (#548).
+     */
+    forgetHistory(): void {
+      history = [stored];
     },
     /** Refuses the next save with 409 revision_conflict. */
     refuseNextWithConflict(): void {
@@ -279,6 +299,7 @@ export function mount(
   definition: SiteDefinition,
   language: Language,
   pageId: string = homePage(definition).id,
+  revision = 2,
 ) {
   const host = document.createElement("div");
   host.className = "dashboard";
@@ -286,7 +307,7 @@ export function mount(
   const root = createRoot(host);
   const props = {
     csrfToken: "csrf-page-field-test",
-    initialRevision: revisionOf(workspaceId, definition, 2) as never,
+    initialRevision: revisionOf(workspaceId, definition, revision) as never,
     initialPreviewUrl: "/preview/page-field",
     activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
     heading: "Pages",
@@ -302,9 +323,17 @@ export function mount(
       : {}),
   };
   flushSync(() => root.render(createElement(ContentEditor, props)));
-  mounted.push({ host, root });
+  const entry = { host, root };
+  mounted.push(entry);
   return {
     host,
+    /** Closes this editor, as a reload or a closed tab does. */
+    unmount(): void {
+      const index = mounted.indexOf(entry);
+      if (index >= 0) mounted.splice(index, 1);
+      flushSync(() => root.unmount());
+      host.remove();
+    },
     receive(next: SiteDefinition, revision: number) {
       flushSync(() =>
         root.render(

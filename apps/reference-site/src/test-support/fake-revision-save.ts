@@ -6,7 +6,9 @@ import {
   pruneTranslations,
   type PageComponentRegistry,
   type PageComposition,
+  type PageSection,
   type SiteDefinition,
+  type SitePage,
   type SiteDefinitionEdit,
   type TranslationClear,
 } from "@humber-foundry/site-definition";
@@ -38,6 +40,7 @@ export function applySaveCompositions(
   stored: SiteDefinition,
   body: FakeSaveBody,
   registry: PageComponentRegistry,
+  history: ReadonlyArray<SiteDefinition> = [stored],
 ): FakeCompositionResult {
   let next = stored;
   for (const composition of body.compositions ?? []) {
@@ -45,7 +48,9 @@ export function applySaveCompositions(
     if (target === undefined) {
       return { ok: false, errors: { [composition.slotId]: "No page has this slot." } };
     }
-    const composed = applyPageComposition(next, target, composition, registry);
+    const composed = applyPageComposition(next, target, composition, registry, {
+      originals: storedOriginals(history, target, composition),
+    });
     if (!composed.ok) return { ok: false, errors: composed.errors };
     next = composed.definition;
   }
@@ -56,6 +61,49 @@ export function applySaveCompositions(
     next = clearTranslation(next, language, path);
   }
   return { ok: true, definition: next };
+}
+
+/**
+ * How many of the newest stored drafts the search reads, besides the first:
+ * the number the real save reads (`sectionOriginalSearchLength`). It is
+ * written here, and not imported, so this fake also runs on the code before
+ * #548, where a test of #548 must fail at its own check.
+ */
+const searchLength = 200;
+
+/**
+ * The stored original of each section of `composition` that `page` does not
+ * hold, found as the real save finds it (#548): the same page, the same id,
+ * the same type and component. `history` holds the stored drafts, the oldest
+ * first: the first is revision 0. The search reads the newest drafts, then
+ * the first.
+ */
+function storedOriginals(
+  history: ReadonlyArray<SiteDefinition>,
+  page: SitePage,
+  composition: PageComposition,
+): Map<string, PageSection> {
+  const searched = [...history.slice(1).slice(-searchLength).reverse(), ...history.slice(0, 1)];
+  const held = new Set(page.sections.map(({ id }) => id));
+  const originals = new Map<string, PageSection>();
+  for (const candidate of composition.components) {
+    if (held.has(candidate.id)) continue;
+    const original = searched
+      .map((definition) =>
+        definition.pages
+          .find(({ id }) => id === page.id)
+          ?.sections.find(
+            (section) =>
+              section.id === candidate.id &&
+              section.type === candidate.type &&
+              (section.type !== "registered" ||
+                (candidate.type === "registered" && section.component === candidate.component)),
+          ),
+      )
+      .find((section) => section !== undefined);
+    if (original !== undefined) originals.set(candidate.id, original);
+  }
+  return originals;
 }
 
 /**

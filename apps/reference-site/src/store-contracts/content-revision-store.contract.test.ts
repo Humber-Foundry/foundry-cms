@@ -14,9 +14,14 @@ import {
   type ContentWorkspaceId,
 } from "@humber-foundry/application";
 import {
+  addPageToDefinition,
   createBlogPostId,
+  createDefaultPageSection,
   createRichTextDocumentFromPlainText,
+  homePage,
+  mintedPageId,
   referenceSiteDefinition,
+  type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import { createD1ContentRevisionStore } from "../d1-content-revision-store";
@@ -453,5 +458,141 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     await expect(open(workspaceId).getRevision(2)).resolves.toBeNull();
     await expect(open(workspaceId).getBlogPostAggregate(postId)).resolves
       .toEqual(aggregateBefore);
+  });
+
+  describe("the stored original of a section (#548)", () => {
+    const home = homePage(referenceSiteDefinition);
+    const hero = { pageId: home.id, sectionId: "section_hero", type: "hero", component: null };
+
+    function withHomeSections(
+      definition: SiteDefinition,
+      change: (sections: SiteDefinition["pages"][number]["sections"]) => SiteDefinition["pages"][number]["sections"],
+    ): SiteDefinition {
+      return {
+        ...definition,
+        pages: definition.pages.map((page) =>
+          page.id === home.id ? { ...page, sections: change(page.sections) } : page,
+        ),
+      };
+    }
+
+    const withoutHero = withHomeSections(referenceSiteDefinition, (sections) =>
+      sections.filter(({ id }) => id !== "section_hero"),
+    );
+
+    function withHeroTitle(title: string): SiteDefinition {
+      return withHomeSections(referenceSiteDefinition, (sections) =>
+        sections.map((section) => (section.type === "hero" ? { ...section, title } : section)),
+      );
+    }
+
+    /** The reference site with one more section, "section_extra", on the home page. */
+    const withExtra = withHomeSections(withoutHero, (sections) => [
+      ...sections,
+      createDefaultPageSection("proof", "section_extra"),
+    ]);
+    const extra = { pageId: home.id, sectionId: "section_extra", type: "proof", component: null };
+
+    /**
+     * A workspace whose revision 0 is the reference site, and one stored
+     * revision for each draft in `drafts`, in order: revision 1 is the first.
+     */
+    async function storeDrafts(drafts: ReadonlyArray<SiteDefinition>) {
+      const { open, createApplication } = begin();
+      await createWorkspace(createApplication(), "contract-548-create");
+      const store = open(workspaceId);
+      for (const [index, definition] of drafts.entries()) {
+        const current = await store.getCurrent();
+        await store.persist({
+          baseRevision: index,
+          idempotencyKey: `contract-548-save-${index + 1}`,
+          requestHash: `contract-548-hash-${index + 1}`,
+          revision: { ...current, revision: index + 1, definition },
+          blogArtifacts: [],
+        });
+      }
+      return store;
+    }
+
+    async function foundRevision(
+      store: ContentRevisionStore,
+      query: typeof hero,
+      atOrBelow: number,
+      newest = 200,
+    ): Promise<number | null> {
+      const found = await store.findSectionOriginal({ ...query, atOrBelow, newest });
+      return found?.revision ?? null;
+    }
+
+    it("finds the newest revision that holds the section", async () => {
+      const store = await storeDrafts([withHeroTitle("One"), withHeroTitle("Two")]);
+
+      const found = await store.findSectionOriginal({ ...hero, atOrBelow: 2, newest: 200 });
+
+      expect(found?.revision).toBe(2);
+      expect(homePage(found!.definition).sections[0]).toEqual(
+        expect.objectContaining({ id: "section_hero", title: "Two" }),
+      );
+    });
+
+    it("finds an older revision when the newer ones do not hold the section", async () => {
+      const store = await storeDrafts([withHeroTitle("One"), withoutHero]);
+
+      expect(await foundRevision(store, hero, 2)).toBe(1);
+    });
+
+    it("finds nothing for a section id no revision holds", async () => {
+      const store = await storeDrafts([withoutHero]);
+
+      expect(await foundRevision(store, { ...hero, sectionId: "section_missing" }, 1)).toBeNull();
+    });
+
+    it("finds nothing for a section id that is only inside another section's text", async () => {
+      const store = await storeDrafts([withHeroTitle('"id":"section_ghost"')]);
+
+      expect(await foundRevision(store, { ...hero, sectionId: "section_ghost" }, 1)).toBeNull();
+    });
+
+    it("finds nothing for a section id that another kind of section held", async () => {
+      const store = await storeDrafts([withoutHero]);
+
+      expect(await foundRevision(store, { ...hero, type: "services" }, 1)).toBeNull();
+    });
+
+    it("finds a section only on its own page", async () => {
+      const aboutId = mintedPageId("d".repeat(20));
+      const withAbout = addPageToDefinition(referenceSiteDefinition, {
+        pageId: aboutId,
+        title: "About",
+        slug: "about",
+        startingLayout: "introduction",
+      });
+      const aboutSection = withAbout.pages.find(({ id }) => id === aboutId)!.sections[0]!;
+      const store = await storeDrafts([withAbout]);
+      const query = {
+        pageId: home.id,
+        sectionId: aboutSection.id,
+        type: aboutSection.type,
+        component: null,
+      };
+
+      expect(await foundRevision(store, query, 1)).toBeNull();
+      expect(await foundRevision(store, { ...query, pageId: aboutId }, 1)).toBe(1);
+    });
+
+    it("does not read a revision above the base", async () => {
+      const store = await storeDrafts([withoutHero, withExtra]);
+
+      expect(await foundRevision(store, extra, 1)).toBeNull();
+      expect(await foundRevision(store, extra, 2)).toBe(2);
+    });
+
+    it("searches only the newest revisions, and revision 0", async () => {
+      const store = await storeDrafts([withExtra, withoutHero, withoutHero]);
+
+      expect(await foundRevision(store, extra, 3, 2)).toBeNull();
+      expect(await foundRevision(store, extra, 3, 3)).toBe(1);
+      expect(await foundRevision(store, hero, 3, 2)).toBe(0);
+    });
   });
 });
