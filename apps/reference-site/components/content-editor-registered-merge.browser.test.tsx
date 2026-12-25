@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 
 import {
   applyPageComposition,
@@ -34,11 +34,23 @@ import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flig
  * This tab has unsaved typing in the same section when the other tab's save
  * arrives. The typing keeps the caret, so nothing is sent before the merge.
  *
+ * The second test swaps the roles. This tab changes a note's paper
+ * and the note order with the side panel's controls, and its save waits at
+ * the route. Another tab saves the story's body. This tab must keep its own
+ * paper and order, show the other tab's body, and send its paper and order
+ * again in the next save.
+ *
  * Another tab's save reaches the editor as a newer revision head, the way
  * the dashboard passes it in (as in the #427 browser test). The save route
  * is a small fake in this file. It applies a save body with the same
  * site-definition functions the real save command uses.
  */
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    dragByMouse(selector: string, fromIndex: number, toIndex: number): Promise<void>;
+  }
+}
 
 const registry = installedPageComponentRegistry;
 const heroTitle = "section_hero.title";
@@ -216,11 +228,20 @@ function revisionOf(workspaceId: string, definition: SiteDefinition, revision: n
   };
 }
 
-/** A fake save route. It keeps one stored draft and applies each save body. */
+/**
+ * A fake save route. It keeps one stored draft and applies each save body.
+ * A save from another revision than the stored one is refused as the real
+ * route refuses it: 409 revision_conflict, with the current revision.
+ */
 function fakeRevisionsRoute(initial: SiteDefinition) {
   let stored = initial;
   let revision = 2;
   const bodies: SaveBody[] = [];
+  // While a hold is on, a save waits at the route before the route reads
+  // it, as a slow request does. It is read when the hold is released.
+  let hold: Promise<void> | null = null;
+  let release: () => void = () => undefined;
+  let heldSaves = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -238,6 +259,16 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
           return new Promise<Response>(() => undefined);
         }
         bodies.push(body);
+        if (hold !== null) {
+          heldSaves += 1;
+          await hold;
+        }
+        if (body.baseRevision !== undefined && body.baseRevision !== revision) {
+          return Response.json(
+            { error: "revision_conflict", currentRevision: revision },
+            { status: 409 },
+          );
+        }
         const saved = applySave(stored, body);
         if (!saved.ok) {
           return Response.json({ fields: saved.errors }, { status: 422 });
@@ -261,6 +292,19 @@ function fakeRevisionsRoute(initial: SiteDefinition) {
       stored = next;
       revision += 1;
       return revision;
+    },
+    /** From now on, each save waits at the route until `releaseSaves`. */
+    holdSaves(): void {
+      hold = new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    /** The number of saves that have waited at the route. */
+    heldSaves: () => heldSaves,
+    /** The waiting saves are read now, and later saves do not wait. */
+    releaseSaves(): void {
+      hold = null;
+      release();
     },
   };
 }
@@ -345,6 +389,40 @@ function canvasNoteOrder(host: HTMLElement): string[] {
       ".lh-attention li",
     ) ?? []),
   ].map((note) => note.textContent?.trim() ?? "");
+}
+
+/** The paper of each story note on the canvas, by the note's text. */
+function canvasNotePapers(host: HTMLElement): Record<string, string | undefined> {
+  return Object.fromEntries(
+    [
+      ...(canvasOf(host)?.getElementById(story)?.querySelectorAll<HTMLElement>(
+        ".lh-attention li",
+      ) ?? []),
+    ].map((note) => [note.textContent?.trim() ?? "", note.dataset.tone]),
+  );
+}
+
+/** The handles of the story's notes in the side panel, in their order. */
+const noteHandles = '[class*="ArrayFieldItem-summary"]';
+
+function noteHandlesOf(host: HTMLElement): HTMLElement[] {
+  return [...host.querySelectorAll<HTMLElement>(noteHandles)];
+}
+
+/**
+ * The "Note paper" select of the open note in the side panel. Only that
+ * select offers the second paper's value.
+ */
+function notePaperSelect(host: HTMLElement): HTMLSelectElement | undefined {
+  return [...host.querySelectorAll<HTMLSelectElement>("select")].find((select) =>
+    [...select.options].some((option) => option.value === "periwinkle"),
+  );
+}
+
+/** The paper of one note in a story's props. */
+function paperOf(props: Record<string, unknown>, id: string): string | undefined {
+  const notes = (props.notes ?? []) as ReadonlyArray<{ id?: string; tone?: string }>;
+  return notes.find((note) => note.id === id)?.tone;
 }
 
 async function enterEditMode(host: HTMLElement): Promise<void> {
@@ -481,6 +559,101 @@ describe("a registered section after another tab's save (#547)", () => {
       );
       expect(stored?.title, "the stored draft holds the typed title").toBe("A title being typed");
     } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+
+  // The roles swapped: this tab's change is not a text, and it is not
+  // saved yet when another tab saves a text of the same section. The merge
+  // before #547 took the other tab's section whole and wrote only this
+  // tab's texts onto it, so it lost this tab's note paper and note order.
+  it("keeps this tab's unsaved note paper and note order after another tab's save", async () => {
+    const workspaceId = "workspace_registered_merge_own_notes";
+    const spaceNote = startNotes[0];
+    const thisTabNoteOrder = [startNoteOrder[1], startNoteOrder[0], startNoteOrder[2]];
+    const thisTabNoteIds = [startNotes[1].id, startNotes[0].id, startNotes[2].id];
+    const otherTabBody = "A body saved in another tab";
+    await clearContentEditorOutbox(workspaceId);
+    const start = withStory(installedSiteDefinition);
+    const route = fakeRevisionsRoute(start);
+    try {
+      const editor = mount(workspaceId, start);
+      await enterEditMode(editor.host);
+      await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title");
+
+      // A click on the story selects it, so its notes show in the side panel.
+      await userEvent.click(canvasText(editor.host, storyTitle)!);
+      await waitFor(() => noteHandlesOf(editor.host).length === 3, "the notes in the side panel");
+
+      // From now on this tab's saves wait at the route, so its changes stay
+      // unsaved in the draft.
+      route.holdSaves();
+
+      // This tab gives the first note the third paper, with the select in
+      // the side panel. The wait ends when the canvas draws it and its save
+      // waits at the route.
+      await userEvent.click(noteHandlesOf(editor.host)[0]!);
+      await waitFor(() => notePaperSelect(editor.host) !== undefined, "the note paper select");
+      await userEvent.selectOptions(notePaperSelect(editor.host)!, "yellow");
+      await waitFor(
+        () => canvasNotePapers(editor.host)[spaceNote.body] === "yellow",
+        "this tab's note paper in the draft",
+      );
+      await waitFor(() => route.heldSaves() === 1, "this tab's save to wait at the route");
+      await userEvent.click(noteHandlesOf(editor.host)[0]!);
+
+      // Then this tab drags the first note below the second, by its handle
+      // in the side panel, with the mouse. A save is running, so this change
+      // is not sent yet.
+      await commands.dragByMouse(noteHandles, 0, 1);
+      await waitFor(
+        () =>
+          JSON.stringify(canvasNoteOrder(editor.host)) === JSON.stringify(thisTabNoteOrder),
+        "this tab's note order in the draft",
+      );
+
+      // Another tab saves a new story body, and its revision reaches this
+      // tab. Then this tab's waiting save is read. It is from an older
+      // revision, so the route refuses it.
+      const elsewhere = withStoryProps(route.stored(), (props) => ({
+        ...props,
+        body: otherTabBody,
+      }));
+      editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+      route.releaseSaves();
+
+      // The wait ends early when all three show. The checks after it name
+      // what did not show.
+      await becomes(
+        () =>
+          canvasNotePapers(editor.host)[spaceNote.body] === "yellow" &&
+          JSON.stringify(canvasNoteOrder(editor.host)) === JSON.stringify(thisTabNoteOrder) &&
+          canvasText(editor.host, storyBody)?.textContent === otherTabBody,
+      );
+      expect(
+        canvasNotePapers(editor.host)[spaceNote.body],
+        "the canvas shows this tab's note paper",
+      ).toBe("yellow");
+      expect(canvasNoteOrder(editor.host), "the canvas shows this tab's note order").toEqual(
+        thisTabNoteOrder,
+      );
+      expect(
+        canvasText(editor.host, storyBody)?.textContent,
+        "the canvas shows the other tab's body",
+      ).toBe(otherTabBody);
+
+      // The next save after the refused one. Its story is read from the body
+      // as sent.
+      await becomes(() => sentStoryProps(route.bodies().slice(1)).length > 0);
+      const next = sentStoryProps(route.bodies().slice(1))[0];
+      expect(
+        next === undefined
+          ? undefined
+          : { paper: paperOf(next, spaceNote.id), notes: noteIds(next) },
+        "the next sent save body holds this tab's note paper and note order",
+      ).toEqual({ paper: "yellow", notes: thisTabNoteIds });
+    } finally {
+      route.releaseSaves();
       await clearContentEditorOutbox(workspaceId);
     }
   });
