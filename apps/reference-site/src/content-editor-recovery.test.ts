@@ -1942,32 +1942,29 @@ describe("the props of a registered section after a reload (#576)", () => {
     ).not.toBe(comparableRecoveryValue(listPart([space, words])));
   });
 
-  it("compares a list whole when its ids are repeated or badly formed, so a changed note text is put back", () => {
+  it("compares a list whole when its ids are repeated or badly formed, so a changed note text counts", () => {
     // The merge reads no text inside such a list, so only the whole list
-    // can carry the Owner's changed note text.
+    // can carry the Owner's changed note text. A saved draft never holds
+    // such ids, so a whole recovery cannot reach this case; the test checks
+    // the comparison step.
     for (const [name, ids] of [
       ["repeated ids", ["note_twice", "note_twice"]],
       ["badly formed ids", ["Note-A", "Note-B"]],
     ] as const) {
       const notes = ids.map((id, at) => ({ id, body: `Note ${at}`, tone: "green" }));
-      const destination = withStory(story(startPhoto, notes));
+      const listPart = (value: ReadonlyArray<(typeof notes)[number]>) =>
+        ({
+          path: notesPath,
+          value: JSON.stringify(value),
+          baseValue: JSON.stringify(notes),
+          part: true,
+        }) as StaleRecoveryEdit;
       const owner = [{ ...notes[0]!, body: "The Owner's words" }, notes[1]!];
-      const { recovered } = recover(
-        [
-          {
-            path: notesPath,
-            value: JSON.stringify(owner),
-            baseValue: JSON.stringify(notes),
-            part: true,
-          } as StaleRecoveryEdit,
-        ],
-        destination,
-      );
 
       expect(
-        recovered.filter(isPart).map(({ value }) => value),
-        `the changed note text is put back, with ${name}`,
-      ).toEqual([JSON.stringify(owner)]);
+        comparableRecoveryValue(listPart(owner)),
+        `a changed note text gives another value, with ${name}`,
+      ).not.toBe(comparableRecoveryValue(listPart(notes)));
     }
   });
 
