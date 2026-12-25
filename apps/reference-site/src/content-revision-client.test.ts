@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { PageComposition } from "@humber-foundry/site-definition";
+
 import {
   saveRefusalMessage,
   sendContentRevisionAttempt,
@@ -135,7 +137,7 @@ describe("saveRefusalMessage (#434)", () => {
       })),
     };
     const retired = { id: "section_retired", type: "registered", component: "retiredWidget", props: {} };
-    const sent = [{ slotId: "slot_home_sections", components: [hero, retired] }] as never;
+    const sent = [{ slotId: "slot_home_sections", components: [hero, retired] }] as PageComposition[];
     const refusal = "This component scaffolding is protected by the Site Definition.";
 
     expect(

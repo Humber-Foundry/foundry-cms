@@ -102,10 +102,10 @@ export async function sendContentRevisionAttempt({
  * section id refusal names no field the editor can highlight, so its
  * sentence, which names the id and the pages (ADR-0072), is the message.
  * A refusal of the whole draft (`draft`) names no field either, so its
- * sentence is the message too (#525). A refusal that names a section of
- * `sent`, the compositions of the save, or of `draft`, and no field of its
- * page, names the section (ADR-0075). Any other refusal is shown beside its
- * field.
+ * sentence is the message too (#525). A refusal can name a section that is
+ * no field of its page. Then the message names the section (ADR-0075). The
+ * section is read from `sent`, the compositions of the save, or from
+ * `draft`. Any other refusal is shown beside its field.
  */
 export function saveRefusalMessage(
   fields: Readonly<Record<string, string>>,

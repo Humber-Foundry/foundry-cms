@@ -60,8 +60,8 @@ after a reload refused the section for the same reason.
    on. Your other changes stay." `<name>` is the label of the section type
    in the section menu. The section is read from the sent save first, then
    from the draft. When no label is found, the sentence starts "A deleted
-   section could not be put back". "Review the highlighted fields." is not
-   shown when no field is highlighted.
+   section could not be put back". For such a refusal, "Review the
+   highlighted fields." is not shown, because no field is highlighted.
 
 ## Consequences
 

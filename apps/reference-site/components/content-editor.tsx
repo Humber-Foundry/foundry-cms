@@ -33,7 +33,6 @@ import {
   updateEditableSiteField,
   type EditableSiteField,
   type OutOfDateTranslation,
-  type PageComposition,
   type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
@@ -1618,7 +1617,8 @@ export function ContentEditor({
             body.fields as Record<string, string>,
             draftAtStart,
             installedPageComponentRegistry,
-            (JSON.parse(attempt.body) as { compositions?: PageComposition[] }).compositions,
+            // The compositions this save sent, from the JSON of its body.
+            JSON.parse(attempt.body).compositions,
           ),
         );
         return;
