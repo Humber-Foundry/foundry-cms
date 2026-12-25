@@ -110,6 +110,8 @@ checked. Never stop a process by a name pattern, for example with `pkill`.
 
 - A rerun, local or in CI, needs the coordinating agent's word first. A run on
   a changed commit is not a rerun.
+- A test that times out while load1 is above 12 is not a result. Run that
+  file again when the load is down, and report both runs.
 - When the same test times out again, stop. Do not run it again. Open a ticket
   with both runs and the process list.
 - When a different test times out, stop and report the process list.
