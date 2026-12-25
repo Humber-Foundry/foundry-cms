@@ -564,13 +564,19 @@ function withOwnSection(
 function ownedParts(drafts: ContentMergeDrafts, owned: ReadonlySet<string>): string[] {
   if (owned.size === 0) return [];
   const table = propTable(drafts);
-  const changed = ([path, place]: readonly [string, PropPlace]) =>
-    owned.has(place.sectionId) &&
-    table.keys.some((key) => {
+  // A part is read where the stored draft holds it. A change of the other
+  // tab counts only where the other tab's draft holds that list or value, so
+  // a moved section is named by what this tab changed, on its old path.
+  const changed = ([path, place]: readonly [string, PropPlace]) => {
+    const whole = table.at(path);
+    if (!owned.has(place.sectionId) || whole.base === undefined) return false;
+    return table.keys.some((key) => {
       const sides = table.at(key);
       const under = key === path || key.startsWith(`${path}.`);
-      return under && (changedHere(sides) || sides.incoming !== sides.base);
+      const theirs = whole.incoming !== undefined && sides.incoming !== sides.base;
+      return under && (changedHere(sides) || theirs);
     });
+  };
   const sides = [table.working, table.incoming];
   const lists = sides.flatMap(({ lists }) => [...lists].filter(changed));
   const parts =
