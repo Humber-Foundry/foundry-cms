@@ -4047,6 +4047,12 @@ button.check-translation-mark[aria-expanded="true"] {
     box-shadow: 0 4px 12px -6px rgb(16 24 29 / 40%);
   }
 
+  /* The empty page's sentence starts below the Menu button, which ends at
+   * 0.6rem + 2.5rem from the top, so the button never covers it (#555). */
+  .editor-empty-page {
+    padding-top: 3.75rem;
+  }
+
   /* The save-state dot on the collapsed Menu button: green when saved, amber
    * while there is unsaved or in-flight work. */
   .editor-mobile-menu-status {

@@ -177,6 +177,12 @@ describe("the first section of an empty page (#555)", () => {
     const side = editor.host.querySelector<HTMLElement>(".editor-stage .editor-side")!;
     expect(getComputedStyle(side).position, "the panel's position at phone width").toBe("fixed");
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
+    // The floating Menu button must not cover the sentence.
+    const menu = editor.host.querySelector<HTMLElement>(".editor-mobile-menu")!.getBoundingClientRect();
+    const sentence = canvasSentence(editor.host)!.getBoundingClientRect();
+    const apart =
+      menu.bottom <= sentence.top || sentence.bottom <= menu.top || menu.right <= sentence.left || sentence.right <= menu.left;
+    expect(apart, "the Menu button clear of the sentence").toBe(true);
 
     await addFirstSectionFromCanvas(editor.host, route, async () => {
       expect(
