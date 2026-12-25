@@ -1723,8 +1723,8 @@ describe.each([
   // for a French text.
   const conflictNoteText =
     language === "en"
-      ? "Text you have not saved was changed elsewhere."
-      : "Text you have not saved was changed elsewhere. Some of it is in French.";
+      ? "Something you have not saved was changed elsewhere."
+      : "Something you have not saved was changed elsewhere. Some of it is in French.";
 
   /**
    * The status the owner reads in the toolbar: the label's own text, without
@@ -2394,7 +2394,7 @@ describe.each([
   const storyTitle = "section_story.props.title";
   const ownersEyebrow = "Owner's eyebrow";
   // A refused save carries no field errors, so the note names no language.
-  const conflictNoteText = "Text you have not saved was changed elsewhere.";
+  const conflictNoteText = "Something you have not saved was changed elsewhere.";
   // Another tab's save gives one error per field, so in French the note
   // names French.
   const externalConflictNoteText =

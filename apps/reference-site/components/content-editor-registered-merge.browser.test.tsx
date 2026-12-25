@@ -1,0 +1,478 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import {
+  applyPageComposition,
+  applySiteDefinitionEdits,
+  clearTranslation,
+  findPageByCompositionSlotId,
+  homePage,
+  isSiteDefinitionWithPageComponents,
+  pruneTranslations,
+  type PageComposition,
+  type SiteDefinition,
+  type SiteDefinitionEdit,
+  type TranslationClear,
+} from "@humber-foundry/site-definition";
+
+import { ContentEditor } from "./content-editor";
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { listEditorPages } from "../src/editor-page-selection";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
+import { waitForSavesInFlight } from "../src/test-support/wait-for-saves-in-flight";
+
+/**
+ * Issue #547 in a real browser: another tab's save changes a registered
+ * section's photo and the order of its notes. This test checks that the
+ * canvas draws both changes after the save merges into this tab's draft.
+ * It also checks that this tab's next save keeps both changes.
+ *
+ * This tab has unsaved typing in the same section when the other tab's save
+ * arrives. The typing keeps the caret, so nothing is sent before the merge.
+ *
+ * Another tab's save reaches the editor as a newer revision head, the way
+ * the dashboard passes it in (as in the #427 browser test). The save route
+ * is a small fake in this file. It applies a save body with the same
+ * site-definition functions the real save command uses.
+ */
+
+const registry = installedPageComponentRegistry;
+const heroTitle = "section_hero.title";
+const story = "section_story";
+const storyTitle = `${story}.props.title`;
+const storyBody = `${story}.props.body`;
+const startPhoto = "/foundry-workshop.svg";
+const otherTabPhoto = "/foundry-gathering.svg";
+
+const startNotes = [
+  { id: "note_space", body: "the space between people", tone: "green" },
+  { id: "note_words", body: "the words we use", tone: "periwinkle" },
+  { id: "note_shifts", body: "small shifts in understanding", tone: "yellow" },
+] as const;
+const startNoteOrder = startNotes.map((note) => note.body);
+const otherTabNoteOrder = [...startNoteOrder].reverse();
+const otherTabNoteIds = startNotes.map((note) => note.id).reverse();
+
+type SaveBody = Readonly<{
+  workspaceId: string;
+  baseRevision?: number;
+  edits: ReadonlyArray<SiteDefinitionEdit>;
+  compositions?: ReadonlyArray<PageComposition>;
+  clearedTranslations?: ReadonlyArray<TranslationClear>;
+}>;
+
+/** The installed site with an attention story after the hero. */
+function withStory(site: SiteDefinition): SiteDefinition {
+  const section = {
+    id: story,
+    type: "registered",
+    component: "attentionStory",
+    props: {
+      title: "How it works",
+      introduction: "People call it many things.",
+      statementBefore: "What it comes down to is ",
+      statementHighlight: "paying attention",
+      body: "To what is said, and to what sits beneath it.",
+      attentionLabel: "Worth paying attention to:",
+      attentionHint: "go on, move them around",
+      notes: startNotes,
+      quote: "That is not accidental.",
+      imageSrc: startPhoto,
+      imageAlt: "A presenter writing on a whiteboard.",
+    },
+  } as unknown as SiteDefinition["pages"][number]["sections"][number];
+  const home = homePage(site);
+  return {
+    ...site,
+    pages: site.pages.map((candidate) =>
+      candidate.id === home.id
+        ? {
+            ...candidate,
+            sections: [candidate.sections[0]!, section, ...candidate.sections.slice(1)],
+          }
+        : candidate,
+    ),
+  };
+}
+
+/** The props of the story section, or undefined when it is not there. */
+function storyProps(definition: SiteDefinition): Record<string, unknown> | undefined {
+  const section = homePage(definition).sections.find(({ id }) => id === story);
+  return section?.type === "registered"
+    ? (section.props as Record<string, unknown>)
+    : undefined;
+}
+
+/** The draft with the story's props changed by `change`. */
+function withStoryProps(
+  definition: SiteDefinition,
+  change: (props: Record<string, unknown>) => Record<string, unknown>,
+): SiteDefinition {
+  return {
+    ...definition,
+    pages: definition.pages.map((candidate) => ({
+      ...candidate,
+      sections: candidate.sections.map((section) =>
+        section.id === story && section.type === "registered"
+          ? { ...section, props: change(section.props as Record<string, unknown>) as never }
+          : section,
+      ),
+    })),
+  };
+}
+
+/** The draft as another tab saves it: the new photo, and the notes reversed. */
+function otherTabDraft(definition: SiteDefinition): SiteDefinition {
+  return withStoryProps(definition, (props) => ({
+    ...props,
+    imageSrc: otherTabPhoto,
+    notes: [...(props.notes as ReadonlyArray<unknown>)].reverse(),
+  }));
+}
+
+/**
+ * The story's props in each sent save body, in the order the bodies were
+ * sent. A save body holds field edits, and a whole page in its composition
+ * when a registered section on that page changed. So the story's photo and
+ * notes are in the composition. A body without the story adds nothing.
+ */
+function sentStoryProps(bodies: ReadonlyArray<SaveBody>): Array<Record<string, unknown>> {
+  return bodies.flatMap((body) =>
+    (body.compositions ?? []).flatMap((composition) =>
+      composition.components.flatMap((section) =>
+        section.id === story && section.type === "registered"
+          ? [section.props as Record<string, unknown>]
+          : [],
+      ),
+    ),
+  );
+}
+
+/** The photo values that the sent save bodies give the story as field edits. */
+function sentPhotoEdits(bodies: ReadonlyArray<SaveBody>): unknown[] {
+  return bodies.flatMap((body) =>
+    body.edits
+      .filter((edit) => edit.path === `${story}.props.imageSrc`)
+      .map((edit) => edit.value),
+  );
+}
+
+/** The note ids in one story's props, in their order. */
+function noteIds(props: Record<string, unknown>): string[] {
+  const notes = (props.notes ?? []) as ReadonlyArray<{ id?: string }>;
+  return notes.map((note) => note.id ?? "");
+}
+
+/**
+ * Applies one save body to a draft, in the order the real save command
+ * does: compositions, then pruning, then cleared translations, then field
+ * edits. It gives the errors when the body is refused.
+ */
+function applySave(
+  definition: SiteDefinition,
+  body: SaveBody,
+): { ok: true; definition: SiteDefinition } | { ok: false; errors: unknown } {
+  let next = definition;
+  for (const composition of body.compositions ?? []) {
+    const target = findPageByCompositionSlotId(next, composition.slotId)!;
+    const composed = applyPageComposition(next, target, composition, registry);
+    if (!composed.ok) return { ok: false, errors: composed.errors };
+    next = composed.definition;
+  }
+  if ((body.compositions ?? []).length > 0) {
+    next = pruneTranslations(next, registry);
+  }
+  for (const { language, path } of body.clearedTranslations ?? []) {
+    next = clearTranslation(next, language, path);
+  }
+  const edited = applySiteDefinitionEdits(
+    next,
+    body.edits,
+    (value): value is SiteDefinition => isSiteDefinitionWithPageComponents(value, registry),
+    registry,
+  );
+  return edited.ok
+    ? { ok: true, definition: edited.definition }
+    : { ok: false, errors: edited.errors };
+}
+
+function revisionOf(workspaceId: string, definition: SiteDefinition, revision: number) {
+  return {
+    workspaceId,
+    revision,
+    definition,
+    inputs: {
+      contentHash: `registered-merge-hash-${revision}`,
+      schemaVersion: "1.8.0",
+      rendererVersion: "renderer-registered-merge",
+      productionBase: "published-registered-merge",
+    },
+    createdAt: "2026-12-15T00:00:00.000Z",
+    createdBy: "membership-registered-merge",
+  };
+}
+
+/** A fake save route. It keeps one stored draft and applies each save body. */
+function fakeRevisionsRoute(initial: SiteDefinition) {
+  let stored = initial;
+  let revision = 2;
+  const bodies: SaveBody[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/foundry-cms/publications")) {
+        return Response.json({ publication: null });
+      }
+      if (
+        url.endsWith("/api/foundry-cms/revisions") &&
+        init?.method === "POST" &&
+        typeof init.body === "string"
+      ) {
+        const body = JSON.parse(init.body) as SaveBody & { operation?: string };
+        if (body.operation !== undefined) {
+          return new Promise<Response>(() => undefined);
+        }
+        bodies.push(body);
+        const saved = applySave(stored, body);
+        if (!saved.ok) {
+          return Response.json({ fields: saved.errors }, { status: 422 });
+        }
+        stored = saved.definition;
+        revision += 1;
+        return Response.json({
+          ...revisionOf(body.workspaceId, stored, revision),
+          previewUrl: "/preview/registered-merge",
+        });
+      }
+      return new Promise<Response>(() => undefined);
+    }),
+  );
+  return {
+    stored: () => stored,
+    /** Every save body the route has received, in order. */
+    bodies: () => bodies,
+    /** Another tab saves: the stored draft moves on by one revision. */
+    saveElsewhere(next: SiteDefinition): number {
+      stored = next;
+      revision += 1;
+      return revision;
+    },
+  };
+}
+
+const mounted: Array<{ host: HTMLElement; root: ReturnType<typeof createRoot> }> = [];
+
+/**
+ * Mounts the editor in English, on revision 2. `receive` passes in a newer
+ * revision head, as the dashboard does when another tab saves.
+ */
+function mount(workspaceId: string, definition: SiteDefinition) {
+  const host = document.createElement("div");
+  host.className = "dashboard";
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = {
+    csrfToken: "csrf-registered-merge-test",
+    initialRevision: revisionOf(workspaceId, definition, 2) as never,
+    initialPreviewUrl: "/preview/registered-merge",
+    activeWorkspaceUrl: `/dash/pages?workspace=${workspaceId}`,
+    heading: "Pages",
+    fieldGroups: ["Page", "Navigation", "Footer", "SEO"] as const,
+    showComposition: true,
+    selectedPageId: homePage(definition).id,
+    pages: listEditorPages(definition),
+    initialStale: false,
+  };
+  flushSync(() => root.render(createElement(ContentEditor, props)));
+  mounted.push({ host, root });
+  return {
+    host,
+    receive(next: SiteDefinition, revision: number) {
+      flushSync(() =>
+        root.render(
+          createElement(ContentEditor, {
+            ...props,
+            revisionHead: revisionOf(workspaceId, next, revision) as never,
+          }),
+        ),
+      );
+    },
+  };
+}
+
+/** Tries `check` for the usual wait. It gives true when the check passed. */
+async function becomes(check: () => boolean): Promise<boolean> {
+  for (let index = 0; index < 250; index += 1) {
+    if (check()) return true;
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+  }
+  return check();
+}
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  if (!(await becomes(check))) throw new Error(`timed out waiting for ${what}`);
+}
+
+function canvasOf(host: HTMLElement): Document | null | undefined {
+  return host.querySelector("iframe")?.contentDocument;
+}
+
+function canvasText(host: HTMLElement, fieldPath: string): HTMLElement | null {
+  return (
+    canvasOf(host)?.querySelector<HTMLElement>(
+      `[data-field-path="${fieldPath}"][data-inline-edit]`,
+    ) ?? null
+  );
+}
+
+/** The story's photo on the canvas: its src, or null when no photo shows. */
+function canvasPhoto(host: HTMLElement): string | null {
+  return (
+    canvasOf(host)?.getElementById(story)?.querySelector("figure img")?.getAttribute("src") ??
+    null
+  );
+}
+
+/** The story's note texts on the canvas, in their order. */
+function canvasNoteOrder(host: HTMLElement): string[] {
+  return [
+    ...(canvasOf(host)?.getElementById(story)?.querySelectorAll<HTMLElement>(
+      ".lh-attention li",
+    ) ?? []),
+  ].map((note) => note.textContent?.trim() ?? "");
+}
+
+async function enterEditMode(host: HTMLElement): Promise<void> {
+  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")]
+    .find((button) => button.textContent === "Edit");
+  expect(edit).toBeDefined();
+  await userEvent.click(edit!);
+  await waitFor(() => canvasText(host, heroTitle) !== null, "the hero title");
+}
+
+/**
+ * Puts the caret in a canvas text and types `typed` in place of its text,
+ * the way the owner does. The text keeps the focus, so nothing is sent yet.
+ */
+function typeWithoutLeaving(host: HTMLElement, fieldPath: string, typed: string): HTMLElement {
+  const target = canvasText(host, fieldPath);
+  expect(target).not.toBeNull();
+  target!.focus();
+  target!.textContent = typed;
+  // Typing sends an input event; setting the text directly does not.
+  target!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  target!.ownerDocument.getSelection()!.collapse(target!.firstChild, typed.length);
+  return target!;
+}
+
+beforeEach(async () => {
+  await page.viewport(1440, 900);
+});
+
+afterEach(async () => {
+  try {
+    while (mounted.length > 0) {
+      const entry = mounted.pop()!;
+      flushSync(() => entry.root.unmount());
+      entry.host.remove();
+    }
+    await waitForSavesInFlight();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+describe("a registered section after another tab's save (#547)", () => {
+  it("draws the other tab's photo and note order, and the next save keeps them", async () => {
+    const workspaceId = "workspace_registered_merge_photo_notes";
+    await clearContentEditorOutbox(workspaceId);
+    try {
+      const start = withStory(installedSiteDefinition);
+      const route = fakeRevisionsRoute(start);
+      const editor = mount(workspaceId, start);
+      await enterEditMode(editor.host);
+      await waitFor(() => canvasText(editor.host, storyTitle) !== null, "the story title");
+      expect(canvasPhoto(editor.host)).toBe(startPhoto);
+      expect(canvasNoteOrder(editor.host)).toEqual(startNoteOrder);
+
+      // This tab types a new story title and keeps the caret in it.
+      const typing = typeWithoutLeaving(editor.host, storyTitle, "A title being typed");
+
+      // Another tab saves the new photo and the notes in reverse order.
+      const elsewhere = otherTabDraft(route.stored());
+      const otherRevision = route.saveElsewhere(elsewhere);
+      editor.receive(elsewhere, otherRevision);
+
+      // The wait ends early when both show. The checks after it name what
+      // did not show.
+      await becomes(
+        () =>
+          canvasPhoto(editor.host) === otherTabPhoto &&
+          JSON.stringify(canvasNoteOrder(editor.host)) === JSON.stringify(otherTabNoteOrder),
+      );
+      expect(canvasPhoto(editor.host), "the canvas shows the other tab's photo").toBe(
+        otherTabPhoto,
+      );
+      expect(canvasNoteOrder(editor.host), "the canvas shows the other tab's note order").toEqual(
+        otherTabNoteOrder,
+      );
+      expect(typing.textContent, "the typed title stays on the canvas").toBe(
+        "A title being typed",
+      );
+      expect(route.bodies(), "no save is sent while the caret is in the title").toEqual([]);
+
+      // This tab changes the story body, and leaves it. The title is left
+      // too, so both texts are sent.
+      const body = typeWithoutLeaving(editor.host, storyBody, "A body typed after the merge");
+      body.blur();
+      await waitFor(
+        () =>
+          storyProps(route.stored())?.body === "A body typed after the merge" &&
+          storyProps(route.stored())?.title === "A title being typed",
+        "the typed title and body to be saved",
+      );
+
+      // The checks read the photo and the notes from the save bodies this
+      // tab sent, not from a stored draft. Each body that holds the story
+      // must hold the other tab's photo and note order.
+      const sent = route.bodies();
+      expect(sent.length).toBeGreaterThan(0);
+      expect(sent[0]!.baseRevision, "the first save is on the other tab's revision").toBe(
+        otherRevision,
+      );
+      const sentStories = sentStoryProps(sent);
+      expect(sentStories.length, "a sent save body holds the story section").toBeGreaterThan(0);
+      expect(
+        sentStories.map((props) => props.imageSrc),
+        "the sent save body holds the other tab's photo",
+      ).toEqual(sentStories.map(() => otherTabPhoto));
+      expect(
+        sentStories.map(noteIds),
+        "the sent save body holds the other tab's note order",
+      ).toEqual(sentStories.map(() => otherTabNoteIds));
+      expect(
+        sentPhotoEdits(sent).filter((value) => value !== otherTabPhoto),
+        "no sent field edit gives the story another photo",
+      ).toEqual([]);
+
+      // The route's stored draft after the last save holds the other tab's
+      // photo and note order, and the typed title.
+      const stored = storyProps(route.stored());
+      expect(stored?.imageSrc, "the stored draft holds the other tab's photo").toBe(
+        otherTabPhoto,
+      );
+      expect(noteIds(stored ?? {}), "the stored draft holds the other tab's note order").toEqual(
+        otherTabNoteIds,
+      );
+      expect(stored?.title, "the stored draft holds the typed title").toBe("A title being typed");
+    } finally {
+      await clearContentEditorOutbox(workspaceId);
+    }
+  });
+});

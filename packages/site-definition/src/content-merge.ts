@@ -38,9 +38,10 @@ import {
   translationChanges,
   translationOfField,
 } from "./languages";
-import type { PageComponentRegistry } from "./page-component-registry";
-import { findPageById, replacePage } from "./pages";
+import type { PageComponentField, PageComponentRegistry } from "./page-component-registry";
+import { findPageById, pageFieldPath, replacePage } from "./pages";
 import { serializeRichTextDocument, type RichTextDocument } from "./rich-text";
+import { projectedItemIdPattern } from "./site-definition-projection.mjs";
 
 /** The drafts of one merge, and the registry that lists their fields. */
 export type ContentMergeDrafts = Readonly<{
@@ -57,6 +58,12 @@ export type ContentMergeDrafts = Readonly<{
   /** The draft another tab saved. */
   incoming: SiteDefinition;
   registry: PageComponentRegistry;
+  /**
+   * The values that earlier merges left out (#547). The working draft holds
+   * the other tab's value there, not the Owner's, so the sent draft does not
+   * make it a local change: it is compared with the stored draft only.
+   */
+  leftOut?: ReadonlyArray<Readonly<{ path: string; language?: string }>>;
 }>;
 
 /**
@@ -119,22 +126,34 @@ function changedOnBothSides(sides: Sides): boolean {
  * merge with a structure conflict never lists the incoming fields.
  */
 function partTable(
-  { base, sent, working, incoming }: ContentMergeDrafts,
+  drafts: ContentMergeDrafts,
   read: (definition: SiteDefinition) => ReadonlyMap<string, unknown>,
   withIncoming = true,
 ) {
+  const { base, sent, working, incoming } = drafts;
   const [stored, ours] = [read(base), read(working)];
   const sentParts = sent === undefined ? stored : read(sent);
   const theirs = withIncoming ? read(incoming) : new Map<string, unknown>();
+  // A value an earlier merge left out is compared with the stored draft only (#547).
+  const leftOut = leftOutKeys(drafts);
   return {
     keys: [...new Set([...stored.keys(), ...ours.keys(), ...theirs.keys()])],
     at: (key: string): Sides => ({
       base: stored.get(key),
-      sent: sentParts.get(key),
+      sent: (leftOut.has(key) ? stored : sentParts).get(key),
       working: ours.get(key),
       incoming: theirs.get(key),
     }),
   };
+}
+
+/** The keys of the values that earlier merges left out, as the part tables key them. */
+function leftOutKeys({ leftOut = [] }: ContentMergeDrafts): ReadonlySet<string> {
+  return new Set(
+    leftOut.map(({ path, language }) =>
+      language === undefined ? path : translationKey(language, path),
+    ),
+  );
 }
 
 /** Each page's structure, by page id, as one comparable string. */
@@ -185,6 +204,134 @@ function translationEntries(definition: SiteDefinition, registry: PageComponentR
   return entries;
 }
 
+/** Where a value of a registered section is: its page, its section, and the steps in `props`. */
+type PropPlace = Readonly<{ pageId: string; sectionId: string; steps: ReadonlyArray<string> }>;
+/** One photo, url, choice or link of a registered section (#547). */
+type PropValue = PropPlace & Readonly<{ value: unknown }>;
+/** One list prop: its items, and their ids, or `null` when an id is missing or repeated. */
+type PropList = PropPlace & Readonly<{ items: ReadonlyArray<unknown>; ids: string[] | null }>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The values of each registered section that are not text, by the path the
+ * text rule gives (editable-fields.ts): `<sectionId>.props.<key>`, a key
+ * inside an object, and `<list>.<itemId>.<key>` in a list item (#547). A prop
+ * with `editable: false` is never read, so it is never a local change. Each
+ * list is listed too, with its item ids.
+ */
+function registeredSectionValues(definition: SiteDefinition, registry: PageComponentRegistry) {
+  const values = new Map<string, PropValue>();
+  const lists = new Map<string, PropList>();
+  type At = PropPlace & Readonly<{ path: string }>;
+  const walk = (
+    fields: Readonly<Record<string, PageComponentField>>,
+    props: unknown,
+    at: At,
+  ): void => {
+    for (const [key, field] of Object.entries(fields)) {
+      if (field.editable === false || ["text", "textarea", "richText"].includes(field.control)) {
+        continue;
+      }
+      const value = isRecord(props) ? props[key] : undefined;
+      const next = { ...at, path: `${at.path}.${key}`, steps: [...at.steps, key] };
+      if (field.control === "object") walk(field.fields, value, next);
+      else if (field.control !== "array") values.set(next.path, { ...next, value });
+      else {
+        const items = Array.isArray(value) ? value : [];
+        const ids = items.map((item) =>
+          isRecord(item) && typeof item.id === "string" ? item.id : "",
+        );
+        const usable =
+          ids.every((id) => projectedItemIdPattern.test(id)) && new Set(ids).size === ids.length;
+        lists.set(next.path, { ...next, items, ids: usable ? ids : null });
+        if (!usable) continue;
+        items.forEach((item, index) => {
+          const id = ids[index]!;
+          walk(field.fields, item, {
+            ...next,
+            path: `${next.path}.${id}`,
+            steps: [...next.steps, id],
+          });
+        });
+      }
+    }
+  };
+  for (const page of definition.pages) {
+    for (const section of page.sections) {
+      if (section.type !== "registered") continue;
+      const registration = registry.components[section.component];
+      if (registration === undefined) continue;
+      walk(registration.fields, section.props, {
+        pageId: page.id,
+        sectionId: section.id,
+        steps: [],
+        path: pageFieldPath(page, `${section.id}.props`),
+      });
+    }
+  }
+  return { values, lists };
+}
+
+/**
+ * The values of the registered sections in each draft, as parts (#547).
+ * Each value is one part. Each list is an item set and an order, by item id:
+ * each item is one part, and the order of the items every draft holds is one
+ * part at the list's path. When any draft has an item with no usable id, or
+ * a repeated id, the list is one part at its path, compared whole.
+ */
+function propTable(drafts: ContentMergeDrafts) {
+  const definitions = [drafts.base, drafts.sent ?? drafts.base, drafts.working, drafts.incoming];
+  const found = definitions.map((definition) =>
+    registeredSectionValues(definition, drafts.registry),
+  );
+  const parts = found.map(
+    ({ values }) =>
+      new Map(
+        [...values].map(([path, { value }]) => [
+          path,
+          typeof value === "object" ? canonicalJson(value) : value,
+        ]),
+      ),
+  );
+  const whole = new Set<string>();
+  for (const path of new Set(found.flatMap(({ lists }) => [...lists.keys()]))) {
+    const lists = found.map(({ lists }) => lists.get(path));
+    if (lists.some((list) => list?.ids === null)) {
+      whole.add(path);
+      parts.forEach((part, side) => {
+        for (const key of part.keys()) if (key.startsWith(`${path}.`)) part.delete(key);
+        const list = lists[side];
+        part.set(path, list === undefined ? undefined : canonicalJson(list.items));
+      });
+      continue;
+    }
+    const held = lists.flatMap((list) => (list === undefined ? [] : [list.ids!]));
+    const inBase = new Set(lists[0]?.ids ?? []);
+    parts.forEach((part, side) => {
+      const ids = lists[side]?.ids;
+      const common = ids?.filter((id) => held.every((other) => other.includes(id)));
+      part.set(path, common && JSON.stringify(common));
+      // An item is `true` where it is. Where its list is gone, an item the
+      // stored draft did not hold is `false`, so an item added on one side
+      // and the list removed on the other are a conflict (#547).
+      for (const id of new Set(held.flat())) {
+        const gone = ids === undefined && !inBase.has(id) ? false : undefined;
+        part.set(`${path}.${id}`, ids?.includes(id) || gone);
+      }
+    });
+  }
+  // A draft read twice, such as the stored draft when no save runs, gives the same parts.
+  const byDraft = new Map(definitions.map((definition, side) => [definition, parts[side]!]));
+  return {
+    ...partTable(drafts, (definition) => byDraft.get(definition)!),
+    working: found[2]!,
+    incoming: found[3]!,
+    whole,
+  };
+}
+
 /** The structure table, and the Owner's pages whose structure conflicts. */
 function structureConflicts(drafts: ContentMergeDrafts) {
   const structure = partTable(drafts, (definition) => pageStructures(definition, drafts.registry));
@@ -201,9 +348,12 @@ function conflictsOf(
   if (pages.length > 0) return { pages, fields: [], translations: [], hasConflict: true };
   const changedOnBoth = (table: ReturnType<typeof partTable>) =>
     table.keys.filter((key) => changedOnBothSides(table.at(key))).sort();
-  const fields = changedOnBoth(
-    partTable(drafts, (definition) => fieldValues(definition, drafts.registry)),
-  );
+  // A photo, url, choice, link or list of a registered section is a field
+  // too, at its path (#547).
+  const fields = [
+    ...changedOnBoth(partTable(drafts, (definition) => fieldValues(definition, drafts.registry))),
+    ...changedOnBoth(propTable(drafts)),
+  ].sort();
   const translations = changedOnBoth(
     partTable(drafts, (definition) => translationEntries(definition, drafts.registry)),
   ).map((key) => {
@@ -289,7 +439,7 @@ function mergedDraft(
       ),
     });
   }, incoming);
-  const structured = withLocalSectionLanguages(merged, drafts);
+  const structured = withLocalProps(withLocalSectionLanguages(merged, drafts), drafts);
   // The local values: each unsaved default-language text, then each unsaved
   // translation, then each translation the Owner took out. Clears come last,
   // as a save takes a translation out after it writes (#299, #326). A
@@ -343,13 +493,121 @@ function mergedDraft(
 }
 
 /**
+ * `definition` with each photo, url, choice, link and list of a registered
+ * section that the Owner changed (#547). A section the other tab removed, on
+ * a page that stays, is put back first (the put-back rule). A changed list
+ * holds the items each side kept, in the order of the side that changed the
+ * order. Each item only one side holds goes after the item before it on that
+ * side, the other tab's first.
+ */
+function withLocalProps(definition: SiteDefinition, drafts: ContentMergeDrafts): SiteDefinition {
+  const table = propTable(drafts);
+  const changed = table.keys.filter((key) => changedHere(table.at(key)));
+  const { values, lists } = table.working;
+  let result = definition;
+  for (const key of changed) {
+    // Only a value the Owner set brings its section back, not one the Owner took out.
+    if (table.at(key).working === undefined) continue;
+    const place =
+      values.get(key) ?? lists.get(key) ?? lists.get(key.slice(0, key.lastIndexOf(".")));
+    const page = place && findPageById(result, place.pageId);
+    if (page === undefined || page.sections.some(({ id }) => id === place!.sectionId)) continue;
+    const sections = findPageById(drafts.working, place!.pageId)!.sections;
+    const at = sections.findIndex(({ id }) => id === place!.sectionId);
+    result = replacePage(result, {
+      ...page,
+      sections: withPutBack(page.sections, sections[at]!, at),
+    });
+  }
+  for (const [path, list] of lists) {
+    const theirs = table.incoming.lists.get(path);
+    const listChanged = changed.some((key) => key === path || key.startsWith(`${path}.`));
+    if (theirs === undefined || !listChanged) continue;
+    const items = table.whole.has(path) ? list.items : mergedItems(path, list, theirs, table);
+    result = withPropValue(result, list, items);
+  }
+  for (const key of changed) {
+    const local = values.get(key);
+    if (local !== undefined && local.value !== undefined) {
+      result = withPropValue(result, local, local.value);
+    }
+  }
+  return result;
+}
+
+/**
+ * The items of a changed list, in order. Each item is the one the other
+ * tab's draft holds, or the Owner's when only the Owner's draft holds it.
+ */
+function mergedItems(
+  path: string,
+  mine: PropList,
+  theirs: PropList,
+  table: ReturnType<typeof propTable>,
+) {
+  const kept = (id: string) => {
+    const sides = table.at(`${path}.${id}`);
+    return (changedHere(sides) ? sides.working : sides.incoming) === true;
+  };
+  const [own, other] = [mine.ids!, theirs.ids!];
+  const ids = (changedHere(table.at(path)) ? own : other).filter(kept);
+  for (const [source, owners] of [[other, false], [own, true]] as const) {
+    source.forEach((id, index) => {
+      if (ids.includes(id) || !kept(id)) return;
+      const before = source
+        .slice(0, index)
+        .reverse()
+        .find((candidate) => ids.includes(candidate));
+      let at = before === undefined ? 0 : ids.indexOf(before) + 1;
+      // The Owner's new item goes after the other tab's new items there.
+      while (owners && at < ids.length && !own.includes(ids[at]!)) at += 1;
+      ids.splice(at, 0, id);
+    });
+  }
+  return ids.map((id) => theirs.items[other.indexOf(id)] ?? mine.items[own.indexOf(id)]);
+}
+
+/** `definition` with `value` at `place`. A step into a list names an item by its id. */
+function withPropValue(
+  definition: SiteDefinition,
+  { pageId, sectionId, steps }: PropPlace,
+  value: unknown,
+) {
+  const set = (target: unknown, [step, ...rest]: ReadonlyArray<string>): unknown => {
+    if (step === undefined) return value;
+    if (Array.isArray(target)) {
+      return target.map((item) => (isRecord(item) && item.id === step ? set(item, rest) : item));
+    }
+    const record = isRecord(target) ? target : {};
+    return { ...record, [step]: set(record[step], rest) };
+  };
+  const page = findPageById(definition, pageId);
+  if (page === undefined) return definition;
+  const sections = page.sections.map((section) =>
+    section.id === sectionId && section.type === "registered"
+      ? { ...section, props: set(section.props, steps) as typeof section.props }
+      : section,
+  );
+  return replacePage(definition, { ...page, sections });
+}
+
+/**
  * The translations the Owner's draft changed against the stored draft, and
  * against the sent draft. Each language and path is listed once.
  */
-function localTranslationChanges({ base, sent, working }: ContentMergeDrafts) {
+function localTranslationChanges(drafts: ContentMergeDrafts) {
+  const { base, sent, working } = drafts;
+  // A value an earlier merge left out is compared with the stored draft only (#547).
+  const leftOut = leftOutKeys(drafts);
+  const kept = ({ language, path }: Readonly<{ language: string; path: string }>) =>
+    !leftOut.has(translationKey(language, path));
+  const sinceSent = ({ written, cleared }: TranslationChanges) => ({
+    written: written.filter(kept),
+    cleared: cleared.filter(kept),
+  });
   const changes = [
     translationChanges(base, working),
-    ...(sent === undefined ? [] : [translationChanges(sent, working)]),
+    ...(sent === undefined ? [] : [sinceSent(translationChanges(sent, working))]),
   ];
   const once = <Change extends Readonly<{ language: string; path: string }>>(
     list: ReadonlyArray<Change>,
@@ -363,6 +621,8 @@ function localTranslationChanges({ base, sent, working }: ContentMergeDrafts) {
     cleared: once(changes.flatMap((change) => change.cleared)),
   };
 }
+
+type TranslationChanges = ReturnType<typeof translationChanges>;
 
 /** One unsaved local value that the merge writes onto the other tab's save. */
 type LocalValue =

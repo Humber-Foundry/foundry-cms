@@ -71,8 +71,8 @@ export function recoveredBlankTextsNote(
 }
 
 /**
- * The note a conflict shows. It says that text the owner has not saved was
- * changed elsewhere. The status ("Out of date") and the "Reload latest"
+ * The note a conflict shows. It says that something the owner has not saved
+ * was changed elsewhere: a text, or a photo, link, choice or list (#547). The status ("Out of date") and the "Reload latest"
  * button alone do not say that (#456). When some of the texts are in
  * another language, the note names it: each language view marks only its
  * own fields, so without that an owner in the English view would not see a
@@ -90,8 +90,8 @@ export function conflictNote(
     ),
   ];
   return languages.length === 0
-    ? "Text you have not saved was changed elsewhere."
-    : `Text you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
+    ? "Something you have not saved was changed elsewhere."
+    : `Something you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
 }
 
 /**

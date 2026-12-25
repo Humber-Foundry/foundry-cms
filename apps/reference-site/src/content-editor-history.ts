@@ -43,6 +43,7 @@ function mergeDrafts(
     working: state.workingDefinition,
     incoming,
     registry: installedPageComponentRegistry,
+    ...(state.refusedByMerge === undefined ? {} : { leftOut: state.refusedByMerge }),
   };
 }
 

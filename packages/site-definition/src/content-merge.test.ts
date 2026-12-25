@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import * as siteDefinition from "./index";
 import {
   contentMergeConflicts,
+  createPageComponentRegistry,
+  createRegisteredPageComponent,
   foundationPageComponentRegistry,
+  homePage,
+  isSiteDefinitionWithPageComponents,
   listEditableSiteFields,
   mergeContent,
   mergeContentStep,
@@ -128,5 +132,365 @@ describe("the content merge walk", () => {
 
   it("does not make the package's canonical JSON text public", () => {
     expect("canonicalJson" in siteDefinition).toBe(false);
+  });
+});
+
+/**
+ * The values of a registered section that are not text (#547): a photo, a
+ * url, a choice, a link, a prop the Owner cannot change, and a list whose
+ * items hold a choice and a photo. Each value is one part, and a list is an
+ * item set and an order by item id.
+ */
+const story = createRegisteredPageComponent({
+  type: "mergeStory",
+  label: "Story",
+  fields: {
+    title: { control: "text", label: "Title", defaultValue: "A story" },
+    photo: { control: "image", label: "Photo", defaultValue: "/foundry-workshop.svg" },
+    link: { control: "url", label: "Link", defaultValue: "https://example.com/a" },
+    target: { control: "siteHref", label: "Button link", defaultValue: "#top" },
+    paper: {
+      control: "select",
+      label: "Paper",
+      defaultValue: "green",
+      options: [
+        { label: "Green paper", value: "green" },
+        { label: "Yellow paper", value: "yellow" },
+      ],
+    },
+    locked: {
+      control: "url",
+      label: "Locked link",
+      defaultValue: "https://example.com/locked",
+      editable: false,
+    },
+    notes: {
+      control: "array",
+      label: "Notes",
+      fields: {
+        body: { control: "text", label: "Note", defaultValue: "A note" },
+        tone: {
+          control: "select",
+          label: "Tone",
+          defaultValue: "green",
+          options: [
+            { label: "Green paper", value: "green" },
+            { label: "Yellow paper", value: "yellow" },
+          ],
+        },
+        picture: { control: "image", label: "Picture", defaultValue: "/foundry-workshop.svg" },
+      },
+      defaultValue: [
+        { body: "First", tone: "green", picture: "/foundry-workshop.svg" },
+        { body: "Second", tone: "green", picture: "/foundry-workshop.svg" },
+        { body: "Third", tone: "green", picture: "/foundry-workshop.svg" },
+      ],
+    },
+  },
+});
+const storyRegistry = createPageComponentRegistry(foundationPageComponentRegistry, [story]);
+const storyId = "section_story";
+const [note1, note2, note3] = [1, 2, 3].map((position) => `${storyId}_item_${position}`) as [
+  string,
+  string,
+  string,
+];
+const notesPath = `${storyId}.props.notes`;
+const storySite: SiteDefinition = {
+  ...referenceSiteDefinition,
+  pages: referenceSiteDefinition.pages.map((page) =>
+    page.id === homePage(referenceSiteDefinition).id
+      ? {
+          ...page,
+          sections: [...page.sections, storyRegistry.createDefault("mergeStory", storyId)],
+        }
+      : page,
+  ),
+} as SiteDefinition;
+
+type Props = Readonly<Record<string, unknown>>;
+type Note = Readonly<{ id: string; body: string; tone: string; picture: string }>;
+type Notes = ReadonlyArray<Note>;
+
+/** The story section's props. */
+function storyProps(definition: SiteDefinition): Props {
+  const section = homePage(definition).sections.find(({ id }) => id === storyId);
+  return section?.type === "registered" ? section.props : {};
+}
+
+/** `definition` with the story section's props changed. */
+function withStory(definition: SiteDefinition, change: (props: Props) => Props): SiteDefinition {
+  const home = homePage(definition);
+  return {
+    ...definition,
+    pages: definition.pages.map((page) =>
+      page.id !== home.id
+        ? page
+        : {
+            ...page,
+            sections: page.sections.map((section) =>
+              section.id === storyId && section.type === "registered"
+                ? { ...section, props: change(section.props) }
+                : section,
+            ),
+          },
+    ),
+  } as SiteDefinition;
+}
+
+const withValue = (definition: SiteDefinition, key: string, value: unknown) =>
+  withStory(definition, (props) => ({ ...props, [key]: value }));
+const notesOf = (definition: SiteDefinition) => (storyProps(definition).notes ?? []) as Notes;
+const withNotes = (definition: SiteDefinition, change: (notes: Notes) => Notes) =>
+  withStory(definition, (props) => ({ ...props, notes: change(props.notes as Notes) }));
+const withNote = (definition: SiteDefinition, id: string, change: Partial<Note>) =>
+  withNotes(definition, (notes) =>
+    notes.map((note) => (note.id === id ? { ...note, ...change } : note)),
+  );
+const withTone = (definition: SiteDefinition, id: string, tone: string) =>
+  withNote(definition, id, { tone });
+const withoutNote = (definition: SiteDefinition, id: string) =>
+  withNotes(definition, (notes) => notes.filter((note) => note.id !== id));
+const withNoteAfter = (definition: SiteDefinition, after: string, id: string) =>
+  withNotes(definition, (notes) =>
+    notes.flatMap((note) =>
+      note.id === after
+        ? [note, { id, body: `Note ${id}`, tone: "green", picture: "/foundry-workshop.svg" }]
+        : [note],
+    ),
+  );
+const reversed = (definition: SiteDefinition) =>
+  withNotes(definition, (notes) => [...notes].reverse());
+const withStoryTitle = (definition: SiteDefinition, value: string) =>
+  withValue(definition, "title", value);
+const ids = (definition: SiteDefinition) => notesOf(definition).map(({ id }) => id);
+
+function storyDrafts(
+  working: SiteDefinition,
+  incoming: SiteDefinition,
+  sent?: SiteDefinition,
+): ContentMergeDrafts {
+  return {
+    base: storySite,
+    ...(sent === undefined ? {} : { sent }),
+    working,
+    incoming,
+    registry: storyRegistry,
+  };
+}
+
+describe("the merge walk with a registered section's photo, url, choice and list (#547)", () => {
+  it("is a valid site before any change", () => {
+    expect(isSiteDefinitionWithPageComponents(storySite, storyRegistry)).toBe(true);
+    expect(ids(storySite)).toEqual([note1, note2, note3]);
+  });
+
+  it.each([
+    ["photo", "/foundry-gathering.svg"],
+    ["link", "https://example.com/b"],
+    ["paper", "yellow"],
+    ["target", "#contact"],
+  ])("keeps the Owner's %s when the other tab changed a text", (key, value) => {
+    const merged = mergeContent(
+      storyDrafts(withValue(storySite, key, value), withStoryTitle(storySite, "Their title")),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(storyProps(merged.definition)[key], `the Owner's ${key}`).toBe(value);
+    expect(storyProps(merged.definition).title).toBe("Their title");
+  });
+
+  it("names a photo both tabs changed in different ways as a conflict", () => {
+    const conflicts = contentMergeConflicts(
+      storyDrafts(
+        withValue(storySite, "photo", "/foundry-gathering.svg"),
+        withValue(storySite, "photo", "/foundry-workshop-two.svg"),
+      ),
+    );
+
+    expect(conflicts.fields).toEqual([`${storyId}.props.photo`]);
+    expect(conflicts.hasConflict).toBe(true);
+  });
+
+  it("takes the other tab's photo when only the other tab changed it", () => {
+    const merged = mergeContent(
+      storyDrafts(
+        withStoryTitle(storySite, "My title"),
+        withValue(storySite, "photo", "/foundry-gathering.svg"),
+      ),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(storyProps(merged.definition).photo).toBe("/foundry-gathering.svg");
+    expect(storyProps(merged.definition).title).toBe("My title");
+  });
+
+  it("never counts a prop the Owner cannot change as the Owner's change", () => {
+    const merged = mergeContent(
+      storyDrafts(
+        withValue(storySite, "locked", "https://example.com/mine"),
+        withValue(storySite, "locked", "https://example.com/theirs"),
+      ),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(storyProps(merged.definition).locked).toBe("https://example.com/theirs");
+  });
+
+  it("keeps an item the Owner added and the other tab's choice in another item", () => {
+    const merged = mergeContent(
+      storyDrafts(
+        withNoteAfter(storySite, note3, "note_mine"),
+        withTone(storySite, note1, "yellow"),
+      ),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(ids(merged.definition)).toEqual([note1, note2, note3, "note_mine"]);
+    expect(notesOf(merged.definition)[0]?.tone, "the other tab's choice").toBe("yellow");
+  });
+
+  it("keeps an item the Owner removed removed", () => {
+    const merged = mergeContent(
+      storyDrafts(withoutNote(storySite, note2), withStoryTitle(storySite, "Their title")),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(ids(merged.definition)).toEqual([note1, note3]);
+  });
+
+  it("keeps the Owner's order of the items when the other tab changed a text", () => {
+    const merged = mergeContent(
+      storyDrafts(reversed(storySite), withStoryTitle(storySite, "Their title")),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(ids(merged.definition)).toEqual([note3, note2, note1]);
+  });
+
+  it("names the list as a conflict when both tabs changed its order in different ways", () => {
+    const conflicts = contentMergeConflicts(
+      storyDrafts(
+        reversed(storySite),
+        withNotes(storySite, ([first, second, third]) => [second!, first!, third!]),
+      ),
+    );
+
+    expect(conflicts.fields).toEqual([notesPath]);
+  });
+
+  it("keeps an item one tab added when both tabs changed the order in the same way", () => {
+    const added = withNoteAfter(reversed(storySite), note1, "note_new");
+    for (const [name, working, incoming] of [
+      ["the other tab added it", reversed(storySite), added],
+      ["the Owner added it", added, reversed(storySite)],
+    ] as const) {
+      const merged = mergeContent(storyDrafts(working, incoming));
+
+      expect(merged.conflicts.fields, `${name}: no conflict`).toEqual([]);
+      expect(merged.conflicts.hasConflict, `${name}: no conflict`).toBe(false);
+      expect(ids(merged.definition), `${name}: the item is kept`).toEqual([
+        note3,
+        note2,
+        note1,
+        "note_new",
+      ]);
+    }
+  });
+
+  it("keeps the Owner's order and the other tab's new item after the item before it", () => {
+    const merged = mergeContent(
+      storyDrafts(reversed(storySite), withNoteAfter(storySite, note1, "note_theirs")),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(ids(merged.definition)).toEqual([note3, note2, note1, "note_theirs"]);
+  });
+
+  it("puts the other tab's new item first when both tabs added an item after the same item", () => {
+    const merged = mergeContent(
+      storyDrafts(
+        withNoteAfter(storySite, note1, "note_mine"),
+        withNoteAfter(storySite, note1, "note_theirs"),
+      ),
+    );
+
+    expect(merged.conflicts.hasConflict).toBe(false);
+    expect(ids(merged.definition)).toEqual([note1, "note_theirs", "note_mine", note2, note3]);
+  });
+
+  it("compares a list whole when an item has no usable id or two items share an id", () => {
+    const noId = withNotes(storySite, (notes) =>
+      notes.map((note, index) => (index === 0 ? { ...note, id: "" } : note)),
+    );
+    const repeated = withNotes(storySite, (notes) =>
+      notes.map((note) => ({ ...note, id: note1 })),
+    );
+    for (const [name, base] of [
+      ["no usable id", noId],
+      ["a repeated id", repeated],
+    ] as const) {
+      const site = (definition: SiteDefinition) => ({ ...storyDrafts(definition, base), base });
+      const mine = reversed(base);
+      const theirs = withNotes(base, (notes) => notes.slice(1));
+
+      const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
+      expect(notesOf(merged.definition), `${name}: the Owner's list`).toEqual(notesOf(mine));
+      expect(
+        contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
+        `${name}: both changed it`,
+      ).toEqual([notesPath]);
+    }
+  });
+
+  it("names a choice a conflict when the Owner removed its item and another tab changed it", () => {
+    const working = withoutNote(storySite, note1);
+
+    expect(
+      contentMergeConflicts(storyDrafts(working, withTone(storySite, note1, "yellow"))).fields,
+    ).toEqual([`${notesPath}.${note1}.tone`]);
+    // A text in that item was already a conflict.
+    const body = withNote(storySite, note1, { body: "Theirs" });
+    expect(contentMergeConflicts(storyDrafts(working, body)).fields).toEqual([
+      `${notesPath}.${note1}.body`,
+    ]);
+  });
+
+  it("names a choice a conflict when the Owner changed it and another tab removed its item", () => {
+    const incoming = withoutNote(storySite, note1);
+
+    expect(
+      contentMergeConflicts(storyDrafts(withTone(storySite, note1, "yellow"), incoming)).fields,
+    ).toEqual([`${notesPath}.${note1}.tone`]);
+    const body = withNote(storySite, note1, { body: "Mine" });
+    expect(contentMergeConflicts(storyDrafts(body, incoming)).fields).toEqual([
+      `${notesPath}.${note1}.body`,
+    ]);
+  });
+
+  it("names a photo a conflict when the Owner changed it and another tab removed its item", () => {
+    const working = withNote(storySite, note1, { picture: "/foundry-gathering.svg" });
+    const drafts = storyDrafts(working, withoutNote(storySite, note1));
+
+    expect(contentMergeConflicts(drafts).fields).toEqual([`${notesPath}.${note1}.picture`]);
+    expect(mergeContent(drafts).conflicts.hasConflict, "never a silent loss").toBe(true);
+  });
+
+  it("names an item as a conflict when one tab added it and the other removed the section", () => {
+    const withoutStory = {
+      ...storySite,
+      pages: storySite.pages.map((page) => ({
+        ...page,
+        sections: page.sections.filter(({ id }) => id !== storyId),
+      })),
+    } as SiteDefinition;
+    const added = withNoteAfter(storySite, note3, "note_new");
+
+    expect(contentMergeConflicts(storyDrafts(added, withoutStory)).fields).toContain(
+      `${notesPath}.note_new`,
+    );
+    expect(contentMergeConflicts(storyDrafts(withoutStory, added)).fields).toContain(
+      `${notesPath}.note_new`,
+    );
   });
 });

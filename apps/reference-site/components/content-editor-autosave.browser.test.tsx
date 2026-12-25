@@ -920,7 +920,7 @@ describe("editing while an autosave runs", () => {
           );
           expect(
             host.querySelector(".editor-publication-note")?.textContent,
-          ).toBe("Text you have not saved was changed elsewhere.");
+          ).toBe("Something you have not saved was changed elsewhere.");
           expect(toolbarButton(host, "Reload latest")).toBeDefined();
           expect(name().disabled || name().readOnly).toBe(true);
         }
