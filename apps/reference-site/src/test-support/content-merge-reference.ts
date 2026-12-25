@@ -24,6 +24,7 @@ import {
   type SiteDefinitionEdit,
   type SitePage,
   replacePage,
+  withSiteHiddenLanguages,
 } from "@humber-foundry/site-definition";
 import { canonicalJson } from "@humber-foundry/application";
 
@@ -32,7 +33,6 @@ import {
   parseRecoveryEditKey,
   recoveryEditKey,
   translationRecoveryValues,
-  withSiteHiddenLanguages,
 } from "../content-editor-recovery";
 import {
   definitionsAreEqual,

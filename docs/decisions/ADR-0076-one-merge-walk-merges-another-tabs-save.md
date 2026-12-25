@@ -106,8 +106,7 @@ whose place is gone), #543 (sections that fail the final check) and #547
   ```sh
   MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
   ```
-- The walk has its own copy of the filter that keeps only the site's
-  languages in a section's hidden languages. The other copy is
-  `withSiteHiddenLanguages` in `apps/reference-site/src/content-editor-recovery.ts`.
-  Two copies of one rule can drift apart, so a later pull request moves the
-  filter to one shared function that both places call.
+- One function keeps only the site's languages in a section's hidden
+  languages: `withSiteHiddenLanguages` in `content-merge.ts`. The walk and
+  the editor's browser recovery (`content-editor-recovery.ts`) both call
+  it, so the two cannot drift apart.

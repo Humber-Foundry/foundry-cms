@@ -639,23 +639,22 @@ function withLocalSectionLanguages(
 }
 
 /**
- * `section` with only the hidden languages the site has, given as strings.
- * An empty list is taken out.
- *
- * This is a copy of `withSiteHiddenLanguages` in the reference site's
- * `content-editor-recovery.ts`. Two copies of one rule can drift apart, so a
- * later pull request moves the rule to one shared function that both call.
+ * `section` with only the hidden languages `available` holds, given as
+ * strings. Another tab can remove a language from the site (#376), and a
+ * section may not be hidden in a language the site does not have. An empty
+ * list is taken out. The merge and the editor's browser recovery both use
+ * this one function.
  */
-function withSiteHiddenLanguages(
-  section: PageSection,
+export function withSiteHiddenLanguages<Section extends object>(
+  section: Section,
   available: ReadonlyArray<string>,
-): PageSection {
+): Section {
   if (!("hiddenIn" in section)) return section;
-  const { hiddenIn: listed, ...rest } = section;
+  const { hiddenIn: listed, ...rest } = section as Section & { hiddenIn?: unknown };
   const kept = (Array.isArray(listed) ? (listed as unknown[]) : []).filter(
     (language): language is string => typeof language === "string" && available.includes(language),
   );
-  return (kept.length === 0 ? rest : { ...rest, hiddenIn: kept }) as PageSection;
+  return (kept.length === 0 ? rest : { ...rest, hiddenIn: kept }) as Section;
 }
 
 /**
