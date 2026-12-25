@@ -147,6 +147,12 @@ describe("the texts the composer refuses on Save (#521)", () => {
     ]);
   });
 
+  it("refuses a blank summary in the language it is given for", () => {
+    expect(postTextRefusals([{ language: "fr", texts: { excerpt: "  " } }])).toEqual([
+      { language: "fr", key: "excerpt", reason: blank },
+    ]);
+  });
+
   it("checks only the texts it is given", () => {
     expect(postTextRefusals([{ language: "fr", texts: {} }])).toEqual([]);
   });
@@ -176,6 +182,11 @@ describe("a blank title or body in another language (#521)", () => {
     // A French web address typed and erased counts as no translation too.
     const slugErased = { fr: { ...typed.fr, [slugPath]: { value: " ", basis: "tide-notes" } } };
     expect(sentPostTranslations(slugErased, undefined, postId)).toEqual({});
+    // And a French summary.
+    const summaryErased = {
+      fr: { ...slugErased.fr, [postTextPath(postId, "excerpt")]: { value: "", basis: "What the tides taught us." } },
+    };
+    expect(sentPostTranslations(summaryErased, undefined, postId)).toEqual({});
   });
 
   it("leaves out a language with no text left", () => {

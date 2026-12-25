@@ -157,19 +157,23 @@ describe("the blog form's checks on Save (#521)", () => {
     expect(saves).toHaveLength(1);
   });
 
-  it("refuses an empty French body the draft has, with the same sentence", async () => {
-    // A French body the draft has. A blank French body the draft never had
-    // counts as no translation, and is not refused.
+  it("refuses an empty French body and summary the draft has, with the same sentence", async () => {
+    // A French body and summary the draft has. A blank French text the
+    // draft never had counts as no translation, and is not refused.
+    const withFrenchBody = setTranslation(
+      site(),
+      "fr",
+      `${postId}.body`,
+      createRichTextDocumentFromPlainText("Ce que les marées nous ont appris."),
+    );
     const { saves } = render(
       true,
-      setTranslation(
-        site(),
-        "fr",
-        `${postId}.body`,
-        createRichTextDocumentFromPlainText("Ce que les marées nous ont appris."),
-      ),
+      setTranslation(withFrenchBody, "fr", `${postId}.excerpt`, "Les marées."),
     );
     await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    await openSection(/^Post settings/u);
+    await userEvent.fill(field("post-body-excerpt"), "");
+    await userEvent.click(page.getByText(/^Post settings/u));
     await userEvent.fill(body(), "");
 
     await save();
@@ -181,6 +185,18 @@ describe("the blog form's checks on Save (#521)", () => {
       "the French body to be marked refused, with its sentence",
     );
     await focusIsOn("post-body");
+
+    // With the body written, the blank French summary is the first refused
+    // text. Its closed section opens, and the focus goes to it.
+    await userEvent.fill(body(), "Les marées hautes.");
+    await save();
+
+    expect(saves, "the second save sent nothing").toEqual([]);
+    await focusIsOn("post-body-excerpt");
+    const summary = field("post-body-excerpt");
+    expect(summary.closest("details")!.open).toBe(true);
+    expect(summary.getAttribute("aria-invalid")).toBe("true");
+    expect(describedText(summary)).toContain(blank);
   });
 
   it("shows a refused French text in a closed section, from English, with the focus in it", async () => {
