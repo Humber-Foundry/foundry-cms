@@ -2748,7 +2748,13 @@ export function VisualComponentEditor({
     // The canvas's "Add section" opens the menu with the sheet. Then the
     // Owner goes on from the menu's first kind of section, not from Done.
     const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button:not(:disabled)');
-    (firstKind ?? done).focus({ preventScroll: true });
+    if (firstKind === null) {
+      done.focus({ preventScroll: true });
+      return;
+    }
+    // The menu is at the foot of the sheet, below its visible part, so this
+    // focus scrolls the sheet to the first kind. Done stays in its sticky bar.
+    firstKind.focus();
   }, [panelOpen]);
   const active = useRef(true);
 

@@ -188,8 +188,15 @@ describe("the first section of an empty page (#555)", () => {
       expect(document.activeElement, "the focus after the canvas button").toBe(
         addMenu(editor.host).querySelector('[role="group"] button'),
       );
-      // The focus does not scroll the sheet, so the button must already be in view.
-      await expect.element(addMenu(editor.host).querySelector<HTMLElement>('[role="group"] button')!).toBeInViewport();
+      // The focus scrolls the sheet to the first kind. It must not move Done
+      // or the editor itself.
+      const firstKind = addMenu(editor.host).querySelector<HTMLElement>('[role="group"] button')!;
+      await expect.element(firstKind, { message: "the first kind in view" }).toBeInViewport();
+      const done = editor.host.querySelector<HTMLElement>(".editor-side-done")!;
+      await expect.element(done, { message: "Done in view" }).toBeInViewport();
+      const immersive = editor.host.querySelector<HTMLElement>(".editor-immersive")!;
+      expect(immersive.getBoundingClientRect().top, "the top of the editor").toBe(0);
+      expect(immersive.scrollTop, "the editor's own scroll").toBe(0);
     });
 
     expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
