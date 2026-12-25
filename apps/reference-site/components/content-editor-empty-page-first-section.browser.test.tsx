@@ -153,7 +153,7 @@ describe("the first section of an empty page (#555)", () => {
     await clearContentEditorOutbox("workspace_555_wide");
   });
 
-  it("opens the panel sheet with the menu open, and adds the first section at phone width", async () => {
+  it("opens the panel sheet with the menu open and the focus in it, and adds the first section at phone width", async () => {
     await page.viewport(390, 844);
     const { route, editor } = await openEmptyPage("workspace_555_phone");
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
@@ -163,6 +163,11 @@ describe("the first section of an empty page (#555)", () => {
         editor.host.querySelector('.visual-component-editor[data-panel-open="true"]'),
         "the open panel sheet",
       ).not.toBeNull();
+      // The Owner pressed "Add section", so the focus is on the menu's first
+      // kind of section, not on "Done".
+      expect(document.activeElement, "the focus after the canvas button").toBe(
+        addMenu(editor.host).querySelector('[role="group"] button'),
+      );
     });
 
     expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
