@@ -22,7 +22,12 @@ import { referenceExternalRevision } from "./test-support/content-merge-referenc
  * The Node measurement of one merge of another tab's save (ADR-0076). It is
  * a report, not a gate, so it runs only with `MERGE_TIMING=1`:
  *
- *     MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
+ *     MERGE_TIMING=1 npx vitest run \
+ *       apps/reference-site/src/content-merge-timing.test.ts --reporter=default
+ *
+ * `--reporter=default` is needed when an AI agent runs the command: Vitest
+ * then picks its agent reporter, which does not show the console output of
+ * a test that passes, so the rows are not shown.
  *
  * The cases go from small to large: 10 pages with 10, 50 and 100 Undo steps,
  * then 30 pages with 100 steps. Each has two histories: text edits only, and

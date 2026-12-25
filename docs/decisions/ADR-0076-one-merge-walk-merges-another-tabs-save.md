@@ -111,8 +111,13 @@ whose place is gone), #543 (sections that fail the final check) and #547
   the numbers again:
 
   ```sh
-  MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
+  MERGE_TIMING=1 npx vitest run \
+    apps/reference-site/src/content-merge-timing.test.ts --reporter=default
   ```
+
+  `--reporter=default` is needed when an AI agent runs the command. Vitest
+  then picks its agent reporter, which does not show the console output of
+  a test that passes, so the rows are not shown.
 - One function keeps only the site's languages in a section's hidden
   languages: `withSiteHiddenLanguages` in `content-merge.ts`. The walk and
   the editor's browser recovery (`content-editor-recovery.ts`) both call
