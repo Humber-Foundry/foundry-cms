@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import {
   createBlogPostId,
@@ -26,8 +26,10 @@ import { installedSiteDefinition } from "../foundry/site-definition";
 
 /**
  * Issue #272 in a real browser: the editor's browse mode draws one post list
- * on the home page. A Recent posts section that is hidden in French still
- * counts, so the French browse mode draws no automatic "Latest posts" list.
+ * on the home page. The editor keeps a section that is hidden in French, as
+ * it keeps every hidden section, so the French browse mode draws the section
+ * and no automatic "Latest posts" list. Edit mode dims it, with the line
+ * above it, as it dims every hidden section.
  */
 
 const sectionId = "section_recent_posts";
@@ -154,7 +156,7 @@ describe("the home page in the editor's browse mode has one post list (#272)", (
     expect(host.querySelector(".editor-browse #blog_index_title"), "the automatic list").toBeNull();
   });
 
-  it("draws no automatic list in French when the section is hidden in French", async () => {
+  it("in French, keeps the hidden section and draws no automatic list", async () => {
     const workspaceId = "workspace_recent_posts_french";
     await clearContentEditorOutbox(workspaceId);
     const host = openEditor(workspaceId, siteWithHiddenSection(), "fr");
@@ -162,7 +164,25 @@ describe("the home page in the editor's browse mode has one post list (#272)", (
       () => host.querySelector(".editor-browse #section_services") !== null,
       "browse mode",
     );
-    expect(host.querySelector(`.editor-browse #${sectionId}`), "the hidden section").toBeNull();
+    expect(host.querySelector(`.editor-browse #${sectionId}`)?.textContent).toContain(
+      "A post in browse mode",
+    );
     expect(host.querySelector(".editor-browse #blog_index_title"), "the automatic list").toBeNull();
+
+    const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    await userEvent.click(edit!);
+    const frame = () =>
+      host
+        .querySelector("iframe")
+        ?.contentDocument?.getElementById(sectionId)
+        ?.closest<HTMLElement>('.section-hidden-in-language[data-hidden-in="fr"]') ?? null;
+    await waitFor(() => frame() !== null, "the dimmed section in Edit mode");
+    expect(frame()!.querySelector(".section-hidden-note")?.textContent).toBe(
+      "Shown in English only — Show in French",
+    );
+    const body = frame()!.querySelector<HTMLElement>(".section-hidden-body")!;
+    expect(body.ownerDocument.defaultView!.getComputedStyle(body).opacity).toBe("0.45");
   });
 });
