@@ -6,6 +6,7 @@ import {
 import {
   createBlogPostId,
   createSerializedRichTextDocument,
+  isBlogPostDate,
   parseSerializedRichTextDocument,
   type SeoMetadata,
   type SiteDefinition,
@@ -322,6 +323,13 @@ export function parseBlogMutation(value: unknown): BlogMutationBody | null {
   ) {
     throw new TypeError("blog_command_invalid");
   }
+  // The date shown on the post (ADR-0077). An unreal date is refused.
+  if (
+    post.publishedOn !== undefined &&
+    (typeof post.publishedOn !== "string" || !isBlogPostDate(post.publishedOn))
+  ) {
+    throw new TypeError("blog_command_invalid");
+  }
   const content = {
     slug: post.slug,
     title: post.title,
@@ -334,6 +342,7 @@ export function parseBlogMutation(value: unknown): BlogMutationBody | null {
     ...(post.languages === undefined
       ? {}
       : { languages: [...(post.languages as string[])] }),
+    ...(post.publishedOn === undefined ? {} : { publishedOn: post.publishedOn }),
   };
   if (candidate.operation === "create_blog_post") {
     if (typeof post.id !== "string") {

@@ -70,6 +70,8 @@ export type BlogPostDraft = Readonly<{
    * is stored as no list, which means every language.
    */
   languages?: ReadonlyArray<string>;
+  /** The date shown on the post, sent back as loaded (ADR-0077). */
+  publishedOn?: string;
 }>;
 
 /**
@@ -258,6 +260,7 @@ export function BlogPostComposer({
     | "mainImage"
     | "languages"
     | "translations"
+    | "publishedOn"
   >;
   /**
    * The draft of a saved post. With it, a site with more than one language
@@ -364,6 +367,10 @@ export function BlogPostComposer({
       },
       mainImage: toSeoShareImage(mainImageUrl, mainImageAlt),
       body,
+      // A save of a post keeps its date (ADR-0077).
+      ...(initialPost?.publishedOn === undefined
+        ? {}
+        : { publishedOn: initialPost.publishedOn }),
     };
   }
 
