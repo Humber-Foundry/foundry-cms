@@ -3001,6 +3001,16 @@ button.check-translation-mark[aria-expanded="true"] {
   max-height: none;
 }
 
+/* The side panel scrolls its own content, and so does the sheet on a phone.
+ * So nothing inside it may be squeezed to fit. Left to shrink, a group
+ * compresses while a field inside it keeps its height: the field then paints
+ * over the controls below it, and the panel reports nothing to scroll, so
+ * those controls cannot be reached at all. Add section is the one at the foot
+ * of the panel. */
+.editor-stage .editor-side > * {
+  flex-shrink: 0;
+}
+
 /* The panel's page-settings body when nothing is selected. */
 .editor-side-page {
   padding: 1rem;
@@ -4209,15 +4219,6 @@ button.check-translation-mark[aria-expanded="true"] {
     .visual-component-editor[data-panel-open="true"]
     .editor-side {
     transform: translateY(0);
-  }
-
-  /* The sheet scrolls its own content, so nothing inside it may be squeezed to
-   * fit. Left to shrink, a group compresses while a field inside it keeps its
-   * height: the field then paints over the controls below it, and the sheet
-   * reports nothing to scroll, so those controls cannot be reached at all.
-   * Add section is the one at the foot of the sheet. */
-  .editor-stage .editor-side > * {
-    flex-shrink: 0;
   }
 
   /* The sheet's grab handle and Done button. */
