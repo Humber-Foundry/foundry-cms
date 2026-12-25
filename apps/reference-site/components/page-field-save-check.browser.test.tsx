@@ -771,7 +771,11 @@ describe("left-out values and a switch of language, heard once (#525)", () => {
       await userEvent.click(languageButton(name));
       await waitFor(() => errorText(aboutSlug) === quote, `the quote at the ${name} field`);
     }
-    expect(statusSentences(editor.host)).toEqual([]);
+    // The test ends in the French view. The English value has no field on
+    // screen there, so the status line names it, as in B12.
+    expect(statusSentences(editor.host)).toEqual([
+      `Not saved in Web address in English: “contact”. ${englishReason}`,
+    ]);
 
     // Each value was heard once: the English one at its field at the merge,
     // the French one in the status line. The switches add nothing.
