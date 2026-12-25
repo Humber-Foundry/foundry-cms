@@ -1,6 +1,7 @@
 import {
   editorPageFieldPaths,
   languageName,
+  pageCompositionSlotId,
   pageFieldPath,
   setSectionHiddenIn,
   type PageSection,
@@ -77,10 +78,12 @@ export function recoveredBlankTextsNote(
  * (#456). When some of the texts are in
  * another language, the note names it: each language view marks only its
  * own fields, so without that an owner in the English view would not see a
- * French conflict.
+ * French conflict. When the sections of a page changed, the note names
+ * that page from `pages`, the working draft's pages (#543).
  */
 export function conflictNote(
   errors: Readonly<Record<string, string>>,
+  pages: ReadonlyArray<SitePage> = [],
 ): string {
   const languages = [
     ...new Set(
@@ -90,9 +93,17 @@ export function conflictNote(
       }),
     ),
   ];
-  return languages.length === 0
-    ? "Something you have not saved was changed elsewhere."
-    : `Something you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
+  const note =
+    languages.length === 0
+      ? "Something you have not saved was changed elsewhere."
+      : `Something you have not saved was changed elsewhere. Some of it is in ${listOfLanguageNames(languages)}.`;
+  // A page structure conflict is keyed by the page's slot id (#543).
+  const titles = pages
+    .filter((page) => errors[pageCompositionSlotId(page)] !== undefined)
+    .map(({ title }) => `“${title}”`);
+  if (titles.length === 0) return note;
+  const which = titles.length === 1 ? "page" : "pages";
+  return `${note} It is about the sections on the ${which} ${languageList.format(titles)}.`;
 }
 
 /**

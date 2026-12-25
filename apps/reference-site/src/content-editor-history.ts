@@ -730,9 +730,8 @@ export function contentEditorReducer(
         status,
         errors: {
           // Keyed by the slot of the page that actually changed, so the
-          // record says which page is in trouble. The editor renders errors by
-          // field path today, so this one is not yet put on screen; the
-          // message below is what the owner reads.
+          // record says which page is in trouble. The conflict note names
+          // each such page by its title (#543).
           ...Object.fromEntries(
             compositionConflicts.map((page) => [
               pageCompositionSlotId(page),

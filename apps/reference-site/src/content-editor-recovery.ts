@@ -19,6 +19,7 @@ import {
   toPageComposition,
   type EditableSiteField,
   isPageCompositionSlotId,
+  isSiteDefinitionWithPageComponents,
   pageCompositionSlotId,
   pageFieldPath,
   serializeRichTextDocument,
@@ -875,7 +876,15 @@ export function applyStructuralRecovery(
       installedPageComponentRegistry,
       { newSectionsJudgedBySave: true },
     );
-    return result.ok
+    if (!result.ok) return { ok: false };
+    // The record must not turn a draft that passes the final check into one
+    // that fails it, as when its section links to a page another tab removed.
+    // Then the record stays a conflict, and saving goes on (#543).
+    // A draft that already fails still takes the record. The result is
+    // checked first, so a record that fits costs one check.
+    const fits = (value: SiteDefinition) =>
+      isSiteDefinitionWithPageComponents(value, installedPageComponentRegistry);
+    return fits(result.definition) || !fits(definition)
       ? { ok: true, definition: result.definition }
       : { ok: false };
   } catch {
