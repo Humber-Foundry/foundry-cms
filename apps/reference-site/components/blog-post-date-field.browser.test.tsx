@@ -130,6 +130,21 @@ describe("the date field of a blog post (#271)", () => {
       .join(" ");
   }
 
+  /**
+   * No date sentence, and no error sentence anywhere on the form. The form
+   * keeps an empty `.composer-error` line for the keywords, so only a line
+   * with text counts.
+   */
+  function noErrorSentence() {
+    expect(document.getElementById("post-body-date-refusal"), "no date sentence").toBeNull();
+    expect(
+      [...document.querySelectorAll(".composer-error")]
+        .map((element) => element.textContent?.trim())
+        .filter(Boolean),
+      "no error sentence on the form",
+    ).toEqual([]);
+  }
+
   async function focusIsOn(id: string) {
     await waitFor(() => document.activeElement?.id === id, `the focus in #${id}`);
   }
@@ -150,7 +165,7 @@ describe("the date field of a blog post (#271)", () => {
     await expect.element(dateGroup()).toBeVisible();
     expect(typedDate()).toEqual(["25", "12", "2026"]);
     // An untouched date is no reason for a sentence (#521).
-    expect(document.querySelector(".composer-error")).toBeNull();
+    noErrorSentence();
 
     await userEvent.type(page.getByRole("textbox", { name: "Title" }), "Harbour walk");
     await userEvent.fill(page.getByRole("textbox", { name: "Post body" }), "A walk by the harbour.");
@@ -203,7 +218,7 @@ describe("the date field of a blog post (#271)", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Day" }), "31");
     await userEvent.selectOptions(page.getByRole("combobox", { name: "Month" }), "2");
     // No sentence before the Save (#521).
-    expect(document.querySelector(".composer-error")).toBeNull();
+    noErrorSentence();
 
     await save();
 
@@ -231,7 +246,7 @@ describe("the date field of a blog post (#271)", () => {
 
     // After a Save, the sentence follows the typing.
     await userEvent.fill(page.getByRole("textbox", { name: "Year" }), "2025");
-    expect(document.querySelector(".composer-error")).toBeNull();
+    noErrorSentence();
     await save();
     expect(saves.map((post) => post.publishedOn)).toEqual(["2025-04"]);
   });
