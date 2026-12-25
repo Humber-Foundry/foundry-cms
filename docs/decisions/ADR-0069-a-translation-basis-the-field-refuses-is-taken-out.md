@@ -42,7 +42,15 @@ basis. A basis must pass the checks the field makes on its own text
 (`textRefusal`), and the definition must still pass the final schema check
 with the basis written as the translation's text. The save, load, upgrade,
 restore and recovery all use it. There is no second copy of the field
-limits.
+limits. The basis of a web address is the one exception: see below.
+
+A basis of a page or blog post web address meets the field's own rules
+only (#557). It is never served as an address, so the rules that compare an
+address with the rest of the site do not apply to it: another page or post
+at the same address in a language, the blog's word, and a language tag.
+The field's own rules are every limit the schema puts on an address: its
+length, its form and the reserved words. The draft itself still gets the
+whole final check.
 
 ### 2. Load, upgrade and restore repair the definition
 
