@@ -840,9 +840,9 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
       const fieldTop = field.getBoundingClientRect().top;
       const scrollBefore = panel.scrollTop;
       if (line === "first") {
-        const sheetTop = one(host, ".editor-side-top");
+        const sheetTop = one<HTMLElement>(host, ".editor-side-top");
         console.log(
-          `TEMP top height ${sheetTop.getBoundingClientRect().height}, offsetHeight ${sheetTop.offsetHeight}, scrollPaddingTop ${panel.style.scrollPaddingTop}`,
+          `TEMP top height ${sheetTop.getBoundingClientRect().height}, offsetHeight ${sheetTop.offsetHeight}, scrollPaddingTop ${getComputedStyle(panel).scrollPaddingTop}`,
         );
       }
 
