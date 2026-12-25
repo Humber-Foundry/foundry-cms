@@ -896,11 +896,15 @@ describe.each([
     // The space was kept: the letter comes after it.
     await userEvent.keyboard("x");
     expect(field.value).toBe("owner@example.com x");
-    expectNoMessage(editor.host, navHref);
+    await expectMessage(
+      editor.host,
+      navHref,
+      `Enter a complete email address, for example name@example.com. ${notSavedYet}`,
+    );
 
-    // "owner@example.com x" is not an email address, so its save is
-    // refused. Backspace makes the address whole again, and every message
-    // goes.
+    // "owner@example.com x" is not an email address, so the field refuses
+    // it, as the save does, and says why while the Owner types (#525).
+    // Backspace makes the address whole again, and every message goes.
     await userEvent.keyboard("{Backspace}");
     expect(field.value).toBe("owner@example.com");
 

@@ -27,6 +27,27 @@ export function defaultPageHref(
 
 const pageHrefPattern = /^page:([a-z][a-z0-9_]*)(?:#([a-z][a-z0-9_]*))?$/u;
 
+/**
+ * A stored email link, as a JSON Schema pattern: `mailto:` and a complete
+ * address. The schema reads it (#525).
+ */
+export const siteHrefMailtoPattern = "^mailto:[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
+
+/** What a link field says when its email address is not complete (#525). */
+export const incompleteEmailRefusal =
+  "Enter a complete email address, for example name@example.com.";
+
+/**
+ * Why a link that starts with `mailto:` cannot be stored, or `null` when it
+ * can, or when it is not an email link (#525).
+ */
+export function siteHrefMailtoRefusal(href: string): string | null {
+  return href.startsWith("mailto:") &&
+    !new RegExp(siteHrefMailtoPattern, "u").test(href)
+    ? incompleteEmailRefusal
+    : null;
+}
+
 export type ParsedSiteHref =
   | Readonly<{ kind: "anchor"; anchor: string }>
   | Readonly<{ kind: "mailto"; address: string }>

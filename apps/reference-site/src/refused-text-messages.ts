@@ -134,6 +134,44 @@ export function refusedInFieldStatusMessage(label: string, { text, reason }: Ref
     : `Not saved in ${label}: “${text}”. ${reason}`;
 }
 
+/** "“{text}”." or, for an empty text, "the field was empty." (#525). */
+function notSavedText(text: string): string {
+  return text === "" ? "the field was empty." : `“${text}”.`;
+}
+
+/**
+ * The status line's message for a value that a merge of another tab's save
+ * left out, when its field is on a page that is not open (#525). The other
+ * place sentences are below. When neither the page nor the language is
+ * named, the message is `refusedInFieldStatusMessage`.
+ */
+export function refusedOnPageStatusMessage(
+  label: string,
+  pageName: string,
+  { text, reason }: RefusedText,
+): string {
+  return `Not saved in ${label} on the page “${pageName}”: ${notSavedText(text)} ${reason}`;
+}
+
+/** As `refusedOnPageStatusMessage`, for a language that is not shown (#525). */
+export function refusedInLanguageStatusMessage(
+  label: string,
+  language: string,
+  { text, reason }: RefusedText,
+): string {
+  return `Not saved in ${label} in ${language}: ${notSavedText(text)} ${reason}`;
+}
+
+/** As `refusedOnPageStatusMessage`, for another page and another language (#525). */
+export function refusedOnPageInLanguageStatusMessage(
+  label: string,
+  pageName: string,
+  language: string,
+  { text, reason }: RefusedText,
+): string {
+  return `Not saved in ${label} on the page “${pageName}” in ${language}: ${notSavedText(text)} ${reason}`;
+}
+
 /**
  * The status line's message when a side-panel rich text with a refused text
  * is gone from view (#516). A text with a picture and no words has its own

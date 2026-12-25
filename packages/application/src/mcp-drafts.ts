@@ -10,7 +10,7 @@ import {
   setTranslation,
   translationSaveChanges,
   translationWork,
-  updateEditableSiteField,
+  applyEditableSiteFieldStep,
   type TranslationClear,
   type TranslationSaveChanges,
   createBlogPostId,
@@ -1215,8 +1215,12 @@ function contentPatch(
       operation.language === working.site.languages.default
     ) {
       defaultEdits.push(edit!);
+      // Each edit is written by the field's own rules only. The save judges
+      // the whole patch once, so an English text that fits only with a
+      // later edit of this patch is written here, and a later translation
+      // of that field keeps this patch's English as its basis (#525).
       working =
-        updateEditableSiteField(working, edit!, pageComponents) ?? working;
+        applyEditableSiteFieldStep(working, edit!, pageComponents) ?? working;
       continue;
     }
     requireTranslationLanguage(working, operation.language, "write");

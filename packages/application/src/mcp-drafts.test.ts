@@ -4062,6 +4062,60 @@ describe("MCP writes in one language", () => {
     ).not.toContain("section_hero.title");
   });
 
+  it("keeps the patch's own English as the basis of a later translation in the same patch (#525)", async () => {
+    // Page B takes page A's address, and A moves away later in the same
+    // patch. The English edit of B fits only with that later edit. Each
+    // edit is written by its field's own rules and the save judges the
+    // whole patch, so the French address of B keeps B's new English.
+    const home = homePage(twoLanguages);
+    const pageLike = (id: string, slug: string) => ({
+      ...structuredClone(home),
+      id,
+      slug,
+      title: id,
+      sections: structuredClone(home.sections).map((section) => ({
+        ...section,
+        id: `${id}_${section.id}`,
+      })),
+    });
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: {
+        ...twoLanguages,
+        pages: [...twoLanguages.pages, pageLike("page_a", "alpha"), pageLike("page_b", "beta")],
+      } as SiteDefinition,
+    });
+    const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-patch-fold-basis-0001" },
+        context,
+      ),
+    );
+
+    resultOf(
+      await fixtureValue.application.patchContent(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId: opened.workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "patch-fold-basis-0001",
+          operations: [
+            { op: "set", field: "page_b.slug", value: "alpha" },
+            { op: "set", field: "page_a.slug", value: "x" },
+            { op: "set", field: "page_b.slug", value: "alpha-fr", language: "fr" },
+          ] as never,
+        },
+        context,
+      ),
+    );
+
+    const after = await definitionOf(fixtureValue, opened.workspaceId);
+    expect(findTranslation(after, "fr", "page_b.slug")).toEqual({
+      value: "alpha-fr",
+      basis: "alpha",
+    });
+  });
+
   it("lists the missing French texts, writes them, and the list becomes empty", async () => {
     const { fixtureValue, workspaceId, principalValue } = await openedDraft(
       "open-language-list-0001",

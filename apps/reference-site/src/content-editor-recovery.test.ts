@@ -1704,3 +1704,15 @@ describe("taking blank texts out of a stale-workspace record (#516)", () => {
     expect(stored).not.toContain("section_contact.body");
   });
 });
+
+describe("a recovered edit the save would refuse (#525)", () => {
+  it("is not put into the draft", () => {
+    expect(
+      applyRecoveryEdit(referenceSiteDefinition, {
+        path: "nav_work.href",
+        value: "mailto:name@",
+        baseValue: "#section_services",
+      }),
+    ).toBeNull();
+  });
+});

@@ -30,9 +30,20 @@ import {
 } from "./design-tokens";
 import {
   imageDescriptionHint,
+  canonicalOriginMaxLength,
+  canonicalOriginPattern,
+  isOverMaxLength,
+  maxLengthRefusal,
   normalizeCanonicalOrigin,
+  seoDescriptionMaxLength,
   seoFieldHints,
+  seoFieldRefusals,
   seoKeywordLimit,
+  seoKeywordMaxLength,
+  seoShareImageAltMaxLength,
+  seoShareImageUrlMaxLength,
+  seoShareImageUrlPattern,
+  seoTitleMaxLength,
 } from "./seo";
 import {
   findPageById,
@@ -40,14 +51,17 @@ import {
   homePageSlug,
   pageFieldPath,
 } from "./pages";
-import { pageSlugRefusal } from "./page-lifecycle";
+import {
+  pageSlugSiteRefusal,
+  pageSlugValueRefusal,
+} from "./page-lifecycle";
 import { projectedItemIdPattern } from "./site-definition-projection.mjs";
 import type {
   PageComponentField,
   PageComponentRegistration,
   PageComponentRegistry,
 } from "./page-component-registry";
-import { parseSiteHref } from "./site-href";
+import { parseSiteHref, siteHrefMailtoRefusal } from "./site-href";
 import {
   isTranslationLanguage,
   setTranslation,
@@ -289,6 +303,69 @@ function definitionCheck(
 }
 
 /**
+ * The save's final check of a whole draft (#525): the draft itself, and the
+ * copy with each translation basis that `edits` carry written as the
+ * translation's text (`withBasesAsTexts`). The copy is the draft itself
+ * when no edit carries a basis, and is then not checked twice.
+ * `applySiteDefinitionEdits` and the field check both call it, so they
+ * judge a draft by the same rules.
+ */
+function passesFinalCheck(
+  draft: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  isDefinition: (value: unknown) => value is SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): boolean {
+  if (!isDefinition(draft)) return false;
+  const withBases = withBasesAsTexts(draft, edits, pageComponents);
+  return withBases === draft || isDefinition(withBases);
+}
+
+/** The key for "no page components" in `finalCheckResults`. */
+const noPageComponents = {};
+
+/**
+ * The final check's result for each definition object, by page components
+ * (#525). A definition is never changed in place: each edit makes a new
+ * object. So while the owner types, the field check reads the result for
+ * the definition before the edit from here, and does not check it again.
+ */
+const finalCheckResults = new WeakMap<
+  object,
+  WeakMap<SiteDefinition, boolean>
+>();
+
+function finalCheckResultsFor(
+  pageComponents: PageComponentRegistry | undefined,
+): WeakMap<SiteDefinition, boolean> {
+  const key = pageComponents ?? noPageComponents;
+  let results = finalCheckResults.get(key);
+  if (results === undefined) {
+    results = new WeakMap();
+    finalCheckResults.set(key, results);
+  }
+  return results;
+}
+
+/** Whether `definition` passes the final check, read from the cache. */
+function passesFinalCheckOnce(
+  definition: SiteDefinition,
+  pageComponents: PageComponentRegistry | undefined,
+): boolean {
+  const results = finalCheckResultsFor(pageComponents);
+  const known = results.get(definition);
+  if (known !== undefined) return known;
+  const passed = passesFinalCheck(
+    definition,
+    [],
+    definitionCheck(pageComponents),
+    pageComponents,
+  );
+  results.set(definition, passed);
+  return passed;
+}
+
+/**
  * `definition` with each stored `basis` that the field would refuse taken
  * out (#391). The translation text is never changed or taken out. A
  * translation with no basis is out of date, so the editor and the Publish
@@ -513,6 +590,13 @@ type EditableFieldBinding = Readonly<{
    */
   validate?(value: string): string | null;
   /**
+   * A rule that compares the value with the rest of the site. It is judged
+   * on a draft that holds every edit of the batch, so two edits that fit
+   * only together are both accepted (#525). `language` is the language of
+   * the edit, absent for the default language.
+   */
+  siteRule?(draft: SiteDefinition, value: string, language?: string): string | null;
+  /**
    * The sentence to show when the field's write step stores an empty text
    * for a typed text that holds a letter or a number (#485). Without it,
    * the owner reads the generic sentence.
@@ -544,6 +628,7 @@ type EditableFieldBindingInput = Readonly<{
   siteHrefTargets?: EditableSiteFieldBase["siteHrefTargets"];
   blogPostId?: BlogPostId;
   validate?(value: string): string | null;
+  siteRule?(draft: SiteDefinition, value: string, language?: string): string | null;
   emptiedReason?: string;
   write(definition: MutableSiteDefinition, value: string): void;
 }>;
@@ -571,6 +656,7 @@ function fieldBinding({
   siteHrefTargets,
   blogPostId,
   validate,
+  siteRule,
   emptiedReason,
   write,
 }: EditableFieldBindingInput &
@@ -595,6 +681,7 @@ function fieldBinding({
     } as EditableSiteField,
     ...(blogPostId === undefined ? {} : { blogPostId }),
     ...(validate === undefined ? {} : { validate }),
+    ...(siteRule === undefined ? {} : { siteRule }),
     ...(emptiedReason === undefined ? {} : { emptiedReason }),
     write,
   };
@@ -983,7 +1070,41 @@ export function sectionTypeTextFields(
     }));
 }
 
+/**
+ * Each definition's field list, by page components (#525). The list is
+ * built once for each definition object and read from here after that, so
+ * the field check, `setTranslation` and `findTranslation` do not build it
+ * again for the same definition.
+ *
+ * This is right because a definition is never changed in place after its
+ * fields are listed: an edit, a merge and a save each make a new object.
+ * Code that changes a draft in place (a field's `write`) does so on a
+ * fresh copy, before any list of that copy is made. The list is frozen,
+ * so no caller can change it.
+ */
+const editableFieldBindingLists = new WeakMap<
+  object,
+  WeakMap<SiteDefinition, ReadonlyArray<EditableFieldBinding>>
+>();
+
 function editableFieldBindings(
+  definition: SiteDefinition,
+  pageComponents?: PageComponentRegistry,
+): ReadonlyArray<EditableFieldBinding> {
+  const key = pageComponents ?? noPageComponents;
+  let lists = editableFieldBindingLists.get(key);
+  if (lists === undefined) {
+    lists = new WeakMap();
+    editableFieldBindingLists.set(key, lists);
+  }
+  const known = lists.get(definition);
+  if (known !== undefined) return known;
+  const built = Object.freeze(buildEditableFieldBindings(definition, pageComponents));
+  lists.set(definition, built);
+  return built;
+}
+
+function buildEditableFieldBindings(
   definition: SiteDefinition,
   pageComponents?: PageComponentRegistry,
 ): EditableFieldBinding[] {
@@ -1046,6 +1167,10 @@ function editableFieldBindings(
         multiline: false,
         optional: true,
         hint: titleHint,
+        validate: (value) =>
+          isOverMaxLength(value, seoTitleMaxLength)
+            ? maxLengthRefusal(seoTitleMaxLength)
+            : null,
         write: (draft, value) => {
           select(draft).title = value;
         },
@@ -1058,6 +1183,10 @@ function editableFieldBindings(
         multiline: true,
         optional: true,
         hint: descriptionHint,
+        validate: (value) =>
+          isOverMaxLength(value, seoDescriptionMaxLength)
+            ? maxLengthRefusal(seoDescriptionMaxLength)
+            : null,
         write: (draft, value) => {
           select(draft).description = value;
         },
@@ -1073,10 +1202,17 @@ function editableFieldBindings(
         // The schema caps the list too, but a schema failure reads as "the
         // field value format does not match its schema". An owner who typed
         // one keyword too many deserves to be told that.
-        validate: (value) =>
-          parseSeoKeywords(value).length > seoKeywordLimit
-            ? seoFieldHints.tooManyKeywords
-            : null,
+        validate: (value) => {
+          const keywords = parseSeoKeywords(value);
+          if (keywords.length > seoKeywordLimit) {
+            return seoFieldHints.tooManyKeywords;
+          }
+          return keywords.some((keyword) =>
+            isOverMaxLength(keyword, seoKeywordMaxLength),
+          )
+            ? seoFieldRefusals.keywordTooLong
+            : null;
+        },
         write: (draft, value) => {
           select(draft).keywords = parseSeoKeywords(value);
         },
@@ -1089,6 +1225,18 @@ function editableFieldBindings(
         multiline: false,
         optional: true,
         hint: seoFieldHints.shareImageUrl,
+        // The write step trims the address, so the rules read it trimmed.
+        // A blank address is no share image, which is allowed (#525).
+        validate: (value) => {
+          const address = value.trim();
+          if (address === "") return null;
+          if (!new RegExp(seoShareImageUrlPattern, "u").test(address)) {
+            return seoFieldRefusals.shareImageUrl;
+          }
+          return isOverMaxLength(address, seoShareImageUrlMaxLength)
+            ? maxLengthRefusal(seoShareImageUrlMaxLength)
+            : null;
+        },
         write: (draft, value) => {
           writeShareImage(draft, "url", value);
         },
@@ -1104,6 +1252,12 @@ function editableFieldBindings(
         // With no share image address, the pair is stored as no share
         // image, so a typed description is stored as an empty text.
         emptiedReason: "Add the share image address first.",
+        // The write step trims the description, so the limit reads it
+        // trimmed (#525).
+        validate: (value) =>
+          isOverMaxLength(value.trim(), seoShareImageAltMaxLength)
+            ? maxLengthRefusal(seoShareImageAltMaxLength)
+            : null,
         write: (draft, value) => {
           writeShareImage(draft, "alt", value);
         },
@@ -1147,9 +1301,10 @@ function editableFieldBindings(
     ...designTokenBindings,
     // A page's own name and web address are fields like any other, so renaming
     // a page is an edit the draft records, the review summary reports and the
-    // editor can show. The refusal rules live in `pageSlugRefusal`, so an
-    // owner reads the same sentence whether they retype the address here or
-    // use Rename on the Pages list. See ADR-0033.
+    // editor can show. The refusal rules live in `pageSlugValueRefusal` and
+    // `pageSlugSiteRefusal`, the two parts of `pageSlugRefusal`, so an owner
+    // reads the same sentence whether they retype the address here or use
+    // Rename on the Pages list. See ADR-0033.
     ...pagesInFieldOrder.flatMap(({ page, pageIndex }) => [
       fieldBinding({
         path: `${page.id}.title`,
@@ -1182,7 +1337,13 @@ function editableFieldBindings(
           page.slug === homePageSlug
             ? "The home page always sits at the top of the site."
             : "Visitors reach this page at this address. If the page is already on your site, changing this stops the old address working.",
-        validate: (value) => pageSlugRefusal(definition, value.trim(), page.id),
+        // The rules for the value alone run on each edit. The rules that
+        // compare it with the other pages run on the draft with every edit
+        // of the batch, so two pages can swap addresses in one save (#525).
+        validate: (value) =>
+          pageSlugValueRefusal(definition, value.trim(), page.id),
+        siteRule: (draft, value, language) =>
+          pageSlugSiteRefusal(draft, value.trim(), page.id, language),
         write: (draft, value) => {
           draft.pages[pageIndex]!.slug = value.trim();
         },
@@ -1218,6 +1379,16 @@ function editableFieldBindings(
       multiline: false,
       optional: true,
       hint: seoFieldHints.siteAddress,
+      // The rules read the address as it is stored (#525).
+      validate: (value) => {
+        const origin = normalizeCanonicalOrigin(value);
+        if (!new RegExp(canonicalOriginPattern, "u").test(origin)) {
+          return seoFieldRefusals.siteAddress;
+        }
+        return isOverMaxLength(origin, canonicalOriginMaxLength)
+          ? maxLengthRefusal(canonicalOriginMaxLength)
+          : null;
+      },
       write: (draft, value) => {
         draft.site.canonicalOrigin = normalizeCanonicalOrigin(value);
       },
@@ -1269,18 +1440,19 @@ function editableFieldBindings(
         value: item.href,
         multiline: false,
         siteHrefTargets: navigationHrefTargets,
-        // Only a dangling page reference is rejected here, live. An email
-        // address is not: the owner types it one character at a time, and
-        // rejecting every incomplete address would revert the field on every
-        // keystroke but the last. A malformed address still cannot be saved
-        // as a finished edit — `isBaseSiteDefinition`'s schema check refuses
-        // it before publish, the same gate every other field answers to.
+        // A page that no longer exists is refused, and so is an email
+        // link whose address is not complete. While the owner types, a
+        // refused text stays in the field with its message, and only a
+        // complete address is stored (#485, #525).
         validate: (value) => {
           const parsed = parseSiteHref(value);
-          return parsed.kind === "page" &&
+          if (
+            parsed.kind === "page" &&
             findPageById(definition, parsed.pageId) === undefined
-            ? "Choose a page that still exists."
-            : null;
+          ) {
+            return "Choose a page that still exists.";
+          }
+          return siteHrefMailtoRefusal(value);
         },
         write: (draft, value) => {
           draft.site.navigation[index]!.href = value as SiteHref;
@@ -1931,11 +2103,12 @@ export function serializedRichTextHasNoVisibleText(value: string): boolean {
 }
 
 /**
- * One field edit: the new definition, or the sentence that says why the
- * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
- * both read this, so they refuse the same edits.
+ * One field edit by the field's own rules only: the format, the list of
+ * values, the field's `validate`, the basis, a blank text, a text the
+ * write step empties, and the write. No rule for the whole site runs here
+ * (#525).
  */
-function fieldEditOutcome(
+function fieldEditStepOutcome(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
   pageComponents?: PageComponentRegistry,
@@ -2043,6 +2216,132 @@ function fieldEditOutcome(
   return { definition: draft as unknown as SiteDefinition, refusal: null };
 }
 
+/**
+ * One field edit: the new definition, or the sentence that says why the
+ * edit is refused. `updateEditableSiteField` and `siteFieldEditRefusal`
+ * both read this, so they refuse the same edits.
+ *
+ * After the field's own rules, the shared rule runs (#525): an edit is
+ * refused when the definition passed the save's final check before the
+ * edit and fails it after. So the field takes no text that the save would
+ * refuse. A definition that already failed before the edit keeps the
+ * field's own rules only, so the owner can still change the other fields.
+ */
+function fieldEditOutcome(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): FieldEditOutcome {
+  // The page editor checks each keystroke twice with the same arguments:
+  // once when the owner types, and once in its reducer. The second check
+  // reads the first one's outcome (#525).
+  const key = fieldEditKey(edit);
+  const registry = pageComponents ?? noPageComponents;
+  if (
+    lastFieldEdit !== null &&
+    lastFieldEdit.definition === definition &&
+    lastFieldEdit.registry === registry &&
+    lastFieldEdit.key === key
+  ) {
+    return lastFieldEdit.outcome;
+  }
+  const outcome = checkedFieldEditOutcome(definition, edit, pageComponents);
+  lastFieldEdit = { definition, registry, key, outcome };
+  return outcome;
+}
+
+/**
+ * The last field edit's outcome (#525). Only one is kept, so nothing
+ * builds up. The outcome is the same for the same definition object and
+ * the same edit, because a definition is never changed in place.
+ */
+let lastFieldEdit: Readonly<{
+  definition: SiteDefinition;
+  registry: object;
+  key: string;
+  outcome: FieldEditOutcome;
+}> | null = null;
+
+/** Every part of an edit that can change its outcome, as one string. */
+function fieldEditKey(edit: SiteDefinitionEdit): string {
+  return JSON.stringify([
+    edit.path,
+    edit.format ?? "plainText",
+    edit.value,
+    edit.language ?? null,
+    edit.basis === undefined ? "no basis" : edit.basis,
+  ]);
+}
+
+/** `fieldEditOutcome` with no memo. */
+function checkedFieldEditOutcome(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): FieldEditOutcome {
+  const outcome = fieldEditStepOutcome(definition, edit, pageComponents);
+  if (outcome.definition === null) return outcome;
+  const siteRule = editableFieldBindings(definition, pageComponents).find(
+    ({ field }) => field.path === edit.path,
+  )?.siteRule;
+  const siteRefusal =
+    siteRule?.(outcome.definition, edit.value, edit.language) ?? null;
+  if (siteRefusal !== null) return { definition: null, refusal: siteRefusal };
+  if (!passesFinalCheckOnce(definition, pageComponents)) return outcome;
+  if (
+    !passesFinalCheck(
+      outcome.definition,
+      [edit],
+      definitionCheck(pageComponents),
+      pageComponents,
+    )
+  ) {
+    return { definition: null, refusal: cannotStoreText };
+  }
+  finalCheckResultsFor(pageComponents).set(outcome.definition, true);
+  return outcome;
+}
+
+/**
+ * One field edit by the field's own rules only, with no rule for the whole
+ * site: the new definition, or `null` when a rule of the field refuses it
+ * (#525). A batch (a patch, a design preset, a merge of another tab's save)
+ * folds its edits with this, and then judges its result once, as the save
+ * does. A single edit that the owner types goes through
+ * `updateEditableSiteField`.
+ */
+export function applyEditableSiteFieldStep(
+  definition: SiteDefinition,
+  edit: SiteDefinitionEdit,
+  pageComponents?: PageComponentRegistry,
+): SiteDefinition | null {
+  return fieldEditStepOutcome(definition, edit, pageComponents).definition;
+}
+
+/**
+ * Whether a batch of edits breaks the save's final check: `before` passed
+ * it and `after`, the batch's result, fails it (#525). A batch folded with
+ * `applyEditableSiteFieldStep` is judged by this once, at the end, the way
+ * the shared rule judges one edit. A `before` that already failed keeps
+ * the field rules only.
+ */
+export function breaksFinalCheck(
+  before: SiteDefinition,
+  after: SiteDefinition,
+  edits: ReadonlyArray<SiteDefinitionEdit>,
+  pageComponents?: PageComponentRegistry,
+): boolean {
+  if (!passesFinalCheckOnce(before, pageComponents)) return false;
+  const passed = passesFinalCheck(
+    after,
+    edits,
+    definitionCheck(pageComponents),
+    pageComponents,
+  );
+  if (passed) finalCheckResultsFor(pageComponents).set(after, true);
+  return !passed;
+}
+
 export function updateEditableSiteField(
   definition: SiteDefinition,
   edit: SiteDefinitionEdit,
@@ -2074,6 +2373,12 @@ export function siteFieldEditRefusal(
 ): string | null {
   return fieldEditOutcome(definition, edit, pageComponents).refusal;
 }
+
+/**
+ * The save's sentence for a batch whose result fails the final check when
+ * not every edit is a blog post edit (#525). It names no field.
+ */
+export const draftRefusal = "One of these changes does not fit the site's rules.";
 
 /**
  * Apply a batch of field edits, or refuse the whole batch with one message
@@ -2139,7 +2444,7 @@ export function applySiteDefinitionEdits(
     return { ok: false, errors };
   }
 
-  const draft = structuredClone(
+  let draft = structuredClone(
     definition,
   ) as unknown as MutableSiteDefinition;
   const editedPostIds = new Set<string>();
@@ -2173,8 +2478,11 @@ export function applySiteDefinitionEdits(
           pageComponents,
         );
   }
+  // A new object, not a change in place: `setTranslation` has listed the
+  // fields of `draft`, and that list is kept for the `draft` object
+  // (`editableFieldBindings`).
   if (translated !== (draft as unknown as SiteDefinition)) {
-    Object.assign(draft, structuredClone(translated));
+    draft = structuredClone(translated) as unknown as MutableSiteDefinition;
   }
   for (const postId of editedPostIds) {
     const post = draft.blog.posts.find(({ id }) => id === postId);
@@ -2201,25 +2509,51 @@ export function applySiteDefinitionEdits(
   if (Object.keys(duplicateSlugErrors).length > 0) {
     return { ok: false, errors: duplicateSlugErrors };
   }
+  // The rules that compare a value with the rest of the site are judged on
+  // the draft with every edit of the batch (#525). Only the last edit of a
+  // field in a language is in the draft, so only that edit is judged.
+  const siteErrors = Object.create(null) as Record<string, string>;
+  const judged = new Set<string>();
+  for (const edit of [...edits].reverse()) {
+    const language = isTranslationEdit(definition, edit)
+      ? edit.language
+      : undefined;
+    const key = JSON.stringify([edit.path, language ?? null]);
+    if (judged.has(key)) continue;
+    judged.add(key);
+    if (siteErrors[edit.path] !== undefined) continue;
+    const siteRefusal =
+      bindings
+        .get(edit.path)
+        ?.siteRule?.(draft as unknown as SiteDefinition, edit.value, language) ??
+      null;
+    if (siteRefusal !== null) siteErrors[edit.path] = siteRefusal;
+  }
+  if (Object.keys(siteErrors).length > 0) {
+    return { ok: false, errors: siteErrors };
+  }
   requireUniqueSiteFieldPaths(
     draft as unknown as SiteDefinition,
     pageComponents,
   );
-  // The copy with each basis as a text is the definition itself when no
-  // edit carries a basis, and is then not checked twice.
-  const withBases = withBasesAsTexts(
-    draft as unknown as SiteDefinition,
-    edits,
-    pageComponents,
-  );
   if (
-    !isDefinition(draft) ||
-    (withBases !== (draft as unknown as SiteDefinition) &&
-      !isDefinition(withBases))
+    !passesFinalCheck(
+      draft as unknown as SiteDefinition,
+      edits,
+      isDefinition,
+      pageComponents,
+    )
   ) {
+    // A batch of blog post edits only keeps the blog sentence, which the
+    // blog's refusal record reads. Any other batch names no field (#525).
+    const onlyBlogPosts =
+      edits.length > 0 &&
+      edits.every((edit) => bindings.get(edit.path)?.blogPostId !== undefined);
     return {
       ok: false,
-      errors: { blog: "The blog post does not match the current schema." },
+      errors: onlyBlogPosts
+        ? { blog: "The blog post does not match the current schema." }
+        : { draft: draftRefusal },
     };
   }
   return {
