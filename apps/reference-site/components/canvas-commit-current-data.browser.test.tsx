@@ -467,6 +467,10 @@ describe("a photo change on the canvas after another change to its section (#581
     await waitFor(() => storyProps(route!.stored())?.imageSrc === chosenPhoto, "the chosen photo in the stored draft");
 
     expect(storyPhoto(host), "the chosen photo on the canvas").toBe(chosenPhoto);
+    expect(
+      host.textContent?.includes("The photo was not changed"),
+      "no sentence that the photo was not changed",
+    ).toBe(false);
     expect(shownText(host, storyTitle), "the title on the canvas").toBe(before.title);
     expect(shownText(host, storyQuote), "the quote on the canvas").toBe(before.quote);
     expect(canvasNotes(host), "the notes on the canvas").toEqual([spaceNote.body]);
