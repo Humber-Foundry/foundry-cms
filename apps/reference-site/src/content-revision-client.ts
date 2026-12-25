@@ -1,4 +1,5 @@
 import {
+  isPageCompositionSlotId,
   isRepeatedSectionIdSentence,
   listEditableSiteFields,
   pageFieldPath,
@@ -6,6 +7,8 @@ import {
   type PageComposition,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import { pageCompositionFailureMessage } from "./page-composition-failure-message";
 
 export type ContentRevisionAttempt = Readonly<{
   body: string;
@@ -102,7 +105,9 @@ export async function sendContentRevisionAttempt({
  * section id refusal names no field the editor can highlight, so its
  * sentence, which names the id and the pages (ADR-0072), is the message.
  * A refusal of the whole draft (`draft`) names no field either, so its
- * sentence is the message too (#525). A refusal can name a section that is
+ * sentence is the message too (#525). A refusal of a page's section list,
+ * such as too many sections, names no field, so its own sentence is the
+ * message (#554). A refusal can name a section that is
  * no field of its page. Then the message names the section (ADR-0075). The
  * section is read from `sent`, the compositions of the save, or from
  * `draft`. Any other refusal is shown beside its field.
@@ -113,9 +118,11 @@ export function saveRefusalMessage(
   registry?: PageComponentRegistry,
   sent: ReadonlyArray<PageComposition> = [],
 ): string {
+  const refusedSlotId = Object.keys(fields).find(isPageCompositionSlotId);
   return (
     Object.values(fields).find(isRepeatedSectionIdSentence) ??
     (typeof fields.draft === "string" ? fields.draft : undefined) ??
+    (refusedSlotId === undefined ? undefined : pageCompositionFailureMessage(fields[refusedSlotId])) ??
     refusedSectionSentence(Object.keys(fields), draft, registry, sent) ??
     "Review the highlighted fields."
   );
