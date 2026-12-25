@@ -35,10 +35,12 @@ export type PageFieldEditResult =
  * Marks a left-out value of a merge as on screen (#525). A field that shows
  * one calls it with the value's key while it is mounted, and calls the
  * function it gets back when it stops. The editor's status line names only
- * the left-out values that no field shows.
+ * the left-out values that no field shows. `announced` says whether a
+ * screen reader already heard a left-out value, at a field or in the status
+ * line.
  */
 export const MergeRefusalShown = createContext<
-  ((key: string) => () => void) | null
+  (((key: string) => () => void) & Readonly<{ announced(entry: object): boolean }>) | null
 >(null);
 
 /**
@@ -144,9 +146,9 @@ export function PageFieldChangedElsewhere({
   refusedRef.current = refused;
   // The refused text the owner left, quoted until the next keystroke.
   const [notSaved, setNotSaved] = useState<RefusedText | null>(null);
-  // A left-out value that the status line read, because this field was not
-  // on screen at the merge. The field's announcer does not read it (#525).
-  const [heardInStatusLine, setHeardInStatusLine] = useState<RefusedText | null>(null);
+  // A left-out value that a screen reader already heard, in the status line
+  // or at this field before. The field's announcer does not read it (#525).
+  const [heardBefore, setHeardBefore] = useState<RefusedText | null>(null);
 
   const ownerIsHere = (): boolean => {
     const element = holder.current;
@@ -244,12 +246,18 @@ export function PageFieldChangedElsewhere({
     // The other tab did not change this field, so it is not "changed
     // elsewhere".
     setChangedElsewhere(false);
-    setRefused(ownerIsHere() && !locked ? left : null);
+    // A refused text the Owner is still typing is newer than the left-out
+    // value, so the field keeps it. The field already says that it is not
+    // saved. A quote of a text the Owner left is replaced: the left-out
+    // value is the one the Owner has not been told about.
+    setRefused(ownerIsHere() && !locked ? (refusedRef.current ?? left) : null);
     setNotSaved(ownerIsHere() && !locked ? null : left);
     // `showRefusal` is null while no one can see this field (a phone's
-    // closed panel sheet). It is the value of this render, the same one the
-    // registration below gives the editor.
-    setHeardInStatusLine(showRefusal === null ? left : null);
+    // closed panel sheet), so the status line reads the value. It is the
+    // value of this render, the same one the registration below gives the
+    // editor. An entry that this field gets later, for example after a
+    // switch of language, was already announced.
+    setHeardBefore(showRefusal === null || showRefusal.announced(refusedByMerge) ? left : null);
     // ownerIsHere reads the element only. A new entry is a new object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refusedByMerge]);
@@ -281,7 +289,7 @@ export function PageFieldChangedElsewhere({
           })
         : undefined;
   // A new message, such as one after more typing, is a new object.
-  const silent = heardInStatusLine !== null && [refused, notSaved].includes(heardInStatusLine);
+  const silent = heardBefore !== null && [refused, notSaved].includes(heardBefore);
 
   /**
    * The button loads the other tab's text. When the owner typed after the

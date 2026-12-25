@@ -673,16 +673,23 @@ export function ContentEditor({
   // editor's, so the announcement below already knows it.
   const shownRefusals = useRef(new Set<string>());
   const [, setShownRefusalsVersion] = useState(0);
-  const showRefusal = useCallback((key: string) => {
-    shownRefusals.current.add(key);
-    setShownRefusalsVersion((version) => version + 1);
-    return () => {
-      shownRefusals.current.delete(key);
-      setShownRefusalsVersion((version) => version + 1);
-    };
-  }, []);
   // A screen reader hears each left-out value once: at its field, or here.
   const announcedRefusals = useRef(new WeakSet<MergeRefusal>());
+  const showRefusal = useMemo(
+    () =>
+      Object.assign(
+        (key: string) => {
+          shownRefusals.current.add(key);
+          setShownRefusalsVersion((version) => version + 1);
+          return () => {
+            shownRefusals.current.delete(key);
+            setShownRefusalsVersion((version) => version + 1);
+          };
+        },
+        { announced: (entry: MergeRefusal) => announcedRefusals.current.has(entry) },
+      ),
+    [],
+  );
   const [refusalAnnouncement, setRefusalAnnouncement] = useState("");
   useLayoutEffect(() => {
     const fresh = (state.refusedByMerge ?? []).filter(
