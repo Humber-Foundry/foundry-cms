@@ -1162,6 +1162,12 @@ function compare(mergeCase: MergeCase) {
     expect(passesFinalCheck(old.workingDefinition), oldFails).toBe(false);
     expect(old.status, "K11: the old merge gives no conflict").not.toBe("conflict");
     expect("state" in now && now.state.status, "K11: the walk gives a conflict").toBe("conflict");
+    // No field is named, so the walk names the page this tab restructured
+    // (#543). Each K11 case restructures page A only.
+    expect(
+      concurrentConflicts(state, incoming, sent).compositionConflicts.map(({ id }) => id),
+      "K11: the walk names page A",
+    ).toEqual(["page_a"]);
     namedCases.K11.push(name);
     return;
   }
