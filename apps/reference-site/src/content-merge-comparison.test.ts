@@ -4,6 +4,7 @@ import {
   clearTranslation,
   homePage,
   isSiteDefinitionWithPageComponents,
+  pruneTranslations,
   referenceSiteDefinition,
   setTranslation,
   setTranslationEntry,
@@ -17,6 +18,7 @@ import {
   concurrentConflicts,
   contentEditorReducer,
   createContentEditorState,
+  definitionsAreEqual,
   mergeSectionLanguagesForTest,
   type ContentEditorAction,
   type ContentEditorState,
@@ -194,7 +196,7 @@ type MergeCase = Readonly<{
 }>;
 
 /** The pairs of the #525 general check (content-editor-merge-refusal.test.ts). */
-function generalCheckCases(): MergeCase[] {
+function generalCheckCases(): Readonly<{ cases: MergeCase[]; dropped: string[] }> {
   const base = setTranslation(
     siteWith(["en", "fr"], [["page_a", "alpha"], ["page_b", "beta"]]),
     "fr",
@@ -223,6 +225,9 @@ function generalCheckCases(): MergeCase[] {
     [{ path: "page_a.slug", value: "about" }, { path: "page_b.slug", value: "alpha" }],
   ];
   const cases: MergeCase[] = [];
+  // A save the final check refuses makes no case. Each one is named here,
+  // so none is left out without a word.
+  const dropped: string[] = [];
   for (const steps of owners) {
     const state = steps.reduce(
       (current, step) =>
@@ -236,8 +241,12 @@ function generalCheckCases(): MergeCase[] {
         save.language === undefined
           ? updateEditableSiteField(base, save, registry)
           : setTranslation(base, save.language, save.path, save.value, registry);
-      if (incoming === null || !passesFinalCheck(incoming)) continue;
-      cases.push({ name: JSON.stringify({ steps, save }), state, incoming });
+      const name = JSON.stringify({ steps, save });
+      if (incoming === null || !passesFinalCheck(incoming)) {
+        dropped.push(name);
+        continue;
+      }
+      cases.push({ name, state, incoming });
     }
   }
   const sections = siteWith(["en", "fr"], [
@@ -263,7 +272,7 @@ function generalCheckCases(): MergeCase[] {
       incoming: withSection(sections, "page_b", "page_shared_hero"),
     },
   );
-  return cases;
+  return { cases, dropped };
 }
 
 /**
@@ -271,7 +280,7 @@ function generalCheckCases(): MergeCase[] {
  * other tab. French with a basis is on page A's title; home's title has
  * French with no basis, so a "Still correct" there changes only the basis.
  */
-function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves: number }> {
+function generatedCases() {
   const pageA = "page_a";
   const pageB = "page_b";
   const heroA = `${pageA}_section_hero`;
@@ -321,6 +330,11 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
       (page) => ({ ...page, sections: [...page.sections, section] }),
     );
   };
+  // The product takes out the translations of a removed section or page
+  // when the draft is saved (pruneTranslations). The fixture does the same,
+  // or the final check refuses the draft and the change makes no case.
+  const withoutRemovedTranslations = (definition: SiteDefinition) =>
+    pruneTranslations(definition, registry);
   type Change = Readonly<{
     name: string;
     /** Whether the value depends on the tab, so "mine" and "theirs" differ. */
@@ -354,15 +368,21 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
     {
       name: "section removed",
       apply: (d) =>
-        withPage(d, pageA, (page) => ({
-          ...page,
-          sections: page.sections.filter(({ id }) => id !== heroA),
-        })),
+        withoutRemovedTranslations(
+          withPage(d, pageA, (page) => ({
+            ...page,
+            sections: page.sections.filter(({ id }) => id !== heroA),
+          })),
+        ),
     },
     { name: "section added", tagged: true, apply: (d, tag) => withSection(d, pageB, `${pageB}_hero_${tag}`) },
     {
       name: "page removed",
-      apply: (d) => ({ ...d, pages: d.pages.filter(({ id }) => id !== pageB) }) as SiteDefinition,
+      apply: (d) =>
+        withoutRemovedTranslations({
+          ...d,
+          pages: d.pages.filter(({ id }) => id !== pageB),
+        } as SiteDefinition),
     },
   ];
   const applied = (definition: SiteDefinition, change: Change, tag: string) => {
@@ -384,13 +404,30 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
     sent?: SiteDefinition;
   }>;
   const owners: Owner[] = [];
+  // What each change gives, so the count test can name every change that
+  // makes no history, no second step, no save or no change at all.
+  const report = {
+    histories: [] as string[],
+    noSecondStep: [] as string[],
+    noChange: [] as string[],
+    savesPerChange: {} as Record<string, number>,
+    savesWithNoLater: [] as string[],
+  };
   for (const change of changes) {
     const once = applied(base, change, "mine");
     if (once === null) continue;
+    report.histories.push(change.name);
+    const theirs = applied(base, change, "theirs");
+    if (definitionsAreEqual(once, base) || (theirs !== null && definitionsAreEqual(theirs, base))) {
+      report.noChange.push(change.name);
+    }
     const one = compose(start(base), once);
     owners.push({ name: change.name, change: change.name, state: one });
     const twice = applied(once, changes[1]!, "later");
-    if (twice === null) continue;
+    if (twice === null) {
+      report.noSecondStep.push(change.name);
+      continue;
+    }
     const two = compose(one, twice);
     owners.push({ name: `${change.name}, eyebrow`, state: two });
     owners.push({
@@ -409,6 +446,12 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
         : [{ name: `${change.name} (${tag})`, change: change.name, incoming }];
     }),
   );
+  for (const save of saves) {
+    report.savesPerChange[save.change] = (report.savesPerChange[save.change] ?? 0) + 1;
+    if (applied(save.incoming, changes[0]!, "later") === null) {
+      report.savesWithNoLater.push(save.name);
+    }
+  }
   // The default set: each history meets one save, in turn, so every save
   // is met too; and each one-change history meets the saves of its own
   // change, so both tabs change the same part.
@@ -430,7 +473,13 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
       });
     }
   }
-  return { cases, owners: owners.length, saves: saves.length };
+  return {
+    cases,
+    owners: owners.length,
+    saves: saves.length,
+    changes: changes.map(({ name, tagged }) => ({ name, saves: tagged === true ? 2 : 1 })),
+    report,
+  };
 }
 
 /** X: a save runs; merge 1 leaves X out and keeps Y; the other tab saves Z. */
@@ -452,7 +501,7 @@ function xyzCase(): MergeCase {
 }
 
 const fullSet = process.env.MERGE_COMPARISON === "full";
-const generalCheck = generalCheckCases();
+const { cases: generalCheck, dropped: generalCheckDropped } = generalCheckCases();
 const generated = generatedCases();
 const generatedToRun = fullSet
   ? generated.cases
@@ -472,12 +521,25 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
         `${generatedToRun.length} of them run`,
     );
     expect(generalCheck.length).toBeGreaterThan(100);
-    expect(generated.owners).toBeGreaterThan(40);
-    expect(generated.saves).toBeGreaterThan(15);
+    // No save of the general check is left out by the final check.
+    expect(generalCheckDropped).toEqual([]);
+    // Each change gives a one-change history, and a draft that differs from
+    // the stored draft. Each change gives one save, and a change with a
+    // value of each tab gives two. Only the removed section's field is gone,
+    // so only it has no second step and no later save.
+    const { report } = generated;
+    const names = generated.changes.map(({ name }) => name);
+    expect(report.histories).toEqual(names);
+    expect(report.noChange).toEqual([]);
+    expect(report.savesPerChange).toEqual(
+      Object.fromEntries(generated.changes.map(({ name, saves }) => [name, saves])),
+    );
+    expect(report.noSecondStep).toEqual(["section removed"]);
+    expect(report.savesWithNoLater).toEqual(["section removed (theirs)"]);
     // The default set meets every history and every save at least once.
-    const names = generatedToRun.map(({ name }) => name);
-    expect(new Set(names.map((name) => name.split(" / ")[0])).size).toBe(generated.owners);
-    expect(new Set(names.map((name) => name.split(" / ")[1])).size).toBe(generated.saves);
+    const run = generatedToRun.map(({ name }) => name);
+    expect(new Set(run.map((name) => name.split(" / ")[0])).size).toBe(generated.owners);
+    expect(new Set(run.map((name) => name.split(" / ")[1])).size).toBe(generated.saves);
   });
 
   describe("the #525 general check", () => {
