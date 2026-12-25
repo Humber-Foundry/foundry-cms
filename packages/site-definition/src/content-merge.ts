@@ -1,6 +1,6 @@
 /**
  * The content merge walk: the three-way merge of the Owner's draft with a
- * draft another tab saved, against the stored draft (ADR-0075).
+ * draft another tab saved, against the stored draft (ADR-0076).
  *
  * The walk takes plain drafts and the page component registry, so the
  * editor and the server can both call it. It reads each draft as a table of
@@ -21,14 +21,8 @@
 import { canonicalJson } from "./canonical-json";
 import { toPageCompositionIdentity } from "./component-composition";
 import {
-  applyEditableSiteFieldStep,
-  breaksFinalCheck,
-  listEditableSiteFields,
-  listTranslatableSiteFields,
-  siteFieldEditRefusal,
-  updateEditableSiteField,
-  type EditableSiteField,
-  type SiteDefinitionEdit,
+  applyEditableSiteFieldStep, breaksFinalCheck, listEditableSiteFields, listTranslatableSiteFields,
+  siteFieldEditRefusal, updateEditableSiteField, type EditableSiteField, type SiteDefinitionEdit,
 } from "./editable-fields";
 import type { PageSection, SiteDefinition, SitePage, Translation } from "./index";
 import { clearTranslation, findTranslation, setTranslationEntry, translationChanges } from "./languages";
@@ -117,7 +111,8 @@ function partTable(
   withIncoming = true,
 ) {
   const [stored, ours] = [read(base), read(working)];
-  const [sentParts, theirs] = [sent === undefined ? stored : read(sent), withIncoming ? read(incoming) : new Map()];
+  const sentParts = sent === undefined ? stored : read(sent);
+  const theirs = withIncoming ? read(incoming) : new Map<string, unknown>();
   return {
     keys: [...new Set([...stored.keys(), ...ours.keys(), ...theirs.keys()])],
     at: (key: string): Sides => ({
@@ -236,9 +231,7 @@ export function mergeHiddenLanguages(drafts: ContentMergeDrafts): SiteDefinition
 }
 
 function mergedDraft(
-  drafts: ContentMergeDrafts,
-  structure: ReturnType<typeof partTable>,
-  structureConflict: boolean,
+  drafts: ContentMergeDrafts, structure: ReturnType<typeof partTable>, structureConflict: boolean,
 ): Omit<ContentMerge, "conflicts"> {
   const { working, incoming, registry } = drafts;
   const fieldTable = partTable(drafts, (definition) => fieldValues(definition, registry), false);
@@ -282,12 +275,8 @@ function mergedDraft(
     }),
     ...cleared.map(({ language, path }): LocalValue => ({ kind: "cleared", language, path })),
   ];
-  const context: LocalWriteContext = {
-    working,
-    incomingFields: structureConflict ? [] : listEditableSiteFields(incoming, registry),
-    locallyDirtyPaths,
-    registry,
-  };
+  const incomingFields = structureConflict ? [] : listEditableSiteFields(incoming, registry);
+  const context: LocalWriteContext = { working, incomingFields, locallyDirtyPaths, registry };
   // Each local value is written by its field's own rules, and the result is
   // judged once, as a save judges a batch (#525).
   let first = structured;
@@ -326,10 +315,7 @@ function mergedDraft(
  * against the sent draft. Each language and path is listed once.
  */
 function localTranslationChanges({ base, sent, working }: ContentMergeDrafts) {
-  const changes = [
-    translationChanges(base, working),
-    ...(sent === undefined ? [] : [translationChanges(sent, working)]),
-  ];
+  const changes = [base, ...(sent === undefined ? [] : [sent])].map((from) => translationChanges(from, working));
   const once = <Change extends Readonly<{ language: string; path: string }>>(list: ReadonlyArray<Change>) => [
     ...new Map(list.map((change) => [translationKey(change.language, change.path), change])).values(),
   ];
@@ -372,10 +358,8 @@ function localEdit(local: Exclude<LocalValue, Readonly<{ kind: "cleared" }>>): S
 
 /** The left-out values, each with the sentence the field check gives. */
 function leftOutValues(
-  definition: SiteDefinition,
-  refused: ReadonlyArray<LocalValue>,
-  before: SiteDefinition,
-  registry: PageComponentRegistry,
+  definition: SiteDefinition, refused: ReadonlyArray<LocalValue>,
+  before: SiteDefinition, registry: PageComponentRegistry,
 ): ReadonlyArray<ContentMergeLeftOut> {
   const fieldsBefore = listEditableSiteFields(before, registry);
   return refused.map((local) => {
@@ -419,9 +403,7 @@ function leftOutValues(
  * conflict.
  */
 function writeLocalValue(
-  definition: SiteDefinition,
-  local: LocalValue,
-  rule: "step" | "single",
+  definition: SiteDefinition, local: LocalValue, rule: "step" | "single",
   { working, incomingFields, locallyDirtyPaths, registry }: LocalWriteContext,
 ): SiteDefinition | null {
   if (local.kind === "cleared") {
@@ -471,11 +453,7 @@ function withoutAnySections(definition: SiteDefinition): SiteDefinition {
 }
 
 /** `items` with `item` in place of the item with its id, or put in at `at`. */
-function withPutBack<Item extends Readonly<{ id: string }>>(
-  items: ReadonlyArray<Item>,
-  item: Item,
-  at: number,
-): Item[] {
+function withPutBack<Item extends Readonly<{ id: string }>>(items: ReadonlyArray<Item>, item: Item, at: number) {
   const next = [...items];
   const index = next.findIndex(({ id }) => id === item.id);
   if (index >= 0) next[index] = item;
@@ -491,9 +469,7 @@ function withPutBack<Item extends Readonly<{ id: string }>>(
  * names neither a section field nor a navigation label.
  */
 function restoreLocalEditableOwner(
-  definition: SiteDefinition,
-  working: SiteDefinition,
-  path: string,
+  definition: SiteDefinition, working: SiteDefinition, path: string,
   listFields: (definition: SiteDefinition) => ReadonlyArray<Readonly<{ path: string }>>,
 ): SiteDefinition | null {
   const empty = withoutAnySections(working);
@@ -544,15 +520,11 @@ function sectionsWithId(definition: SiteDefinition, sectionId: string): Readonly
  * the whole site: then it is one section moved across pages (#431).
  */
 function sectionAt(
-  definition: SiteDefinition | undefined,
-  place: SectionPlace,
-  from: SiteDefinition,
+  definition: SiteDefinition | undefined, place: SectionPlace, from: SiteDefinition,
 ): PageSection | undefined {
   if (definition === undefined) return undefined;
-  const onPage =
-    definition.pages
-      .find(({ id }) => id === place.pageId)
-      ?.sections.filter(({ id }) => id === place.sectionId) ?? [];
+  const page = definition.pages.find(({ id }) => id === place.pageId);
+  const onPage = page?.sections.filter(({ id }) => id === place.sectionId) ?? [];
   if (onPage.length > 0) return onPage[place.occurrence];
   const elsewhere = sectionsWithId(definition, place.sectionId);
   return elsewhere.length === 1 && sectionsWithId(from, place.sectionId).length === 1
@@ -578,8 +550,7 @@ function hiddenLanguagesKey(section: PageSection | undefined): string {
  * gave it.
  */
 function withLocalSectionLanguages(
-  merged: SiteDefinition,
-  { base, sent, working: workingDraft, incoming }: ContentMergeDrafts,
+  merged: SiteDefinition, { base, sent, working: workingDraft, incoming }: ContentMergeDrafts,
 ): SiteDefinition {
   const available = merged.site.languages.available;
   return merged.pages.reduce((result, page) => {
@@ -617,6 +588,10 @@ function withLocalSectionLanguages(
 /**
  * `section` with only the hidden languages the site has, given as strings.
  * An empty list is taken out.
+ *
+ * This is a copy of `withSiteHiddenLanguages` in the reference site's
+ * `content-editor-recovery.ts`. Two copies of one rule can drift apart, so a
+ * later pull request moves the rule to one shared function that both call.
  */
 function withSiteHiddenLanguages(section: PageSection, available: ReadonlyArray<string>): PageSection {
   if (!("hiddenIn" in section)) return section;

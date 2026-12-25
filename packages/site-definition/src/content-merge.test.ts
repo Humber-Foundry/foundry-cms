@@ -14,7 +14,7 @@ import {
 } from "./index";
 
 /**
- * The content merge walk takes plain drafts and a registry (ADR-0075). The
+ * The content merge walk takes plain drafts and a registry (ADR-0076). The
  * editor's own tests and the old/new comparison in the reference site
  * cover the merge rules. These tests show that the walk runs in the
  * package, with the foundation registry, and with no editor state.

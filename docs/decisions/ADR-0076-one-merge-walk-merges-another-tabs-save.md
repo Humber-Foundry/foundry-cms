@@ -1,4 +1,4 @@
-# ADR-0075: One merge walk merges another tab's save
+# ADR-0076: One merge walk merges another tab's save
 
 - **Status:** Accepted
 - **Date:** 2026-12-24
@@ -98,5 +98,16 @@ whose place is gone), #543 (sections that fail the final check) and #547
   merge took from the other tab counts as the Owner's change at the next
   merge (the X/Y/Z case). #547 fixes it.
 - The Node times of one merge at 50 and 100 Undo steps are reported in the
-  first pull request. They are not a gate. `content-merge-timing.test.ts`
-  makes them when `MERGE_TIMING=1` is set.
+  first pull request. They are not a gate, and the file has no assert on
+  time. `apps/reference-site/src/content-merge-timing.test.ts` makes them
+  only when the environment variable `MERGE_TIMING` is `1`; every normal run
+  skips it. To make the numbers again:
+
+  ```sh
+  MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
+  ```
+- The walk has its own copy of the filter that keeps only the site's
+  languages in a section's hidden languages. The other copy is
+  `withSiteHiddenLanguages` in `apps/reference-site/src/content-editor-recovery.ts`.
+  Two copies of one rule can drift apart, so a later pull request moves the
+  filter to one shared function that both places call.

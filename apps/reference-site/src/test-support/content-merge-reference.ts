@@ -1,9 +1,5 @@
 /**
- * The merge of another tab's save as it was before the content merge walk
- * (`mergeContent` in `@humber-foundry/site-definition`), kept without a
- * change as the reference for the old/new comparison
- * (`content-merge-comparison.test.ts`). Only tests import this file. It is
- * removed when the walk has its last new rule.
+ * Today's merge, kept as the reference for the comparison test until the last PR of the merge walk removes it.
  */
 import {
   applyEditableSiteFieldStep,
@@ -1085,10 +1081,6 @@ function writeLocalValue(
   return write(withIncoming) ?? withIncoming;
 }
 
-/**
- * The reducer's `externalRevision` case as it was before the walk, without
- * a change.
- */
 export function referenceExternalRevision(
   state: ContentEditorState,
   action: Extract<ContentEditorAction, Readonly<{ type: "externalRevision" }>>,
@@ -1172,9 +1164,3 @@ export function referenceExternalRevision(
         },
       };
 }
-
-/** `concurrentConflicts` as it was before the walk. */
-export const referenceConcurrentConflicts = concurrentConflicts;
-
-/** `mergeSectionLanguagesForTest` as it was before the walk. */
-export const referenceMergeSectionLanguages = mergeSectionLanguagesForTest;

@@ -1,16 +1,12 @@
 import {
   applyEditableSiteFieldStep,
   breaksFinalCheck,
-  contentMergeConflicts,
+  contentMergeConflicts, mergeContent, mergeContentStep, mergeHiddenLanguages,
   languageName,
   listEditableSiteFields,
-  mergeContent,
-  mergeContentStep,
-  mergeHiddenLanguages,
   pageCompositionSlotId,
   updateEditableSiteField,
-  type ContentMergeConflicts,
-  type ContentMergeDrafts,
+  type ContentMergeConflicts, type ContentMergeDrafts,
   type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
@@ -29,7 +25,7 @@ function applyFieldEdit(definition: SiteDefinition, edit: SiteDefinitionEdit) {
 
 /**
  * The drafts of one merge of a revision saved elsewhere, for the content
- * merge walk (ADR-0075). `state.workingDefinition` is this tab's draft, or
+ * merge walk (ADR-0076). `state.workingDefinition` is this tab's draft, or
  * an Undo or Redo step in its place.
  */
 function mergeDrafts(

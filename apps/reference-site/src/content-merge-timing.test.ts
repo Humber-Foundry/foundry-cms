@@ -19,7 +19,7 @@ import {
 import { referenceExternalRevision } from "./test-support/content-merge-reference";
 
 /**
- * The Node measurement of one merge of another tab's save (ADR-0075). It is
+ * The Node measurement of one merge of another tab's save (ADR-0076). It is
  * a report, not a gate, so it runs only with `MERGE_TIMING=1`:
  *
  *     MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
