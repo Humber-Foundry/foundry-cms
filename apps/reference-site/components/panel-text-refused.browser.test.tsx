@@ -21,10 +21,13 @@ import {
 } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
+  backButton,
+  backWhileFocused,
   editorStatus,
   fakeRevisionsRoute,
   fieldText,
   mount,
+  pageFieldList,
   savesOfPathDetails,
   savesOfPathSince,
   savesOfPathSoFar,
@@ -1180,6 +1183,64 @@ describe.each([
       await savesOfPathSince(editor.host, route, language, mark, proofAttribution, invitationNote),
     ).toBe(0);
     expect(await recoveryHoldsBlank(workspaceId, proofAttribution)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says in the status line which field did not save what when the back action runs while the field has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_refused");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    const field = await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    await backWhileFocused(editor.host, field);
+    expect(panelField(editor.host, invitationTitle)).toBeNull();
+    const message = inStatusLine("Title", "", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expect(statusLine(editor.host).filter((text) => text.includes(message))).toHaveLength(1);
+    expect(announcements(message)).toHaveLength(1);
+    expectNoReload(editor.host);
+    expect(await savesOfPathSince(editor.host, route, language, mark, invitationTitle)).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("names the field and quotes the text in the status line when the Owner leaves a refused text of only spaces with the back button", async () => {
+    const { route, editor, workspaceId } = await open("back_refused_spaces");
+    await selectProof(editor.host);
+    const mark = route.bodies().length;
+    await clickInto(editor.host, proofAttribution);
+    await emptyText();
+    await userEvent.keyboard("  ");
+    await expectMessage(editor.host, proofAttribution, whileTyping(blankText));
+
+    const back = backButton(editor.host);
+    expect(back).not.toBeNull();
+    await userEvent.click(back!);
+    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    const message = inStatusLine("Attribution", "  ", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    expectNoReload(editor.host);
+    expect(await savesOfPathSince(editor.host, route, language, mark, proofAttribution)).toBe(0);
+    expect(await recoveryHoldsBlank(workspaceId, proofAttribution)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves a valid side-panel text once when the back action runs while the field has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_valid");
+    await selectInvitation(editor.host);
+    const mark = route.bodies().length;
+    const field = await clickInto(editor.host, invitationTitle);
+    const typed = `${field.value}!`;
+    await userEvent.keyboard("!");
+    expect(field.value).toBe(typed);
+
+    await backWhileFocused(editor.host, field);
+    expect(await savesOfPathSince(editor.host, route, language, mark, invitationTitle)).toBe(1);
+    expect(fieldText(route.stored(), invitationTitle, language)).toBe(typed);
+    expect(editor.host.querySelector("[data-panel-not-saved]")).toBeNull();
+    expect(statusLine(editor.host).some((text) => text.includes("Not saved"))).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
 
