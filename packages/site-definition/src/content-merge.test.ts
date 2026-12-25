@@ -813,12 +813,45 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
     it("keeps this tab's changed list in its section on the other page", () => {
       const merged = merge(withoutNote(twoPages, note1));
 
-      expect(merged.conflicts.hasConflict, "the conflict named today stays").toBe(true);
+      expect(merged.conflicts.hasConflict, "the list is a conflict").toBe(true);
       expect(pagesWithStory(merged.definition), "the story is on page B once").toEqual([pageB]);
       expect(
         (storyOnB(merged.definition).notes as Notes).map(({ id }) => id),
         "this tab's list",
       ).toEqual([note2, note3]);
+      expect(
+        isSiteDefinitionWithPageComponents(merged.definition, storyRegistry),
+        "the merged draft passes the final check",
+      ).toBe(true);
+    });
+
+    // This tab's own section takes the place of the other tab's, so the
+    // other tab's title would go without a word: the list is a conflict.
+    it("names this tab's list a conflict when the other tab also changed the moved section", () => {
+      const movedAndTitled = {
+        ...moved,
+        pages: moved.pages.map((page) =>
+          page.id !== pageB
+            ? page
+            : {
+                ...page,
+                sections: page.sections.map((section) =>
+                  section.id === storyId && section.type === "registered"
+                    ? { ...section, props: { ...section.props, title: "Their title" } }
+                    : section,
+                ),
+              },
+        ),
+      } as SiteDefinition;
+      const merged = mergeContent({
+        base: twoPages,
+        working: withoutNote(twoPages, note1),
+        incoming: movedAndTitled,
+        registry: storyRegistry,
+      });
+
+      expect(merged.conflicts.hasConflict, "the list is a conflict").toBe(true);
+      expect(pagesWithStory(merged.definition), "the story is on page B once").toEqual([pageB]);
       expect(
         isSiteDefinitionWithPageComponents(merged.definition, storyRegistry),
         "the merged draft passes the final check",
