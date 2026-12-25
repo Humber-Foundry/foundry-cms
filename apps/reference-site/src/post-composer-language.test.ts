@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  createSerializedRichTextDocument,
   referenceSiteDefinition,
   type BlogPost,
   type SiteDefinition,
@@ -11,6 +12,7 @@ import {
 import {
   postLanguageView,
   postTextPath,
+  postTextRefusals,
   withComposerPost,
   writePostText,
 } from "./post-composer-language";
@@ -77,5 +79,58 @@ describe("the post composer's language view (#398)", () => {
     expect(postLanguageView(next, postId, "fr").texts.body).toContain(
       "Ce que les marées nous ont appris.",
     );
+  });
+});
+
+describe("the texts the composer refuses on Save (#521)", () => {
+  const blank = "Enter at least one visible character.";
+  const tooManyKeywords = "Use at most 12 keywords, separated by commas.";
+  const body = (children: unknown[]) =>
+    createSerializedRichTextDocument(
+      JSON.stringify({ version: "1.0.0", type: "document", children }),
+    );
+  const words = body([{ type: "paragraph", children: [{ type: "text", text: "Low water", marks: [] }] }]);
+  const emptyParagraph = body([{ type: "paragraph", children: [] }]);
+  const onlyPicture = body([{ type: "image", src: "/api/media/asset_tide", alt: "A boat" }]);
+  const thirteen = Array.from({ length: 13 }, (_, index) => `k${index + 1}`).join(", ");
+
+  it("accepts a title, a body with words and twelve keywords", () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => `k${index + 1}`).join(", ");
+    expect(
+      postTextRefusals([
+        { language: "en", texts: { title: "Tide notes", body: words, seoKeywords: twelve } },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("refuses a blank title, a blank body and a picture with no words", () => {
+    expect(
+      postTextRefusals([
+        { language: "en", texts: { title: "   ", body: emptyParagraph } },
+        { language: "fr", texts: { body: onlyPicture } },
+      ]),
+    ).toEqual([
+      { language: "en", key: "title", reason: blank },
+      { language: "en", key: "body", reason: blank },
+      { language: "fr", key: "body", reason: blank },
+    ]);
+  });
+
+  it("gives the languages in the order asked, and each language's texts in the form's order", () => {
+    expect(
+      postTextRefusals([
+        { language: "fr", texts: { seoKeywords: thirteen, body: emptyParagraph } },
+        { language: "en", texts: { seoKeywords: thirteen, title: "" } },
+      ]),
+    ).toEqual([
+      { language: "fr", key: "body", reason: blank },
+      { language: "fr", key: "seoKeywords", reason: tooManyKeywords },
+      { language: "en", key: "title", reason: blank },
+      { language: "en", key: "seoKeywords", reason: tooManyKeywords },
+    ]);
+  });
+
+  it("checks only the texts it is given", () => {
+    expect(postTextRefusals([{ language: "fr", texts: {} }])).toEqual([]);
   });
 });
