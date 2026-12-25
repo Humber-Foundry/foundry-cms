@@ -2859,11 +2859,19 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
   }
 
   const withoutServices = home.sections.filter(({ id }) => id !== "section_services");
+  // The navigation links to the services section, and a save refuses to remove a section that the navigation links to.
+  const siteWithoutServicesLink: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: {
+      ...referenceSiteDefinition.site,
+      navigation: referenceSiteDefinition.site.navigation.filter(({ id }) => id !== "nav_work"),
+    },
+  };
 
   /** An application whose workspace has revision 0 and a saved deletion of the services section. */
   async function afterSavedDeletion(store = createInMemoryContentRevisionStore()) {
     const application = createContentRevisionApplication({
-      siteDefinition: referenceSiteDefinition,
+      siteDefinition: siteWithoutServicesLink,
       store,
       ...applicationInputs,
     });
