@@ -425,7 +425,8 @@ describe("other props of a section changed before a reload (#576)", () => {
     // The Owner gives the first note the third paper. Its save waits.
     route.holdAnswers();
     const note = await openNote(first, 0);
-    await userEvent.selectOptions(note.querySelector("select")!, "yellow");
+    // The panel names each paper by its label. The stored value is "yellow".
+    await userEvent.selectOptions(note.querySelector("select")!, "Third paper");
     await waitFor(() => canvasNotes(first)[0]?.tone === "yellow", "the third paper on the canvas");
     await waitFor(() => route!.bodies().length > 0, "the held save");
 
