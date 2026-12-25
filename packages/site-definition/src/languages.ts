@@ -1,4 +1,5 @@
 import { assertBlogWordsValid } from "./blog-words";
+import { canonicalJson } from "./canonical-json";
 import type {
   BlogPost,
   PageSection,
@@ -60,28 +61,6 @@ export function isSectionShownInLanguage(
   language: string,
 ): boolean {
   return !(section.hiddenIn ?? []).includes(language);
-}
-
-/**
- * The same JSON text for the same value, whatever order its keys were
- * written in. Two values are the same text when this gives the same string.
- */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(",")}]`;
-  }
-  if (typeof value === "object" && value !== null) {
-    return `{${Object.keys(value)
-      .sort()
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${canonicalJson(
-            (value as Record<string, unknown>)[key],
-          )}`,
-      )
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /**
