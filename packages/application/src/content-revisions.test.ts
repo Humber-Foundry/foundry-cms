@@ -2997,7 +2997,7 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
 
   // A guard: refused before and after #548. The variant is still checked against the component's values.
   it("refuses the section again with a variant the component does not have", async () => {
-    const result = await saveRestored({ ...services, variant: "grid" } as PageSection, [], "save-548-variant-unknown");
+    const result = await saveRestored({ ...services, variant: "grid" } as unknown as PageSection, [], "save-548-variant-unknown");
 
     expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
   });
