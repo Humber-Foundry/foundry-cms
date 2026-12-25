@@ -199,9 +199,28 @@ function basisRefusal(
 }
 
 /**
+ * Whether `path` is the web address of a page or a blog post (#557). A basis
+ * of a web address is never served as an address, so the rules that compare
+ * an address with the rest of the site do not apply to it: another page or
+ * post at the same address, the blog's word and a language tag. Such a
+ * basis meets the field's own rules only (`basisRefusal`). These are every
+ * limit the schema puts on the address: its length, its form and the
+ * reserved words (`pageSlugValueRefusal`, and `postSlugPattern` in
+ * `textRefusal`). A page address is trimmed before both checks, so the
+ * field's own rules read the same text that the schema reads.
+ */
+function isWebAddressPath(definition: SiteDefinition, path: string): boolean {
+  return (
+    definition.pages.some(({ id }) => path === `${id}.slug`) ||
+    definition.blog.posts.some(({ id }) => path === `${id}.slug`)
+  );
+}
+
+/**
  * `definition` with the basis of each translation edit in `edits` written
  * as that translation's text. The final schema check reads this copy too,
- * so a basis meets every limit the field's text meets (#300).
+ * so a basis meets every limit the field's text meets (#300). The basis of
+ * a web address is not written (`isWebAddressPath`, #557).
  */
 function withBasesAsTexts(
   definition: SiteDefinition,
@@ -212,7 +231,8 @@ function withBasesAsTexts(
     if (
       !isTranslationEdit(definition, edit) ||
       !carriesBasis(edit) ||
-      edit.basis === null
+      edit.basis === null ||
+      isWebAddressPath(definition, edit.path)
     ) {
       return checked;
     }
@@ -261,7 +281,9 @@ function carriesBasis(
  * upgrade, restore or recovery reads it (#300, #391). The basis must pass
  * the checks the field makes on its own text (`basisRefusal`), and the
  * definition must still pass `isDefinition` with the basis written as the
- * translation's text, so every limit of the schema applies too.
+ * translation's text, so every limit of the schema applies too. The basis
+ * of a web address meets the field's own rules only (`isWebAddressPath`,
+ * #557).
  */
 export function translationBasisRefusal(
   definition: SiteDefinition,
@@ -288,6 +310,7 @@ export function translationBasisRefusal(
   } as SiteDefinitionEdit;
   const refusal = basisRefusal(definition, edit, binding);
   if (refusal !== null) return refusal;
+  if (isWebAddressPath(definition, path)) return null;
   const check = isDefinition ?? definitionCheck(pageComponents);
   return check(withBasesAsTexts(definition, [edit], pageComponents))
     ? null
@@ -306,7 +329,8 @@ function definitionCheck(
  * The save's final check of a whole draft (#525): the draft itself, and the
  * copy with each translation basis that `edits` carry written as the
  * translation's text (`withBasesAsTexts`). The copy is the draft itself
- * when no edit carries a basis, and is then not checked twice.
+ * when no edit carries a basis other than that of a web address, and is
+ * then not checked twice.
  * `applySiteDefinitionEdits` and the field check both call it, so they
  * judge a draft by the same rules.
  */
@@ -387,10 +411,13 @@ export function withoutRefusedTranslationBases(
   const stored = storedTranslationBases(definition);
   if (stored.length === 0) return definition;
   // One check of a copy with every basis written as its text. It passes for
-  // a site with no refused basis, which is the usual case.
+  // a site with no refused basis, which is the usual case. The basis of a
+  // web address meets the field's own rules only (#557), so it is not
+  // written.
   let allBases = definition;
   try {
     for (const { language, path, translation } of stored) {
+      if (isWebAddressPath(definition, path)) continue;
       allBases = setTranslationEntry(
         allBases,
         language,
