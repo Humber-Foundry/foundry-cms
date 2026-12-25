@@ -22,6 +22,7 @@ import {
   pageFieldPath,
   serializeRichTextDocument,
   toPageCompositionIdentity,
+  withSiteHiddenLanguages,
   type PageSection,
   type SerializedRichTextDocument,
   type SiteDefinition,
@@ -674,23 +675,6 @@ function languagesOf(section: object): Readonly<{ hiddenIn?: string[] }> {
     (language): language is string => typeof language === "string",
   );
   return languages.length === 0 ? {} : { hiddenIn: languages };
-}
-
-/**
- * `section` with only the hidden languages `available` holds. Another tab
- * can remove a language from the site (#376), and a section may not be
- * hidden in a language the site does not have. An empty list is taken out.
- */
-export function withSiteHiddenLanguages<Section extends object>(
-  section: Section,
-  available: ReadonlyArray<string>,
-): Section {
-  if (!("hiddenIn" in section)) return section;
-  const { hiddenIn: _listed, ...rest } = section as Section & { hiddenIn?: unknown };
-  const kept = (languagesOf(section).hiddenIn ?? []).filter((language) =>
-    available.includes(language),
-  );
-  return (kept.length === 0 ? rest : { ...rest, hiddenIn: kept }) as Section;
 }
 
 /**

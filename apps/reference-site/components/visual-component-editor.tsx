@@ -1291,7 +1291,9 @@ function SelectedSectionActions({
   ) {
     return (
       <p className="section-actions-hint">
-        Select a section in the page to edit or move it.
+        {content.length === 0
+          ? "This page has no sections yet. Add one to start."
+          : "Select a section in the page to edit or move it."}
       </p>
     );
   }
@@ -1513,6 +1515,33 @@ function SectionLanguageFrame({
         </button>
       </p>
       <div className="section-hidden-body">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * The page in the canvas. On an empty page it also says so, with a button
+ * that opens the "Add section" menu (#555). The sentence and the button are
+ * outside the canvas frame, so they are never in the draft, the preview or
+ * the public page. They go away with the first section, and come back after
+ * an Undo to an empty page.
+ */
+function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSection(): void }) {
+  const empty = useVisualPuck((state) => state.appState.data.content.length === 0);
+  return (
+    <div
+      className="editor-canvas"
+      aria-label={empty ? "Your page. It has no sections yet." : "Your page — click a section to edit it"}
+    >
+      {empty ? (
+        <div className="editor-empty-page">
+          <p>This page has no sections yet.</p>
+          <button type="button" className="dash-button dash-button-plain" disabled={disabled} onClick={onAddSection}>
+            Add section
+          </button>
+        </div>
+      ) : null}
+      <Puck.Preview />
     </div>
   );
 }
@@ -2371,6 +2400,16 @@ function EndHighlightOnAction({ doc }: { doc: Document }) {
 }
 
 /**
+ * The sheet's Done button, or `null` when the side panel is not the phone
+ * sheet. Done is laid out only in the sheet. A closed sheet is hidden with
+ * `visibility`, so Done stays laid out; a docked panel does not draw it.
+ */
+function laidOutSheetDone(panel: HTMLElement | null): HTMLElement | null {
+  const done = panel?.querySelector<HTMLElement>(".editor-side-done") ?? null;
+  return done === null || done.offsetParent === null ? null : done;
+}
+
+/**
  * Inside each canvas document: ends the mark on the owner's action, and
  * marks the text on the canvas. A canvas text is an `InlineText`, which
  * carries its field path, so one rule finds it. On the canvas the mark is
@@ -2693,10 +2732,11 @@ export function VisualComponentEditor({
     setOwnPanelOpen(open);
     panelChangeRef.current?.(open);
   }, []);
-  // The control that opens this sheet lives in the editor menu, and opening the
-  // sheet closes that menu. Focus would otherwise stay on a button that has
-  // just slid off screen, leaving a keyboard or screen-reader user tabbing
-  // through the page from a place they cannot see. Move it into the sheet.
+  // Two controls open this sheet: "Page options" in the editor menu, which
+  // closes that menu, and the canvas's "Add section" on an empty page. Focus
+  // would otherwise stay on a control the sheet now covers, leaving a
+  // keyboard or screen-reader user tabbing through the page from a place they
+  // cannot see. Move it into the sheet.
   const panelRef = useRef<HTMLElement | null>(null);
   // The way back to the page field list (#512).
   const focusPageSettingsOnShow = useRef(false);
@@ -2706,16 +2746,29 @@ export function VisualComponentEditor({
     () => ({ focusOnShow: focusPageSettingsOnShow, locked: lockedForBack }),
     [],
   );
+  // True when the canvas's "Add section" opened the sheet. The sheet then
+  // starts at the add menu. It is false again when the sheet closes.
+  const sheetFromCanvas = useRef(false);
   useEffect(() => {
-    if (!panelOpen) return;
+    if (!panelOpen) {
+      sheetFromCanvas.current = false;
+      return;
+    }
     const panel = panelRef.current;
-    if (panel === null) return;
-    // Done exists only in the phone sheet, so its being laid out is the test
-    // for "this is a sheet". A docked panel on a wide screen never took focus
-    // and should not start.
-    const done = panel.querySelector<HTMLElement>(".editor-side-done");
-    if (done === null || done.offsetParent === null) return;
-    done.focus({ preventScroll: true });
+    // A docked panel on a wide screen never took focus and should not start.
+    const done = laidOutSheetDone(panel);
+    if (panel === null || done === null) return;
+    // Any other way in starts at Done with the add menu closed. The menu can
+    // be open from before: opened by hand, or opened on a wider screen.
+    const menu = panel.querySelector<HTMLDetailsElement>(".add-section-menu");
+    if (!sheetFromCanvas.current && menu !== null) menu.open = false;
+    const kind = '[role="group"] button:not(:disabled)';
+    const firstKind = sheetFromCanvas.current ? (menu?.querySelector<HTMLElement>(kind) ?? null) : null;
+    // The menu is at the foot of the sheet, below its visible part, so the
+    // focus on the first kind scrolls the sheet to it. Done stays in its
+    // sticky bar.
+    if (firstKind !== null) firstKind.focus();
+    else done.focus({ preventScroll: true });
   }, [panelOpen]);
   const active = useRef(true);
 
@@ -2866,12 +2919,22 @@ export function VisualComponentEditor({
             {/* The page is the editing surface: the live preview dominates,
               * and everything about the selected section sits beside it. */}
             <div className="editor-workbench">
-              <div
-                className="editor-canvas"
-                aria-label="Your page — click a section to edit it"
-              >
-                <Puck.Preview />
-              </div>
+              <EditorCanvas
+                disabled={disabled}
+                onAddSection={() => {
+                  // On a phone the menu is in the panel sheet, so the sheet
+                  // opens first, at the menu. Elsewhere the panel is docked.
+                  sheetFromCanvas.current = laidOutSheetDone(panelRef.current) !== null;
+                  if (sheetFromCanvas.current) setPanelOpen(true);
+                  const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
+                  if (menu === null || menu === undefined) return;
+                  menu.open = true;
+                  // A keyboard user goes on from the first kind of section,
+                  // and the focus scrolls the menu into view. On a phone the
+                  // opened sheet puts the focus there again.
+                  menu.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
+                }}
+              />
               {/* Phone only: taps the dimmed area to close the panel sheet. */}
               <div
                 className="editor-side-scrim"
