@@ -634,10 +634,15 @@ export function savesOfPathSoFar(
   ).length;
 }
 
-export async function enterEditMode(host: HTMLElement): Promise<void> {
-  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+/** The Edit button of the mode toggle. */
+export function editButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
     (button) => button.textContent === "Edit",
   );
+}
+
+export async function enterEditMode(host: HTMLElement): Promise<void> {
+  const edit = editButton(host);
   expect(edit).toBeDefined();
   await userEvent.click(edit!);
 }

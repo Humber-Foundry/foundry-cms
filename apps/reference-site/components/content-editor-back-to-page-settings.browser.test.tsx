@@ -15,6 +15,7 @@ import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   backButton,
+  editButton,
   editorStatus,
   enterEditMode,
   fakeRevisionsRoute,
@@ -339,9 +340,7 @@ async function open(
     // At 390×844 the Edit button is outside the viewport, on main too, so a
     // real click cannot reach it. The script clicks it, as the phone tests
     // in panel-text-refused do.
-    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
-      (button) => button.textContent === "Edit",
-    );
+    const edit = editButton(editor.host);
     expect(edit, "the Edit button").toBeDefined();
     edit!.click();
   } else {
@@ -667,8 +666,10 @@ describe("the way back to the page field list on a desktop (#512)", () => {
   it("shows \"+ Add section\" with nothing over it at the foot of the side panel, for a long section and a short one", async () => {
     const { editor, workspaceId } = await open("add_section_foot");
     const panel = sidePanel(editor.host);
-    const summary = () =>
-      editor.host.querySelector<HTMLElement>(".editor-side details.add-section-menu summary")!;
+    const menu = editor.host.querySelector<HTMLElement>(".editor-side details.add-section-menu");
+    expect(menu, "the Add section menu").not.toBeNull();
+    const summary = menu!.querySelector<HTMLElement>("summary");
+    expect(summary, "the + Add section control").not.toBeNull();
 
     // A long section: the side panel scrolls to its foot.
     await selectSectionByClick(editor.host, storyId, storyImageAlt);
@@ -678,24 +679,23 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     panel.scrollTo({ top: panel.scrollHeight, behavior: "instant" });
     expect(panel.scrollTop, "the side panel scrolled to its foot").toBeGreaterThan(0);
     const panelBox = panel.getBoundingClientRect();
-    const box = summary().getBoundingClientRect();
+    const box = summary!.getBoundingClientRect();
     expect(box.top, "the top of + Add section, inside the side panel").toBeGreaterThanOrEqual(panelBox.top);
     expect(box.bottom, "the foot of + Add section, inside the side panel").toBeLessThanOrEqual(
       panelBox.bottom,
     );
-    expectNotCovered(summary(), "+ Add section after a long section");
+    expectNotCovered(summary!, "+ Add section after a long section");
 
     // A short section: nothing to scroll, and the menu stays at the foot.
     await selectSectionByClick(editor.host, proofId, proofAttribution);
     expect(panel.scrollHeight, "a short section's side panel, with nothing to scroll").toBe(
       panel.clientHeight,
     );
-    const menu = editor.host.querySelector<HTMLElement>(".editor-side details.add-section-menu")!;
     expect(
-      Math.abs(panel.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom),
+      Math.abs(panel.getBoundingClientRect().bottom - menu!.getBoundingClientRect().bottom),
       "the distance from + Add section to the foot of the side panel",
     ).toBeLessThanOrEqual(1);
-    expectNotCovered(summary(), "+ Add section after a short section");
+    expectNotCovered(summary!, "+ Add section after a short section");
     await clearContentEditorOutbox(workspaceId);
   });
 
