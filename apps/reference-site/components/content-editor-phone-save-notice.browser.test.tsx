@@ -31,7 +31,7 @@ import "@puckeditor/core/no-external.css";
  *   while the panel sheet is closed, under Done while it is open. The
  *   notice carries the button for its case.
  * - After a save that works, the notice is gone.
- * - "Saving…" and "Saved" stay in the Menu sheet.
+ * - "Saving…" and "Saved" stay in the Menu sheet while no notice is on screen.
  * - The notice takes its own room. When it comes, the canvas text with the
  *   caret stays where it is on the screen, and typing goes on in it. A line
  *   with the caret at the top of the page stays in view under the notice.
@@ -248,7 +248,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
 
     route.release();
     await waitFor(() => editorStatus(host) === "saved", "the save that works");
-    expect(seen(host, refusedSentence)).toBeUndefined();
+    expect(seen(host, refusedSentence), "the sentence after the save works").toBeUndefined();
     for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
