@@ -1942,6 +1942,35 @@ describe("the props of a registered section after a reload (#576)", () => {
     ).not.toBe(comparableRecoveryValue(listPart([space, words])));
   });
 
+  it("compares a list whole when its ids are repeated or badly formed, so a changed note text is put back", () => {
+    // The merge reads no text inside such a list, so only the whole list
+    // can carry the Owner's changed note text.
+    for (const [name, ids] of [
+      ["repeated ids", ["note_twice", "note_twice"]],
+      ["badly formed ids", ["Note-A", "Note-B"]],
+    ] as const) {
+      const notes = ids.map((id, at) => ({ id, body: `Note ${at}`, tone: "green" }));
+      const destination = withStory(story(startPhoto, notes));
+      const owner = [{ ...notes[0]!, body: "The Owner's words" }, notes[1]!];
+      const { recovered } = recover(
+        [
+          {
+            path: notesPath,
+            value: JSON.stringify(owner),
+            baseValue: JSON.stringify(notes),
+            part: true,
+          } as StaleRecoveryEdit,
+        ],
+        destination,
+      );
+
+      expect(
+        recovered.filter(isPart).map(({ value }) => value),
+        `the changed note text is put back, with ${name}`,
+      ).toEqual([JSON.stringify(owner)]);
+    }
+  });
+
   it("puts a new note in place before its text is compared", () => {
     const typed = "A note typed by the Owner";
     const owner = withStory(
