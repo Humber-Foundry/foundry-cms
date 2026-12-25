@@ -152,6 +152,7 @@ function faultSentences(
     pageComponents.components[pageComponents.keyFor(section)];
   const propsKey = `${section.id}.props`;
   let keysNamed = false;
+  let missingKeys: string[] = [];
   if (
     registration !== undefined &&
     section.type === "registered" &&
@@ -160,17 +161,21 @@ function faultSentences(
     const stored = Object.keys(section.props);
     const registered = Object.keys(registration.fields);
     const extra = stored.filter((key) => !registered.includes(key));
-    const missing = registered.filter((key) => !stored.includes(key));
+    missingKeys = registered.filter((key) => !stored.includes(key));
     if (extra.length > 0) {
       sentences.push(`Fields that are not registered: ${extra.join(", ")}.`);
     }
-    if (missing.length > 0) {
-      sentences.push(`Registered fields that are missing: ${missing.join(", ")}.`);
+    if (missingKeys.length > 0) {
+      sentences.push(`Registered fields that are missing: ${missingKeys.join(", ")}.`);
     }
-    keysNamed = extra.length > 0 || missing.length > 0;
+    keysNamed = extra.length > 0 || missingKeys.length > 0;
   }
+  const missingPaths = new Set(missingKeys.map((key) => `${propsKey}.${key}`));
   for (const [path, message] of Object.entries(errors)) {
     if (keysNamed && path === propsKey) continue;
+    // A missing field is named above. The check's own sentence for it
+    // ("Enter at least one visible character.") reads as if it were blank.
+    if (missingPaths.has(path)) continue;
     const inSection = path.startsWith(`${section.id}.`)
       ? path.slice(section.id.length + 1)
       : path;

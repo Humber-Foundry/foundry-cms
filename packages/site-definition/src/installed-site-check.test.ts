@@ -80,7 +80,7 @@ describe("the build message for a component change (#546)", () => {
 
   it("names a registered field the section does not hold", () => {
     expect(loadError(siteWithCards(withoutKey("summary")))).toBe(
-      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. Registered fields that are missing: summary. props.summary: Enter at least one visible character. ${fix}`,
+      `installed_site_definition_invalid: Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. Registered fields that are missing: summary. ${fix}`,
     );
   });
 

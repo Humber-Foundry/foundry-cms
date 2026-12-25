@@ -89,13 +89,21 @@ drafts and in earlier revisions. Nothing rewrites them.
   change.
 - **Remove a field:** take its key, and its translations, out of
   `published-site.json` in the same change. This is not a delete. The old text
-  stays in earlier draft revisions, in other drafts that are not saved
-  again, in the published files of earlier publications in Git history, on
-  the public site until the next publication, and in a browser's unsaved
-  edits.
+  stays in these places:
+  - earlier draft revisions, which MCP readers can read;
+  - other drafts, including the draft from before the deploy, until they are
+    saved again;
+  - `published-site.json` in every earlier publication commit and in the Git
+    history. A restore of an earlier publication reads that file;
+  - the public site, until the next publication;
+  - the browser's recovery record, if the Owner edited that field before the
+    deploy.
 - **Make a rule stricter** (a shorter choice list, a list size, a stricter
   control): correct each stored value that the new rule refuses.
 - **Drafts:** a deploy makes every stored draft out of date, so the Owner
   starts a fresh draft from the published site. An old draft still opens.
-  In the editor, a section that fails its check shows a placeholder, and the
-  rest of the page still works.
+  In browse mode, a section that fails its check shows a placeholder, and the
+  rest of the page still works. In Edit mode, the canvas draws the section
+  from the registered fields only: a removed field's value is not shown, and
+  an added field shows its `defaultValue`. An edit on the canvas can then
+  write the section back without the removed field.
