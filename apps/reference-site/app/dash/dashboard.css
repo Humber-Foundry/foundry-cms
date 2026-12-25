@@ -4100,8 +4100,6 @@ button.check-translation-mark[aria-expanded="true"] {
     background: #b8860b;
   }
 
-  .editor-mobile-menu-status[data-status="conflict"],
-  .editor-mobile-menu-status[data-status="stale"],
   .editor-mobile-menu-status[data-needs-owner] {
     background: var(--dash-warn-ink);
   }

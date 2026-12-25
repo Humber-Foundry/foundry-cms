@@ -43,6 +43,8 @@ const conflictSentence =
   "This draft changed somewhere else — maybe in another tab. Reload the latest before continuing.";
 const staleSentence =
   "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
+// The Menu sheet's sentence for a conflict that came with another tab's save.
+const externalConflictSentence = "Text you have not saved was changed elsewhere.";
 const failedSentence =
   "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
 const homeId = homePage(installedSiteDefinition).id;
@@ -126,16 +128,17 @@ function answerNextSave(answer: () => Promise<Response>): void {
 const refusal = () => Promise.resolve(Response.json({ fields: { [homeTitle]: "Too long." } }, { status: 422 }));
 
 /** Mounts the home page in Edit mode, with Menu and the panel sheet closed. */
-async function editHome(workspaceId: string): Promise<{ host: HTMLElement; route: FakeRevisionsRoute }> {
+async function editHome(workspaceId: string) {
   await clearContentEditorOutbox(workspaceId);
   const route = fakeRevisionsRoute(installedSiteDefinition);
-  const { host } = mount(workspaceId, installedSiteDefinition, "en", homeId);
+  const editor = mount(workspaceId, installedSiteDefinition, "en", homeId);
+  const { host } = editor;
   await userEvent.click(one(host, ".editor-mobile-menu"));
   await waitFor(() => onScreen(one(host, ".mode-toggle")), "Edit on screen");
   await enterEditMode(host);
   await waitFor(() => canvasOf(host).querySelector("[data-inline-edit]") !== null, "the canvas");
   await menuClosed(host);
-  return { host, route };
+  return { host, route, editor };
 }
 
 // Menu's sheet slides up for 0.18 s when it closes; this waits for the end.
@@ -264,6 +267,30 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
 
     expect(seen(host, sentence), "the sentence is on screen").toBeDefined();
     expect(seenButton(host, button), "its button is on screen").toBeDefined();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows a conflict that came with another tab's save, with Reload latest, while Menu is closed", async () => {
+    const workspaceId = "workspace_phone_notice_external_conflict";
+    const { host, route, editor } = await editHome(workspaceId);
+    // The Owner's text is on its way to the route, not saved yet.
+    route.holdAnswers();
+    await typeOnCanvas(host, "section_hero.title", "The Owner's title");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+
+    // Another tab saves the same text.
+    const elsewhere = withFieldText(route.stored(), "section_hero.title", "en", "Another tab's title");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => editorStatus(host) === "conflict", "the conflict");
+    await menuClosed(host);
+
+    expect(seen(host, externalConflictSentence), "the sentence is on screen").toBeDefined();
+    expect(seenButton(host, "Reload latest"), "Reload latest is on screen").toBeDefined();
+
+    // The held save was sent from the revision before the other tab's
+    // save, so its answer is late and only ends "saving" (#456).
+    route.refuseNextWithConflict();
+    route.release();
     await clearContentEditorOutbox(workspaceId);
   });
 

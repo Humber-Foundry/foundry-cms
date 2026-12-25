@@ -2782,13 +2782,20 @@ export function ContentEditor({
     </p>
   ));
 
+  const staleNote =
+    "This draft was made against an older version of the site. Start a fresh workspace to keep editing; these edits stay preserved.";
+  // The Owner must act: a save the message says was refused or failed, or a
+  // conflict or a stale draft, also one that came with another tab's save
+  // and has no message of its own (#550).
+  const ownerMustAct = shownMessage.needsOwner || state.status === "conflict" || state.status === "stale";
   // On a phone the Menu sheet is closed most of the time. So what needs the
   // Owner is also on the screen, with its button: above the page, in the
-  // panel sheet, or first in Browse (#550). It is not a live region: the
-  // status line in the Menu sheet reads each message once.
-  const ownerNotice = onPhone && (shownMessage.needsOwner || refusalsOffScreen.length > 0) ? (
+  // panel sheet, or first in Browse (#550). Its sentence is the message, or
+  // with no message, the Menu sheet's sentence for the state. It is not a
+  // live region: the status line in the Menu sheet reads each message once.
+  const ownerNotice = onPhone && (ownerMustAct || refusalsOffScreen.length > 0) ? (
     <>
-      {shownMessage.needsOwner ? <p>{message}</p> : null}
+      {ownerMustAct ? <p>{message || (state.status === "stale" ? staleNote : publicationNote)}</p> : null}
       {refusalsOffScreen.map((entry) => <p key={entry.key}>{refusalSentence(entry)}</p>)}
       {ownerButtons}
     </>
@@ -2808,10 +2815,7 @@ export function ContentEditor({
         {refusalsNode}
         {technicalDetails}
         {state.status === "stale" ? (
-          <p className="editor-message">
-            This draft was made against an older version of the site. Start a
-            fresh workspace to keep editing; these edits stay preserved.
-          </p>
+          <p className="editor-message">{staleNote}</p>
         ) : publicationNote !== "" ? (
           <p className="editor-publication-note">{publicationNote}</p>
         ) : null}
@@ -3260,7 +3264,7 @@ export function ContentEditor({
         <span
           className="editor-mobile-menu-status"
           data-status={state.status}
-          data-needs-owner={shownMessage.needsOwner ? "" : undefined}
+          data-needs-owner={ownerMustAct ? "" : undefined}
           aria-hidden="true"
         />
       </button>
@@ -3350,10 +3354,7 @@ export function ContentEditor({
           {refusalsNode}
           {technicalDetails}
           {state.status === "stale" ? (
-            <p className="editor-message">
-              This draft was made against an older version of the site. Start a
-              fresh workspace to keep editing; these edits stay preserved.
-            </p>
+            <p className="editor-message">{staleNote}</p>
           ) : (
             <p className="editor-publication-note">{publicationNote}</p>
           )}
