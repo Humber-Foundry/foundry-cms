@@ -658,7 +658,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
   });
 
   it("does not let Undo remove a saved new section that the other tab hid in Spanish", () => {
-    // Codex finding 1 on #339: the undo step comes from before the section
+    // A #339 case: the undo step comes from before the section
     // was added. Going back to it would remove the section and the other
     // tab's change with it, so the step is dropped, as a step that would
     // write over the other tab's change is (#431).
@@ -694,7 +694,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
   });
 
   it("drops the undo step without changing the draft or the Owner's unsent typing, and shows the notice", () => {
-    // The orchestrator's conditions on #431: the notice shows only when a
+    // The #431 conditions: the notice shows only when a
     // step was dropped, and a dropped step never changes the Owner's
     // current draft or unsent typing.
     const start = createContentEditorState({ definition: threeLanguages, revision: 1 });
@@ -769,7 +769,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
   });
 
   it("lets Redo move a section to another page with the other tab's Spanish hide", () => {
-    // Codex finding 2 on #339: the redo step moves the proof section from
+    // A #339 case: the redo step moves the proof section from
     // the home page to the second page. The other tab hides it in Spanish
     // on the home page. The section is found by its id on the other page,
     // so the Spanish hide moves with it (#431).
@@ -938,7 +938,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
   });
 
   it("keeps the Spanish hide on the home page's copy and leaves the second page's copy when a section id repeats across pages", () => {
-    // Codex finding on 4c94e1ec: the home page and the second page both
+    // A #339 case: the home page and the second page both
     // hold "section_hero". This tab saved "Hide in French" on the home
     // page's copy; the second page's copy is shown in every language. The
     // other tab hides the home page's copy in Spanish.
@@ -1009,7 +1009,7 @@ describe("another tab's save that changes a section's languages (#339, Codex rou
   });
 
   it("does not let Undo remove a saved second copy of a section id that the other tab hid in Spanish", () => {
-    // Codex round 1 on #431, P1: the home page holds "section_hero". This
+    // A #431 case: the home page holds "section_hero". This
     // tab adds a copy with the same id to the second page and saves. The
     // undo step comes from before that copy existed. The other tab hides the
     // second page's copy in Spanish. The home page's copy is not the same

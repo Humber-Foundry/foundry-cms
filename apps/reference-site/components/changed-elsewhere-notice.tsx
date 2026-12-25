@@ -75,7 +75,7 @@ export const ChangedElsewhereNotice = forwardRef<
     /**
      * True while the text is locked. The button is then not on the page at
      * all, so it is not in the tab order and screen readers do not read it
-     * (#462, the orchestrator's ruling).
+     * (#462).
      */
     locked?: boolean;
   }

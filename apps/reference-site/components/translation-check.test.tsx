@@ -11,7 +11,7 @@ import {
 } from "./translation-check";
 
 /**
- * Codex round 1 on #300, finding 5: the old and the new default-language text
+ * A #300 case: the old and the new default-language text
  * carry the default language's tag, so a screen reader reads them in that
  * language. The labels stay in English, the dashboard's language.
  */

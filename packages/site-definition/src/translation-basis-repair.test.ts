@@ -126,7 +126,7 @@ describe("a stored definition where every basis is accepted (#391)", () => {
 });
 
 /**
- * Codex round 1 on #391, finding 2: the upgrade from an older schema runs the
+ * A #391 case: the upgrade from an older schema runs the
  * same repair. The stored definition is 1.7.0, so the projection to 1.8.0
  * runs first. A translation with a refused basis loses that basis and keeps
  * its text. A translation with an accepted basis keeps both.

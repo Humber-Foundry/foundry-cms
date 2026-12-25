@@ -878,7 +878,7 @@ export function ContentEditor({
 
   // The fields a conflict lists as changed elsewhere, in the language the
   // owner edits in. The canvas text with the caret shows its message for
-  // one of them while the conflict lasts (#462, the orchestrator's ruling).
+  // one of them while the conflict lasts (#462).
   const canvasConflictPaths = useMemo<ReadonlySet<string>>(() => {
     if (state.status !== "conflict") return new Set();
     const errors = errorsInLanguage(state.errors, language, siteLanguages.default);
@@ -929,7 +929,7 @@ export function ContentEditor({
       // with the caret goes into the draft first, and then the conflict locks
       // it. The check is the reducer's own function on the committed draft,
       // so typing that is not sent yet never makes a conflict: that case
-      // stays with the #427 message (#462, the orchestrator's ruling). The
+      // stays with the #427 message (#462). The
       // reducer then runs the same check again on the draft with the typing.
       if (
         concurrentConflicts(state, revisionHead.definition, sent).hasConflict
@@ -1508,7 +1508,7 @@ export function ContentEditor({
    * Ends a save the route refused as a conflict or as stale. Both lock the
    * editor. Typing not sent yet in the canvas text with the caret goes into
    * the draft first, as leaving the text puts it there, and then the refusal
-   * locks the editor, in the same step (#462, the orchestrator's rulings).
+   * locks the editor, in the same step (#462).
    */
   function lockAfterRefusal(refusal: {
     baseRevision: number | undefined;
