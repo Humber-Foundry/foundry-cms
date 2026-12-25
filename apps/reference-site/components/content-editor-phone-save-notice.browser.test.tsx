@@ -801,7 +801,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await openPanel(host);
     await menuClosed(host);
 
-    const notice = one(host, ".editor-side .editor-save-notice");
+    const notice = one<HTMLElement>(host, ".editor-side .editor-save-notice");
     expect(notice.scrollHeight, "the sentence is longer than the notice can show").toBeGreaterThan(notice.clientHeight);
     const button = one<HTMLButtonElement>(notice, "button");
     const inside = () => {
