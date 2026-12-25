@@ -208,6 +208,19 @@ function tabStops(root: ParentNode): HTMLElement[] {
   );
 }
 
+/** Checks that a click at the centre of `element` reaches it: nothing paints over it. */
+function expectNotCovered(element: HTMLElement, what: string): void {
+  const box = element.getBoundingClientRect();
+  const hit = element.ownerDocument.elementFromPoint(
+    box.left + box.width / 2,
+    box.top + box.height / 2,
+  );
+  expect(
+    hit !== null && element.contains(hit),
+    `${what} at its own centre point, not ${hit?.outerHTML.slice(0, 120) ?? "nothing"}`,
+  ).toBe(true);
+}
+
 /** Checks that the page is taller than the canvas, so no click can land below the last section. */
 function expectPageTallerThanCanvas(host: HTMLElement): void {
   const frame = host.querySelector("iframe");
@@ -557,6 +570,9 @@ describe("the way back to the page field list on a desktop (#512)", () => {
       const menu = editor.host.querySelector<HTMLDetailsElement>(selector);
       expect(menu, `the ${name} menu`).not.toBeNull();
       const summary = menu!.querySelector<HTMLElement>("summary")!;
+      // The Owner scrolls to the menu. Then nothing may cover it.
+      summary.scrollIntoView({ block: "nearest", behavior: "instant" });
+      expectNotCovered(summary, `the ${name} menu`);
       await userEvent.click(summary);
       await waitFor(() => menu!.open, `the open ${name} menu`);
 
@@ -645,6 +661,41 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     expect(document.elementFromPoint(x, y)).toBe(panel);
     await userEvent.click(panel, { position: { x: x - panelBox.left, y: y - panelBox.top } });
     await expectStillSelected(editor.host, "a click on the empty side panel");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows \"+ Add section\" with nothing over it at the foot of the side panel, for a long section and a short one", async () => {
+    const { editor, workspaceId } = await open("add_section_foot");
+    const panel = sidePanel(editor.host);
+    const summary = () =>
+      editor.host.querySelector<HTMLElement>(".editor-side details.add-section-menu summary")!;
+
+    // A long section: the side panel scrolls to its foot.
+    await selectSectionByClick(editor.host, storyId, storyImageAlt);
+    expect(panel.scrollHeight, "the side panel's content, compared with its height").toBeGreaterThan(
+      panel.clientHeight,
+    );
+    panel.scrollTo({ top: panel.scrollHeight, behavior: "instant" });
+    expect(panel.scrollTop, "the side panel scrolled to its foot").toBeGreaterThan(0);
+    const panelBox = panel.getBoundingClientRect();
+    const box = summary().getBoundingClientRect();
+    expect(box.top, "the top of + Add section, inside the side panel").toBeGreaterThanOrEqual(panelBox.top);
+    expect(box.bottom, "the foot of + Add section, inside the side panel").toBeLessThanOrEqual(
+      panelBox.bottom,
+    );
+    expectNotCovered(summary(), "+ Add section after a long section");
+
+    // A short section: nothing to scroll, and the menu stays at the foot.
+    await selectSectionByClick(editor.host, proofId, proofAttribution);
+    expect(panel.scrollHeight, "a short section's side panel, with nothing to scroll").toBe(
+      panel.clientHeight,
+    );
+    const menu = editor.host.querySelector<HTMLElement>(".editor-side details.add-section-menu")!;
+    expect(
+      Math.abs(panel.getBoundingClientRect().bottom - menu.getBoundingClientRect().bottom),
+      "the distance from + Add section to the foot of the side panel",
+    ).toBeLessThanOrEqual(1);
+    expectNotCovered(summary(), "+ Add section after a short section");
     await clearContentEditorOutbox(workspaceId);
   });
 
