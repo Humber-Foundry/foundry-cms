@@ -480,7 +480,11 @@ describe("other props of a section changed before a reload (#576)", () => {
     const add = first.querySelector<HTMLButtonElement>('.editor-side [class*="ArrayField-addButton"]');
     expect(add, "the Add item button").not.toBeNull();
     add!.scrollIntoView({ block: "center" });
-    await userEvent.click(add!);
+    // The button has no name, so a pointer click finds it again by its place
+    // among the form's buttons. With one note, that place can be the
+    // note's disabled Delete button. A click on the element itself does not
+    // look it up again.
+    add!.click();
     await waitFor(() => noteSummaries(first).length === 2, "the new note in the side panel");
     const note = await openNote(first, 1);
     await userEvent.fill(note.querySelector("textarea")!, typed);
