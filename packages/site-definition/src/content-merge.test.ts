@@ -137,9 +137,10 @@ describe("the content merge walk", () => {
 
 /**
  * The values of a registered section that are not text (#547): a photo, a
- * url, a choice, a link, a prop the Owner cannot change, and a list whose
- * items hold a choice and a photo. Each value is one part, and a list is an
- * item set and an order by item id.
+ * url, a choice, a link, a prop the Owner cannot change, a list whose items
+ * hold a text, a choice and a photo, and a list whose items hold only a
+ * photo. Each value is one part, and a list is an item set and an order by
+ * item id.
  */
 const story = createRegisteredPageComponent({
   type: "mergeStory",
@@ -186,6 +187,14 @@ const story = createRegisteredPageComponent({
         { body: "Third", tone: "green", picture: "/foundry-workshop.svg" },
       ],
     },
+    pictures: {
+      control: "array",
+      label: "Pictures",
+      fields: {
+        picture: { control: "image", label: "Picture", defaultValue: "/foundry-workshop.svg" },
+      },
+      defaultValue: [{ picture: "/foundry-workshop.svg" }, { picture: "/foundry-gathering.svg" }],
+    },
   },
 });
 const storyRegistry = createPageComponentRegistry(foundationPageComponentRegistry, [story]);
@@ -196,6 +205,7 @@ const [note1, note2, note3] = [1, 2, 3].map((position) => `${storyId}_item_${pos
   string,
 ];
 const notesPath = `${storyId}.props.notes`;
+const picturesPath = `${storyId}.props.pictures`;
 const storySite: SiteDefinition = {
   ...referenceSiteDefinition,
   pages: referenceSiteDefinition.pages.map((page) =>
@@ -264,6 +274,17 @@ const reversed = (definition: SiteDefinition) =>
 const withStoryTitle = (definition: SiteDefinition, value: string) =>
   withValue(definition, "title", value);
 const ids = (definition: SiteDefinition) => notesOf(definition).map(({ id }) => id);
+type Picture = Readonly<{ id: string; picture: string }>;
+const picturesOf = (definition: SiteDefinition) =>
+  (storyProps(definition).pictures ?? []) as ReadonlyArray<Picture>;
+const withPictures = (
+  definition: SiteDefinition,
+  change: (pictures: ReadonlyArray<Picture>) => ReadonlyArray<Picture>,
+) =>
+  withStory(definition, (props) => ({
+    ...props,
+    pictures: change(props.pictures as ReadonlyArray<Picture>),
+  }));
 
 function storyDrafts(
   working: SiteDefinition,
@@ -419,28 +440,39 @@ describe("the merge walk with a registered section's photo, url, choice and list
     expect(ids(merged.definition)).toEqual([note1, "note_theirs", "note_mine", note2, note3]);
   });
 
-  it("compares a list whole when an item has no usable id or two items share an id", () => {
-    const noId = withNotes(storySite, (notes) =>
+  it("compares a list whole when no item has a usable id", () => {
+    const base = withNotes(storySite, (notes) =>
       notes.map((note, index) => (index === 0 ? { ...note, id: "" } : note)),
     );
-    const repeated = withNotes(storySite, (notes) =>
-      notes.map((note) => ({ ...note, id: note1 })),
-    );
-    for (const [name, base] of [
-      ["no usable id", noId],
-      ["a repeated id", repeated],
-    ] as const) {
-      const site = (definition: SiteDefinition) => ({ ...storyDrafts(definition, base), base });
-      const mine = reversed(base);
-      const theirs = withNotes(base, (notes) => notes.slice(1));
+    const site = (definition: SiteDefinition) => ({ ...storyDrafts(definition, base), base });
+    const mine = reversed(base);
+    const theirs = withNotes(base, (notes) => notes.slice(1));
 
-      const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
-      expect(notesOf(merged.definition), `${name}: the Owner's list`).toEqual(notesOf(mine));
-      expect(
-        contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
-        `${name}: both changed it`,
-      ).toEqual([notesPath]);
-    }
+    const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
+    expect(notesOf(merged.definition), "the Owner's list").toEqual(notesOf(mine));
+    expect(
+      contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
+      "both changed it",
+    ).toEqual([notesPath]);
+  });
+
+  // A repeated id reaches the list rule only for a list whose items hold no
+  // text: with a text, listEditableSiteFields refuses the draft first.
+  it("compares a list whole when two items share an id", () => {
+    const [first] = picturesOf(storySite).map(({ id }) => id);
+    const base = withPictures(storySite, (pictures) =>
+      pictures.map((picture) => ({ ...picture, id: first! })),
+    );
+    const site = (definition: SiteDefinition) => ({ ...storyDrafts(definition, base), base });
+    const mine = withPictures(base, (pictures) => [...pictures].reverse());
+    const theirs = withPictures(base, (pictures) => pictures.slice(1));
+
+    const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
+    expect(picturesOf(merged.definition), "the Owner's list").toEqual(picturesOf(mine));
+    expect(
+      contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
+      "both changed it",
+    ).toEqual([picturesPath]);
   });
 
   it("names a choice a conflict when the Owner removed its item and another tab changed it", () => {
