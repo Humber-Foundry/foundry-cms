@@ -44,6 +44,15 @@ import {
 
 import { blogPostPlainText } from "./blog-operations";
 import { ChangePhotoField, type EditorMediaContext } from "./change-photo-field";
+import {
+  BlogPostDateField,
+  SharedBlogPostDateNote,
+} from "./blog-post-date-field";
+import {
+  blogPostDateParts,
+  readBlogPostDateParts,
+  type BlogPostDatePart,
+} from "./blog-post-date-fields";
 import { ComposerActions, emptyRichTextBody } from "./composer";
 import { LanguageSwitch } from "./language-switch";
 import { LanguagesField } from "./languages-field";
@@ -245,6 +254,7 @@ export function BlogPostComposer({
   media,
   busy,
   saveLabel,
+  newPostDate,
   onSave,
   onCancel,
   onUnsavedChange,
@@ -271,6 +281,8 @@ export function BlogPostComposer({
   media: EditorMediaContext;
   busy: boolean;
   saveLabel: string;
+  /** The date a new post starts with: today in the site time zone. */
+  newPostDate?: string;
   /**
    * Save the post. `translations` holds the text written in the other
    * languages, when there is any to write or clear.
@@ -309,11 +321,20 @@ export function BlogPostComposer({
       ? emptyRichTextBody()
       : serializeRichTextDocument(initialPost.body),
   );
+  // A new post starts with today's date, and a saved post with its own.
+  const [dateParts, setDateParts] = useState(() =>
+    blogPostDateParts(
+      initialPost === undefined ? newPostDate : initialPost.publishedOn,
+    ),
+  );
+  const dateReading = readBlogPostDateParts(dateParts);
   const [bodyInvalid, setBodyInvalid] = useState(false);
   // A blank text is said only after a Save (#521).
   const [saveTried, setSaveTried] = useState(false);
   // The field the focus goes to after a refused Save.
-  const [focusKey, setFocusKey] = useState<PostTextKey | null>(null);
+  const [focusKey, setFocusKey] = useState<
+    PostTextKey | `date-${BlogPostDatePart}` | null
+  >(null);
   const effectiveSlug = slugEdited ? slug : blogPostSlugFromTitle(title);
 
   // The site languages, when the composer has the draft and the site has
@@ -347,7 +368,7 @@ export function BlogPostComposer({
     title, effectiveSlug, summary, seoTitle, seoDescription, keywords,
     shareImageUrl, shareImageAlt, mainImageUrl, mainImageAlt,
     serializeRichTextDocument(parseSerializedRichTextDocument(body)),
-    translations, shownIn,
+    translations, shownIn, dateParts,
   ]);
   const [openedText] = useState(formText);
   const unsaved = formText !== openedText;
@@ -367,10 +388,11 @@ export function BlogPostComposer({
       },
       mainImage: toSeoShareImage(mainImageUrl, mainImageAlt),
       body,
-      // A save of a post keeps its date (ADR-0077).
-      ...(initialPost?.publishedOn === undefined
-        ? {}
-        : { publishedOn: initialPost.publishedOn }),
+      // The date the form holds (ADR-0077). With no date, none is sent,
+      // and a save removes the stored date.
+      ...("date" in dateReading && dateReading.date !== undefined
+        ? { publishedOn: dateReading.date }
+        : {}),
     };
   }
 
@@ -532,7 +554,12 @@ export function BlogPostComposer({
     const fieldId =
       focusKey === "body"
         ? editorId
-        : `${editorId}-${focusKey.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
+        : focusKey.startsWith("date-")
+          ? `${editorId}-${focusKey}`
+          : `${editorId}-${focusKey.replace(
+              /[A-Z]/gu,
+              (letter) => `-${letter.toLowerCase()}`,
+            )}`;
     let frame = 0;
     let tries = 0;
     const focus = () => {
@@ -592,8 +619,17 @@ export function BlogPostComposer({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        const first =
-          bodyInvalid ? { language, key: "body" as const } : refusals[0];
+        // The fields in form order: the title, then the date, then the rest.
+        const dateFirst =
+          "refusal" in dateReading && refusals[0]?.key !== "title"
+            ? {
+                language: defaultLanguage,
+                key: `date-${dateReading.part}` as const,
+              }
+            : undefined;
+        const first = bodyInvalid
+          ? { language, key: "body" as const }
+          : (dateFirst ?? refusals[0]);
         if (first !== undefined) {
           setSaveTried(true);
           setRequestedLanguage(first.language);
@@ -673,6 +709,25 @@ export function BlogPostComposer({
           />
         )}
       />
+      {languages === undefined || inDefaultLanguage ? (
+        <BlogPostDateField
+          id={`${editorId}-date`}
+          parts={dateParts}
+          onChange={setDateParts}
+          refusal={
+            saveTried && "refusal" in dateReading
+              ? { reason: dateReading.refusal, part: dateReading.part }
+              : undefined
+          }
+        />
+      ) : (
+        <SharedBlogPostDateNote
+          date={"date" in dateReading ? dateReading.date : null}
+          language={language}
+          languages={languages.available}
+          defaultLanguage={defaultLanguage}
+        />
+      )}
       <div className="composer-main-image">
         {inDefaultLanguage ? (
           <ChangePhotoField

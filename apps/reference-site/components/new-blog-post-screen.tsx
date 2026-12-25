@@ -23,10 +23,13 @@ export function NewBlogPostScreen({
   revision,
   csrfToken,
   siteImages,
+  today,
 }: {
   revision: ContentRevision;
   csrfToken: string;
   siteImages: ReadonlyArray<SiteImageTile>;
+  /** Today in the site time zone. The new post starts with this date. */
+  today: string;
 }) {
   const listHref = blogListHref(revision.workspaceId);
   const [unsavedText, setUnsavedText] = useState(false);
@@ -53,6 +56,7 @@ export function NewBlogPostScreen({
         }}
         busy={commands.busy || commands.pendingAttempt !== null}
         saveLabel={commands.busy ? "Saving…" : "Save draft"}
+        newPostDate={today}
         onSave={(post, translations) => {
           // Blank SEO fields are saved blank on purpose. The renderer fills
           // them from the post title and summary, so a later edit to either
