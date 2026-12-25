@@ -1300,8 +1300,10 @@
 }
 
 /* Holds the blog composer's fields only so that `disabled` turns them all
- * off. It keeps the composer's own grid and adds no frame. */
-.composer-lock {
+ * off. It keeps the composer's own grid and adds no frame. The post date
+ * group uses the same reset, with its own gap below. */
+.composer-lock,
+.composer-date {
   display: grid;
   gap: 1rem;
   min-width: 0;
@@ -1315,7 +1317,8 @@
   gap: 0.4rem;
 }
 
-.composer-title > span {
+.composer-title > span,
+.composer-date legend {
   color: var(--dash-ink-soft);
   font-size: var(--dash-text-small);
   font-weight: 700;
@@ -1325,6 +1328,7 @@
  * listed below. Size, weight and padding differ per field and stay with the
  * individual rules. Other fields elsewhere in the dashboard set their own. */
 .composer-title input,
+.composer-date :is(input, select),
 .composer-settings :is(input, textarea),
 .composer-settings-open :is(input, textarea),
 .campaign-from-post select {
@@ -1344,6 +1348,33 @@
   font-size: var(--dash-text);
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+/* The post date. Day, Month and Year stay on one row at every width: three
+ * stacked fields for one date take too much room on a phone. */
+.composer-date {
+  gap: 0.4rem;
+}
+
+.composer-date legend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+}
+
+.composer-date-row {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) 5rem;
+  gap: 0.5rem;
+  max-width: 26rem;
+}
+
+/* A phone tap target is at least 44px high; a select draws lower. */
+.composer-date :is(input, select) {
+  min-height: var(--dash-control-height);
+}
+
+.composer-date-remove {
+  justify-self: start;
 }
 
 /* The body is the largest field in the form, because writing is the job. */
@@ -1521,7 +1552,8 @@
 }
 
 .composer-settings label,
-.composer-settings-open label {
+.composer-settings-open label,
+.composer-date-row label {
   display: grid;
   gap: 0.5rem;
   color: var(--dash-ink-soft);
@@ -1530,7 +1562,8 @@
 }
 
 .composer-settings :is(input, textarea),
-.composer-settings-open :is(input, textarea) {
+.composer-settings-open :is(input, textarea),
+.composer-date :is(input, select) {
   width: 100%;
   padding: 0.65rem 0.75rem;
   font-size: var(--dash-text-small);
@@ -1551,7 +1584,7 @@
   font-weight: 500;
 }
 
-.composer :is(input, textarea)[aria-invalid="true"] {
+.composer :is(input, textarea, select)[aria-invalid="true"] {
   border-color: #a94a42;
 }
 
