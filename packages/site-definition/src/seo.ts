@@ -267,6 +267,11 @@ export function pagePath(page: SitePage): `/${string}` {
   return page.slug === homePageSlug ? "/" : `/${page.slug}`;
 }
 
+/** The address of one page in one language: `/<lang>/` or `/<lang>/<slug>`. */
+export function languagePagePath(language: string, slug: string): `/${string}` {
+  return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
+}
+
 /**
  * The name an owner reads for a page: its own title, or its path when the
  * title is left blank. Used wherever a page is named in place of its

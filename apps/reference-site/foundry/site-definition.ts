@@ -24,7 +24,10 @@ if (!isSiteDefinitionWithPageComponents(
   installedCandidate,
   installedPageComponentRegistry,
 )) {
-  throw installedSiteDefinitionError(installedCandidate);
+  throw installedSiteDefinitionError(
+    installedCandidate,
+    installedPageComponentRegistry,
+  );
 }
 
 export const installedSiteDefinition: SiteDefinition = installedCandidate;
@@ -36,7 +39,7 @@ export function isInstalledSiteDefinition(value: unknown): value is SiteDefiniti
 export function upgradeInstalledSiteDefinition(value: unknown): SiteDefinition {
   const upgraded = upgradeSiteDefinition(value, installedPageComponentRegistry);
   if (!isInstalledSiteDefinition(upgraded)) {
-    throw installedSiteDefinitionError(upgraded);
+    throw installedSiteDefinitionError(upgraded, installedPageComponentRegistry);
   }
   return upgraded;
 }

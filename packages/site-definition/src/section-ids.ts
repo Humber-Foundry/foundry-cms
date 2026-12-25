@@ -1,4 +1,6 @@
 import type { SiteDefinition } from "./index";
+import { failingInstalledSiteSentence } from "./installed-site-check";
+import type { PageComponentRegistry } from "./page-component-registry";
 import {
   repeatedSectionIds,
   repeatedSectionIdSentence,
@@ -83,8 +85,17 @@ export function requireUniqueSectionIdsIfReadable(
  * site definition check. When a section id is used more than once, the
  * message names the id, every page that holds it with its page id, and asks
  * for a fix before deploy. The reader of this message edits the JSON file.
+ *
+ * Give `pageComponents`, the installation's component registry, and the
+ * message also names the first section that fails its component check: its
+ * page, its component and its fields (#546). When there is also a repeated
+ * section id, that sentence comes first. Without the registry, only a
+ * repeated section id is named.
  */
-export function installedSiteDefinitionError(value: unknown): TypeError {
+export function installedSiteDefinitionError(
+  value: unknown,
+  pageComponents?: PageComponentRegistry,
+): TypeError {
   let sentence: string | null = null;
   try {
     sentence = repeatedSectionIdSentence(value as SiteDefinition, {
@@ -92,6 +103,10 @@ export function installedSiteDefinitionError(value: unknown): TypeError {
     });
   } catch {
     // A definition this malformed has no sections to name.
+  }
+  if (pageComponents !== undefined) {
+    const parts = [sentence, failingInstalledSiteSentence(value, pageComponents)];
+    sentence = parts.filter((part) => part !== null).join(" ") || null;
   }
   return new TypeError(
     sentence === null
