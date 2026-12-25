@@ -963,7 +963,7 @@ function EditableRegisteredSection({
       },
       recordHistory: true,
     });
-    return true;
+    return undefined;
   };
 
   const selectSection = () => {
@@ -1069,6 +1069,7 @@ function useCommitTarget(id: string, puckType: string) {
     return { selector, props: item.props as Record<string, unknown> };
   };
 }
+
 const ignoreRichTextValidation = () => undefined;
 const ignoreTextFocus = () => undefined;
 const ignoreSectionShown = () => undefined;
