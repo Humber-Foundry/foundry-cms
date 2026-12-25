@@ -265,14 +265,19 @@ async function openPicker(host: HTMLElement): Promise<void> {
   await waitFor(() => chosenTile() !== undefined, "the built-in photo in the picker");
 }
 
-/** Picks the second built-in photo in the open picker, presses "Use this photo", and waits until the picker closes. */
-async function usePhoto(): Promise<void> {
+/** Picks the second built-in photo in the open picker and presses "Use this photo". */
+async function pressUseThisPhoto(): Promise<void> {
   await userEvent.click(chosenTile()!);
   const use = [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(
     (button) => button.textContent === "Use this photo",
   );
   expect(use, "the Use this photo button").toBeDefined();
   await userEvent.click(use!);
+}
+
+/** Uses the second built-in photo, and waits until the picker closes. */
+async function usePhoto(): Promise<void> {
+  await pressUseThisPhoto();
   await waitFor(() => document.querySelector("dialog[open]") === null, "the closed picker");
 }
 
@@ -474,6 +479,9 @@ describe("a photo change on the canvas after another change to its section (#581
 });
 
 describe("two texts of one section committed before it renders again (#581)", () => {
+  // A person cannot commit two texts with no render between them through
+  // the page today. This test holds the rule "the commit builds from the
+  // current section data" for a built-in section.
   it("keeps both texts of a built-in section", async () => {
     const workspaceId = "workspace_commit_current_hero_texts";
     await clearContentEditorOutbox(workspaceId);
@@ -504,6 +512,9 @@ describe("two texts of one section committed before it renders again (#581)", ()
     await clearContentEditorOutbox(workspaceId);
   });
 
+  // A person cannot commit two texts with no render between them through
+  // the page today. This test holds the rule "the commit builds from the
+  // current section data" for the call to action.
   it("keeps both texts of the call to action", async () => {
     const workspaceId = "workspace_commit_current_contact_texts";
     await clearContentEditorOutbox(workspaceId);
@@ -554,7 +565,10 @@ async function useAfterSectionRemoved(
     () => canvasOf(host)?.querySelector(`[data-puck-component="${storyId}"]`) === null,
     "the story gone from the canvas",
   );
-  await usePhoto();
+  await pressUseThisPhoto();
+  // A photo choice for a section that is gone must still close the picker.
+  await settle(() => document.querySelector("dialog[open]") === null, 1_000);
+  expect(document.querySelector("dialog[open]"), "the picker closes after Use this photo").toBeNull();
   await settle(() => seenSentence(host, sectionGoneSentence) !== undefined, 1_000);
   return heard;
 }
