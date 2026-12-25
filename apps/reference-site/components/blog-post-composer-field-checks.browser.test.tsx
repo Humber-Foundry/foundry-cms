@@ -225,6 +225,24 @@ describe("the blog form's checks on Save (#521)", () => {
     expect(field("post-body-title").value).toBe("");
   });
 
+  it("refuses a badly formed web address in a closed section, and opens it at the field", async () => {
+    const slugSentence = "Use at most 120 lowercase letters, numbers, and single hyphens.";
+    const { saves } = render();
+    await openSection(/^SEO and sharing/u);
+    await userEvent.fill(field("post-body-slug"), "Tide Notes");
+    await userEvent.click(page.getByText(/^SEO and sharing/u));
+
+    await save();
+
+    expect(saves, "the save sent nothing").toEqual([]);
+    await focusIsOn("post-body-slug");
+    const slug = field("post-body-slug");
+    expect(slug.closest("details")!.open).toBe(true);
+    expect(slug.value).toBe("Tide Notes");
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(describedText(slug)).toContain(slugSentence);
+  });
+
   it("refuses a title of only spaces on Save, and says why under the title", async () => {
     const { saves } = render();
     const title = page.getByRole("textbox", { name: "Title" });

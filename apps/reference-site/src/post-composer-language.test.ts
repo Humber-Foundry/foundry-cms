@@ -131,6 +131,22 @@ describe("the texts the composer refuses on Save (#521)", () => {
     ]);
   });
 
+  it("refuses a badly formed web address with the post web address sentence, and a blank one as blank", () => {
+    const slugSentence = "Use at most 120 lowercase letters, numbers, and single hyphens.";
+    expect(
+      postTextRefusals([
+        { language: "en", texts: { slug: "Tide Notes" } },
+        { language: "fr", texts: { slug: "notes--de-marees" } },
+        { language: "de", texts: { slug: "" } },
+        { language: "es", texts: { slug: "notas-de-mareas" } },
+      ]),
+    ).toEqual([
+      { language: "en", key: "slug", reason: slugSentence },
+      { language: "fr", key: "slug", reason: slugSentence },
+      { language: "de", key: "slug", reason: blank },
+    ]);
+  });
+
   it("checks only the texts it is given", () => {
     expect(postTextRefusals([{ language: "fr", texts: {} }])).toEqual([]);
   });
@@ -157,6 +173,22 @@ describe("a blank title or body in another language (#521)", () => {
     expect(sentPostTranslations(typed, undefined, postId)).toEqual({
       fr: { [slugPath]: { value: "notes-de-marees", basis: "tide-notes" } },
     });
+  });
+
+  it("leaves out a language with no text left", () => {
+    expect(
+      sentPostTranslations({ fr: { [titlePath]: { value: "", basis: "Tide notes" } } }, undefined, postId),
+    ).toEqual({});
+  });
+
+  it("keeps a French body with only a picture, so the check refuses it, also with no translation", () => {
+    const onlyPicture = {
+      version: "1.0.0",
+      type: "document",
+      children: [{ type: "image", src: "/api/media/asset_tide", alt: "A boat" }],
+    } as never;
+    const withPicture = { fr: { [bodyPath]: { value: onlyPicture, basis: post.body } } };
+    expect(sentPostTranslations(withPicture, undefined, postId)).toEqual(withPicture);
   });
 
   it("is kept, so the check refuses it, when the draft had a translation", () => {
