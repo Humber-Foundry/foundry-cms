@@ -763,6 +763,13 @@ describe("a photo choice that the editor cannot use (#581)", () => {
     expect(lineBox.top, "the locked sentence is below the Menu button").toBeGreaterThanOrEqual(
       menu!.getBoundingClientRect().bottom,
     );
+    // The notice's box has padding at its top, so its text is measured.
+    const noticeText = document.createRange();
+    noticeText.selectNodeContents(notice!);
+    expect(
+      noticeText.getBoundingClientRect().top,
+      "the conflict notice's text is below the Menu button",
+    ).toBeGreaterThanOrEqual(menu!.getBoundingClientRect().bottom);
 
     route.refuseNextWithConflict();
     route.release();
