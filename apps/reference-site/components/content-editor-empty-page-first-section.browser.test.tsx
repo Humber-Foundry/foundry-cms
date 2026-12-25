@@ -116,12 +116,12 @@ async function openEmptyPage(workspaceId: string) {
 async function addFirstSectionFromCanvas(
   host: HTMLElement,
   route: FakeRevisionsRoute,
-  whileOpen: () => void = () => undefined,
+  whileOpen: () => void | Promise<void> = () => undefined,
 ) {
   expect(canvasAddButton(host), "the canvas's Add section button").not.toBeNull();
   await userEvent.click(canvasAddButton(host)!);
   expect(addMenu(host).open, "the add section menu after the canvas button").toBe(true);
-  whileOpen();
+  await whileOpen();
   await userEvent.click(addMenu(host).querySelector<HTMLButtonElement>('[role="group"] button')!);
   await waitFor(() => homeSections(route).length === 1, "the saved first section");
   await waitFor(() => editorStatus(host) === "saved", "the saved status after the first section");
@@ -158,7 +158,7 @@ describe("the first section of an empty page (#555)", () => {
     const { route, editor } = await openEmptyPage("workspace_555_phone");
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
 
-    await addFirstSectionFromCanvas(editor.host, route, () => {
+    await addFirstSectionFromCanvas(editor.host, route, async () => {
       expect(
         editor.host.querySelector('.visual-component-editor[data-panel-open="true"]'),
         "the open panel sheet",
@@ -168,6 +168,8 @@ describe("the first section of an empty page (#555)", () => {
       expect(document.activeElement, "the focus after the canvas button").toBe(
         addMenu(editor.host).querySelector('[role="group"] button'),
       );
+      // The focus does not scroll the sheet, so the button must already be in view.
+      await expect.element(addMenu(editor.host).querySelector<HTMLElement>('[role="group"] button')!).toBeInViewport();
     });
 
     expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
