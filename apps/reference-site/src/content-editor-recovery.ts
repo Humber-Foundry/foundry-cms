@@ -22,6 +22,7 @@ import {
   isSiteDefinitionWithPageComponents,
   pageCompositionSlotId,
   pageFieldPath,
+  pruneTranslations,
   serializeRichTextDocument,
   toPageCompositionIdentity,
   withSiteHiddenLanguages,
@@ -881,9 +882,14 @@ export function applyStructuralRecovery(
     // that fails it, as when its section links to a page another tab removed.
     // Then the record stays a conflict, and saving goes on (#543).
     // A draft that already fails still takes the record. The result is
-    // checked first, so a record that fits costs one check.
+    // checked first, so a record that fits costs one check. Each draft is
+    // checked as the save would store it, without the translations of a
+    // removed section. The draft itself keeps them, as after any removal.
     const fits = (value: SiteDefinition) =>
-      isSiteDefinitionWithPageComponents(value, installedPageComponentRegistry);
+      isSiteDefinitionWithPageComponents(
+        pruneTranslations(value, installedPageComponentRegistry),
+        installedPageComponentRegistry,
+      );
     return fits(result.definition) || !fits(definition)
       ? { ok: true, definition: result.definition }
       : { ok: false };
