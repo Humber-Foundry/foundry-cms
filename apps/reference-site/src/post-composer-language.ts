@@ -1,7 +1,12 @@
 import {
+  blankTextRefusal,
   editorLanguageView,
   listEditableSiteFields,
+  parseSeoKeywords,
   parseSerializedRichTextDocument,
+  seoFieldHints,
+  seoKeywordLimit,
+  serializedRichTextHasNoVisibleText,
   serializeRichTextDocument,
   setTranslation,
   type BlogPost,
@@ -194,5 +199,38 @@ export function trimmedPostTranslations(
         ]),
       ),
     ]),
+  );
+}
+
+/** The texts of a post in the order the composer shows them. */
+const formOrder: ReadonlyArray<PostTextKey> = ["title", "mainImageAlt", "body", "excerpt",
+  "slug", "seoTitle", "seoDescription", "seoKeywords", "shareImageAlt"];
+
+/** Why the composer refuses one text on Save, or `null` (#521). */
+function postTextRefusal(key: PostTextKey, value: string): string | null {
+  if (key === "title" && value.trim() === "") return blankTextRefusal;
+  // The one rule for a blank rich text (#516): a picture is not text.
+  if (key === "body" && serializedRichTextHasNoVisibleText(value)) return blankTextRefusal;
+  if (key === "seoKeywords" && parseSeoKeywords(value).length > seoKeywordLimit) {
+    return seoFieldHints.tooManyKeywords;
+  }
+  return null;
+}
+
+/**
+ * Every text the composer refuses on Save (#521): the languages in the order
+ * given, and each language's texts in the form's order, so the first one is
+ * the field the focus goes to. Each language gives only the texts a save
+ * sends in it.
+ */
+export function postTextRefusals(
+  languages: ReadonlyArray<Readonly<{ language: string; texts: Partial<Record<PostTextKey, string>> }>>,
+): ReadonlyArray<Readonly<{ language: string; key: PostTextKey; reason: string }>> {
+  return languages.flatMap(({ language, texts }) =>
+    formOrder.flatMap((key) => {
+      const value = texts[key];
+      const reason = value === undefined ? null : postTextRefusal(key, value);
+      return reason === null ? [] : [{ language, key, reason }];
+    }),
   );
 }
