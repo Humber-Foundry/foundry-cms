@@ -70,6 +70,8 @@ export type ContentMergeDrafts = Readonly<{
 /**
  * The parts both sides changed in different ways. Page structure comes
  * first: text and translations are judged only when the structure agrees.
+ * A part of a section that takes this tab's own copy is named also beside
+ * a structure conflict (#547).
  */
 export type ContentMergeConflicts = Readonly<{
   pages: ReadonlyArray<SitePage>;
@@ -390,7 +392,7 @@ export function mergeContent(drafts: ContentMergeDrafts): ContentMerge {
   const conflicts = conflictsOf(drafts, pages);
   const { owned, failed, ...merged } = mergedDraft(drafts, structure, pages.length > 0);
   const fields = [...new Set([...conflicts.fields, ...owned])].sort();
-  const hasConflict = conflicts.hasConflict || owned.length > 0 || failed;
+  const hasConflict = conflicts.hasConflict || failed;
   return { conflicts: { ...conflicts, fields, hasConflict }, ...merged };
 }
 
@@ -556,11 +558,14 @@ function withOwnSection(
 }
 
 /**
- * The conflicts for the sections given this tab's own copy (#547): each of
- * their lists that either side changed, or else each changed value. The
- * result is never empty when `owned` is not: a section the registry refuses
- * differs from both valid sides, so a value or list in it changed, and a
- * moved section is given this tab's copy only for a value this tab changed.
+ * The conflicts for the sections given this tab's own copy (#547): each
+ * list of these sections that either side changed. Only when none of these
+ * sections has such a list, each changed value instead. So a section with
+ * only a changed value is not named beside another section's list; the
+ * conflict is there all the same. The result is never empty when `owned`
+ * is not: a section the registry refuses differs from both valid sides, so
+ * a value or list in it changed, and a moved section is given this tab's
+ * copy only for a value this tab changed.
  */
 function ownedParts(drafts: ContentMergeDrafts, owned: ReadonlySet<string>): string[] {
   if (owned.size === 0) return [];

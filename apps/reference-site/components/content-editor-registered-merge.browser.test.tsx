@@ -677,10 +677,8 @@ describe("a registered section after another tab's save (#547)", () => {
 
 describe("two removals that leave a list with too few notes (#547)", () => {
   const twoNotes = startNotes.slice(0, 2);
-  const [thisTabRemoves, otherTabRemoves] = twoNotes as unknown as [
-    (typeof startNotes)[number],
-    (typeof startNotes)[number],
-  ];
+  // This tab removes the first note, and the other tab removes the second.
+  const otherTabRemoves = startNotes[1];
   const conflictShown = (host: HTMLElement) =>
     host.querySelector(".editor-publication-note")?.textContent ===
     "Something you have not saved was changed elsewhere.";

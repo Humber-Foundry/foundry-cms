@@ -65,8 +65,8 @@ whose place is gone), #543 (sections that fail the final check) and #547
      refused are left out (ADR-0074, #525). The left-out rule covers texts and
      translations. Since #547, the merged values that are not text must pass
      the final check too: a section whose merged values fail it takes this
-     tab's own copy, and its changed lists, or else its changed values, are
-     conflicts. A section the other tab moved to another page also takes this
+     tab's own copy. The changed lists of these sections are conflicts; only
+     when none of them has a changed list, their changed values are. A section the other tab moved to another page also takes this
      tab's own copy there, with the same conflicts. A translation whose text
      the merge took away is taken out of the draft. A section that takes this
      tab's own copy is a conflict on every path, also when the first merged
