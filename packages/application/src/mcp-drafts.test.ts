@@ -2444,16 +2444,26 @@ describe("MCP page restructure tool", () => {
       replayed: true,
     });
 
+    // The page holds 3 sections, and 10 more make 13.
     await expect(
-      restructure("restructure-refusal-empty-page", [
-        { op: "remove", sectionId: `${pageId}_hero` },
-        { op: "remove", sectionId: `${pageId}_services` },
-        { op: "remove", sectionId: `${pageId}_call_to_action` },
-      ]),
+      restructure(
+        "restructure-refusal-too-many",
+        Array.from({ length: 10 }, () => ({ op: "add", sectionType: "proof", position: 0 })),
+      ),
     ).rejects.toMatchObject({
       code: "VALIDATION_FAILED",
       reason: "page_sections_refused",
+      message: expect.stringContaining("Use at most 12 components."),
     });
+
+    // A page may have no sections (#554), so the agent may remove them all.
+    // This case is last, because it makes a new revision.
+    await restructure("restructure-empty-page", [
+      { op: "remove", sectionId: `${pageId}_hero` },
+      { op: "remove", sectionId: `${pageId}_services` },
+      { op: "remove", sectionId: `${pageId}_call_to_action` },
+    ]);
+    expect(await sectionsOf(fixtureValue, workspaceId, pageId), "the sections after the agent removed them all").toEqual([]);
   });
 });
 
