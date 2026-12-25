@@ -2810,8 +2810,10 @@ export function ContentEditor({
   // live region: the status line in the Menu sheet reads each message once.
   const ownerNotice = onPhone && (ownerMustAct || refusalsOffScreen.length > 0) ? (
     <>
-      {ownerMustAct ? <p>{message || (state.status === "stale" ? staleNote : publicationNote)}</p> : null}
-      {refusalsOffScreen.map((entry) => <p key={entry.key}>{refusalSentence(entry)}</p>)}
+      <div className="editor-save-notice-text">
+        {ownerMustAct ? <p>{message || (state.status === "stale" ? staleNote : publicationNote)}</p> : null}
+        {refusalsOffScreen.map((entry) => <p key={entry.key}>{refusalSentence(entry)}</p>)}
+      </div>
       {ownerButtons}
     </>
   ) : null;

@@ -3151,12 +3151,15 @@ button.check-translation-mark[aria-expanded="true"] {
 
 /* What needs the Owner, on a phone only (#550). It takes its own room above
  * the page, under Done or first in Browse, and never floats, so it never
- * covers the text the Owner types in. It takes at most 40% of the screen and
- * scrolls inside, so every sentence in it can be read. */
+ * covers the text the Owner types in. It takes at most 40% of the screen.
+ * Its sentences are in one box that scrolls inside, so every sentence can be
+ * read, and its button is below that box, whole and never over the text. */
 .editor-save-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   flex-shrink: 0;
   max-height: 40vh;
-  overflow-y: auto;
   padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--dash-line);
   background: var(--dash-warn-tint);
@@ -3171,13 +3174,10 @@ button.check-translation-mark[aria-expanded="true"] {
   margin: 0 0 0.5rem;
 }
 
-/* The notice's button stays whole at the foot of the notice, a little above
- * its lower edge. A long sentence scrolls behind it, and the button's own
- * background hides the text behind it. At the end of the scroll the button
- * is below the last line. */
-.editor-save-notice > button {
-  position: sticky;
-  bottom: 0.5rem;
+.editor-save-notice-text {
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* The canvas is a tall scrollable viewport onto the real page, the way any
@@ -4316,8 +4316,9 @@ button.check-translation-mark[aria-expanded="true"] {
   }
 
   /* The top of the sheet: Done and the notice stay at the top while the
-   * sheet scrolls (#550). In the sheet, the notice scrolls inside a smaller
-   * height, so the field with the caret has room when the keyboard is open. */
+   * sheet scrolls (#550). In the sheet, the notice has a smaller height, and
+   * its sentences scroll inside it, so the field with the caret has room when
+   * the keyboard is open. */
   .editor-side-top {
     position: sticky;
     top: 0;
@@ -4325,7 +4326,7 @@ button.check-translation-mark[aria-expanded="true"] {
   }
 
   .editor-side-top > .editor-save-notice {
-    max-height: 30vh;
+    max-height: 35vh;
   }
 
   /* The sheet's grab handle and Done button. */

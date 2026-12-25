@@ -791,7 +791,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  it("keeps the notice's button whole while a long sentence scrolls behind it, at 375 x 450 with the panel open", async () => {
+  it("keeps the notice's button whole and below a long sentence that scrolls in its own box, at 375 x 450 with the panel open", async () => {
     await page.viewport(375, 450);
     const workspaceId = "workspace_phone_notice_long_sentence";
     const { host } = await editHome(workspaceId);
@@ -802,24 +802,44 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await menuClosed(host);
 
     const notice = one<HTMLElement>(host, ".editor-side .editor-save-notice");
-    expect(notice.scrollHeight, "the sentence is longer than the notice can show").toBeGreaterThan(notice.clientHeight);
+    // The box that holds the sentences. Older code has no such box: there the
+    // notice itself holds them.
+    const box = notice.querySelector<HTMLElement>(".editor-save-notice-text") ?? notice;
+    expect(box.scrollHeight, "the sentence is longer than its box can show").toBeGreaterThan(box.clientHeight);
     const button = one<HTMLButtonElement>(notice, "button");
-    const inside = () => {
-      const box = button.getBoundingClientRect();
-      const frame = notice.getBoundingClientRect();
-      return box.top >= frame.top && box.bottom <= frame.bottom;
-    };
-    expect(inside(), "the whole button is on the screen").toBe(true);
+    const shown = button.getBoundingClientRect();
+    const frame = notice.getBoundingClientRect();
+    const whole = shown.top >= frame.top && shown.bottom <= Math.min(frame.bottom, window.innerHeight);
+    expect(whole, "the whole button is on the screen").toBe(true);
+    const text = box.getBoundingClientRect();
+    const overlaps = text.bottom > shown.top && text.top < shown.bottom && text.right > shown.left && text.left < shown.right;
+    expect(overlaps, "a sentence box overlaps the button's box").toBe(false);
 
-    // The Owner scrolls the notice to its end.
-    notice.scrollTop = notice.scrollHeight;
-    await settled(() => notice.scrollTop);
+    // The Owner scrolls the sentences to their end.
+    box.scrollTop = box.scrollHeight;
+    await settled(() => box.scrollTop);
     const lines = document.createRange();
-    lines.selectNodeContents(one(notice, "p"));
+    lines.selectNodeContents(one(box, "p"));
     const last = [...lines.getClientRects()].at(-1)!;
-    expect(last.bottom, "the last line is inside the notice").toBeLessThanOrEqual(notice.getBoundingClientRect().bottom);
-    expect(last.bottom, "the last line is above the button").toBeLessThanOrEqual(button.getBoundingClientRect().top);
-    expect(inside(), "the whole button is on the screen at the end of the scroll").toBe(true);
+    expect(last.bottom, "the last line in view at the end of the scroll").toBeLessThanOrEqual(box.getBoundingClientRect().bottom);
+    expect(last.top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the usual failed-save sentence in full without a scroll, at 375 x 450 with the panel open", async () => {
+    await page.viewport(375, 450);
+    const workspaceId = "workspace_phone_notice_usual_sentence";
+    const { host } = await editHome(workspaceId);
+    answerNextSave(failedSave);
+    await typeOnCanvas(host, "section_hero.title", "A failed save");
+    await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+    await openPanel(host);
+    await menuClosed(host);
+
+    const notice = one<HTMLElement>(host, ".editor-side .editor-save-notice");
+    const box = notice.querySelector<HTMLElement>(".editor-save-notice-text") ?? notice;
+    expect(box.scrollHeight - box.clientHeight, "the part of the sentence box that needs a scroll").toBeLessThanOrEqual(0);
+    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
     await clearContentEditorOutbox(workspaceId);
   });
 });
