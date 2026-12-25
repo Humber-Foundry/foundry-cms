@@ -97,11 +97,15 @@ whose place is gone), #543 (sections that fail the final check) and #547
 - A known false conflict stays in the first step: a value that an earlier
   merge took from the other tab counts as the Owner's change at the next
   merge (the X/Y/Z case). #547 fixes it.
-- The Node times of one merge at 50 and 100 Undo steps are reported in the
-  first pull request. They are not a gate, and the file has no assert on
-  time. `apps/reference-site/src/content-merge-timing.test.ts` makes them
-  only when the environment variable `MERGE_TIMING` is `1`; every normal run
-  skips it. To make the numbers again:
+- The Node times of one merge, from 10 to 100 Undo steps, are reported in
+  the first pull request. They are not a gate, and the file has no assert on
+  time. The first pull request shows that the walk is not slower than the old
+  merge, and what one step costs. The speed goals belong to the second pull
+  request. `apps/reference-site/src/content-merge-timing.test.ts` makes the
+  times only when the environment variable `MERGE_TIMING` is `1`; every
+  normal run skips it. It prints each row when it is measured and stops at a
+  budget of 60 s (`MERGE_TIMING_BUDGET_MS` gives a larger budget). To make
+  the numbers again:
 
   ```sh
   MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
