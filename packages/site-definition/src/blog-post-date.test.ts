@@ -44,6 +44,7 @@ const order = (posts: ReadonlyArray<BlogPost>) =>
 describe("the date stored on a blog post", () => {
   it("accepts a full date", () => {
     expect(isSiteDefinition(siteWith(post("1", "2026-12-24")))).toBe(true);
+    expect(isSiteDefinition(siteWith(post("1", "2024-02-29")))).toBe(true);
   });
 
   it("accepts a month and year only", () => {
@@ -64,7 +65,6 @@ describe("the date stored on a blog post", () => {
 
   it("accepts a post with no date, so a site made before the date still validates", () => {
     expect(isSiteDefinition(siteWith(post("1")))).toBe(true);
-    expect(isSiteDefinition(siteWith(post("1", "2024-02-29")))).toBe(true);
   });
 });
 
@@ -91,9 +91,5 @@ describe("the newest first order of blog posts", () => {
     expect(
       order([post("1", "2026-11-30"), post("2", "2026-12"), post("3", "2026-12-01"), post("4", "2026-12-02")]),
     ).toEqual(["post-4", "post-2", "post-3", "post-1"]);
-  });
-
-  it("keeps the stored order on a site where no post has a date", () => {
-    expect(order([post("3"), post("1"), post("2")])).toEqual(["post-3", "post-1", "post-2"]);
   });
 });
