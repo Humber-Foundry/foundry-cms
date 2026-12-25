@@ -4047,8 +4047,10 @@ button.check-translation-mark[aria-expanded="true"] {
     box-shadow: 0 4px 12px -6px rgb(16 24 29 / 40%);
   }
 
-  /* The empty page's sentence starts below the Menu button, which ends at
-   * 0.6rem + 2.5rem from the top, so the button never covers it (#555). */
+  /* The empty page's sentence starts below the Menu button, so the button
+   * never covers it (#555). The button starts 0.6rem from the top and is at
+   * least 2.5rem high, so it ends at about 3.1rem. 3.75rem leaves a gap below
+   * it. */
   .editor-empty-page {
     padding-top: 3.75rem;
   }

@@ -180,9 +180,9 @@ describe("the first section of an empty page (#555)", () => {
     // The floating Menu button must not cover the sentence.
     const menu = editor.host.querySelector<HTMLElement>(".editor-mobile-menu")!.getBoundingClientRect();
     const sentence = canvasSentence(editor.host)!.getBoundingClientRect();
-    const apart =
+    const menuClearOfSentence =
       menu.bottom <= sentence.top || sentence.bottom <= menu.top || menu.right <= sentence.left || sentence.right <= menu.left;
-    expect(apart, "the Menu button clear of the sentence").toBe(true);
+    expect(menuClearOfSentence, "the Menu button clear of the sentence").toBe(true);
 
     await addFirstSectionFromCanvas(editor.host, route, async () => {
       expect(
@@ -203,6 +203,8 @@ describe("the first section of an empty page (#555)", () => {
       const immersive = editor.host.querySelector<HTMLElement>(".editor-immersive")!;
       expect(immersive.getBoundingClientRect().top, "the top of the editor").toBe(0);
       expect(immersive.scrollTop, "the editor's own scroll").toBe(0);
+      expect(document.scrollingElement!.scrollTop, "the page's own scroll").toBe(0);
+      expect(canvas(editor.host).scrollTop, "the canvas's own scroll").toBe(0);
     });
 
     expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
