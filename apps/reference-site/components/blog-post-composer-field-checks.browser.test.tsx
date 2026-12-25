@@ -241,6 +241,14 @@ describe("the blog form's checks on Save (#521)", () => {
     expect(slug.value).toBe("Tide Notes");
     expect(slug.getAttribute("aria-invalid")).toBe("true");
     expect(describedText(slug)).toContain(slugSentence);
+
+    // After the Save, the sentence follows the typing: it goes as soon as
+    // the address is right.
+    await userEvent.fill(slug, "tide-notes-revised");
+    await waitFor(
+      () => slug.getAttribute("aria-invalid") !== "true" && !describedText(slug).includes(slugSentence),
+      "the address sentence to go once the address is right",
+    );
   });
 
   it("refuses a title of only spaces on Save, and says why under the title", async () => {

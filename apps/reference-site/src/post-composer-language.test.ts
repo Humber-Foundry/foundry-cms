@@ -173,6 +173,9 @@ describe("a blank title or body in another language (#521)", () => {
     expect(sentPostTranslations(typed, undefined, postId)).toEqual({
       fr: { [slugPath]: { value: "notes-de-marees", basis: "tide-notes" } },
     });
+    // A French web address typed and erased counts as no translation too.
+    const slugErased = { fr: { ...typed.fr, [slugPath]: { value: " ", basis: "tide-notes" } } };
+    expect(sentPostTranslations(slugErased, undefined, postId)).toEqual({});
   });
 
   it("leaves out a language with no text left", () => {
