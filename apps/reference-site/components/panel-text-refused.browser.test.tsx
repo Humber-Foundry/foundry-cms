@@ -2110,4 +2110,30 @@ describe.each([
     expect(await recoveryHoldsBlank(workspaceId, invitationTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("shows the status line message below the Menu button on a 375 px phone (#581)", async () => {
+    const { editor, workspaceId } = await openOnPhone("below_menu");
+    await page.viewport(375, 812);
+    await clickInto(editor.host, invitationTitle);
+    await emptyText();
+    await userEvent.keyboard(" ");
+    await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
+
+    const done = editor.host.querySelector<HTMLButtonElement>(".editor-side-done");
+    if (done === null) throw new Error("no Done button");
+    await userEvent.click(done);
+    const message = inStatusLine("Title", " ", blankText);
+    await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
+    const line = [
+      ...editor.host.querySelectorAll<HTMLElement>(".visual-component-editor > .editor-message"),
+    ].find((element) => element.textContent === message)!;
+    const menu = editor.host.querySelector<HTMLElement>(".editor-mobile-menu");
+    expect(menu, "the Menu button").not.toBeNull();
+    const box = line.getBoundingClientRect();
+    expect(box.bottom, "the status line message ends on the screen").toBeLessThanOrEqual(window.innerHeight);
+    expect(box.top, "the status line message is below the Menu button").toBeGreaterThanOrEqual(
+      menu!.getBoundingClientRect().bottom,
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
 });

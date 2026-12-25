@@ -707,4 +707,65 @@ describe("a photo choice that the editor cannot use (#581)", () => {
     route.release();
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("shows the conflict notice and the locked sentence together on a phone, each whole and below Menu", async () => {
+    const workspaceId = "workspace_commit_current_locked_phone";
+    await clearContentEditorOutbox(workspaceId);
+    await page.viewport(375, 800);
+    const start = withStory(installedSiteDefinition);
+    route = fakeRevisionsRoute(start);
+    const editor = open(workspaceId, start);
+    const { host } = editor;
+    const menu = host.querySelector<HTMLElement>(".editor-mobile-menu");
+    expect(menu, "the Menu button").not.toBeNull();
+    await userEvent.click(menu!);
+    await waitFor(() => {
+      const toggle = host.querySelector(".mode-toggle");
+      return toggle !== null && onScreen(toggle);
+    }, "Edit on screen");
+    await enterEditMode(host);
+    // Menu's sheet slides up for 0.18 s when it closes; this waits for the end.
+    await waitFor(
+      () => (host.querySelector(".editor-controls")?.getBoundingClientRect().bottom ?? 0) <= 0,
+      "the closed Menu sheet",
+    );
+    await waitFor(() => canvasText(host, heroTitle) !== null, "the hero title on the canvas");
+
+    // The same steps as the locked test above: a held save of the hero
+    // title, the picker open on the story, and another tab's save of the
+    // same title, which locks the editor.
+    route.holdAnswers();
+    const title = canvasText(host, heroTitle)!;
+    typeWithoutLeaving(title, "The Owner's title");
+    title.blur();
+    await waitFor(() => route!.bodies().length > 0, "the held save");
+    await selectStory(host);
+    await openPicker(host);
+    const elsewhere = withFieldText(route.stored(), heroTitle, "en", "Another tab's title");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => editorStatus(host) === "conflict", "the conflict");
+    await usePhoto();
+    await settle(() => seenSentence(host, lockedSentence) !== undefined, 1_000);
+
+    const notice = host.querySelector<HTMLElement>(".visual-component-editor > .editor-save-notice");
+    expect(notice?.textContent?.trim(), "the conflict notice").not.toBe("");
+    const line = seenSentence(host, lockedSentence);
+    expect(line, "the locked sentence").toBeDefined();
+    const noticeBox = notice!.getBoundingClientRect();
+    const lineBox = line!.getBoundingClientRect();
+    for (const [name, box] of [["the notice", noticeBox], ["the locked sentence", lineBox]] as const) {
+      expect(box.top >= 0 && box.bottom <= window.innerHeight, `${name} is whole on the screen`).toBe(true);
+    }
+    expect(
+      lineBox.top >= noticeBox.bottom || lineBox.bottom <= noticeBox.top,
+      "the notice and the locked sentence do not cover each other",
+    ).toBe(true);
+    expect(lineBox.top, "the locked sentence is below the Menu button").toBeGreaterThanOrEqual(
+      menu!.getBoundingClientRect().bottom,
+    );
+
+    route.refuseNextWithConflict();
+    route.release();
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
