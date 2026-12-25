@@ -87,9 +87,19 @@ whose place is gone), #543 (sections that fail the final check) and #547
    the reference until the last pull request of the plan removes it.
 5. **The order of the later changes.** Each one is a pull request of its
    own, and each one changes the comparison only in named new cases:
-   speed (#539), values that are not text and list items (#547), sections
-   that fail the final check before any value is written (#543), and text
-   whose place is gone (#540).
+   speed (#539), values that are not text and list items (#547), the page
+   of a merged draft that fails the final check (#543), and text whose
+   place is gone (#540). #543 does this:
+   - When the merged draft fails the final check and no conflict names a
+     page, a field or a translation, the walk names each page whose sections
+     this tab changed. The conflict note names each such page by its title.
+     With two such pages, one of them may not be the cause.
+   - A page structure from browser recovery is applied only when it does not
+     make a draft that passes the final check fail it. The check looks at the
+     draft after the step, and then at the draft before it, each without the
+     translations of a removed section, as the save would store it. A draft
+     that already fails still takes the record. A refused record stays a row
+     in the recovery notice, and saving goes on.
 6. **Canonical JSON text.** The walk compares translation entries with the
    site-definition package's own `canonicalJson`. It is in the internal file
    `canonical-json.ts`, which the package index does not export. The
