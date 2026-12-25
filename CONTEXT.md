@@ -90,7 +90,10 @@ alone.
 
 **Part** — One thing the merge walk compares on its own: the structure of
 one page, found by page id; one default-language field, found by its path;
-or one translation, found by its language and path.
+one translation, found by its language and path; one value of a registered
+section that is not text (a photo, link or choice), found by its path; the
+order of one list in a registered section; or the presence of one item in
+that list, found by the item's id (#547).
 
 **Base** — What the merge walk compares the two sides with: the stored
 draft and, while a save runs, also the draft that save sent. A part is

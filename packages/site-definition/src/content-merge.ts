@@ -208,7 +208,10 @@ function translationEntries(definition: SiteDefinition, registry: PageComponentR
 type PropPlace = Readonly<{ pageId: string; sectionId: string; steps: ReadonlyArray<string> }>;
 /** One photo, url, choice or link of a registered section (#547). */
 type PropValue = PropPlace & Readonly<{ value: unknown }>;
-/** One list prop: its items, and their ids, or `null` when an id is missing or repeated. */
+/**
+ * One list prop: its items, and their ids, or `null` when an id is missing or
+ * repeated, or does not have the item id form.
+ */
 type PropList = PropPlace & Readonly<{ items: ReadonlyArray<unknown>; ids: string[] | null }>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

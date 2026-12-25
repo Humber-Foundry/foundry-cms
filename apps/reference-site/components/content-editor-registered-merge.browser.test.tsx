@@ -429,7 +429,7 @@ function paperOf(props: Record<string, unknown>, id: string): string | undefined
 async function enterEditMode(host: HTMLElement): Promise<void> {
   const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")]
     .find((button) => button.textContent === "Edit");
-  expect(edit).toBeDefined();
+  expect(edit, "the Edit button").toBeDefined();
   await userEvent.click(edit!);
   await waitFor(() => canvasText(host, heroTitle) !== null, "the hero title");
 }
@@ -440,7 +440,7 @@ async function enterEditMode(host: HTMLElement): Promise<void> {
  */
 function typeWithoutLeaving(host: HTMLElement, fieldPath: string, typed: string): HTMLElement {
   const target = canvasText(host, fieldPath);
-  expect(target).not.toBeNull();
+  expect(target, `the canvas text ${fieldPath}`).not.toBeNull();
   target!.focus();
   target!.textContent = typed;
   // Typing sends an input event; setting the text directly does not.
@@ -530,7 +530,7 @@ describe("a registered section after another tab's save (#547)", () => {
       // tab sent, not from a stored draft. Each body that holds the story
       // must hold the other tab's photo and note order.
       const sent = route.bodies();
-      expect(sent.length).toBeGreaterThan(0);
+      expect(sent.length, "this tab sent a save").toBeGreaterThan(0);
       expect(sent[0]!.baseRevision, "the first save is on the other tab's revision").toBe(
         otherRevision,
       );
@@ -646,8 +646,9 @@ describe("a registered section after another tab's save (#547)", () => {
         "the canvas shows the other tab's body",
       ).toBe(otherTabBody);
 
-      // The next save after the refused one. Its story is read from the body
-      // as sent.
+      // A wait for the next save after the refused one. It ends early when
+      // that save is sent; the check after it names a save that was not
+      // sent. Its story is read from the body as sent.
       await becomes(() => sentStoryProps(route.bodies().slice(1)).length > 0);
       const next = sentStoryProps(route.bodies().slice(1))[0];
       expect(

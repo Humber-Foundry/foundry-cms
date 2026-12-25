@@ -247,14 +247,14 @@ describe("the note a conflict shows (#299)", () => {
   });
 
   // #456: an English conflict needs words too. The status and the
-  // "Reload latest" button alone do not say that text changed elsewhere.
-  it("says text changed elsewhere when every conflict is in the default language", () => {
+  // "Reload latest" button alone do not say that something changed elsewhere.
+  it("says something changed elsewhere when every conflict is in the default language", () => {
     expect(conflictNote({ "section_hero.title": "English conflict" })).toBe(
       "Something you have not saved was changed elsewhere.",
     );
   });
 
-  it("says text changed elsewhere for a conflict with no field named", () => {
+  it("says something changed elsewhere for a conflict with no field named", () => {
     expect(conflictNote({})).toBe("Something you have not saved was changed elsewhere.");
   });
 });

@@ -44,9 +44,11 @@ whose place is gone), #543 (sections that fail the final check) and #547
    merges one Undo or Redo step.
 2. **Parts.** Each kind of part is compared as a table: the structure of
    each page by page id, each default-language field by path, and each
-   translation by language and path. A translation's text and its basis are
-   one value (#300, #391). A section's hidden languages are merged language
-   by language (#431).
+   translation by language and path. Since #547, also each value of a
+   registered section that is not text, by path, the order of each list in a
+   registered section, and the presence of each item of that list, by item
+   id. A translation's text and its basis are one value (#300, #391). A
+   section's hidden languages are merged language by language (#431).
 3. **Three rules stay.**
    - **Put-back.** A field whose section the other tab removed, on a page
      that stays, and a navigation item, are put back and reported as a
