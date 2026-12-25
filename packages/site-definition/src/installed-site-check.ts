@@ -11,8 +11,8 @@ import { pageFieldPath } from "./pages";
  * Why the installed site definition fails the component check, in words for
  * the developer who reads the build log (#546).
  *
- * The sentence names a page by its address and its page id only. A page
- * title is Owner content, and more people than the Owner read a build log.
+ * The sentence names a page by its address and its page id only. These
+ * are enough to find the page in `published-site.json`.
  * It names the first section that fails, with its component and the fields
  * that fail, and counts the other sections that fail. When no section fails
  * in the stored text, it names the first translation that makes a section
@@ -90,13 +90,13 @@ function translationAtUnregisteredPathSentence(
   for (const page of definition.pages) {
     for (const [language, entries] of Object.entries(page.translations ?? {})) {
       for (const path of Object.keys(entries)) {
-        const inRegisteredSection = page.sections.some(
-          (section) =>
-            section.type === "registered" &&
-            path.startsWith(pageFieldPath(page, `${section.id}.props.`)),
+        const section = page.sections.find(
+          (candidate) =>
+            candidate.type === "registered" &&
+            path.startsWith(pageFieldPath(page, `${candidate.id}.props.`)),
         );
-        if (inRegisteredSection && !fields.has(path)) {
-          return `The ${language} translation at ${path} on ${pageLabel(page)} is not at a registered text field. ${fixSentence}`;
+        if (section !== undefined && !fields.has(path)) {
+          return `The ${language} translation at ${path} is not at a registered text field of section "${section.id}" (component ${pageComponents.keyFor(section)}) on ${pageLabel(page)}. ${fixSentence}`;
         }
       }
     }

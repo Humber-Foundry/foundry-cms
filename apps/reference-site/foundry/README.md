@@ -90,13 +90,13 @@ drafts and in earlier revisions. Nothing rewrites them.
 - **Remove a field:** take its key, and its translations, out of
   `published-site.json` in the same change. This is not a delete. The old text
   stays in these places:
-  - earlier draft revisions, which MCP readers can read;
+  - earlier draft revisions, which an MCP agent can read;
   - other drafts, including the draft from before the deploy, until they are
     saved again;
   - `published-site.json` in every earlier publication commit and in the Git
     history. A restore of an earlier publication reads that file;
   - the public site, until the next publication;
-  - the browser's recovery record, if the Owner edited that field before the
+  - the browser recovery record, if the Owner edited that field before the
     deploy.
 - **Make a rule stricter** (a shorter choice list, a list size, a stricter
   control): correct each stored value that the new rule refuses.

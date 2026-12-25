@@ -119,7 +119,7 @@ describe("the build message for a component change (#546)", () => {
       ],
     };
     expect(loadError(translated)).toBe(
-      `installed_site_definition_invalid: The fr translation at section_cards_1.props.note on page / (${homeId}) is not at a registered text field. ${fix}`,
+      `installed_site_definition_invalid: The fr translation at section_cards_1.props.note is not at a registered text field of section "section_cards_1" (component cardGrid) on page / (${homeId}). ${fix}`,
     );
   });
 
@@ -140,7 +140,7 @@ describe("the build message for a component change (#546)", () => {
     expect(() => createReferenceSiteDefinition(JSON.parse(JSON.stringify(site)))).not.toThrow();
   });
 
-  it("names only a repeated section id, as before, when no registry is given", () => {
+  it("gives the bare code, as before, when no registry is given", () => {
     expect(
       installedSiteDefinitionError(siteWithCards((props) => ({ ...props, note: "Old text" })))
         .message,
