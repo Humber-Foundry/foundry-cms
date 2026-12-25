@@ -1,7 +1,6 @@
 import {
   applyEditableSiteFieldStep,
   breaksFinalCheck,
-  contentMergeConflicts,
   mergeContent,
   mergeContentStep,
   mergeHiddenLanguages,
@@ -65,15 +64,17 @@ export function mergeSectionLanguagesForTest(
 /**
  * The conflicts between a draft and a revision saved elsewhere: page
  * structure first; text and translations only when the structure agrees.
- * The editor calls this same function before it applies another tab's
- * save, so it knows a conflict will lock the canvas (#462).
+ * They are the conflicts of the whole merge, so they include each conflict
+ * that the final check of the merged draft finds (#547). The editor calls
+ * this same function before it applies another tab's save, so it knows a
+ * conflict will lock the canvas (#462).
  */
 export function concurrentConflicts(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent?: SiteDefinition,
 ) {
-  return conflictsForEditor(contentMergeConflicts(mergeDrafts(state, incoming, sent)));
+  return conflictsForEditor(mergeContent(mergeDrafts(state, incoming, sent)).conflicts);
 }
 
 /**

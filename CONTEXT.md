@@ -84,9 +84,8 @@ save. In code it is the content editor outbox.
 **Merge walk** — The one merge of another tab's save into the page
 editor's draft, and into each Undo and Redo step (ADR-0076). It compares
 the Owner's draft or step and the draft the other tab saved with the
-**base**, part by part. In code it is `mergeContent`, `mergeContentStep`
-for one Undo or Redo step, and `contentMergeConflicts` for the conflicts
-alone.
+**base**, part by part. In code it is `mergeContent`, and
+`mergeContentStep` for one Undo or Redo step.
 
 **Part** — One thing the merge walk compares on its own: the structure of
 one page, found by page id; one default-language field, found by its path;

@@ -379,11 +379,6 @@ function conflictsOf(
   return { pages, fields, translations, hasConflict: fields.length > 0 || translations.length > 0 };
 }
 
-/** The conflicts between the Owner's draft and the other tab's save. */
-export function contentMergeConflicts(drafts: ContentMergeDrafts): ContentMergeConflicts {
-  return conflictsOf(drafts, structureConflicts(drafts).pages);
-}
-
 /**
  * The Owner's draft merged onto the other tab's save. Each part the Owner
  * changed is kept, and every other part comes from the other tab's save.

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import * as siteDefinition from "./index";
 import {
   addPageToDefinition,
-  contentMergeConflicts,
   createPageComponentRegistry,
   createRegisteredPageComponent,
   foundationPageComponentRegistry,
@@ -79,12 +78,12 @@ describe("the content merge walk", () => {
   });
 
   it("names a field both tabs changed in different ways as a conflict", () => {
-    const conflicts = contentMergeConflicts(
+    const conflicts = mergeContent(
       drafts(
         withText(referenceSiteDefinition, title, "Owner title"),
         withText(referenceSiteDefinition, title, "Other title"),
       ),
-    );
+    ).conflicts;
 
     expect(conflicts).toEqual({
       pages: [],
@@ -98,7 +97,7 @@ describe("the content merge walk", () => {
     const sent = withText(referenceSiteDefinition, title, "Sent title");
     const working = withText(sent, title, "Typed during the save");
 
-    expect(contentMergeConflicts(drafts(working, sent, sent)).hasConflict).toBe(
+    expect(mergeContent(drafts(working, sent, sent)).conflicts.hasConflict).toBe(
       false,
     );
   });
@@ -326,12 +325,12 @@ describe("the merge walk with a registered section's photo, url, choice and list
   });
 
   it("names a photo both tabs changed in different ways as a conflict", () => {
-    const conflicts = contentMergeConflicts(
+    const conflicts = mergeContent(
       storyDrafts(
         withValue(storySite, "photo", "/foundry-gathering.svg"),
         withValue(storySite, "photo", "/foundry-workshop-two.svg"),
       ),
-    );
+    ).conflicts;
 
     expect(conflicts.fields).toEqual([`${storyId}.props.photo`]);
     expect(conflicts.hasConflict).toBe(true);
@@ -394,12 +393,12 @@ describe("the merge walk with a registered section's photo, url, choice and list
   });
 
   it("names the list as a conflict when both tabs changed its order in different ways", () => {
-    const conflicts = contentMergeConflicts(
+    const conflicts = mergeContent(
       storyDrafts(
         reversed(storySite),
         withNotes(storySite, ([first, second, third]) => [second!, first!, third!]),
       ),
-    );
+    ).conflicts;
 
     expect(conflicts.fields).toEqual([notesPath]);
   });
@@ -455,7 +454,7 @@ describe("the merge walk with a registered section's photo, url, choice and list
     const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
     expect(notesOf(merged.definition), "the Owner's list").toEqual(notesOf(mine));
     expect(
-      contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
+      mergeContent({ ...site(mine), incoming: theirs }).conflicts.fields,
       "both changed it",
     ).toEqual([notesPath]);
   });
@@ -474,7 +473,7 @@ describe("the merge walk with a registered section's photo, url, choice and list
     const merged = mergeContent({ ...site(mine), incoming: withStoryTitle(base, "Their title") });
     expect(picturesOf(merged.definition), "the Owner's list").toEqual(picturesOf(mine));
     expect(
-      contentMergeConflicts({ ...site(mine), incoming: theirs }).fields,
+      mergeContent({ ...site(mine), incoming: theirs }).conflicts.fields,
       "both changed it",
     ).toEqual([picturesPath]);
   });
@@ -483,11 +482,11 @@ describe("the merge walk with a registered section's photo, url, choice and list
     const working = withoutNote(storySite, note1);
 
     expect(
-      contentMergeConflicts(storyDrafts(working, withTone(storySite, note1, "yellow"))).fields,
+      mergeContent(storyDrafts(working, withTone(storySite, note1, "yellow"))).conflicts.fields,
     ).toEqual([`${notesPath}.${note1}.tone`]);
     // A text in that item was already a conflict.
     const body = withNote(storySite, note1, { body: "Theirs" });
-    expect(contentMergeConflicts(storyDrafts(working, body)).fields).toEqual([
+    expect(mergeContent(storyDrafts(working, body)).conflicts.fields).toEqual([
       `${notesPath}.${note1}.body`,
     ]);
   });
@@ -496,10 +495,10 @@ describe("the merge walk with a registered section's photo, url, choice and list
     const incoming = withoutNote(storySite, note1);
 
     expect(
-      contentMergeConflicts(storyDrafts(withTone(storySite, note1, "yellow"), incoming)).fields,
+      mergeContent(storyDrafts(withTone(storySite, note1, "yellow"), incoming)).conflicts.fields,
     ).toEqual([`${notesPath}.${note1}.tone`]);
     const body = withNote(storySite, note1, { body: "Mine" });
-    expect(contentMergeConflicts(storyDrafts(body, incoming)).fields).toEqual([
+    expect(mergeContent(storyDrafts(body, incoming)).conflicts.fields).toEqual([
       `${notesPath}.${note1}.body`,
     ]);
   });
@@ -508,7 +507,7 @@ describe("the merge walk with a registered section's photo, url, choice and list
     const working = withNote(storySite, note1, { picture: "/foundry-gathering.svg" });
     const drafts = storyDrafts(working, withoutNote(storySite, note1));
 
-    expect(contentMergeConflicts(drafts).fields).toEqual([`${notesPath}.${note1}.picture`]);
+    expect(mergeContent(drafts).conflicts.fields).toEqual([`${notesPath}.${note1}.picture`]);
     expect(mergeContent(drafts).conflicts.hasConflict, "never a silent loss").toBe(true);
   });
 
@@ -522,10 +521,10 @@ describe("the merge walk with a registered section's photo, url, choice and list
     } as SiteDefinition;
     const added = withNoteAfter(storySite, note3, "note_new");
 
-    expect(contentMergeConflicts(storyDrafts(added, withoutStory)).fields).toContain(
+    expect(mergeContent(storyDrafts(added, withoutStory)).conflicts.fields).toContain(
       `${notesPath}.note_new`,
     );
-    expect(contentMergeConflicts(storyDrafts(withoutStory, added)).fields).toContain(
+    expect(mergeContent(storyDrafts(withoutStory, added)).conflicts.fields).toContain(
       `${notesPath}.note_new`,
     );
   });

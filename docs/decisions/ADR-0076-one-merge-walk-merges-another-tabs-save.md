@@ -40,8 +40,10 @@ whose place is gone), #543 (sections that fail the final check) and #547
    (the base, the sent draft while a save runs, the Owner's draft or an Undo
    or Redo step, and the incoming draft) and the page component registry. It
    imports no registry and no editor state, so the server can call it too.
-   `contentMergeConflicts` gives the conflicts alone, and `mergeContentStep`
-   merges one Undo or Redo step.
+   `mergeContentStep` merges one Undo or Redo step. The editor reads the
+   conflicts of `mergeContent` before it applies another tab's save, so the
+   typing in the canvas goes into the draft before a conflict locks it
+   (#547).
 2. **Parts.** Each kind of part is compared as a table: the structure of
    each page by page id, each default-language field by path, and each
    translation by language and path. Since #547, also each value of a
@@ -66,7 +68,13 @@ whose place is gone), #543 (sections that fail the final check) and #547
      tab's own copy, and its changed lists, or else its changed values, are
      conflicts. A section the other tab moved to another page also takes this
      tab's own copy there, with the same conflicts. A translation whose text
-     the merge took away is taken out of the draft.
+     the merge took away is taken out of the draft. A section that takes this
+     tab's own copy is a conflict on every path, also when the first merged
+     draft passes the final check. If the merged draft still fails the final
+     check after the passes, it is a conflict too, even when no field is
+     named for it. The draft is not changed for this. This rule gives the
+     cases of #543 a conflict; #543 adds the name of their page as a
+     structure conflict.
 4. **No new rule in the first step.** The first pull request gives exactly
    the results of the merge before it. A generated old/new comparison in the
    reference site proves it for every case: every pair of the #525 general
