@@ -6395,3 +6395,12 @@ ul.media-photo-uses {
     padding: 1.25rem;
   }
 }
+
+/* A photo in a recovery row, small, beside its label (#576). */
+.editor-conflict-photo {
+  width: 4rem;
+  height: 3rem;
+  object-fit: cover;
+  vertical-align: middle;
+  border-radius: 0.25rem;
+}

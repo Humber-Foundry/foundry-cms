@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyPageComposition,
   applySiteDefinitionEdits,
   clearTranslation,
   createDefaultPageSection,
@@ -8,6 +9,7 @@ import {
   findTranslation,
   setTranslation,
   homePage,
+  pruneTranslations,
   referenceSiteDefinition,
   createSerializedRichTextDocument,
   remapPageSectionNestedIds,
@@ -21,6 +23,7 @@ import {
 
 import {
   addRecoveryConflicts,
+  applyRecoveredFieldEdit,
   applyRecoveryEdit,
   isBlankRichTextRecoveryEdit,
   removeStaleRecoveryEdits,
@@ -47,7 +50,10 @@ import {
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
-import { installedSiteDefinition } from "../foundry/site-definition";
+import {
+  installedSiteDefinition,
+  isInstalledSiteDefinition,
+} from "../foundry/site-definition";
 
 function createStorage() {
   const values = new Map<string, string>();
@@ -1753,5 +1759,342 @@ describe("a section brought back after a saved deletion (#548)", () => {
     const result = resolveStructuralRecovery(reordered, record, "the latest structure");
 
     expect(result.ok, "the hero is restored").toBe(true);
+  });
+});
+
+describe("the props of a registered section after a reload (#576)", () => {
+  // The path form of a part is the field path form: the page's prefix (none
+  // on the home page), the section id, then `props.<key>`, or
+  // `props.<list>` for a whole list. It is the same prefix that
+  // `withFieldRecordsFromStructure` gives the text records.
+  const photoPath = "section_story.props.imageSrc";
+  const notesPath = "section_story.props.notes";
+  const startPhoto = "/foundry-workshop.svg";
+  const chosenPhoto = "/foundry-gathering.svg";
+  const otherPhoto = "/foundry-other-tab.svg";
+  const space = { id: "note_space", body: "the space between people", tone: "green" };
+
+  type Note = Readonly<{ id: string; body: string; tone: string }>;
+
+  /** A registered story section with a photo and a list of notes. */
+  function story(
+    imageSrc: string,
+    notes: ReadonlyArray<Note> = [space],
+    title = "How it works",
+  ) {
+    return {
+      id: "section_story",
+      type: "registered",
+      component: "attentionStory",
+      props: {
+        title,
+        introduction: "Intro",
+        statementBefore: "Before ",
+        statementHighlight: "attention",
+        body: "Body",
+        attentionLabel: "Label",
+        attentionHint: "Hint",
+        notes,
+        quote: "Quote",
+        imageSrc,
+        imageAlt: "A presenter writing on a whiteboard.",
+      },
+    } as unknown as SiteDefinition["pages"][number]["sections"][number];
+  }
+
+  /** The installed site with the story section at the end of the home page. */
+  function withStory(
+    section: ReturnType<typeof story>,
+    site: SiteDefinition = installedSiteDefinition,
+  ): SiteDefinition {
+    return {
+      ...site,
+      pages: site.pages.map((page) =>
+        page.id === homePage(site).id
+          ? { ...page, sections: [...page.sections, section] }
+          : page,
+      ),
+    };
+  }
+
+  function recover(
+    edits: ReadonlyArray<StaleRecoveryEdit>,
+    destination: SiteDefinition,
+  ) {
+    const storage = createStorage();
+    preserveStaleEdits(storage, "recovery-576", "workspace-576", edits);
+    return recoverStaleEdits(
+      storage,
+      "recovery-576",
+      "workspace-576",
+      planStructuralFirstRecovery(destination, []).destinationValues,
+      new Set(),
+      destination,
+    );
+  }
+
+  /** Whether a recovery edit carries the part mark. Main has no such field. */
+  const isPart = (edit: StaleRecoveryEdit) =>
+    (edit as StaleRecoveryEdit & { part?: unknown }).part === true;
+
+  const before = withStory(story(startPhoto));
+  const after = withStory(story(chosenPhoto));
+
+  it("keeps a photo change as one page record, as before", () => {
+    const edits = draftRecoveryEdits(before, after);
+
+    expect(
+      edits.map(({ path }) => path),
+      "only the page record",
+    ).toEqual(["slot_home_sections"]);
+    expect(edits.some(isPart), "no part in the stored record").toBe(false);
+  });
+
+  it("makes a part for the photo from the page record", () => {
+    const edits = withFieldRecordsFromStructure(
+      before,
+      draftRecoveryEdits(before, after),
+    );
+
+    expect(edits, "the photo part").toContainEqual(
+      expect.objectContaining({
+        path: photoPath,
+        value: chosenPhoto,
+        baseValue: startPhoto,
+        part: true,
+      }),
+    );
+  });
+
+  describe("a section that the record and the current page hold, and the record's base does not", () => {
+    // A record from an older editor, with no newer-edits list, can hold
+    // this: the section was added, and its first save was stored before
+    // the reload.
+    const record = draftRecoveryEdits(
+      installedSiteDefinition,
+      withStory(story(chosenPhoto)),
+    );
+
+    it("gives a conflict for its photo when another tab changed it", () => {
+      const { conflicts } = recover(record, withStory(story(otherPhoto)));
+
+      expect(conflicts, "a conflict for the photo part").toContainEqual(
+        expect.objectContaining({
+          path: photoPath,
+          part: true,
+          reason: "changed",
+        }),
+      );
+    });
+
+    it("gives a record for its text with no earlier text", () => {
+      const destination = withStory(
+        story(chosenPhoto, [space], "Title saved elsewhere"),
+      );
+
+      expect(
+        withFieldRecordsFromStructure(destination, record),
+        "the title record of a section the base lacks",
+      ).toContainEqual({
+        path: "section_story.props.title",
+        format: "plainText",
+        value: "How it works",
+        baseValue: "",
+      });
+    });
+  });
+
+  it("gives no part for a section that is gone from the current page", () => {
+    const { conflicts } = recover(
+      draftRecoveryEdits(before, after),
+      installedSiteDefinition,
+    );
+
+    // The page record's row holds the whole section.
+    expect(
+      conflicts.some(({ path }) => path === "slot_home_sections"),
+      "the page record's conflict",
+    ).toBe(true);
+    expect(conflicts.some(isPart), "no part conflict").toBe(false);
+  });
+
+  it("compares a list part by the order of its item ids", () => {
+    const listPart = (notes: ReadonlyArray<Note>) =>
+      ({
+        path: notesPath,
+        value: JSON.stringify(notes),
+        baseValue: JSON.stringify([space]),
+        part: true,
+      }) as StaleRecoveryEdit;
+    const words = { id: "note_words", body: "the words we use", tone: "green" };
+
+    expect(
+      comparableRecoveryValue(listPart([space, words])),
+      "the id order",
+    ).toBe(
+      comparableRecoveryValue(
+        listPart([space, { ...words, body: "another tab's words" }]),
+      ),
+    );
+    expect(
+      comparableRecoveryValue(listPart([words, space])),
+      "another order gives another value",
+    ).not.toBe(comparableRecoveryValue(listPart([space, words])));
+  });
+
+  it("compares a list whole when its ids are repeated or badly formed, so a changed note text counts", () => {
+    // The merge reads no text inside such a list, so only the whole list
+    // can carry the Owner's changed note text. A saved draft never holds
+    // such ids, so a whole recovery cannot reach this case; the test checks
+    // the comparison step.
+    for (const [name, ids] of [
+      ["repeated ids", ["note_twice", "note_twice"]],
+      ["badly formed ids", ["Note-A", "Note-B"]],
+    ] as const) {
+      const notes = ids.map((id, at) => ({ id, body: `Note ${at}`, tone: "green" }));
+      const listPart = (value: ReadonlyArray<(typeof notes)[number]>) =>
+        ({
+          path: notesPath,
+          value: JSON.stringify(value),
+          baseValue: JSON.stringify(notes),
+          part: true,
+        }) as StaleRecoveryEdit;
+      const owner = [{ ...notes[0]!, body: "The Owner's words" }, notes[1]!];
+
+      expect.soft(
+        comparableRecoveryValue(listPart(owner)),
+        `a changed note text gives another value, with ${name}`,
+      ).not.toBe(comparableRecoveryValue(listPart(notes)));
+    }
+  });
+
+  it("puts a new note in place before its text is compared", () => {
+    const typed = "A note typed by the Owner";
+    const owner = withStory(
+      story(startPhoto, [space, { id: "note_owner", body: typed, tone: "yellow" }]),
+    );
+    const plan = planStructuralFirstRecovery(
+      before,
+      withFieldRecordsFromStructure(before, draftRecoveryEdits(before, owner)),
+    );
+
+    expect(
+      plan.destinationValues.get("section_story.props.notes.note_owner.body"),
+      "the new note's text",
+    ).toBe(typed);
+  });
+
+  /** The recovered parts of `edits`, written into `draft` one by one. */
+  function withRecoveredParts(
+    draft: SiteDefinition,
+    edits: ReadonlyArray<StaleRecoveryEdit>,
+  ): SiteDefinition {
+    const { orderedEdits } = planStructuralFirstRecovery(
+      draft,
+      withFieldRecordsFromStructure(draft, edits),
+    );
+    return orderedEdits.filter(isPart).reduce((current, edit) => {
+      const outcome = applyRecoveredFieldEdit(current, edit);
+      return outcome.kind === "applied" ? outcome.definition : current;
+    }, draft);
+  }
+
+  it("takes out the French text of a note the Owner removed, so the draft passes the final check", () => {
+    // Words that no other text of the site holds. A French text keeps the
+    // English it was checked against, so the French check reads both.
+    const words = { id: "note_words", body: "only this note says so", tone: "green" };
+    const wordsPath = `${notesPath}.note_words.body`;
+    const inFrench = (definition: SiteDefinition): SiteDefinition => ({
+      ...definition,
+      site: {
+        ...definition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    });
+    const start = setTranslation(
+      inFrench(withStory(story(startPhoto, [space, words]))),
+      "fr",
+      wordsPath,
+      "les mots que nous utilisons",
+      installedPageComponentRegistry,
+    );
+    // The Owner removed the note, and its French text went with it. The
+    // tab closed before the save.
+    const owner = inFrench(withStory(story(startPhoto, [space])));
+    expect(isInstalledSiteDefinition(start), "the start passes the final check").toBe(true);
+
+    const recovered = withRecoveredParts(start, draftRecoveryEdits(start, owner));
+
+    const notes = homePage(recovered).sections.find(({ id }) => id === "section_story");
+    expect(
+      (notes as unknown as { props: { notes: Note[] } }).props.notes.map(({ id }) => id),
+      "the removed note is taken out",
+    ).toEqual([space.id]);
+    expect(
+      JSON.stringify(recovered).includes("les mots que nous utilisons"),
+      "no French text of the removed note",
+    ).toBe(false);
+    expect(isInstalledSiteDefinition(recovered), "the draft passes the final check").toBe(true);
+    // The same removal made in the editor: the page's new structure, by the
+    // step the editor's canvas uses. The editor keeps the French text in its
+    // draft, and the save takes it out (ADR-0056), so the draft the save
+    // stores is compared.
+    const removed = applyPageComposition(
+      start,
+      homePage(start),
+      toPageComposition(homePage(owner)),
+      installedPageComponentRegistry,
+    );
+    expect(removed.ok, "the editor's removal is taken").toBe(true);
+    expect(recovered, "the draft a normal removal stores").toEqual(
+      pruneTranslations(
+        (removed as Extract<typeof removed, { ok: true }>).definition,
+        installedPageComponentRegistry,
+      ),
+    );
+  });
+
+  it("gives a conflict, not the sentence about an option, when the section is refused for another reason", () => {
+    // The paper is one of the field's options. The title the current page
+    // holds is empty, so the section check refuses the whole section.
+    const destination = withStory(story(startPhoto, [space], ""));
+    const paper = {
+      path: `${notesPath}.note_space.tone`,
+      value: "yellow",
+      baseValue: "green",
+      part: true,
+    } as StaleRecoveryEdit;
+
+    expect(
+      applyRecoveredFieldEdit(destination, paper).kind,
+      "a conflict for an option the site offers",
+    ).toBe("conflict");
+  });
+
+  it("never makes a row for a choice the site no longer offers, also when another tab changed it", () => {
+    // Another tab chose the third paper. The Owner's paper is not one of the
+    // field's options, so "Use my value" could never put it in. The choice
+    // goes on to be set aside with the sentence about an option.
+    const destination = withStory(story(startPhoto, [{ ...space, tone: "yellow" }]));
+    const paper = {
+      path: `${notesPath}.note_space.tone`,
+      value: "orange",
+      baseValue: "green",
+      part: true,
+    } as StaleRecoveryEdit;
+    const { recovered, conflicts } = recover([paper], destination);
+
+    expect(
+      conflicts.map(({ path }) => path),
+      "no row for a choice the site no longer offers",
+    ).toEqual([]);
+    expect(
+      recovered.map(({ path, value }) => [path, value]),
+      "the choice goes on to the step that sets it aside",
+    ).toEqual([[paper.path, "orange"]]);
+    expect(
+      applyRecoveredFieldEdit(destination, paper).kind,
+      "the choice is set aside as not offered",
+    ).toBe("notOffered");
   });
 });

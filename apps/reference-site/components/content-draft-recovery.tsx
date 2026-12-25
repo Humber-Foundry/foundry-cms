@@ -26,6 +26,7 @@ import {
   recoveryEditKey,
   upgradeLegacyRichTextRecoveryEdit,
   withFieldRecordsFromStructure,
+  type StaleRecoveryConflict,
   type StaleRecoveryPointer,
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
@@ -126,28 +127,16 @@ export async function preparePreservedRevisionRecovery({
           if (!chained.available) {
             throw new Error("stale_edit_recovery_unavailable");
           }
+          // Each edit whole, less what the check added, so a part keeps its
+          // mark (#576) and a checked translation its basis (#300, #391).
           return [...chained.recovered, ...chained.conflicts].map(
             (edit): StaleRecoveryEdit => {
-              // An edit in another language keeps its language (#299).
-              const language =
-                edit.language === undefined ? {} : { language: edit.language };
-              return edit.format === "richText"
-                ? {
-                    path: edit.path,
-                    format: edit.format,
-                    value: edit.value,
-                    baseValue: edit.baseValue,
-                    ...language,
-                  }
-                : {
-                    path: edit.path,
-                    value: edit.value,
-                    baseValue: edit.baseValue,
-                    ...(edit.format === undefined
-                      ? {}
-                      : { format: edit.format }),
-                    ...language,
-                  };
+              const {
+                currentValue: _currentValue,
+                reason: _reason,
+                ...kept
+              } = edit as StaleRecoveryConflict;
+              return kept;
             },
           );
         })();
