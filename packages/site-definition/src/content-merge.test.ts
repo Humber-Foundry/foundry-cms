@@ -13,6 +13,7 @@ import {
   mergeContent,
   mergeContentStep,
   mintedPageId,
+  pruneTranslations,
   referenceSiteDefinition,
   setTranslationEntry,
   updateEditableSiteField,
@@ -761,6 +762,59 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
       homePage(merged.definition).translations?.fr?.[path],
       "the translation is left out of the draft",
     ).toBeUndefined();
+  });
+
+  // A translation this tab's removal takes away is not a conflict when the
+  // other tab did not change it, and a text that no longer fits is still
+  // the only value left out (#525).
+  it("leaves out only the text that no longer fits when this tab removed a translated item", () => {
+    const pageIds = ["c", "d"].map((letter) => mintedPageId(letter.repeat(20)));
+    const withPages = pageIds.reduce(
+      (definition, pageId, index) =>
+        addPageToDefinition(
+          definition,
+          { pageId, title: `Page ${index}`, slug: `page-${index}`, startingLayout: "introduction" },
+          (value): value is SiteDefinition => passesFinalCheck(value),
+          cardsRegistry,
+        ),
+      {
+        ...cardsSite,
+        site: {
+          ...cardsSite.site,
+          languages: { ...cardsSite.site.languages, available: ["en", "fr"] },
+        },
+      } as SiteDefinition,
+    );
+    const base = setTranslationEntry(
+      withPages,
+      "fr",
+      `${cardsPath}.${card1}.body`,
+      { value: "Une", basis: "One" },
+      cardsRegistry,
+    );
+    const [mine, theirs] = pageIds.map((pageId) => `${pageId}.slug`) as [string, string];
+    const working = cardsText(
+      pruneTranslations(withoutCard(base, card1), cardsRegistry),
+      mine,
+      "same-slug",
+    );
+    expect(passesFinalCheck(working), "this tab's draft is valid").toBe(true);
+    const merged = mergeContent({
+      base,
+      working,
+      incoming: cardsText(base, theirs, "same-slug"),
+      registry: cardsRegistry,
+    });
+
+    expect(merged.conflicts.hasConflict, "no conflict").toBe(false);
+    expect(
+      merged.leftOut.map(({ path }) => path),
+      "only this tab's slug is left out",
+    ).toEqual([mine]);
+    expect(itemIds(merged.definition, "cards"), "this tab's removal").toEqual([card2]);
+    expect(passesFinalCheck(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
   });
 
   describe("when the other tab moved the section to another page", () => {
