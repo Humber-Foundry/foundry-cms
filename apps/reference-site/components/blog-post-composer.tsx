@@ -8,8 +8,8 @@ import {
   imageDescriptionHint,
   languageName,
   parseSeoKeywords,
-  postSlugRefusal,
   parseSerializedRichTextDocument,
+  postSlugRefusal,
   seoFieldHints,
   serializeRichTextDocument,
   toSeoShareImage,
@@ -564,7 +564,7 @@ export function BlogPostComposer({
   );
   // The schema refuses a longer list. Say so here, next to the box, rather
   // than letting the save come back with a generic schema complaint.
-  const tooManyKeywords = refusalOf("seoKeywords");
+  const keywordsRefusal = refusalOf("seoKeywords");
   const bodyMarks = marksOf("body");
   // Photos are shared by every language (spec #291 section 4.5), so another
   // language shows this note where the photo controls are.
@@ -873,14 +873,14 @@ export function BlogPostComposer({
                   id={`${editorId}-seo-keywords`}
                   name="seoKeywords"
                   value={keywordsText.value}
-                  aria-invalid={tooManyKeywords !== undefined}
+                  aria-invalid={keywordsRefusal !== undefined}
                   aria-describedby={[describedBy, "seo-keywords-error"]
                     .filter((part) => part !== undefined)
                     .join(" ")}
                   onChange={(event) => keywordsText.onChange(event.target.value)}
                 />
                 <small className="composer-error" id="seo-keywords-error">
-                  {tooManyKeywords ?? ""}
+                  {keywordsRefusal ?? ""}
                 </small>
               </>
             )}
