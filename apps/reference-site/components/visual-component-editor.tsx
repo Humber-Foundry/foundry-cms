@@ -1064,10 +1064,10 @@ function useCommitTarget(id: string, puckType: string) {
     if (isLocked()) return photoNotChanged.locked;
     const puck = getPuck();
     const selector = puck.getSelectorForId(id);
-    // The place is checked first. getItemById's type says it can give
-    // undefined, but the installed Puck reads nodes[id].data with no check,
-    // so it throws for an id it does not have.
-    if (selector === undefined) return photoNotChanged.gone;
+    // After setData, Puck keeps a removed section in its index, and its
+    // selector then has index -1. A node Puck never had also throws in
+    // getItemById, so the selector is checked first.
+    if (selector === undefined || selector.index < 0) return photoNotChanged.gone;
     const item = puck.getItemById(id);
     if (item?.type !== puckType) return photoNotChanged.gone;
     return { selector, props: item.props as Record<string, unknown> };
