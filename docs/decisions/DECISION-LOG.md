@@ -77,3 +77,4 @@
 | [ADR-0072](ADR-0072-a-section-id-is-unique-across-the-whole-site.md) | A section id is unique across the whole site | Accepted | 2026-12-15 |
 | [ADR-0073](ADR-0073-an-older-format-approval-is-refused-as-stale.md) | An older-format (canonical-json.v1) approval is refused as stale, and the Owner approves again | Accepted | 2026-12-15 |
 | [ADR-0074](ADR-0074-the-field-check-runs-the-save-final-check.md) | The field check runs the save's own final check, and a batch is judged once | Accepted | 2026-12-24 |
+| [ADR-0075](ADR-0075-a-section-brought-back-is-judged-against-the-stored-revisions.md) | A section brought back after a saved deletion is judged against the stored revisions | Accepted | 2026-12-24 |
