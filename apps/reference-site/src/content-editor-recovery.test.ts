@@ -1904,24 +1904,40 @@ describe("a structural recovery that deletes a section with French text (#543)",
       "Page Q",
       "page-q",
     );
+    // The stored page Q has no hero. The second record adds one that links
+    // to page P. A section the page already holds keeps its stored values,
+    // so the link must come with a section that is new to the page.
+    const qHero = withPages.pages
+      .find(({ id }) => id === pageQ)!
+      .sections.find(({ type }) => type === "hero")!;
     const stored = {
       ...withPages,
-      pages: withPages.pages.filter(({ id }) => id !== pageP),
+      pages: withPages.pages
+        .filter(({ id }) => id !== pageP)
+        .map((page) =>
+          page.id === pageQ
+            ? { ...page, sections: page.sections.filter(({ id }) => id !== qHero.id) }
+            : page,
+        ),
     } as SiteDefinition;
     expect(fits(stored), "the draft before the recovery passes the final check").toBe(true);
     const pageQNow = stored.pages.find(({ id }) => id === pageQ)!;
-    const linkedToP = pageQNow.sections.map((section) =>
-      section.type === "hero"
-        ? { ...section, primaryAction: { ...section.primaryAction, href: `page:${pageP}` } }
-        : section,
-    ) as Sections;
+    const linkToP = pageRecord(pageQNow, [
+      ...pageQNow.sections,
+      qHero.type === "hero"
+        ? { ...qHero, primaryAction: { ...qHero.primaryAction, href: `page:${pageP}` } }
+        : qHero,
+    ] as Sections);
+    expect(linkToP.value, "the record adds the section with the link to page P").toContain(
+      `"href":"page:${pageP}"`,
+    );
 
     const first = applyStructuralRecovery(stored, deleting(stored, "section_hero"));
     expect(first.ok, "the first record, the Owner's deletion, is applied").toBe(true);
     const afterFirst = first.ok ? first.definition : stored;
 
     expect(
-      applyStructuralRecovery(afterFirst, pageRecord(pageQNow, linkedToP)),
+      applyStructuralRecovery(afterFirst, linkToP),
       "the second record, with the link to the removed page, is refused",
     ).toEqual({ ok: false });
   });
