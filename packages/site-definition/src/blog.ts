@@ -1,5 +1,6 @@
 import {
   isSiteDefinition,
+  richTextDocumentHasVisibleText,
   type BlogPost,
   type BlogPostId,
   type SiteDefinition,
@@ -13,6 +14,7 @@ export class BlogPostSchemaError extends Error {
       | "cross_site_identifier"
       | "post_already_exists"
       | "post_already_live"
+      | "post_body_blank"
       | "post_not_found"
       | "post_not_live"
       | "post_not_unpublished"
@@ -27,6 +29,17 @@ export class BlogPostSchemaError extends Error {
 function requireSite(definition: SiteDefinition, siteId: SiteId) {
   if (definition.site.id !== siteId) {
     throw new BlogPostSchemaError("cross_site_identifier");
+  }
+}
+
+/**
+ * A post body needs at least one visible character, as the field rule asks
+ * of a required rich text (#516). The schema still reads a stored blank
+ * body, so a draft that holds one still loads (#521).
+ */
+function requireVisibleBody(body: BlogPost["body"]) {
+  if (!richTextDocumentHasVisibleText(body)) {
+    throw new BlogPostSchemaError("post_body_blank");
   }
 }
 
@@ -50,6 +63,7 @@ export function createBlogPostDefinition(
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
 ): SiteDefinition {
   requireSite(definition, siteId);
+  requireVisibleBody(post.body);
   if (definition.blog.posts.some(({ id }) => id === post.id)) {
     throw new BlogPostSchemaError("post_already_exists");
   }
@@ -108,6 +122,7 @@ export function editBlogPostDefinition(
   isDefinition: (value: unknown) => value is SiteDefinition = isSiteDefinition,
 ): SiteDefinition {
   requireSite(definition, siteId);
+  requireVisibleBody(replacement.body);
   const index = definition.blog.posts.findIndex(({ id }) => id === postId);
   if (index < 0) {
     throw new BlogPostSchemaError("post_not_found");

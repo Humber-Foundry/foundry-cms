@@ -512,7 +512,10 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
           blogArtifacts: [],
         });
       }
-      return store;
+      // Each case needs the store's search for a section's stored original.
+      expect(typeof store.findSectionOriginal, "the store's search for a section's original").toBe("function");
+      // `open` opens another workspace in the same storage as the seeded one.
+      return { store, open };
     }
 
     async function foundRevision(
@@ -526,7 +529,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     }
 
     it("finds the newest revision that holds the section", async () => {
-      const store = await storeDrafts([withHeroTitle("One"), withHeroTitle("Two")]);
+      const { store } = await storeDrafts([withHeroTitle("One"), withHeroTitle("Two")]);
 
       const found = await store.findSectionOriginal({ ...hero, atOrBelow: 2, searchedRevisions: 200 });
 
@@ -537,19 +540,19 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     });
 
     it("finds an older revision when the newer ones do not hold the section", async () => {
-      const store = await storeDrafts([withHeroTitle("One"), withoutHero]);
+      const { store } = await storeDrafts([withHeroTitle("One"), withoutHero]);
 
       expect(await foundRevision(store, hero, 2)).toBe(1);
     });
 
     it("finds nothing for a section id no revision holds", async () => {
-      const store = await storeDrafts([withoutHero]);
+      const { store } = await storeDrafts([withoutHero]);
 
       expect(await foundRevision(store, { ...hero, sectionId: "section_missing" }, 1)).toBeNull();
     });
 
     it("finds nothing for a section id that is only inside another section's text", async () => {
-      const store = await storeDrafts([withHeroTitle('"id":"section_ghost"')]);
+      const { store } = await storeDrafts([withHeroTitle('"id":"section_ghost"')]);
 
       expect(await foundRevision(store, { ...hero, sectionId: "section_ghost" }, 1)).toBeNull();
     });
@@ -559,7 +562,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
         createDefaultPageSection("callToAction", "section_hero"),
         ...sections,
       ]);
-      const store = await storeDrafts([reused]);
+      const { store } = await storeDrafts([reused]);
 
       expect(await foundRevision(store, hero, 1)).toBe(0);
       expect(await foundRevision(store, { ...hero, type: "callToAction" }, 1)).toBe(1);
@@ -573,7 +576,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
         component: "contactForm",
         props: { formId: "contact", title: "Write to us", body: "A body.", actionLabel: "Send" },
       } as const;
-      const store = await storeDrafts([withHomeSections(referenceSiteDefinition, (sections) => [...sections, form])]);
+      const { store } = await storeDrafts([withHomeSections(referenceSiteDefinition, (sections) => [...sections, form])]);
       const query = { pageId: home.id, sectionId: "section_form", type: "registered" };
 
       expect(await foundRevision(store, { ...query, component: "contactForm" }, 1)).toBe(1);
@@ -581,8 +584,9 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     });
 
     it("finds nothing in another workspace", async () => {
-      await storeDrafts([withHeroTitle("One")]);
-      const { open } = begin();
+      const { store, open } = await storeDrafts([withHeroTitle("One")]);
+      // The storage is not empty: the seeded workspace finds its revision.
+      expect(await foundRevision(store, hero, 1), "the seeded workspace's revision").toBe(1);
 
       expect(
         await foundRevision(open(createContentWorkspaceId("workspace_other_548")), hero, 1),
@@ -598,7 +602,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
         startingLayout: "introduction",
       });
       const aboutSection = withAbout.pages.find(({ id }) => id === aboutId)!.sections[0]!;
-      const store = await storeDrafts([withAbout]);
+      const { store } = await storeDrafts([withAbout]);
       const query = {
         pageId: home.id,
         sectionId: aboutSection.id,
@@ -611,14 +615,14 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
     });
 
     it("does not read a revision above the base", async () => {
-      const store = await storeDrafts([withoutHero, withExtra]);
+      const { store } = await storeDrafts([withoutHero, withExtra]);
 
       expect(await foundRevision(store, extra, 1)).toBeNull();
       expect(await foundRevision(store, extra, 2)).toBe(2);
     });
 
     it("searches only the newest revisions, and revision 0", async () => {
-      const store = await storeDrafts([withExtra, withoutHero, withoutHero]);
+      const { store } = await storeDrafts([withExtra, withoutHero, withoutHero]);
 
       expect(await foundRevision(store, extra, 3, 2)).toBeNull();
       expect(await foundRevision(store, extra, 3, 3)).toBe(1);

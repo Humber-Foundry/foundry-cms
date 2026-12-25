@@ -185,6 +185,10 @@ async function writeAndOpenBlogPost(page, origin, viewportLabel) {
   const composer = page.locator("form.composer");
   await composer.waitFor({ state: "visible", timeout: 10_000 });
   await composer.locator('input[name="title"]').fill(title);
+  // The form refuses a post body with no visible text (#521).
+  await composer
+    .locator(".rich-text-editor [contenteditable]")
+    .fill("This post exists only so this check has a saved post to open.");
   await composer
     .getByRole("button", { name: /^Save draft/u })
     .click({ timeout: 10_000 });

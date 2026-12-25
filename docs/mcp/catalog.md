@@ -626,7 +626,8 @@ somewhere else. Any other picture is refused with the named reason
 repeating the address.
 
 Other refusals carry the blog's own named `reason`: `slug_already_exists`,
-`post_not_found`, `post_already_exists`, `schema_invalid`, and
+`post_not_found`, `post_already_exists`, `post_body_blank` (a body with no
+visible text, #521), `schema_invalid`, and
 `blog_post_refused` when the draft turns the write down without a blog code of
 its own.
 
