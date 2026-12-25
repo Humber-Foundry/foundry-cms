@@ -590,7 +590,7 @@ share image description stays a field when the share image is removed, so
 today its translations are kept (#384).
 
 `publishedOn` is the date the post shows: `YYYY-MM-DD`, or `YYYY-MM` for a
-month and year only (ADR-0077). It is optional, and one date for every
+month and year only, and the year does not start with 0 (ADR-0077). It is optional, and one date for every
 language. An update that leaves it out removes the date, so send the current
 date again to keep it. When the post has no date after a create or an
 update, the result's `notice` says so. When a result has two notices,
