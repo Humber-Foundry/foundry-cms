@@ -363,7 +363,7 @@ function onScreen(element: Element): boolean {
 // draft fails the final check, so the merge is a conflict with no field
 // named. The note names the page whose sections this tab changed.
 describe("a merge whose draft fails the final check names the page (#543)", () => {
-  const pageP = mintedPageId("p".repeat(20));
+  const pageP = mintedPageId("e".repeat(20));
   const longTitle =
     "Home, with a page title long enough to wrap onto several lines on a phone screen";
   const start = (() => {

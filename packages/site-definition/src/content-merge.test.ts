@@ -950,7 +950,7 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
 // draft is valid, but the merged draft fails the final check. The walk
 // names this tab's restructured page, so the Owner can see which page.
 describe("the merge walk when the merged draft fails the final check (#543)", () => {
-  const pageP = mintedPageId("p".repeat(20));
+  const pageP = mintedPageId("e".repeat(20));
   const isFoundationSite = (value: unknown): value is SiteDefinition =>
     isSiteDefinitionWithPageComponents(value, registry);
   const site = addPageToDefinition(
