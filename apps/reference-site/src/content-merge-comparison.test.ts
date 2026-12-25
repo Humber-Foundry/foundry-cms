@@ -763,7 +763,8 @@ type Row = Readonly<{
   history: string;
   saves: ReadonlyArray<string>;
   covers: number;
-  check: (merged: Merged) => void;
+  check: ((merged: Merged) => void) &
+    Partial<Readonly<{ draft: (definition: SiteDefinition, save: string) => void }>>;
 }>;
 
 const conflictOn =
@@ -775,13 +776,18 @@ const conflictOn =
     );
   };
 
-/** No conflict, and `check` holds for the merged draft. */
-const merges =
-  (check: (definition: SiteDefinition, save: string) => void) =>
-  ({ state, save }: Merged) => {
-    expect(state.status, "no conflict").not.toBe("conflict");
-    check(state.workingDefinition, save);
-  };
+/**
+ * No conflict, and `check` holds for the merged draft. The draft check is
+ * kept on the result as `draft`, so a K14 case can use it with a conflict.
+ */
+const merges = (check: (definition: SiteDefinition, save: string) => void) =>
+  Object.assign(
+    ({ state, save }: Merged) => {
+      expect(state.status, "no conflict").not.toBe("conflict");
+      check(state.workingDefinition, save);
+    },
+    { draft: check },
+  );
 
 function propTable(saveNames: ReadonlyArray<string>): ReadonlyArray<Row> {
   const every = (...except: ReadonlyArray<string>) =>
@@ -1015,17 +1021,135 @@ const generatedToRun = fullSet
   ? generated.cases
   : generated.cases.filter(({ inDefault }) => inDefault === true);
 
-/** The names of the K11 cases met in this run, for the count printed at the end. */
-const safetyNetCases: string[] = [];
+/** The names of the K11 to K14 cases met in this run, for the counts printed at the end. */
+const namedCases: Record<"K11" | "K12" | "K13" | "K14", string[]> = {
+  K11: [],
+  K12: [],
+  K13: [],
+  K14: [],
+};
+
+const sentAfterFirst = (change: string, save: string) =>
+  `${change}, eyebrow, sent after the first / ${save}`;
 
 /**
- * A case gives the old merge's result, or it is of kind K11, the safety net
- * (#543): the old merge kept a draft that fails the final check and gave no
- * conflict, and the walk gives a conflict. A case that differs in any other
- * way fails.
+ * K12: the other tab saves the same value as this tab's first change, which
+ * a save of this tab still carries. Both merges give the same draft with no
+ * conflict. The walk keeps the Undo step back to the value before that
+ * change; the old merge loses it (#547).
  */
-function compare({ name, state, incoming, sent, later }: MergeCase) {
+const sameValueSaved = [
+  sentAfterFirst("photo", "photo (mine)"),
+  sentAfterFirst("url", "url (mine)"),
+  sentAfterFirst("note paper choice", "note paper choice (mine)"),
+  sentAfterFirst("note added", "note added (mine)"),
+  sentAfterFirst("notes reordered", "notes reordered (theirs)"),
+];
+
+/**
+ * K13: this tab reorders page A, and the other tab moves a section of page
+ * A to page B. Both merges give a page structure conflict, and the locked
+ * draft holds the section twice. On a later save, the walk's conflicts say
+ * "conflict" for that draft and the old merge's do not; the state is the
+ * same, because it is already locked (#547, #540).
+ */
+const movedFromReorderedPage = ["", ", eyebrow", ", eyebrow, Undo"].map(
+  (steps) => `sections reordered${steps} / section moved to another page (theirs)`,
+);
+
+/**
+ * K14: the other tab removes the section that holds this tab's unsaved
+ * eyebrow. Both merges name the eyebrow a conflict; the walk's draft keeps
+ * this tab's value as the row says (#547).
+ */
+const eyebrowPath = "page_a.page_a_section_hero.eyebrow";
+const eyebrowSectionRemoved = [
+  "photo",
+  "url",
+  "note paper choice",
+  "note removed",
+  "notes reordered",
+  "note 1 removed",
+].flatMap((change) => [
+  `${change}, eyebrow / section removed (theirs)`,
+  sentAfterFirst(change, "section removed (theirs)"),
+]);
+
+/** K12: the same draft and status; only the Undo history differs. */
+function expectSameValueSaved(state: ContentEditorState, merges: ReturnType<typeof bothMerges>) {
+  const { now, before } = merges;
+  if (!("state" in now) || !("state" in before)) throw new Error("K12: a merge threw");
+  expect(now.state.status, "K12: no conflict").not.toBe("conflict");
+  expect(now.state.status, "K12: the same status").toBe(before.state.status);
+  expect(
+    definitionsAreEqual(now.state.workingDefinition, before.state.workingDefinition),
+    "K12: the same working draft",
+  ).toBe(true);
+  const history = ["past", "future", "historyNotice"];
+  const differs = Object.keys(now.state).filter(
+    (key) =>
+      JSON.stringify(now.state[key as keyof ContentEditorState]) !==
+      JSON.stringify(before.state[key as keyof ContentEditorState]),
+  );
+  const onlyHistory = "K12: only the history differs";
+  expect(differs.filter((key) => !history.includes(key)), onlyHistory).toEqual([]);
+  let undone = now.state;
+  for (let step = 0; step < now.state.past.length; step += 1) {
+    undone = contentEditorReducer(undone, { type: "undo" });
+  }
+  expect(
+    definitionsAreEqual(undone.workingDefinition, state.past[0]!),
+    "K12: the last Undo gives the draft from before this tab's first change",
+  ).toBe(true);
+}
+
+/** K13: a locked structure conflict, and a later save onto it. */
+function expectMovedFromReorderedPage({ state, incoming, sent, later }: MergeCase) {
+  const locked = expectSameMerge(state, incoming, sent);
+  if (locked === undefined || later === undefined) throw new Error("K13: no locked state");
+  expect(locked.status, "K13: the first merge is a conflict").toBe("conflict");
+  expect(
+    concurrentConflicts(state, incoming, sent).compositionConflicts.length,
+    "K13: a page structure conflict",
+  ).toBeGreaterThan(0);
+  const { now, before } = bothMerges(locked, later, sent);
+  expect(JSON.stringify(now), "K13: the later save gives the same state").toBe(
+    JSON.stringify(before),
+  );
+  if (!("state" in now)) throw new Error(now.error);
+  expect(now.state.status, "K13: the state stays locked").toBe("conflict");
+  expect(concurrentConflicts(locked, later, sent).hasConflict, "K13: the walk's conflict").toBe(
+    true,
+  );
+  expect(
+    referenceConcurrentConflicts(locked, later, sent).hasConflict,
+    "K13: the old merge's conflicts say none",
+  ).toBe(false);
+  expect(
+    passesFinalCheck(now.state.workingDefinition),
+    "K13: the locked draft fails the final check",
+  ).toBe(false);
+}
+
+/**
+ * A case gives the old merge's result, or it is of a named kind: K12 and
+ * K13 above, or K11, the safety net (#543): the old merge kept a draft that
+ * fails the final check and gave no conflict, and the walk gives a
+ * conflict. A case that differs in any other way fails.
+ */
+function compare(mergeCase: MergeCase) {
+  const { name, state, incoming, sent, later } = mergeCase;
+  if (movedFromReorderedPage.includes(name)) {
+    expectMovedFromReorderedPage(mergeCase);
+    namedCases.K13.push(name);
+    return;
+  }
   const merges = bothMerges(state, incoming, sent);
+  if (sameValueSaved.includes(name)) {
+    expectSameValueSaved(state, merges);
+    namedCases.K12.push(name);
+    return;
+  }
   const { now, before } = merges;
   if (JSON.stringify(now) !== JSON.stringify(before) && "state" in before) {
     const old = before.state;
@@ -1033,7 +1157,7 @@ function compare({ name, state, incoming, sent, later }: MergeCase) {
     expect(passesFinalCheck(old.workingDefinition), oldFails).toBe(false);
     expect(old.status, "K11: the old merge gives no conflict").not.toBe("conflict");
     expect("state" in now && now.state.status, "K11: the walk gives a conflict").toBe("conflict");
-    safetyNetCases.push(name);
+    namedCases.K11.push(name);
     return;
   }
   const merged = expectSameMerge(state, incoming, sent, merges);
@@ -1041,11 +1165,12 @@ function compare({ name, state, incoming, sent, later }: MergeCase) {
 }
 
 afterAll(() => {
-  console.info(
-    `content merge comparison (${fullSet ? "full" : "default"} set): ` +
-      `K11, the safety net (#543): ${safetyNetCases.length} cases ` +
-      JSON.stringify(safetyNetCases),
-  );
+  for (const [kind, names] of Object.entries(namedCases)) {
+    console.info(
+      `content merge comparison (${fullSet ? "full" : "default"} set): ` +
+        `${kind}: ${names.length} cases ${JSON.stringify(names)}`,
+    );
+  }
 });
 
 const propSet = propCases();
@@ -1060,7 +1185,7 @@ const propRows = propTable(propSet.saveNames);
  * merge's result.
  */
 function compareWithTable(mergeCase: MergeCase) {
-  const { state, incoming, sent, history, save = "" } = mergeCase;
+  const { name, state, incoming, sent, history, save = "" } = mergeCase;
   const rows = propRows.filter((row) => row.history === history && row.saves.includes(save));
   expect(rows.length, "at most one row").toBeLessThanOrEqual(1);
   const row = rows[0];
@@ -1071,7 +1196,13 @@ function compareWithTable(mergeCase: MergeCase) {
   );
   if (!("state" in now)) throw new Error(now.error);
   const fields = concurrentConflicts(state, incoming, sent).fieldConflicts;
-  row.check({ state: now.state, fields, save });
+  if (!eyebrowSectionRemoved.includes(name)) return row.check({ state: now.state, fields, save });
+  // K14: the eyebrow is a conflict, and the row's value is in the draft.
+  expect(now.state.status, "K14: a conflict").toBe("conflict");
+  expect(fields, "K14: the conflict's field").toContain(eyebrowPath);
+  if (row.check.draft === undefined) throw new Error(`K14: ${row.kind} has no draft check`);
+  row.check.draft(now.state.workingDefinition, save);
+  namedCases.K14.push(name);
 }
 
 describe("the content merge walk gives the old merge's results (ADR-0076)", () => {
@@ -1115,6 +1246,10 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
     );
     expect.soft(report.noSecondStep, why).toEqual(["section removed"]);
     expect.soft(report.savesWithNoLater, why).toEqual(["section removed (theirs)"]);
+    // Each case that K13 names is a real case.
+    expect
+      .soft(generated.cases.map(({ name }) => name), "K13: real cases")
+      .toEqual(expect.arrayContaining(movedFromReorderedPage));
     // Each draft that is not given has a true reason: the removed section
     // held the edited field.
     expect.soft(reasons).toEqual({
@@ -1128,11 +1263,11 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
   });
 
   describe("the #525 general check", () => {
-    it.each(generalCheck)("$name", compare);
+    for (const mergeCase of generalCheck) it(mergeCase.name, () => compare(mergeCase));
   });
 
   describe("generated pairs of the Owner's changes and the other tab's saves", () => {
-    it.each(generatedToRun)("$name", compare);
+    for (const mergeCase of generatedToRun) it(mergeCase.name, () => compare(mergeCase));
   });
 
   // K0: a value merge 1 left out is compared with the stored draft only, so
@@ -1174,6 +1309,10 @@ describe("the second set: a registered section's photo, url, choice and list (#5
     expect.soft(propSet.owners).toBe(53);
     expect.soft(propSet.saves).toBe(19);
     expect.soft(propSet.cases).toHaveLength(53 * 19);
+    // Each case that K12 or K14 names is a real case.
+    expect
+      .soft(propSet.cases.map(({ name }) => name), "K12 and K14: real cases")
+      .toEqual(expect.arrayContaining([...sameValueSaved, ...eyebrowSectionRemoved]));
     for (const row of propRows) {
       const name = `${row.kind} ${row.history}`;
       expect.soft(row.saves, `${name}: the saves it covers`).toHaveLength(row.covers);
@@ -1191,7 +1330,7 @@ describe("the second set: a registered section's photo, url, choice and list (#5
     expect(new Set(run.map((name) => name.split(" / ")[1])).size).toBe(propSet.saves);
   });
 
-  it.each(propsToRun)("$name", compareWithTable);
+  for (const mergeCase of propsToRun) it(mergeCase.name, () => compareWithTable(mergeCase));
 
   // K10: two removals that leave a list under its smallest number of items
   // fail the final check together. The walk names the list a conflict; the
