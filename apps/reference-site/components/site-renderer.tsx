@@ -39,23 +39,6 @@ import {
   SectionUnavailableBoundary,
 } from "./section-unavailable";
 
-/**
- * One section of a page.
- *
- * A section that fails its check, or has no registered component, is
- * refused with a `page_component_renderer_unregistered` error on the public
- * site and in the exact preview. On an editing surface it draws a
- * placeholder instead, and an error its own renderer throws is held to that
- * section, so the rest of the page editor keeps working (#522).
- *
- * The save refuses a section that fails its check, but a stored draft can
- * still hold one. A draft in the installed schema version is loaded with no
- * section check (`readStoredDraft`), so a section that was valid when it was
- * saved fails after a developer changes its component's registration. The
- * editor's working draft also goes through more steps than the save
- * (canvas actions, merges, Undo). In each case the editor loses that one
- * section, not the whole page.
- */
 type SiteSectionContext = PageComponentRenderContext &
   Readonly<{ blogPostHref?: (slug: string) => string }>;
 
@@ -77,6 +60,23 @@ export function sectionRenderer(
     : { renderer: registration.renderer, marksDefaultText: registration.marksDefaultText === true };
 }
 
+/**
+ * One section of a page.
+ *
+ * A section that fails its check, or has no registered component, is
+ * refused with a `page_component_renderer_unregistered` error on the public
+ * site and in the exact preview. On an editing surface it draws a
+ * placeholder instead, and an error its own renderer throws is held to that
+ * section, so the rest of the page editor keeps working (#522).
+ *
+ * The save refuses a section that fails its check, but a stored draft can
+ * still hold one. A draft in the installed schema version is loaded with no
+ * section check (`readStoredDraft`), so a section that was valid when it was
+ * saved fails after a developer changes its component's registration. The
+ * editor's working draft also goes through more steps than the save
+ * (canvas actions, merges, Undo). In each case the editor loses that one
+ * section, not the whole page.
+ */
 export function SiteSection(context: SiteSectionContext) {
   const validation = installedPageComponentRegistry.validate(context.section);
   const registration = installedPageComponentRegistry.components[

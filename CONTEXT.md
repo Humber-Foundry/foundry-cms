@@ -175,6 +175,11 @@ An Owner cannot rename it. See ADR-0072.
 such as a stacked list or three cards. It belongs to that section, not to the
 whole site.
 
+**Default renderer** — The renderer the product supplies for a foundation
+component, so an installation that does not register the component still
+gets it. The installation's own registration wins. Only the Recent posts
+section has one. See ADR-0078.
+
 **Editing surface** — A place inside the dashboard where a page component is
 drawn: the page editor's canvas, its browse mode, and the Design preview. A
 component receives `editingSurface: true` there and must send nothing and
@@ -367,6 +372,12 @@ share image. A post with neither shows a text-only card.
 the shared media picker and held as a rich-text `image` block whose `src` is a
 media reference. It renders in the body on the public post and in the exact
 preview, and serializes to the CommonMark image `![alt](src)`.
+
+**Recent posts section** — A page section that shows the newest public posts
+of the site, newest first, with a heading and a link to the blog list. The
+Owner chooses how many it shows, from 1 to 6. A home page with this section
+draws no automatic "Latest posts" list. It has a default renderer. See
+ADR-0078.
 
 ## Newsletter
 

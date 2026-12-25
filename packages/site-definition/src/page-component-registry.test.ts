@@ -616,6 +616,10 @@ describe("the Recent posts component (#272)", () => {
       return [section.props.heading, section.props.linkLabel];
     };
     expect(words(withDefaultLanguage("fr")), "a French site").toEqual(["Derniers articles", "Tous les articles"]);
+    expect(words(withDefaultLanguage("fr-CA")), "a regional French site").toEqual([
+      "Derniers articles",
+      "Tous les articles",
+    ]);
     expect(words(withDefaultLanguage("en")), "an English site").toEqual(["Latest posts", "All posts"]);
     expect(words(withDefaultLanguage("de")), "another language").toEqual(["Latest posts", "All posts"]);
     expect(words(), "no site context").toEqual(["Latest posts", "All posts"]);

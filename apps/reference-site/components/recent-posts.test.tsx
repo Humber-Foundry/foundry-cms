@@ -153,6 +153,14 @@ describe("the Recent posts section on the public site (#272)", () => {
     expect(html).toContain('<a href="/blog">Read them all</a>');
     expect(html, "the post link").toContain('href="/blog/older"');
   });
+
+  it("shows the summary of each post, as the blog list does (guard)", () => {
+    const html = publicHome(siteWith([older, middle], [recentPostsSection("2")]));
+    const start = html.indexOf(`id="${sectionId}"`);
+    const section = html.slice(start, html.indexOf("</section>", start));
+    expect(section, "the summary of the newer post").toContain("Summary of middle.");
+    expect(section, "the summary of the older post").toContain("Summary of older.");
+  });
 });
 
 describe("the Recent posts section on the canvas (#272)", () => {
@@ -169,6 +177,27 @@ describe("the Recent posts section on the canvas (#272)", () => {
     const html = canvasSection(siteWith([older, newest], [section]), section);
     expect(shownTitles(html)).toEqual(["Post newest", "Post older"]);
     expect(html).not.toContain(canvasNote);
+  });
+
+  // The canvas passes `inlineText` to every section. A renderer that calls
+  // it gets in-place editing. This section is edited in the panel only.
+  it("offers no in-place editing: it never asks for an in-place text (guard)", () => {
+    const section = recentPostsSection("2");
+    const asked: string[] = [];
+    const html = renderToStaticMarkup(
+      <SiteSection
+        section={section}
+        definition={siteWith([older, newest], [section])}
+        editingSurface
+        inlineText={(path, value) => {
+          asked.push(path);
+          return <span data-inline-edit={path}>{value}</span>;
+        }}
+      />,
+    );
+    expect(asked, "the paths asked for in-place editing").toEqual([]);
+    expect(html, "an in-place text").not.toContain("data-inline-edit");
+    expect(html, "the heading").toContain("Latest posts");
   });
 });
 
