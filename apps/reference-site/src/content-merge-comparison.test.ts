@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import {
   clearTranslation,
@@ -95,8 +95,8 @@ function expectSameMerge(
   state: ContentEditorState,
   incoming: SiteDefinition,
   sent?: SiteDefinition,
+  { now, before } = bothMerges(state, incoming, sent),
 ): ContentEditorState | undefined {
-  const { now, before } = bothMerges(state, incoming, sent);
   expect(now).toEqual(before);
   expect(JSON.stringify(now)).toBe(JSON.stringify(before));
   expect(resultOrError(() => concurrentConflicts(state, incoming, sent))).toEqual(
@@ -1015,10 +1015,38 @@ const generatedToRun = fullSet
   ? generated.cases
   : generated.cases.filter(({ inDefault }) => inDefault === true);
 
-function compare({ state, incoming, sent, later }: MergeCase) {
-  const merged = expectSameMerge(state, incoming, sent);
+/** The names of the K11 cases met in this run, for the count printed at the end. */
+const safetyNetCases: string[] = [];
+
+/**
+ * A case gives the old merge's result, or it is of kind K11, the safety net
+ * (#543): the old merge kept a draft that fails the final check and gave no
+ * conflict, and the walk gives a conflict. A case that differs in any other
+ * way fails.
+ */
+function compare({ name, state, incoming, sent, later }: MergeCase) {
+  const merges = bothMerges(state, incoming, sent);
+  const { now, before } = merges;
+  if (JSON.stringify(now) !== JSON.stringify(before) && "state" in before) {
+    const old = before.state;
+    const oldFails = "K11: the old draft fails the final check";
+    expect(passesFinalCheck(old.workingDefinition), oldFails).toBe(false);
+    expect(old.status, "K11: the old merge gives no conflict").not.toBe("conflict");
+    expect("state" in now && now.state.status, "K11: the walk gives a conflict").toBe("conflict");
+    safetyNetCases.push(name);
+    return;
+  }
+  const merged = expectSameMerge(state, incoming, sent, merges);
   if (merged !== undefined && later !== undefined) expectSameMerge(merged, later, sent);
 }
+
+afterAll(() => {
+  console.info(
+    `content merge comparison (${fullSet ? "full" : "default"} set): ` +
+      `K11, the safety net (#543): ${safetyNetCases.length} cases ` +
+      JSON.stringify(safetyNetCases),
+  );
+});
 
 const propSet = propCases();
 const propsToRun = fullSet
