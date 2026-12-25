@@ -570,11 +570,11 @@ export type ContentRevisionStore = Readonly<{
   /**
    * The newest revision at or below `atOrBelow` whose page holds the section
    * that `query` names, or `null` (ADR-0075). It searches the newest
-   * `newest` revisions and revision 0.
+   * `searchedRevisions` revisions and revision 0.
    */
   findSectionOriginal(
     query: SectionOriginalQuery &
-      Readonly<{ atOrBelow: number; newest: number }>,
+      Readonly<{ atOrBelow: number; searchedRevisions: number }>,
   ): Promise<ContentRevision | null>;
   getBlogPostAggregate(
     postId: BlogPostId,
@@ -994,13 +994,13 @@ export function createInMemoryContentRevisionStore({
             `local:${revision.workspaceId}:${revision.revision}`,
           );
     },
-    async findSectionOriginal({ atOrBelow, newest, ...query }) {
+    async findSectionOriginal({ atOrBelow, searchedRevisions, ...query }) {
       return (
         [...revisions.values()]
           .filter(
             ({ revision }) =>
               revision === 0 ||
-              (revision <= atOrBelow && revision > atOrBelow - newest),
+              (revision <= atOrBelow && revision > atOrBelow - searchedRevisions),
           )
           .sort((left, right) => right.revision - left.revision)
           .find(
@@ -1742,7 +1742,7 @@ export function createContentRevisionApplication({
         const found = await store.findSectionOriginal({
           ...query,
           atOrBelow: baseRevision,
-          newest: sectionOriginalSearchLength,
+          searchedRevisions: sectionOriginalSearchLength,
         });
         if (found === null) continue;
         try {

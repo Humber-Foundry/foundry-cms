@@ -516,18 +516,18 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
 
     async function foundRevision(
       store: ContentRevisionStore,
-      query: typeof hero,
+      query: Readonly<{ pageId: string; sectionId: string; type: string; component: string | null }>,
       atOrBelow: number,
-      newest = 200,
+      searchedRevisions = 200,
     ): Promise<number | null> {
-      const found = await store.findSectionOriginal({ ...query, atOrBelow, newest });
+      const found = await store.findSectionOriginal({ ...query, atOrBelow, searchedRevisions });
       return found?.revision ?? null;
     }
 
     it("finds the newest revision that holds the section", async () => {
       const store = await storeDrafts([withHeroTitle("One"), withHeroTitle("Two")]);
 
-      const found = await store.findSectionOriginal({ ...hero, atOrBelow: 2, newest: 200 });
+      const found = await store.findSectionOriginal({ ...hero, atOrBelow: 2, searchedRevisions: 200 });
 
       expect(found?.revision).toBe(2);
       expect(homePage(found!.definition).sections[0]).toEqual(
@@ -553,10 +553,39 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
       expect(await foundRevision(store, { ...hero, sectionId: "section_ghost" }, 1)).toBeNull();
     });
 
-    it("finds nothing for a section id that another kind of section held", async () => {
-      const store = await storeDrafts([withoutHero]);
+    it("finds a section id that another kind of section used again only for its own kind", async () => {
+      const reused = withHomeSections(withoutHero, (sections) => [
+        createDefaultPageSection("callToAction", "section_hero"),
+        ...sections,
+      ]);
+      const store = await storeDrafts([reused]);
 
+      expect(await foundRevision(store, hero, 1)).toBe(0);
+      expect(await foundRevision(store, { ...hero, type: "callToAction" }, 1)).toBe(1);
       expect(await foundRevision(store, { ...hero, type: "services" }, 1)).toBeNull();
+    });
+
+    it("finds a registered section only with its own component", async () => {
+      const form = {
+        id: "section_form",
+        type: "registered",
+        component: "contactForm",
+        props: { formId: "contact", title: "Write to us", body: "A body.", actionLabel: "Send" },
+      } as const;
+      const store = await storeDrafts([withHomeSections(referenceSiteDefinition, (sections) => [...sections, form])]);
+      const query = { pageId: home.id, sectionId: "section_form", type: "registered" };
+
+      expect(await foundRevision(store, { ...query, component: "contactForm" }, 1)).toBe(1);
+      expect(await foundRevision(store, { ...query, component: "newsletterSignup" }, 1)).toBeNull();
+    });
+
+    it("finds nothing in another workspace", async () => {
+      await storeDrafts([withHeroTitle("One")]);
+      const { open } = begin();
+
+      expect(
+        await foundRevision(open(createContentWorkspaceId("workspace_other_548")), hero, 1),
+      ).toBeNull();
     });
 
     it("finds a section only on its own page", async () => {

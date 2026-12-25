@@ -1131,7 +1131,14 @@ export function createD1ContentRevisionStore(
             requireBookmark(session.getBookmark()),
           );
     },
-    async findSectionOriginal({ atOrBelow, newest, pageId, sectionId, type, component }) {
+    async findSectionOriginal({
+      atOrBelow,
+      searchedRevisions,
+      pageId,
+      sectionId,
+      type,
+      component,
+    }) {
       // Stored revisions never change (migration 0005), and a revision at or
       // below the base is already written, so the plain connection sees the
       // same history as the base read. `instr` skips most rows cheaply; a
@@ -1159,7 +1166,7 @@ export function createD1ContentRevisionStore(
         .bind(
           workspaceId,
           atOrBelow,
-          newest,
+          searchedRevisions,
           `"id":${JSON.stringify(sectionId)}`,
           pageId,
           sectionId,

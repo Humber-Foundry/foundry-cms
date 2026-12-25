@@ -360,8 +360,9 @@ function validateEditableProps(
 }
 
 /**
- * What a save may bring back of a section it finds in a stored revision
- * (ADR-0075). The query names the page, the section id and the kind.
+ * The section a save looks for in the stored revisions when a composition
+ * brings it to a page that does not hold it (ADR-0075): its page, its id,
+ * and its kind (the type, and the component of a registered section).
  */
 export type SectionOriginalQuery = Readonly<{
   pageId: string;

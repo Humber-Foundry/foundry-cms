@@ -2946,6 +2946,56 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
     });
   });
 
+  it("stores a registered section again whose protected prop is not its default", async () => {
+    const bookingForm = createRegisteredPageComponent({
+      type: "bookingForm",
+      label: "Booking form",
+      fields: {
+        formId: { control: "text", label: "Form", defaultValue: "contact", editable: false },
+        title: { control: "text", label: "Title", defaultValue: "Book a call" },
+      },
+    });
+    const pageComponents = createPageComponentRegistry(foundationPageComponentRegistry, [bookingForm]);
+    const form = bookingForm.createDefault("section_booking");
+    const booking =
+      form.type === "registered" ? { ...form, props: { ...form.props, formId: "booking" } } : form;
+    const withBooking: SiteDefinition = {
+      ...referenceSiteDefinition,
+      pages: referenceSiteDefinition.pages.map((page) =>
+        page.id === home.id ? { ...page, sections: [...page.sections, booking] } : page,
+      ),
+    };
+    const application = createContentRevisionApplication({
+      siteDefinition: withBooking,
+      pageComponents,
+      store: createInMemoryContentRevisionStore(),
+      ...applicationInputs,
+    });
+    await createWorkspace(application, "create-workspace-548-booking");
+    await application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 0,
+      edits: [],
+      compositions: [homeComposition(home.sections)],
+      idempotencyKey: "save-548-booking-delete",
+    });
+
+    const saved = application.commands.save({
+      actorId: editorActorId,
+      ...commandInputs,
+      baseRevision: 1,
+      edits: [],
+      compositions: [homeComposition([...home.sections, booking])],
+      idempotencyKey: "save-548-booking-undo",
+    });
+
+    await expect(saved, "the save that brings the booking form back").resolves.toEqual(
+      expect.objectContaining({ revision: 2 }),
+    );
+    expect(homePage((await saved).definition).sections.at(-1)).toEqual(booking);
+  });
+
   it("asks the store for the newest 200 revisions at or below the base, once per new section", async () => {
     const memory = createInMemoryContentRevisionStore();
     const queries: unknown[] = [];
@@ -2973,7 +3023,7 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
         type: "services",
         component: null,
         atOrBelow: 1,
-        newest: 200,
+        searchedRevisions: 200,
       },
     ]);
   });
