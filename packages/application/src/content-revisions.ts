@@ -43,12 +43,17 @@ import {
   pageCompositionSlotId,
   pageFieldPath,
   planPageSectionRestructure,
+  sectionOriginalIn,
+  sectionOriginalQueries,
+  sectionOriginalSearchLength,
   sectionVariantFieldPath,
   type BlogPost,
   type BlogPostId,
   type PageComposition,
   type PageComponentRegistry,
+  type PageSection,
   type PageSectionOperation,
+  type SectionOriginalQuery,
   type SiteDefinition,
   siteDefinitionReferencedMediaAssetIds,
   type SiteDefinitionEdit,
@@ -562,6 +567,15 @@ export type ContentRevisionStore = Readonly<{
   getRevisionWithBookmark(
     revision: number,
   ): Promise<SavedContentRevision | null>;
+  /**
+   * The newest revision at or below `atOrBelow` whose page holds the section
+   * that `query` names, or `null` (ADR-0075). It searches the newest
+   * `newest` revisions and revision 0.
+   */
+  findSectionOriginal(
+    query: SectionOriginalQuery &
+      Readonly<{ atOrBelow: number; newest: number }>,
+  ): Promise<ContentRevision | null>;
   getBlogPostAggregate(
     postId: BlogPostId,
   ): Promise<BlogPostAggregateState | null>;
@@ -979,6 +993,21 @@ export function createInMemoryContentRevisionStore({
             revision,
             `local:${revision.workspaceId}:${revision.revision}`,
           );
+    },
+    async findSectionOriginal({ atOrBelow, newest, ...query }) {
+      return (
+        [...revisions.values()]
+          .filter(
+            ({ revision }) =>
+              revision === 0 ||
+              (revision <= atOrBelow && revision > atOrBelow - newest),
+          )
+          .sort((left, right) => right.revision - left.revision)
+          .find(
+            (revision) =>
+              sectionOriginalIn(revision.definition, query) !== undefined,
+          ) ?? null
+      );
     },
     async getBlogPostAggregate(postId) {
       return blogPosts.get(postId) ?? null;
@@ -1617,6 +1646,7 @@ export function createContentRevisionApplication({
     compositions: ReadonlyArray<PageComposition>,
     edits: ReadonlyArray<SiteDefinitionEdit>,
     clearedTranslations: ReadonlyArray<TranslationClear> = [],
+    originals: ReadonlyMap<string, PageSection> = new Map(),
   ): SiteDefinition {
     let composedDefinition = baseDefinition;
     for (const composition of compositions) {
@@ -1639,6 +1669,7 @@ export function createContentRevisionApplication({
         page,
         compositionWithStoredSectionStyles(page, composition, edits),
         pageComponents,
+        { originals },
       );
       if (!composed.ok) {
         throw new ContentRevisionValidationError(composed.errors);
@@ -1690,6 +1721,42 @@ export function createContentRevisionApplication({
         ),
       },
     };
+  }
+
+  /**
+   * The stored original of each section that a composition brings to a page
+   * that does not hold it (ADR-0075): the section as the newest revision at
+   * or below the base holds it, on the same page, with the same kind. It
+   * reads one revision for each such section.
+   */
+  async function storedSectionOriginals(
+    base: SiteDefinition,
+    baseRevision: number,
+    compositions: ReadonlyArray<PageComposition>,
+  ): Promise<ReadonlyMap<string, PageSection>> {
+    const originals = new Map<string, PageSection>();
+    for (const composition of compositions) {
+      const page = findPageByCompositionSlotId(base, composition.slotId);
+      if (page === undefined) continue;
+      for (const query of sectionOriginalQueries(page, composition)) {
+        const found = await store.findSectionOriginal({
+          ...query,
+          atOrBelow: baseRevision,
+          newest: sectionOriginalSearchLength,
+        });
+        if (found === null) continue;
+        try {
+          requireReadableStoredDraft(found.definition);
+        } catch (error) {
+          // A revision in a shape this code cannot read gives no original.
+          if (error instanceof ContentRevisionStaleError) continue;
+          throw error;
+        }
+        const original = sectionOriginalIn(found.definition, query);
+        if (original !== undefined) originals.set(query.sectionId, original);
+      }
+    }
+    return originals;
   }
 
   async function saveDefinitionMutation(command: SaveContentRevisionCommand) {
@@ -1747,12 +1814,17 @@ export function createContentRevisionApplication({
             ? {}
             : { clearedTranslations: command.clearedTranslations }),
         },
-        mutate: (baseDefinition) =>
+        mutate: async (baseDefinition) =>
           composedAndEditedDefinition(
             baseDefinition,
             command.compositions ?? [],
             command.edits,
             command.clearedTranslations,
+            await storedSectionOriginals(
+              baseDefinition,
+              command.baseRevision,
+              command.compositions ?? [],
+            ),
           ),
         ...(blogPostIds.length === 0
           ? {}

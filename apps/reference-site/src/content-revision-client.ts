@@ -1,4 +1,10 @@
-import { isRepeatedSectionIdSentence } from "@humber-foundry/site-definition";
+import {
+  isRepeatedSectionIdSentence,
+  listEditableSiteFields,
+  pageFieldPath,
+  type PageComponentRegistry,
+  type SiteDefinition,
+} from "@humber-foundry/site-definition";
 
 export type ContentRevisionAttempt = Readonly<{
   body: string;
@@ -95,17 +101,47 @@ export async function sendContentRevisionAttempt({
  * section id refusal names no field the editor can highlight, so its
  * sentence, which names the id and the pages (ADR-0072), is the message.
  * A refusal of the whole draft (`draft`) names no field either, so its
- * sentence is the message too (#525). Any other refusal is shown beside its
- * field.
+ * sentence is the message too (#525). A refusal that names a section of
+ * `draft`, the draft the save sent, and no field of its page names the
+ * section (ADR-0075). Any other refusal is shown beside its field.
  */
 export function saveRefusalMessage(
   fields: Readonly<Record<string, string>>,
+  draft?: SiteDefinition,
+  registry?: PageComponentRegistry,
 ): string {
   return (
     Object.values(fields).find(isRepeatedSectionIdSentence) ??
     (typeof fields.draft === "string" ? fields.draft : undefined) ??
+    refusedSectionSentence(Object.keys(fields), draft, registry) ??
     "Review the highlighted fields."
   );
+}
+
+/**
+ * The sentence for the first refused key `<section id>.<property>` of a
+ * section in `draft` that is no field of the section's page, or `undefined`.
+ * Deleting the section always lets the save go on, so the sentence says so.
+ */
+function refusedSectionSentence(
+  keys: ReadonlyArray<string>,
+  draft: SiteDefinition | undefined,
+  registry: PageComponentRegistry | undefined,
+): string | undefined {
+  if (draft === undefined || registry === undefined) return undefined;
+  const fieldPaths = new Set(
+    listEditableSiteFields(draft, registry).map(({ path }) => path),
+  );
+  for (const key of keys) {
+    const sectionId = key.split(".")[0];
+    for (const page of draft.pages) {
+      const section = page.sections.find(({ id }) => id === sectionId);
+      if (section === undefined || fieldPaths.has(pageFieldPath(page, key))) continue;
+      const label = registry.components[registry.keyFor(section)]?.label ?? section.type;
+      return `The section “${label}” could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.`;
+    }
+  }
+  return undefined;
 }
 
 /** One sentence for a refusal that names no single box. */

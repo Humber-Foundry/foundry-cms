@@ -360,6 +360,80 @@ function validateEditableProps(
 }
 
 /**
+ * What a save may bring back of a section it finds in a stored revision
+ * (ADR-0075). The query names the page, the section id and the kind.
+ */
+export type SectionOriginalQuery = Readonly<{
+  pageId: string;
+  sectionId: string;
+  type: string;
+  component: string | null;
+}>;
+
+/** How many of the newest stored revisions a save searches, besides revision 0. */
+export const sectionOriginalSearchLength = 200;
+
+/** One query for each submitted section of `composition` that `page` does not hold. */
+export function sectionOriginalQueries(
+  page: SitePage,
+  composition: unknown,
+): SectionOriginalQuery[] {
+  if (!isRecord(composition) || !Array.isArray(composition.components)) return [];
+  const held = new Set(page.sections.map(({ id }) => id));
+  return composition.components.flatMap((candidate) =>
+    isRecord(candidate) &&
+    typeof candidate.id === "string" &&
+    typeof candidate.type === "string" &&
+    !held.has(candidate.id)
+      ? [
+          {
+            pageId: page.id,
+            sectionId: candidate.id,
+            type: candidate.type,
+            component:
+              candidate.type === "registered" && typeof candidate.component === "string"
+                ? candidate.component
+                : null,
+          },
+        ]
+      : [],
+  );
+}
+
+/** The section that `query` names in `definition`, or `undefined`. */
+export function sectionOriginalIn(
+  definition: SiteDefinition,
+  query: SectionOriginalQuery,
+): PageSection | undefined {
+  // A stored revision in an older shape may have no page list.
+  const pages: unknown = definition.pages;
+  if (!Array.isArray(pages)) return undefined;
+  return (pages as SitePage[])
+    .find(({ id }) => id === query.pageId)
+    ?.sections.find(
+      (section) =>
+        section.id === query.sectionId &&
+        section.type === query.type &&
+        (query.component === null ||
+          (section.type === "registered" && section.component === query.component)),
+    );
+}
+
+export type PageCompositionOptions = Readonly<{
+  /**
+   * Sections that stored revisions of the draft held, by section id
+   * (ADR-0075). A section new to the page also passes the scaffold check
+   * when its protected part equals the one here.
+   */
+  originals?: ReadonlyMap<string, PageSection>;
+  /**
+   * For browser recovery only: a section new to the page skips the scaffold
+   * check, and the save judges it with the stored originals (ADR-0075).
+   */
+  newSectionsJudgedBySave?: true;
+}>;
+
+/**
  * The submitted sections written onto one page.
  *
  * `page` is the page the composition belongs to, and the submitted `slotId`
@@ -371,6 +445,7 @@ export function applyPageComposition(
   page: SitePage,
   value: unknown,
   registry: PageComponentRegistry = foundationPageComponentRegistry,
+  options: PageCompositionOptions = {},
 ): PageCompositionResult {
   const errors = Object.create(null) as Record<string, string>;
   const slotIdOfPage = pageCompositionSlotId(page);
@@ -543,9 +618,13 @@ export function applyPageComposition(
         .some((source) =>
           equalProtectedShape(source, section, registry, true, false),
         );
+    const original = options.originals?.get(id);
     const scaffoldAllowed =
       existing === undefined
-        ? defaultScaffold || duplicateScaffold
+        ? defaultScaffold ||
+          duplicateScaffold ||
+          options.newSectionsJudgedBySave === true ||
+          (original !== undefined && equalProtectedShape(original, section, registry))
         : equalProtectedShape(existing, section, registry);
     if (!scaffoldAllowed) {
       const submittedProtected = protectedShape(section, registry);

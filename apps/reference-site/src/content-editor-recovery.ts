@@ -884,11 +884,15 @@ export function applyStructuralRecovery(
             )),
       ],
     };
+    // A section new to the page may be one that a saved deletion removed.
+    // Its original is in the stored revisions, which the save reads, so the
+    // save judges it (ADR-0075). Every other check runs here.
     const result = applyPageComposition(
       definition,
       page,
       mergedComposition,
       installedPageComponentRegistry,
+      { newSectionsJudgedBySave: true },
     );
     return result.ok
       ? { ok: true, definition: result.definition }
