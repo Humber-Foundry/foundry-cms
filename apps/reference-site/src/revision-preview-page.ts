@@ -16,7 +16,9 @@ import {
   type ContentRevision,
 } from "@humber-foundry/application";
 import {
+  homePage,
   homePageSlug,
+  isRecentPostsSection,
   type PageHrefBuilder,
 } from "@humber-foundry/site-definition";
 
@@ -204,6 +206,16 @@ function firstString(value: string | string[] | undefined): string {
 }
 
 /**
+ * The id the preview's Blog link goes to on the home page: the heading of
+ * its Recent posts section, which replaces the "Latest posts" list, or else
+ * the heading of that list (#272).
+ */
+function blogAnchor(definition: ContentRevision["definition"] | undefined): string {
+  const section = definition && homePage(definition).sections.find(isRecentPostsSection);
+  return section === undefined ? "blog_index_title" : `${section.id}_title`;
+}
+
+/**
  * Every address a preview route can send a visitor to, all bound to the same
  * revision, capability, bookmark and access token the visitor already holds.
  *
@@ -218,7 +230,7 @@ function firstString(value: string | string[] | undefined): string {
  * language, every address is the one a `single` site has always had.
  */
 export function buildRevisionPreviewLinks(
-  revision: Pick<ContentRevision, "workspaceId" | "revision">,
+  revision: Pick<ContentRevision, "workspaceId" | "revision"> & Partial<Pick<ContentRevision, "definition">>,
   searchParams: RevisionPreviewLinkParams,
   language?: string,
 ): RevisionPreviewLinks {
@@ -257,7 +269,7 @@ export function buildRevisionPreviewLinks(
     blog: (definition) => {
       const defaultLanguage = definition.site.languages.default;
       return {
-        href: `${languagePage(defaultLanguage, homePageSlug)}#blog_index_title`,
+        href: `${languagePage(defaultLanguage, homePageSlug)}#${blogAnchor(definition)}`,
         language: defaultLanguage,
       };
     },
@@ -273,7 +285,7 @@ export function buildRevisionPreviewLinks(
     return {
       previewPath,
       homeHref,
-      blogHref: `${homeHref}#blog_index_title`,
+      blogHref: `${homeHref}#${blogAnchor(revision.definition)}`,
       blogPostHref,
       pageHref: (page) => languagePage(language, page.slug),
       languageAddresses,
@@ -284,7 +296,7 @@ export function buildRevisionPreviewLinks(
   return {
     previewPath,
     homeHref,
-    blogHref: `${homeHref}#blog_index_title`,
+    blogHref: `${homeHref}#${blogAnchor(revision.definition)}`,
     blogPostHref,
     pageHref: (page) =>
       withQuery(`${previewPath}/${encodeURIComponent(page.slug)}`),

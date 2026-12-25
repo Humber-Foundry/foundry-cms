@@ -154,6 +154,12 @@ export type PageComponentRegistration = Readonly<{
   fields: Readonly<Record<string, PageComponentField>>;
   createDefault(id: string, context?: PageSectionContext): PageSection;
   validate(section: unknown): PageComponentValidation;
+  /**
+   * True on a foundation component that the product draws with its own
+   * default renderer. An installation that does not register the component
+   * gets it with that renderer (ADR-0078).
+   */
+  hasDefaultRenderer?: true;
 }>;
 
 export type PageComponentRegistry = Readonly<{
@@ -696,6 +702,52 @@ export const contactFormComponent = createRegisteredPageComponent({
   },
 });
 
+/**
+ * The first words of a new Recent posts section, in the site's default
+ * language. Any other language starts with the English words, as the product
+ * strings do. The headings are the same words as the product's "Latest posts"
+ * list on the home page.
+ */
+const recentPostsWords: Readonly<Record<string, Readonly<{ heading: string; linkLabel: string }>>> = {
+  en: { heading: "Latest posts", linkLabel: "All posts" },
+  fr: { heading: "Derniers articles", linkLabel: "Tous les articles" },
+};
+
+const recentPostsRegistration = createRegisteredPageComponent({
+  type: "recentPosts",
+  label: "Recent posts",
+  fields: {
+    heading: { control: "text", label: "Heading", defaultValue: recentPostsWords.en!.heading },
+    count: {
+      control: "select",
+      label: "Number of posts",
+      defaultValue: "3",
+      options: ["1", "2", "3", "4", "5", "6"].map((value) => ({ label: value, value })),
+    },
+    linkLabel: { control: "text", label: "Link text", defaultValue: recentPostsWords.en!.linkLabel },
+  },
+});
+
+/**
+ * The newest public posts of the site, with a link to the blog list (#272).
+ * The product draws it (`components/recent-posts.tsx`).
+ */
+export const recentPostsComponent = Object.freeze({
+  ...recentPostsRegistration,
+  hasDefaultRenderer: true as const,
+  createDefault(id: string, context?: PageSectionContext) {
+    // The registration's own default is a registered section with fixed words.
+    const section = recentPostsRegistration.createDefault(id) as RegisteredPageSection;
+    const language = context?.definition.site.languages.default.split("-")[0] ?? "en";
+    return { ...section, props: { ...section.props, ...(recentPostsWords[language] ?? recentPostsWords.en) } };
+  },
+});
+
+/** True when the section is a Recent posts section. */
+export function isRecentPostsSection(section: PageSection): section is RegisteredPageSection {
+  return section.type === "registered" && section.component === recentPostsComponent.type;
+}
+
 const foundationComponents = {
   hero: foundationRegistration("hero", "Hero", {
     variant: { control: "select", label: "Variant", defaultValue: designContract.variants.hero.values[0], options: designContract.variants.hero.values.map((value) => ({ label: value, value })), editable: false },
@@ -735,6 +787,7 @@ const foundationComponents = {
     action: { control: "object", label: "Action", fields: linkFields, defaultValue: { id: "action", label: "Continue", href: "mailto:hello@example.com" }, editable: false },
   }, (id, definition) => foundationDefault("callToAction", id, definition)),
   contactForm: contactFormComponent,
+  recentPosts: recentPostsComponent,
 };
 
 function registryFromComponents(
@@ -794,6 +847,13 @@ export function createPageComponentRegistryFromRegistrations(
       throw new TypeError("page_component_type_duplicate");
     }
     components[registration.type] = registration;
+  }
+  // A foundation component with a default renderer is added when the
+  // installation does not register it. Its own registration wins (ADR-0078).
+  for (const registration of Object.values(foundationComponents)) {
+    if ("hasDefaultRenderer" in registration && !Object.hasOwn(components, registration.type)) {
+      components[registration.type] = registration;
+    }
   }
   return registryFromComponents(components);
 }

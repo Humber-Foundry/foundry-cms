@@ -173,7 +173,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     "execution": {
       "taskSupport": "forbidden",
     },
-    "inputSchemaSha256": "a943337618e762121c06a85e317529df7fa6f475a0ecdc152b0859d5ad8def63",
+    "inputSchemaSha256": "6f593c401048527be086135f9d3915829490317a02a7040873eca4705ef9b751",
     "name": "foundry.page.restructure",
     "outputSchemaSha256": "a6660ead8b60059f07aa874dab908dc60591f7dc9212d446f90c43f5d90e8988",
   },
@@ -189,7 +189,7 @@ exports[`MCP campaign and analytics tool registry > matches the reviewed complet
     },
     "inputSchemaSha256": "7760a5a5ce90f1c50ad52b3bb68cfcb409a0d348b55eb2f066cd92e85474cac1",
     "name": "foundry.section.list",
-    "outputSchemaSha256": "d909791ef2dbac1cdee9eda059e56a921785e9a8ec605f173e27c1af00001e9d",
+    "outputSchemaSha256": "eb86b0a3e9d2e082b8780dbfa634024427b44135b9a73188f77470cde762fd33",
   },
   {
     "annotations": {

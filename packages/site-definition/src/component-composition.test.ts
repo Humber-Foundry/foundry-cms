@@ -33,6 +33,7 @@ describe("page component composition", () => {
         "proof",
         "callToAction",
         "contactForm",
+        "recentPosts",
       ],
     });
     expect(Object.keys(pageCompositionContract.components)).toEqual([
@@ -41,6 +42,7 @@ describe("page component composition", () => {
       "proof",
       "callToAction",
       "contactForm",
+      "recentPosts",
     ]);
     expect(pageCompositionContract.components.hero.editableProps).toEqual([
       "eyebrow",

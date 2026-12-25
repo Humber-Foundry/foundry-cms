@@ -27,3 +27,7 @@ exports[`the public markup of every registered section (#341) > newsletterSignup
 exports[`the public markup of every registered section (#341) > photoBand draws the same markup as before 1`] = `"<figure class="photo-band" id="section_photo_band"><img src="/foundry-gathering.svg" alt="Text 1 of the section" loading="lazy" decoding="async"/><figcaption>Text 2 of the section</figcaption></figure>"`;
 
 exports[`the public markup of every registered section (#341) > photoBand draws the same markup as before on a French page with no French text 1`] = `"<div class="lh-default-language-text" lang="en"><figure class="photo-band" id="section_m341_photo_band"><img src="/foundry-gathering.svg" alt="Text 1 of the section" loading="lazy" decoding="async"/><figcaption>Text 2 of the section</figcaption></figure></div>"`;
+
+exports[`the public markup of every registered section (#341) > recentPosts draws the same markup as before 1`] = `""`;
+
+exports[`the public markup of every registered section (#341) > recentPosts draws the same markup as before on a French page with no French text 1`] = `""`;

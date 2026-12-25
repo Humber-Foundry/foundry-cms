@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   homePage,
   createPageComponentRegistry,
+  createPageComponentRegistryFromRegistrations,
   createRegisteredPageComponent,
   mergePageComponentFieldEdit,
   foundationPageComponentRegistry,
@@ -559,5 +560,97 @@ describe("item ids in registered arrays", () => {
       { id: "section_cards_item_2", title: "Moved" },
       { title: "New" },
     ]);
+  });
+});
+
+describe("the Recent posts component (#272)", () => {
+  const withDefaultLanguage = (tag: string) => ({
+    definition: {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { ...referenceSiteDefinition.site.languages, default: tag, available: [tag] },
+      },
+    },
+    page: homePage(referenceSiteDefinition),
+  });
+
+  it("is a foundation component with a heading, a number of posts and a link text", () => {
+    const registration = foundationPageComponentRegistry.components.recentPosts;
+    expect(registration?.label, "the Recent posts registration").toBe("Recent posts");
+    expect(registration!.editableFields).toEqual(["heading", "count", "linkLabel"]);
+    expect(registration!.fields.heading?.label).toBe("Heading");
+    expect(registration!.fields.count?.label).toBe("Number of posts");
+    expect(registration!.fields.linkLabel?.label).toBe("Link text");
+  });
+
+  const isRegistered = () =>
+    expect(foundationPageComponentRegistry.allowedComponents, "the Recent posts section is registered").toContain(
+      "recentPosts",
+    );
+
+  it("starts with three posts and takes a number from 1 to 6 only", () => {
+    isRegistered();
+    const section = foundationPageComponentRegistry.createDefault(
+      "recentPosts",
+      "section_recent_posts",
+    ) as RegisteredPageSection;
+    expect(section.props.count, "the default number of posts").toBe("3");
+    const registration = foundationPageComponentRegistry.components.recentPosts!;
+    for (const count of ["1", "6"]) {
+      expect(registration.validate({ ...section, props: { ...section.props, count } }).ok, count).toBe(true);
+    }
+    for (const count of ["0", "7", 3]) {
+      expect(registration.validate({ ...section, props: { ...section.props, count } }).ok, String(count)).toBe(false);
+    }
+  });
+
+  it("starts with the words of the site's default language", () => {
+    isRegistered();
+    const words = (context?: ReturnType<typeof withDefaultLanguage>) => {
+      const section = foundationPageComponentRegistry.createDefault(
+        "recentPosts",
+        "section_recent_posts",
+        context,
+      ) as RegisteredPageSection;
+      return [section.props.heading, section.props.linkLabel];
+    };
+    expect(words(withDefaultLanguage("fr")), "a French site").toEqual(["Derniers articles", "Tous les articles"]);
+    expect(words(withDefaultLanguage("fr-CA")), "a regional French site").toEqual([
+      "Derniers articles",
+      "Tous les articles",
+    ]);
+    expect(words(withDefaultLanguage("en")), "an English site").toEqual(["Latest posts", "All posts"]);
+    expect(words(withDefaultLanguage("de")), "another language").toEqual(["Latest posts", "All posts"]);
+    expect(words(), "no site context").toEqual(["Latest posts", "All posts"]);
+  });
+
+  it("is added to an installation's registry that does not register it", () => {
+    const installed = createPageComponentRegistryFromRegistrations([story]);
+    expect(installed.allowedComponents, "the installation's components").toEqual([
+      "imageCopyStory",
+      "recentPosts",
+    ]);
+    expect(installed.components.recentPosts).toBe(
+      foundationPageComponentRegistry.components.recentPosts,
+    );
+  });
+
+  it("keeps the installation's own registration of it", () => {
+    isRegistered();
+    const own = { ...foundationPageComponentRegistry.components.recentPosts!, label: "Our posts" };
+    const installed = createPageComponentRegistryFromRegistrations([own, story]);
+    expect(installed.allowedComponents, "the installation's components").toEqual([
+      "recentPosts",
+      "imageCopyStory",
+    ]);
+    expect(installed.components.recentPosts?.label).toBe("Our posts");
+  });
+
+  it("adds no other foundation component to an installation's registry (guard)", () => {
+    const installed = createPageComponentRegistryFromRegistrations([story]);
+    for (const type of ["hero", "services", "proof", "callToAction", "contactForm"]) {
+      expect(installed.allowedComponents, type).not.toContain(type);
+    }
   });
 });
