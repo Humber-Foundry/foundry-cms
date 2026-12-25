@@ -369,6 +369,30 @@ export function inField<T extends HTMLElement>(
   return host.querySelector<T>(`.editor-side-page [data-field-path="${path}"] ${selector}`);
 }
 
+/** The side panel's back button to the page field list (#512), or null. */
+export function backButton(host: HTMLElement): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(".editor-side .section-actions-back");
+}
+
+/** The page field list's box in the side panel, or null while a section is selected. */
+export function pageFieldList(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>(".editor-side-page");
+}
+
+/**
+ * Runs the back action with `click()` from script while `field` still has
+ * the focus, and waits for the page field list (#512). A click from script
+ * moves no focus, as in a browser that gives a clicked button no focus. So
+ * the back action itself must take the focus out of the field.
+ */
+export async function backWhileFocused(host: HTMLElement, field: HTMLElement): Promise<void> {
+  const back = backButton(host);
+  expect(back).not.toBeNull();
+  expect(field.ownerDocument.activeElement).toBe(field);
+  back!.click();
+  await waitFor(() => pageFieldList(host) !== null, "the page field list");
+}
+
 export function editorStatus(host: HTMLElement): string | null {
   return host.querySelector("[data-status]")?.getAttribute("data-status") ?? null;
 }
@@ -639,10 +663,15 @@ export function savesOfPathSoFar(
   ).length;
 }
 
-export async function enterEditMode(host: HTMLElement): Promise<void> {
-  const edit = [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+/** The Edit button of the mode toggle. */
+export function editButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
     (button) => button.textContent === "Edit",
   );
+}
+
+export async function enterEditMode(host: HTMLElement): Promise<void> {
+  const edit = editButton(host);
   expect(edit).toBeDefined();
   await userEvent.click(edit!);
 }

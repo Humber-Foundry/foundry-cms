@@ -6,9 +6,11 @@ import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
+  backWhileFocused,
   editorStatus,
   fakeRevisionsRoute,
   fieldText,
+  inField,
   mount,
   savesOfPathSince,
   unmountAll,
@@ -296,8 +298,8 @@ async function selectStorySection(host: HTMLElement): Promise<void> {
  * Counts the saves of a canvas text since `mark`. The control save types in
  * the story's image description, a side-panel field. The page field list
  * (and so the default control field) shows only while no section is
- * selected, and a click on a canvas text selects its section. On a desktop,
- * the Owner has no sure way back to that list (#512).
+ * selected, and a click on a canvas text selects its section. So the
+ * control save stays with the selected section.
  *
  * The canvas text must be left already, so the clicks that select the story
  * and type the control character are never the leave, the save or the
@@ -749,6 +751,43 @@ describe.each([
     expectNoMessage(editor.host, heroTitle);
 
     expect(await savesOfCanvasTextSince(editor.host, route, language, mark, heroTitle)).toBe(0);
+    expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
+    expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("saves the canvas text the Owner typed when the back action runs while the text has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_saves");
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await typeKeyByKey("A new title");
+
+    await backWhileFocused(editor.host, target);
+    await waitFor(
+      () => fieldText(route.stored(), heroTitle, language) === "A new title",
+      "the new title to be saved",
+    );
+    expect(
+      inField<HTMLInputElement | HTMLTextAreaElement>(editor.host, heroTitle, ":is(input, textarea)")?.value,
+    ).toBe("A new title");
+    expectNoMessage(editor.host, heroTitle);
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("says what was not saved when the back action runs while a refused canvas text has the focus", async () => {
+    const { route, editor, workspaceId } = await open("back_refused");
+    const before = shown(editor.host, heroTitle);
+    const mark = route.bodies().length;
+    const target = await clickInto(editor.host, heroTitle);
+    await emptyText();
+    await expectMessage(editor.host, heroTitle, whileTyping(blankText));
+
+    await backWhileFocused(editor.host, target);
+    await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
+    await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
+    expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
     expect(fieldText(route.stored(), heroTitle, language)).toBe(before);
     expect(await recoveryHoldsBlank(workspaceId, heroTitle)).toBe(false);
     await clearContentEditorOutbox(workspaceId);
