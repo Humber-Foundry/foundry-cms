@@ -486,8 +486,8 @@ function applyRecoveredPart(
   } catch {
     return null;
   }
-  // The translations of a list item the part takes out go with it, as in the
-  // merge, so the draft passes the final check.
+  // The translations of a list item the part takes out go with it, so the
+  // recovered draft is the draft a normal removal stores after its save.
   const next = pruneTranslations(
     withPropValue(definition, place, value),
     installedPageComponentRegistry,
