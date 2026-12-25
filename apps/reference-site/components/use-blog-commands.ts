@@ -15,6 +15,7 @@ import {
   changeNotConfirmedMessage,
   refusedSaveSentence,
   saveResultUnknownMessage,
+  withUnsavedTextNote,
 } from "./blog-operations";
 
 /**
@@ -48,12 +49,10 @@ export function useBlogCommands({
   const [mutationToken, setMutationToken] = useState(csrfToken);
   const [pendingAttempt, setPendingAttempt] =
     useState<ContentRevisionAttempt | null>(null);
-  // An accepted save loads the page again. The text is saved then, so that
-  // load gives no warning.
+  // An accepted save loads the page again with no warning.
   const textSaved = useRef(false);
 
-  // The browser warns before a reload, a closed tab or a link (every
-  // dashboard link loads a new page) loses text that is not saved.
+  // The browser warns before a reload, a closed tab or a link loses the text.
   useEffect(() => {
     if (!unsavedText) return;
     function warn(event: BeforeUnloadEvent) {
@@ -94,8 +93,7 @@ export function useBlogCommands({
         const sentence = savesText
           ? refusedSaveSentence(result.response.status, result.body, newPost)
           : changeNotAcceptedMessage;
-        // A result that is not known keeps the attempt, so a retry sends
-        // the same change under the same key.
+        // A result not known keeps the attempt: a retry sends the same key.
         if (sentence === null) {
           setMessage(saveResultUnknownMessage);
           return;
@@ -166,7 +164,7 @@ export function useBlogCommands({
      * key, and nothing collapses the two.
      */
     setBusy,
-    message,
+    message: withUnsavedTextNote(message, unsavedText),
     setMessage,
     mutationToken,
     setMutationToken,

@@ -267,6 +267,17 @@ export const previewNotOpenedMessage =
 export const changeNotConfirmedMessage =
   "The change could not be confirmed. Check the post, then try again.";
 
+/** What a screen adds while the form holds text that is not saved. */
+export const textNotSavedMessage =
+  "Your text is not saved. Copy your text before you refresh.";
+
+/** `message` without its advice to refresh while the form holds unsaved
+ * text, which a refresh loses. The sentence that it is not saved is added. */
+export function withUnsavedTextNote(message: string, unsavedText: boolean): string {
+  const reason = message.replace(/ Refresh (the page )?and try again\.$/u, "");
+  return !unsavedText || reason === message ? message : `${reason} ${textNotSavedMessage}`;
+}
+
 /** What a screen says when a save's result never arrived. */
 export const saveResultUnknownMessage =
   "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.";
@@ -275,12 +286,9 @@ export const saveResultUnknownMessage =
 export const slugTakenMessage =
   "Your text is not saved. Another post already uses this web address. Change it under “SEO and sharing”, and save again.";
 
-/**
- * The sentence for a refused save of the post's text, or `null` when the
- * result is not known. The server gives one `revision_conflict` for a draft
- * changed elsewhere and for an archived post. A 503 can come after the save
- * was written, so a retry sends the same change under the same key.
- */
+/** The sentence for a refused save, or `null` when the result is not known:
+ * a 503 can come after the save was written. One `revision_conflict` comes
+ * for a draft changed elsewhere and for an archived post. */
 export function refusedSaveSentence(
   status: number,
   body: unknown,
@@ -305,9 +313,9 @@ export function refusedSaveSentence(
   if (status === 422 && fields.blog === "slug_already_exists") {
     return slugTakenMessage;
   }
-  // The server's own sentence for a photo that was deleted names the fix.
+  // The server's sentence for a deleted photo names the fix.
   if (status === 422 && typeof fields.media === "string") return fields.media;
-  return "Your text is not saved. Copy your text before you refresh.";
+  return textNotSavedMessage;
 }
 
 /** The one sentence the Blog screen reads under its name. */
@@ -339,7 +347,7 @@ export const scheduleNeedsApprovalMessage =
   "then schedule it. Editing the post after that clears its schedule, so " +
   "schedule it again after any later edit.";
 
-const blogOperationErrorMessages: Readonly<Record<string, string>> = {
+export const blogOperationErrorMessages: Readonly<Record<string, string>> = {
   approval_stale: scheduleNeedsApprovalMessage,
   approval_required: scheduleNeedsApprovalMessage,
   local_time_invalid: dateNotReadMessage,
@@ -358,6 +366,10 @@ const blogOperationErrorMessages: Readonly<Record<string, string>> = {
   archive_withdrawal_draft_conflict:
     "Another change to this post is in progress. Refresh the page and try again.",
 };
+
+/** What a screen says when the site could not confirm an archive step. */
+export const archiveStepNotConfirmedMessage =
+  "The site could not confirm this archive step. Refresh the page and try again.";
 
 export function blogOperationErrorMessage(code: string): string {
   return blogOperationErrorMessages[code] ?? changeNotAcceptedMessage;
@@ -551,8 +563,7 @@ export async function confirmArchiveWithdrawal({
   if (!approved.response.ok || approvalId === null) {
     return {
       outcome: "failed",
-      message:
-        "The site could not confirm this archive step. Refresh the page and try again.",
+      message: archiveStepNotConfirmedMessage,
       mutationToken: approved.mutationToken,
     };
   }
