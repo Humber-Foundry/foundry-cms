@@ -92,6 +92,11 @@ function messages(host: HTMLElement): string {
 
 /** Selects the hero and presses "Remove", as the Owner does. */
 async function removeHero(host: HTMLElement): Promise<void> {
+  // The canvas draws its page after Edit mode starts.
+  await waitFor(
+    () => host.querySelector("iframe")?.contentDocument?.querySelector(`[data-puck-component="${heroId}"]`) != null,
+    "the hero in the canvas",
+  );
   await selectSectionByClick(host, heroId, "the hero's Remove button", () =>
     host.querySelector(".section-actions-label")?.textContent === "Hero" &&
     removeButton(host)?.disabled === false,
