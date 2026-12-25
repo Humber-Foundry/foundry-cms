@@ -5,15 +5,19 @@ import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   editorLanguageView,
+  RICH_TEXT_VERSION,
   referenceSiteDefinition,
+  serializeRichTextDocument,
   setTranslation,
   translationSaveChanges,
   type BlogPost,
+  type RichTextDocument,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
 import {
   ContentRevisionConflictError,
+  ContentRevisionValidationError,
   createContentActorId,
   createContentRevisionApplication,
   createContentWorkspaceId,
@@ -586,5 +590,127 @@ describe("the post composer save (#398)", () => {
       const saved = await savedLanguages(undefined, ["en"]);
       expect(saved.languages).toEqual(["en"]);
     });
+  });
+});
+
+/**
+ * Issue #521: a save of a post refuses a body with no visible text, in the
+ * default language and in a translation, and writes nothing.
+ */
+describe("a blank post body (#521)", () => {
+  // The body the ticket saw stored: one empty paragraph.
+  const blankBody = {
+    version: RICH_TEXT_VERSION,
+    type: "document",
+    children: [{ type: "paragraph", children: [] }],
+  } as unknown as RichTextDocument;
+  const blankFrenchBody = (id: BlogPost["id"]) => ({
+    edits: [
+      {
+        path: `${id}.body`,
+        format: "richText" as const,
+        value: serializeRichTextDocument(blankBody),
+        language: "fr",
+      },
+    ],
+    cleared: [],
+  });
+  const newId = createBlogPostId("00000000-0000-4000-8000-000000000521");
+  const { id: _id, revision: _revision, collectionState: _state, targetVisibility: _target, ...fields } =
+    post(newId, "harbour-walk", "Harbour walk");
+
+  it("refuses an edit with a blank body, and writes nothing", async () => {
+    const { revisions, saved } = await savedSite();
+    const error = await revisions.commands
+      .editBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        postId: firstId,
+        post: defaultPost(saved.definition, firstId, { body: blankBody }),
+        idempotencyKey: "post-composer-blank-edit-521",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    expect((error as ContentRevisionValidationError).fields).toEqual({
+      blog: "post_body_blank",
+    });
+    const current = await revisions.queries.getCurrent();
+    expect(current.revision).toBe(saved.revision);
+    expect(current.definition).toEqual(saved.definition);
+  });
+
+  it("refuses a create with a blank body, and writes nothing", async () => {
+    const { revisions, saved } = await savedSite();
+    const error = await revisions.commands
+      .createBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        post: { id: newId, ...fields, body: blankBody },
+        idempotencyKey: "post-composer-blank-create-521",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    expect((error as ContentRevisionValidationError).fields).toEqual({
+      blog: "post_body_blank",
+    });
+    const current = await revisions.queries.getCurrent();
+    expect(current.revision).toBe(saved.revision);
+  });
+
+  // The field rule refuses these already (#516). These cases keep it so for
+  // the blog's own save.
+  it("refuses an edit with a blank French body, and writes nothing", async () => {
+    const { revisions, saved } = await savedSite();
+    const error = await revisions.commands
+      .editBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        postId: firstId,
+        post: defaultPost(saved.definition, firstId),
+        translations: blankFrenchBody(firstId),
+        idempotencyKey: "post-composer-blank-french-edit-521",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    expect((error as ContentRevisionValidationError).fields).toEqual({
+      [`${firstId}.body`]: "Enter at least one visible character.",
+    });
+    const current = await revisions.queries.getCurrent();
+    expect(current.revision).toBe(saved.revision);
+  });
+
+  it("refuses a create with a blank French body, and writes nothing", async () => {
+    const { revisions, saved } = await savedSite();
+    const error = await revisions.commands
+      .createBlogPost({
+        actorId: editorId,
+        workspaceId,
+        siteId: saved.definition.site.id,
+        schemaVersion: saved.definition.schemaVersion,
+        baseRevision: saved.revision,
+        post: { id: newId, ...fields },
+        translations: blankFrenchBody(newId),
+        idempotencyKey: "post-composer-blank-french-create-521",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ContentRevisionValidationError);
+    expect((error as ContentRevisionValidationError).fields).toEqual({
+      [`${newId}.body`]: "Enter at least one visible character.",
+    });
+    const current = await revisions.queries.getCurrent();
+    expect(current.revision).toBe(saved.revision);
   });
 });

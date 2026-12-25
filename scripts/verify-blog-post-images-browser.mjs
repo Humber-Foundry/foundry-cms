@@ -229,6 +229,11 @@ async function main() {
     await composer.waitFor({ state: "visible" });
 
     await composer.locator('input[name="title"]').fill("Harbour notes");
+    // A post body needs words as well as a picture (#521). They are written
+    // first, so the inline image below goes in after them.
+    await composer
+      .locator(".rich-text-editor [contenteditable]")
+      .fill("Notes from the harbour this week.");
 
     // 1) Main image — through the shared picker.
     await composer
