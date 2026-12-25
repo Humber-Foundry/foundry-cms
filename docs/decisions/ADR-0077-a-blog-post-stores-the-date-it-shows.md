@@ -55,13 +55,19 @@ and the year.
    rest of the post. A date written when a post goes live would change the
    content after the Owner approved it. The field has Day, Month and Year,
    and the day may stay empty. A new post starts with today's date in the
-   site time zone, because a post with no date is listed after every dated
-   post: a forgotten date would put a new post at the bottom of the list.
+   site time zone, and "today" is the day the new-post screen opens. A post
+   with no date is listed after every dated post, so a forgotten date would
+   put a new post at the bottom of the list.
    The Owner can change the date or remove it. A post with no date opens
    with empty fields, and opening it changes nothing. The date is shared by
    every language and is changed in the default language. An impossible or
    half-filled date is refused at the field, and the typed values stay. The
    request reader checks the date by the same rule as the definition check.
+
+   A known result: the date does not move to the day the post goes live. A
+   post made on 25 December and published on 28 December, or scheduled for
+   a later day, shows 25 December and is listed by that date, unless the
+   Owner changed it. Issue #588 is about offering the go-live day there.
 
 ## Consequences
 
