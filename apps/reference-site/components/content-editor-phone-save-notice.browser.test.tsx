@@ -45,7 +45,9 @@ import "@puckeditor/core/no-external.css";
  * - A notice ends when the draft is saved by any path. In Browse, the
  *   notice starts below Menu.
  * - In the open panel, Done and the notice stay at the top while the panel
- *   scrolls, and the field with the caret stays in view under them.
+ *   scrolls, and the field with the caret stays in view under them. In a
+ *   field taller than the free space, the next key brings the caret's line
+ *   into view below the notice.
  */
 
 const refusedSentence = "Review the highlighted fields.";
@@ -262,6 +264,18 @@ function fieldClear(host: HTMLElement, field: HTMLElement): boolean {
 }
 
 const failedSave = () => Promise.reject(new TypeError("Failed to fetch"));
+
+/** The notice in the panel sheet. */
+function panelNotice(host: HTMLElement): HTMLElement {
+  return one<HTMLElement>(host, ".editor-side .editor-save-notice");
+}
+
+/** The box in `notice` that holds its sentences. */
+function sentenceBox(notice: HTMLElement): HTMLElement {
+  const box = notice.querySelector<HTMLElement>(".editor-save-notice-text");
+  expect(box, "the sentence box").not.toBeNull();
+  return box!;
+}
 
 beforeEach(async () => {
   await page.viewport(375, 800);
@@ -736,12 +750,13 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
       await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
       await settled(() => field.getBoundingClientRect().top);
 
-      const sentence = seen(host, failedSentence);
+      const doneBottom = one(host, ".editor-side-done").getBoundingClientRect().bottom;
+      const sentence = seen(panelNotice(host), failedSentence);
       expect(sentence, "the sentence is on screen").toBeDefined();
-      expect(sentence!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        one(host, ".editor-side-done").getBoundingClientRect().bottom,
-      );
-      expect(seenButton(host, "Save"), "its button is on screen").toBeDefined();
+      expect(sentence!.getBoundingClientRect().top).toBeGreaterThanOrEqual(doneBottom);
+      const save = seenButton(panelNotice(host), "Save");
+      expect(save, "its button is on screen").toBeDefined();
+      expect(save!.getBoundingClientRect().top, "its button is under Done").toBeGreaterThanOrEqual(doneBottom);
       expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
       expect(document.activeElement).toBe(field);
       await clearContentEditorOutbox(workspaceId);
@@ -758,12 +773,98 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await userEvent.keyboard(" ok");
     await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
     await settled(() => field.getBoundingClientRect().top);
-    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
+    expect(seen(panelNotice(host), failedSentence), "the sentence is on screen").toBeDefined();
 
     expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
     expect(document.activeElement).toBe(field);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  // A guard. A shorter screen is the nearest stand-in for a phone keyboard:
+  // no test opens a real one.
+  it("keeps the field with the caret clear when the screen gets shorter while a failed save's notice is in the panel", async () => {
+    const workspaceId = "workspace_phone_notice_panel_shorter";
+    const { host } = await editHome(workspaceId);
+    const field = await caretInPanel(host, homeTitle, "under Done");
+    answerNextSave(failedSave);
+    await userEvent.keyboard(" ok");
+    await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+    await settled(() => field.getBoundingClientRect().top);
+    await page.viewport(375, 450);
+    await settled(() => field.getBoundingClientRect().top);
+
+    expect(seen(panelNotice(host), failedSentence), "the sentence is on screen").toBeDefined();
+    expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
+    expect(document.activeElement).toBe(field);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  // Guards. In a field taller than the free space, the notice can cover the
+  // caret's line until the next key. Then the browser scrolls the caret's
+  // line into view, and the panel's top scroll padding keeps it below the
+  // notice.
+  it.each(["first", "last"] as const)(
+    "brings the caret on the %s line of a full-height field into view below the notice at the next key, at 375 x 450",
+    async (line) => {
+      await page.viewport(375, 450);
+      const workspaceId = `workspace_phone_notice_tall_field_${line}`;
+      const { host, route } = await editHome(workspaceId);
+      const field = await caretInPanel(host, `${homeId}.seo.description`, "foot");
+      expect(field.tagName, "the field is a textarea").toBe("TEXTAREA");
+      const lines = Array.from({ length: 20 }, (_, index) => `Line ${index + 1}`);
+      await userEvent.fill(field, lines.join("\n"));
+      await waitFor(() => editorStatus(host) === "saved", "the long text saved");
+      const style = getComputedStyle(field);
+      expect(field.getBoundingClientRect().height, "the field at its full height").toBeGreaterThanOrEqual(
+        parseFloat(style.maxHeight) - 1,
+      );
+      expect(field.scrollHeight, "the text is longer than the field").toBeGreaterThan(field.clientHeight);
+
+      // The caret on its line, and the field's top directly under Done.
+      const caret = line === "first" ? 0 : field.value.length;
+      field.setSelectionRange(caret, caret);
+      field.scrollTop = line === "first" ? 0 : field.scrollHeight;
+      const panel = one(host, ".editor-stage .editor-side");
+      panel.scrollTop += field.getBoundingClientRect().top - one(host, ".editor-side-handle").getBoundingClientRect().bottom;
+
+      answerNextSave(failedSave);
+      await userEvent.keyboard("x");
+      await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+      await settled(() => field.getBoundingClientRect().top);
+      const notice = panelNotice(host);
+      expect(seen(notice, failedSentence), "the sentence is on screen").toBeDefined();
+      const noticeBottom = notice.getBoundingClientRect().bottom;
+      expect(field.getBoundingClientRect().height, "the field is taller than the free space").toBeGreaterThan(
+        window.innerHeight - noticeBottom,
+      );
+      const fieldTop = field.getBoundingClientRect().top;
+      const scrollBefore = panel.scrollTop;
+
+      // One real key. Its save waits, so the notice stays.
+      route.holdAnswers();
+      await userEvent.keyboard("y");
+      await settled(() => panel.scrollTop + field.scrollTop);
+      const lineHeight = parseFloat(style.lineHeight);
+      expect(lineHeight, "the field's line height in pixels").toBeGreaterThan(0);
+      const index = line === "first" ? 0 : lines.length - 1;
+      const caretTop =
+        field.getBoundingClientRect().top +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.paddingTop) +
+        index * lineHeight -
+        field.scrollTop;
+      const numbers = `field top ${fieldTop}, notice bottom ${noticeBottom}, scrollTop ${scrollBefore} before and ${panel.scrollTop} after the key`;
+      expect(caretTop, `the caret's line is below the notice (${numbers})`).toBeGreaterThanOrEqual(
+        notice.getBoundingClientRect().bottom - 1,
+      );
+      expect(caretTop + lineHeight, `the caret's line is on the screen (${numbers})`).toBeLessThanOrEqual(
+        window.innerHeight + 1,
+      );
+      expect(document.activeElement).toBe(field);
+      route.release();
+      await clearContentEditorOutbox(workspaceId);
+    },
+  );
 
   // A guard: when a save then works, the notice goes and the field with the
   // caret stays in view.
@@ -776,7 +877,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await userEvent.keyboard(" ok");
     await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
     await settled(() => field.getBoundingClientRect().top);
-    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
+    expect(seen(panelNotice(host), failedSentence), "the sentence is on screen").toBeDefined();
 
     // The next save goes to the route, and it works.
     const taken = route.bodies().length;
@@ -801,25 +902,28 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await openPanel(host);
     await menuClosed(host);
 
-    const notice = one<HTMLElement>(host, ".editor-side .editor-save-notice");
-    // The box that holds the sentences. Older code has no such box: there the
-    // notice itself holds them.
-    const box = notice.querySelector<HTMLElement>(".editor-save-notice-text") ?? notice;
+    const notice = panelNotice(host);
+    const box = sentenceBox(notice);
     expect(box.scrollHeight, "the sentence is longer than its box can show").toBeGreaterThan(box.clientHeight);
-    const button = one<HTMLButtonElement>(notice, "button");
-    const shown = button.getBoundingClientRect();
+    const buttons = [...notice.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.length, "the notice's buttons").toBeGreaterThan(0);
     const frame = notice.getBoundingClientRect();
-    const whole = shown.top >= frame.top && shown.bottom <= Math.min(frame.bottom, window.innerHeight);
-    expect(whole, "the whole button is on the screen").toBe(true);
     const text = box.getBoundingClientRect();
-    const overlaps = text.bottom > shown.top && text.top < shown.bottom && text.right > shown.left && text.left < shown.right;
-    expect(overlaps, "a sentence box overlaps the button's box").toBe(false);
+    for (const button of buttons) {
+      const shown = button.getBoundingClientRect();
+      const whole = shown.top >= frame.top && shown.bottom <= Math.min(frame.bottom, window.innerHeight);
+      expect(whole, "the whole button is on the screen").toBe(true);
+      const overlaps = text.bottom > shown.top && text.top < shown.bottom && text.right > shown.left && text.left < shown.right;
+      expect(overlaps, "a sentence box overlaps the button's box").toBe(false);
+    }
 
     // The Owner scrolls the sentences to their end.
     box.scrollTop = box.scrollHeight;
     await settled(() => box.scrollTop);
     const lines = document.createRange();
-    lines.selectNodeContents(one(box, "p"));
+    const sentences = [...box.querySelectorAll("p")];
+    expect(sentences.length, "the sentences in the box").toBeGreaterThan(0);
+    lines.selectNodeContents(sentences.at(-1)!);
     const last = [...lines.getClientRects()].at(-1)!;
     expect(last.bottom, "the last line in view at the end of the scroll").toBeLessThanOrEqual(box.getBoundingClientRect().bottom);
     expect(last.top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top);
@@ -836,10 +940,10 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await openPanel(host);
     await menuClosed(host);
 
-    const notice = one<HTMLElement>(host, ".editor-side .editor-save-notice");
-    const box = notice.querySelector<HTMLElement>(".editor-save-notice-text") ?? notice;
+    const notice = panelNotice(host);
+    const box = sentenceBox(notice);
     expect(box.scrollHeight - box.clientHeight, "the part of the sentence box that needs a scroll").toBeLessThanOrEqual(0);
-    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
+    expect(seen(notice, failedSentence), "the sentence is on screen").toBeDefined();
     await clearContentEditorOutbox(workspaceId);
   });
 });

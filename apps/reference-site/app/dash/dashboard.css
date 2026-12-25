@@ -3151,7 +3151,8 @@ button.check-translation-mark[aria-expanded="true"] {
 
 /* What needs the Owner, on a phone only (#550). It takes its own room above
  * the page, under Done or first in Browse, and never floats, so it never
- * covers the text the Owner types in. It takes at most 40% of the screen.
+ * covers the text the Owner types in. It takes at most 40% of the screen,
+ * and at most 35% in the panel sheet.
  * Its sentences are in one box that scrolls inside, so every sentence can be
  * read, and its button is below that box, whole and never over the text. */
 .editor-save-notice {

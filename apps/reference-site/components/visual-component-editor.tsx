@@ -2544,7 +2544,7 @@ function PanelSheetTop({ children }: { children: ReactNode }) {
       const phone = getComputedStyle(top).position === "sticky";
       panel.style.scrollPaddingTop = phone ? `${top.offsetHeight}px` : "";
       const field = document.activeElement;
-      const isField = field instanceof HTMLElement && field.matches("input, textarea, select, [contenteditable]");
+      const isField = field instanceof HTMLElement && field.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
       if (!phone || !isField || !panel.contains(field) || top.contains(field)) return;
       field.scrollIntoView({ block: "nearest", behavior: "instant" });
     });
@@ -2836,8 +2836,8 @@ export function VisualComponentEditor({
     const kind = '[role="group"] button:not(:disabled)';
     const firstKind = sheetFromCanvas.current ? (menu?.querySelector<HTMLElement>(kind) ?? null) : null;
     // The menu is at the foot of the sheet, below its visible part, so the
-    // focus on the first kind scrolls the sheet to it. Done stays in its
-    // sticky bar.
+    // focus on the first kind scrolls the sheet to it. Done stays at the top
+    // of the sheet.
     if (firstKind !== null) firstKind.focus();
     else done.focus({ preventScroll: true });
   }, [panelOpen]);
