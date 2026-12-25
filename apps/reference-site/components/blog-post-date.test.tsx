@@ -87,7 +87,11 @@ describe("the date shown on a blog post", () => {
 
   it("shows the first day of a month as that day, in the words of the language", () => {
     expect(date("2026-03-01", "en")).toContain(">March 1, 2026<");
-    expect(date("2026-03-01", "fr")).toContain(">1 mars 2026<");
+    // French writes the first day of a month as "1er", and only that day.
+    expect(date("2026-03-01", "fr")).toContain(">1er mars 2026<");
+    expect(date("2026-03-01", "fr-CA")).toContain(">1er mars 2026<");
+    expect(date("2026-03-02", "fr")).toContain(">2 mars 2026<");
+    expect(date("2026-03-01", "fr")).toContain('datetime="2026-03-01"');
   });
 
   it("shows each card's date in the blog list, newest first", () => {
@@ -117,7 +121,7 @@ describe("the date shown on a blog post", () => {
         publicLanguage={blog.publicLanguage}
       />,
     );
-    expect(markup).toContain('datetime="2026-03-01">1 mars 2026</time>');
+    expect(markup).toContain('datetime="2026-03-01">1er mars 2026</time>');
   });
 
   it("shows the date on the post page", () => {

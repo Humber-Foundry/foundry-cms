@@ -968,45 +968,17 @@ function startedInLanguageNotice(
 }
 
 /**
- * What a blog write tells the agent about the post's date (ADR-0077): that
- * the update removed the date the post had, or that the post has no date.
+ * What a blog write tells the agent when the post has no date (ADR-0077).
+ * An update sends the whole post, so a date it leaves out is removed.
  */
-function postDateNotice(
-  definition: SiteDefinition,
-  postId: string,
-  removedDate: string | undefined,
-): string | undefined {
-  if (removedDate !== undefined) {
-    return `This update left out "publishedOn", so the date ${removedDate} was removed from this post. To put it back, send "publishedOn": "${removedDate}" with foundry.blog.update.`;
-  }
-  const post = definition.blog.posts.find(({ id }) => id === postId);
-  if (post === undefined || post.publishedOn !== undefined) return undefined;
-  return 'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
-}
+const postWithoutDateNotice =
+  'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
 
-/**
- * One sentence the result carries for the agent, built from the request, the
- * saved revision and the record id. `readRevision` reads a stored revision,
- * such as the one the request was written against. So a replayed request
- * carries the same sentence. `undefined` adds nothing.
- */
-type McpNotice = (
+function noticeOf(
+  notice: ((definition: SiteDefinition) => string | undefined) | undefined,
   definition: SiteDefinition,
-  recordId: string,
-  readRevision: (revision: number) => Promise<SiteDefinition | null>,
-) => Promise<string | undefined> | string | undefined;
-
-async function noticeOf(
-  notice: McpNotice | undefined,
-  definition: SiteDefinition,
-  recordId: string,
-  application: ContentRevisionApplication,
-): Promise<Readonly<{ notice?: string }>> {
-  const sentence = await notice?.(
-    definition,
-    recordId,
-    async (revision) => (await application.queries.getRevision(revision))?.definition ?? null,
-  );
+): Readonly<{ notice?: string }> {
+  const sentence = notice?.(definition);
   return sentence === undefined ? {} : { notice: sentence };
 }
 
@@ -1489,7 +1461,12 @@ export function createMcpDraftApplication({
   }: DraftRecordMutation<Input> &
     Readonly<{
       recordKey: "pageId" | "postId" | "occurrenceId";
-      notice?: McpNotice;
+      /**
+       * One sentence the result carries for the agent, built from the
+       * request and the saved revision, so a replayed request carries the
+       * same sentence. `undefined` adds nothing.
+       */
+      notice?: (definition: SiteDefinition) => string | undefined;
       run(
         application: ContentRevisionApplication,
         command: PageMutationCommand,
@@ -1544,23 +1521,20 @@ export function createMcpDraftApplication({
             );
           }
           assertSite(replayRevision, principal.siteId);
-          const replayedId = await execution.run(() =>
-            replayedRecordId(
-              replay.workspaceId,
-              storageKey,
-              replayRevision.definition,
-            ),
-          );
           return {
             ...revisionResult(replayRevision),
-            [recordKey]: replayedId,
+            [recordKey]: await execution.run(() =>
+              replayedRecordId(
+                replay.workspaceId,
+                storageKey,
+                replayRevision.definition,
+              ),
+            ),
             replayed: true,
             previewArtifact: await execution.run(() =>
               createCanonicalPreviewArtifactHash(replayRevision),
             ),
-            ...(await execution.run(() =>
-              noticeOf(notice, replayRevision.definition, replayedId, replayApplication),
-            )),
+            ...noticeOf(notice, replayRevision.definition),
           };
         }
         const application = await execution.run(() =>
@@ -1617,9 +1591,7 @@ export function createMcpDraftApplication({
           previewArtifact: await execution.run(() =>
             createCanonicalPreviewArtifactHash(saved),
           ),
-          ...(await execution.run(() =>
-            noticeOf(notice, saved.definition, mutation.recordId, application),
-          )),
+          ...noticeOf(notice, saved.definition),
         };
       },
     });
@@ -2257,10 +2229,10 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
-        notice: (definition, postId) =>
+        notice: (definition) =>
           [
             startedInLanguageNotice(definition, input.language),
-            postDateNotice(definition, postId, undefined),
+            input.post.publishedOn === undefined ? postWithoutDateNotice : undefined,
           ]
             .filter((sentence) => sentence !== undefined)
             .join(" ") || undefined,
@@ -2335,16 +2307,11 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
-        // The whole post is sent, so a date left out is removed. The date
-        // the post had is in the revision the request was written against.
-        notice: async (definition, postId, readRevision) => {
-          const leftOut =
-            input.post.publishedOn === undefined &&
-            !namesOtherLanguage(definition, input.language);
-          const before = leftOut ? await readRevision(input.expectedRevision) : null;
-          const removed = before?.blog.posts.find(({ id }) => id === postId)?.publishedOn;
-          return postDateNotice(definition, postId, removed);
-        },
+        notice: (definition) =>
+          definition.blog.posts.find(({ id }) => id === input.postId)?.publishedOn ===
+          undefined
+            ? postWithoutDateNotice
+            : undefined,
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {

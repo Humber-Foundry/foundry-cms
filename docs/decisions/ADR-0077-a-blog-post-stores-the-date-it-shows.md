@@ -28,7 +28,9 @@ and the year.
 3. **The public site shows it.** The blog list and the post page show the
    date in a `<time datetime>` element, in the words of the page language.
    A stored date has no time and no time zone, so it is formatted in UTC.
-   A month-only date shows no day.
+   A month-only date shows no day. In French, the first day of a month is
+   written "1er", as in "1er mars 2026". The home page's "Latest posts"
+   cards use the same list, so they show the date too.
 4. **The head.** A post with a full date writes `article:published_time`.
    A month-only date writes none, because that tag needs a full date.
 5. **Newest first.** The public blog lists the newest date first. A
@@ -41,10 +43,10 @@ and the year.
    shows to visitors.
 7. **MCP.** `foundry.blog.create` and `foundry.blog.update` take
    `publishedOn`. An update sends the whole post (ADR-0036), so a date left
-   out is removed. When an update removes a date, the answer names that
-   date and how to put it back. When a post has no date after a create or
-   an update, the answer says so. A write in another language keeps the
-   date, and is refused when it changes it.
+   out is removed: an agent that sends the whole post has read its date
+   before. When a post has no date after a create or an update, the answer
+   says so. A write in another language keeps the date, and is refused when
+   it changes it.
 8. **The date is saved before approval.** A date written when a post goes
    live would change the content after the Owner approved it. The post
    screen proposes the date, and the Owner can change or clear it before

@@ -592,9 +592,8 @@ today its translations are kept (#384).
 `publishedOn` is the date the post shows: `YYYY-MM-DD`, or `YYYY-MM` for a
 month and year only (ADR-0077). It is optional, and one date for every
 language. An update that leaves it out removes the date, so send the current
-date again to keep it. When an update removes a date, the result's `notice`
-names that date and how to put it back. When the post has no date after a
-create or an update, the `notice` says so. When a result has two notices,
+date again to keep it. When the post has no date after a create or an
+update, the result's `notice` says so. When a result has two notices,
 they are joined with a space.
 
 Both tools take an optional `language`, the language the post's text is

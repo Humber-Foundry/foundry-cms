@@ -5158,7 +5158,7 @@ describe("MCP blog writes in one language", () => {
   });
 
   // The date shown on a post (#271, ADR-0077). The whole post is sent, so a
-  // date left out is removed, and the answer says so.
+  // date left out is removed, and the answer says the post has no date.
   const noDateNotice =
     'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
 
@@ -5220,19 +5220,17 @@ describe("MCP blog writes in one language", () => {
     expect("publishedOn" in stored(after.definition, created.postId)).toBe(false);
   });
 
-  it("names the date an update removed, and gives the same sentence on a replay", async () => {
+  it("removes the date an update leaves out, and says the post has no date, also on a replay", async () => {
     const { postId, current, update } = await draftWithDatedPost("blog-date-03");
     expect(stored(await current(), postId).publishedOn).toBe("2025-11-03");
-    const removed =
-      'This update left out "publishedOn", so the date 2025-11-03 was removed from this post. To put it back, send "publishedOn": "2025-11-03" with foundry.blog.update.';
 
     const first = resultOf<{ notice?: string }>(await update(2, "no-date", { post }));
-    expect(first.notice).toBe(removed);
+    expect(first.notice).toBe(noDateNotice);
     expect("publishedOn" in stored(await current(), postId)).toBe(false);
     const replayed = resultOf<{ notice?: string; replayed: boolean }>(
       await update(2, "no-date", { post }),
     );
-    expect(replayed).toMatchObject({ replayed: true, notice: removed });
+    expect(replayed).toMatchObject({ replayed: true, notice: noDateNotice });
   });
 
   it("tells the agent when an updated post had no date and still has none", async () => {

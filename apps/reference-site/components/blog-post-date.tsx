@@ -19,9 +19,12 @@ export function BlogPostDate({
     month: "long",
     ...(publishedOn.length === 7 ? {} : { day: "numeric" }),
   }).format(blogPostDateStart(publishedOn));
+  // French writes the first day of a month as "1er mars", and Intl does not.
+  const firstDayInFrench =
+    /^fr(-|$)/u.test(language) && publishedOn.length === 10 && publishedOn.endsWith("-01");
   return (
     <time className="blog-post-date" dateTime={publishedOn}>
-      {words}
+      {firstDayInFrench ? words.replace(/^1(\s)/u, "1er$1") : words}
     </time>
   );
 }
