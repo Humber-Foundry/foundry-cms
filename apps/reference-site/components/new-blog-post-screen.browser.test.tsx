@@ -84,6 +84,11 @@ describe("the screen for a new blog post", () => {
       true,
     );
 
+    // The form refuses a post with no body text on Save (#521).
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Post body" }),
+      "High water at six.",
+    );
     await userEvent.click(page.getByRole("button", { name: "Save draft" }));
 
     await waitFor(
