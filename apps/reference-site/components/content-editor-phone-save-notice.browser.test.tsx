@@ -238,17 +238,23 @@ async function caretInPanel(host: HTMLElement, path: string, place: "foot" | "un
   } else {
     const under = one(host, ".editor-side-handle").getBoundingClientRect().bottom;
     panel.scrollTop += field.getBoundingClientRect().top - under;
+    expect(Math.abs(field.getBoundingClientRect().top - under), "the field is directly under Done").toBeLessThanOrEqual(1);
   }
   field.focus({ preventScroll: true });
   field.setSelectionRange(field.value.length, field.value.length);
   return field;
 }
 
-/** Whether all of `field` is inside the open panel, and Done and the notice do not cover it. */
+/**
+ * Whether all of `field` is inside the open panel, Done and the notice do
+ * not cover it, and nothing is painted over its middle.
+ */
 function fieldClear(host: HTMLElement, field: HTMLElement): boolean {
   const box = field.getBoundingClientRect();
   const sheet = one(host, ".editor-stage .editor-side").getBoundingClientRect();
   if (box.top < sheet.top || box.bottom > Math.min(sheet.bottom, window.innerHeight)) return false;
+  const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (middle === null || !(middle === field || field.contains(middle))) return false;
   return [...host.querySelectorAll(".editor-side-handle, .editor-side .editor-save-notice")].every((element) => {
     const over = element.getBoundingClientRect();
     return over.height === 0 || over.bottom <= box.top || over.top >= box.bottom;
@@ -752,6 +758,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await userEvent.keyboard(" ok");
     await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
     await settled(() => field.getBoundingClientRect().top);
+    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
 
     expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
     expect(document.activeElement).toBe(field);
@@ -763,23 +770,65 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
   it.each([800, 450])("keeps the field with the caret in view when the notice goes after a save that works, at 375 x %i", async (height) => {
     await page.viewport(375, height);
     const workspaceId = `workspace_phone_notice_panel_saved_${height}`;
-    const { host } = await editHome(workspaceId);
+    const { host, route } = await editHome(workspaceId);
     const field = await caretInPanel(host, `${homeId}.seo.description`, "foot");
     answerNextSave(failedSave);
     await userEvent.keyboard(" ok");
     await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(failedSentence) === true, "the failed save");
+    await settled(() => field.getBoundingClientRect().top);
+    expect(seen(host, failedSentence), "the sentence is on screen").toBeDefined();
 
     // The next save goes to the route, and it works.
+    const taken = route.bodies().length;
     await userEvent.keyboard("!");
     await waitFor(() => editorStatus(host) === "saved", "the save that works");
     await settled(() => field.getBoundingClientRect().top);
+    expect(route.bodies().length, "the saves the route took").toBeGreaterThan(taken);
 
     for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     expect(fieldClear(host, field), "the field is in view and not covered").toBe(true);
     expect(document.activeElement).toBe(field);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("keeps the notice's button whole while a long sentence scrolls behind it, at 375 x 450 with the panel open", async () => {
+    await page.viewport(375, 450);
+    const workspaceId = "workspace_phone_notice_long_sentence";
+    const { host } = await editHome(workspaceId);
+    answerNextSave(() => Promise.resolve(Response.json({ fields: { draft: longRefusal } }, { status: 422 })));
+    await typeOnCanvas(host, "section_hero.title", "A refused save");
+    await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(longRefusal) === true, "the refusal");
+    await openPanel(host);
+    await menuClosed(host);
+
+    const notice = one(host, ".editor-side .editor-save-notice");
+    expect(notice.scrollHeight, "the sentence is longer than the notice can show").toBeGreaterThan(notice.clientHeight);
+    const button = one<HTMLButtonElement>(notice, "button");
+    const inside = () => {
+      const box = button.getBoundingClientRect();
+      const frame = notice.getBoundingClientRect();
+      return box.top >= frame.top && box.bottom <= frame.bottom;
+    };
+    expect(inside(), "the whole button is on the screen").toBe(true);
+
+    // The Owner scrolls the notice to its end.
+    notice.scrollTop = notice.scrollHeight;
+    await settled(() => notice.scrollTop);
+    const lines = document.createRange();
+    lines.selectNodeContents(one(notice, "p"));
+    const last = [...lines.getClientRects()].at(-1)!;
+    expect(last.bottom, "the last line is inside the notice").toBeLessThanOrEqual(notice.getBoundingClientRect().bottom);
+    expect(last.bottom, "the last line is above the button").toBeLessThanOrEqual(button.getBoundingClientRect().top);
+    expect(inside(), "the whole button is on the screen at the end of the scroll").toBe(true);
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
+
+// A refused save whose sentence is longer than the notice can show.
+const longRefusal =
+  "This draft could not be saved, because one of its sections holds a value that the site does not accept. " +
+  "Check each section on this page, change the value that does not fit, and then press Save again. " +
+  "Your other edits stay in this draft while you look, and nothing is sent until you press Save.";
 
 // The left-out value of #525, on a third page.
 const teamPageId = "page_team";

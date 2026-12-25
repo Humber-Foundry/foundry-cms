@@ -2538,14 +2538,21 @@ function PanelSheetTop({ children }: { children: ReactNode }) {
     const top = ref.current!;
     const panel = top.parentElement!;
     const observer = new ResizeObserver(() => {
-      const phone = window.matchMedia("(max-width: 760px)").matches;
+      // The top is sticky only in the phone styles. Its own style says
+      // whether this is a phone, so this check follows the stylesheet's
+      // breakpoint and cannot drift from it.
+      const phone = getComputedStyle(top).position === "sticky";
       panel.style.scrollPaddingTop = phone ? `${top.offsetHeight}px` : "";
       const field = document.activeElement;
-      if (!phone || !(field instanceof HTMLElement) || !panel.contains(field) || top.contains(field)) return;
+      const isField = field instanceof HTMLElement && field.matches("input, textarea, select, [contenteditable]");
+      if (!phone || !isField || !panel.contains(field) || top.contains(field)) return;
       field.scrollIntoView({ block: "nearest", behavior: "instant" });
     });
     observer.observe(top, { box: "border-box" });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      panel.style.scrollPaddingTop = "";
+    };
   }, []);
   return <div ref={ref} className="editor-side-top">{children}</div>;
 }

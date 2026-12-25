@@ -3171,6 +3171,15 @@ button.check-translation-mark[aria-expanded="true"] {
   margin: 0 0 0.5rem;
 }
 
+/* The notice's button stays whole at the foot of the notice, a little above
+ * its lower edge. A long sentence scrolls behind it, and the button's own
+ * background hides the text behind it. At the end of the scroll the button
+ * is below the last line. */
+.editor-save-notice > button {
+  position: sticky;
+  bottom: 0.5rem;
+}
+
 /* The canvas is a tall scrollable viewport onto the real page, the way any
  * mature CMS presents it. Replacing Puck's own layout removed its height
  * chain, so the frame takes its height here. */
