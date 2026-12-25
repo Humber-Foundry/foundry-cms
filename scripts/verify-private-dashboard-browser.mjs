@@ -457,9 +457,10 @@ async function main() {
     // sheets. These helpers open the right sheet before reaching a control, the
     // way the owner does. The Menu button is hidden while the side panel is
     // open, so opening the Menu closes the panel first.
-    // A sheet is "on screen" only when its top edge is above the fold; a closed
-    // sheet is translated fully off screen but still counts as visible to
-    // Playwright, so position is what the helpers test.
+    // A sheet is "on screen" only when its top edge is above the fold. A closed
+    // sheet is translated fully off screen; the side panel sheet is also
+    // hidden then (#525), so its fields are not visible to Playwright. The
+    // helpers test position, which works for both sheets.
     const sheetOnScreen = async (selector) =>
       page.evaluate((sel) => {
         const el = document.querySelector(sel);
@@ -517,13 +518,15 @@ async function main() {
     );
     for (let attempt = 0; attempt < 20 && (await storyTitle.count()) === 0; attempt += 1) {
       // Close the panel sheet first: while open it covers the lower canvas, so
-      // the section heading would not be clickable. Tapping the heading then
-      // re-opens the sheet to that section's fields.
+      // the section heading would not be clickable. Tapping the heading selects
+      // the section but does not open the sheet (#525), so the owner then opens
+      // it from the menu, and it shows that section's fields.
       await closeSidePanel();
       await editorFrame.getByRole("heading", {
         name: "Make room for a better question",
       }).click();
       await page.waitForTimeout(300);
+      await openSidePanel();
     }
     if ((await storyTitle.count()) !== 1) {
       throw new Error(`private_dashboard_custom_title_field_count:${await storyTitle.count()}`);
