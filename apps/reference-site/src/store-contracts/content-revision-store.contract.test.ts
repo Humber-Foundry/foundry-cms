@@ -512,6 +512,8 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
           blogArtifacts: [],
         });
       }
+      // Each case needs the store's search for a section's stored original.
+      expect(typeof store.findSectionOriginal, "the store's search for a section's original").toBe("function");
       return store;
     }
 

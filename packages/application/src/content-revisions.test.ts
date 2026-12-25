@@ -3007,16 +3007,21 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
       },
     });
 
-    await application.commands.save({
-      actorId: editorActorId,
-      ...commandInputs,
-      baseRevision: 1,
-      edits: [],
-      compositions: [homeComposition(home.sections)],
-      idempotencyKey: "save-548-undo-count",
-    });
+    const outcome = await application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 1,
+        edits: [],
+        compositions: [homeComposition(home.sections)],
+        idempotencyKey: "save-548-undo-count",
+      })
+      .then(
+        () => "saved",
+        (error: unknown) => error,
+      );
 
-    expect(queries).toEqual([
+    expect(queries, "the store queries for the restored section").toEqual([
       {
         pageId: home.id,
         sectionId: "section_services",
@@ -3026,5 +3031,6 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
         searchedRevisions: 200,
       },
     ]);
+    expect(outcome, "the save that brings the section back").toBe("saved");
   });
 });
