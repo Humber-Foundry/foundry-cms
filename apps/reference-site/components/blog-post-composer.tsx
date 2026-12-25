@@ -451,8 +451,8 @@ export function BlogPostComposer({
     return parts.length === 0 ? undefined : parts.join(" ");
   }
 
-  // The translations a save sends: a blank title or body the draft did not
-  // have when the form opened is not sent (#521).
+  // The translations a save sends: a blank title, web address, summary or
+  // body the draft did not have when the form opened is not sent (#521).
   const sentTranslations =
     draft === undefined
       ? translations

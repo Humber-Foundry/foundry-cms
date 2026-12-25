@@ -218,10 +218,15 @@ const formOrder: ReadonlyArray<PostTextKey> = [
   "shareImageAlt",
 ];
 
+/**
+ * The plain texts of a post that may not be blank: the field rule requires
+ * them (#521). The rule below and `sentPostTranslations` both read it.
+ */
+const requiredPlainTexts: ReadonlyArray<PostTextKey> = ["title", "slug", "excerpt"];
+
 /** Why the composer refuses one text on Save, or `null` (#521). */
 function postTextRefusal(key: PostTextKey, value: string): string | null {
-  const required = key === "title" || key === "slug" || key === "excerpt";
-  if (required && value.trim() === "") {
+  if (requiredPlainTexts.includes(key) && value.trim() === "") {
     return blankTextRefusal;
   }
   // With noValidate, the browser no longer checks the form of the address.
@@ -271,11 +276,7 @@ export function sentPostTranslations(
 ): Translations | undefined {
   if (translations === undefined) return undefined;
   const bodyPath = postTextPath(postId, "body");
-  const plainPaths = [
-    postTextPath(postId, "title"),
-    postTextPath(postId, "slug"),
-    postTextPath(postId, "excerpt"),
-  ];
+  const plainPaths = requiredPlainTexts.map((key) => postTextPath(postId, key));
   const isBlank = (path: string, value: TranslationText) => {
     if (plainPaths.includes(path)) {
       return typeof value === "string" && value.trim() === "";
