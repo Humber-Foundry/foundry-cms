@@ -37,6 +37,17 @@ import {
  * throws the same error.
  *
  * Each case is one small test: one merge, and at most one later merge.
+ *
+ * Two sets. The default set runs in `npm test` and in CI: every #525 pair,
+ * the X/Y/Z case, and each generated history with one save in turn, plus
+ * the saves of its own change, so every kind of Owner change and every save
+ * runs at least once. The full set runs every generated pair (1,073 merge
+ * cases with the #525 pairs at the first full run). It runs once on the last
+ * head before each merge-walk pull request is pushed:
+ *
+ *     MERGE_COMPARISON=full npx vitest run apps/reference-site/src/content-merge-comparison.test.ts
+ *
+ * The first test prints the count of each set.
  */
 
 const registry = installedPageComponentRegistry;
@@ -171,6 +182,8 @@ function withSection(
 
 type MergeCase = Readonly<{
   name: string;
+  /** Whether the default set holds this case. The full set holds every case. */
+  inDefault?: boolean;
   state: ContentEditorState;
   incoming: SiteDefinition;
   sent?: SiteDefinition;
@@ -361,13 +374,19 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
   // The Owner's histories: one change; one change and then an English
   // eyebrow edit; the same with one Undo; and the same while a save sent
   // after the first change runs.
-  type Owner = Readonly<{ name: string; state: ContentEditorState; sent?: SiteDefinition }>;
+  type Owner = Readonly<{
+    name: string;
+    /** The Owner's first change, for a one-change history only. */
+    change?: string;
+    state: ContentEditorState;
+    sent?: SiteDefinition;
+  }>;
   const owners: Owner[] = [];
   for (const change of changes) {
     const once = applied(base, change, "mine");
     if (once === null) continue;
     const one = compose(start(base), once);
-    owners.push({ name: change.name, state: one });
+    owners.push({ name: change.name, change: change.name, state: one });
     const twice = applied(once, changes[1]!, "later");
     if (twice === null) continue;
     const two = compose(one, twice);
@@ -383,12 +402,17 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
   const saves = changes.flatMap((change) =>
     (change.tagged === true ? ["theirs", "mine"] : ["theirs"]).flatMap((tag) => {
       const incoming = applied(base, change, tag);
-      return incoming === null ? [] : [{ name: `${change.name} (${tag})`, incoming }];
+      return incoming === null
+        ? []
+        : [{ name: `${change.name} (${tag})`, change: change.name, incoming }];
     }),
   );
+  // The default set: each history meets one save, in turn, so every save
+  // is met too; and each one-change history meets the saves of its own
+  // change, so both tabs change the same part.
   const cases: MergeCase[] = [];
-  for (const owner of owners) {
-    for (const save of saves) {
+  for (const [ownerIndex, owner] of owners.entries()) {
+    for (const [saveIndex, save] of saves.entries()) {
       // With no save running, a later save of an English title follows,
       // so a value an earlier merge took from the other tab meets it (the
       // X/Y/Z case).
@@ -396,6 +420,7 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
         owner.sent === undefined ? applied(save.incoming, changes[0]!, "later") : null;
       cases.push({
         name: `${owner.name} / ${save.name}`,
+        inDefault: saveIndex === ownerIndex % saves.length || owner.change === save.change,
         state: owner.state,
         incoming: save.incoming,
         ...(owner.sent === undefined ? {} : { sent: owner.sent }),
@@ -424,8 +449,12 @@ function xyzCase(): MergeCase {
   };
 }
 
+const fullSet = process.env.MERGE_COMPARISON === "full";
 const generalCheck = generalCheckCases();
 const generated = generatedCases();
+const generatedToRun = fullSet
+  ? generated.cases
+  : generated.cases.filter(({ inDefault }) => inDefault === true);
 
 function compare({ state, incoming, sent, later }: MergeCase) {
   const merged = expectSameMerge(state, incoming, sent);
@@ -435,12 +464,18 @@ function compare({ state, incoming, sent, later }: MergeCase) {
 describe("the content merge walk gives the old merge's results (ADR-0076)", () => {
   it("has every pair of the #525 general check and the generated pairs", () => {
     console.info(
-      `content merge comparison: ${generalCheck.length} general-check cases; ` +
-        `${generated.owners} histories x ${generated.saves} saves = ${generated.cases.length} generated cases`,
+      `content merge comparison (${fullSet ? "full" : "default"} set): ` +
+        `${generalCheck.length} general-check cases; ${generated.owners} histories x ` +
+        `${generated.saves} saves = ${generated.cases.length} generated cases, ` +
+        `${generatedToRun.length} of them run`,
     );
     expect(generalCheck.length).toBeGreaterThan(100);
     expect(generated.owners).toBeGreaterThan(40);
     expect(generated.saves).toBeGreaterThan(15);
+    // The default set meets every history and every save at least once.
+    const names = generatedToRun.map(({ name }) => name);
+    expect(new Set(names.map((name) => name.split(" / ")[0])).size).toBe(generated.owners);
+    expect(new Set(names.map((name) => name.split(" / ")[1])).size).toBe(generated.saves);
   });
 
   describe("the #525 general check", () => {
@@ -448,7 +483,7 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
   });
 
   describe("generated pairs of the Owner's changes and the other tab's saves", () => {
-    it.each(generated.cases)("$name", compare);
+    it.each(generatedToRun)("$name", compare);
   });
 
   it("keeps today's result in the X/Y/Z case", () => compare(xyzCase()));
