@@ -21,6 +21,7 @@ import {
   homePage,
   mintedPageId,
   referenceSiteDefinition,
+  type SectionOriginalQuery,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -516,7 +517,7 @@ describe.each(storeFactories)("content revision store ($name)", (factory) => {
 
     async function foundRevision(
       store: ContentRevisionStore,
-      query: Readonly<{ pageId: string; sectionId: string; type: string; component: string | null }>,
+      query: SectionOriginalQuery,
       atOrBelow: number,
       searchedRevisions = 200,
     ): Promise<number | null> {

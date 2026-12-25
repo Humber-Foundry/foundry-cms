@@ -362,7 +362,8 @@ function validateEditableProps(
 /**
  * The section a save looks for in the stored revisions when a composition
  * brings it to a page that does not hold it (ADR-0075): its page, its id,
- * and its kind (the type, and the component of a registered section).
+ * and its kind. `component` is set only when `type` is "registered", and is
+ * `null` for every other type.
  */
 export type SectionOriginalQuery = Readonly<{
   pageId: string;
