@@ -9,6 +9,7 @@ import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   referenceSiteDefinition,
+  setTranslation,
   type BlogPost,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -64,8 +65,7 @@ describe("the blog form's checks on Save (#521)", () => {
   });
 
   /** Renders the form of a saved post, and records each save it sends. */
-  function render(saved: boolean = true) {
-    const definition = site();
+  function render(saved: boolean = true, definition: SiteDefinition = site()) {
     const saves: unknown[] = [];
     const host = document.createElement("div");
     document.body.append(host);
@@ -154,8 +154,18 @@ describe("the blog form's checks on Save (#521)", () => {
     expect(saves).toHaveLength(1);
   });
 
-  it("refuses an empty French body with the same sentence", async () => {
-    const { saves } = render();
+  it("refuses an empty French body the draft has, with the same sentence", async () => {
+    // A French body the draft has. A blank French body the draft never had
+    // counts as no translation, and is not refused.
+    const { saves } = render(
+      true,
+      setTranslation(
+        site(),
+        "fr",
+        `${postId}.body`,
+        createRichTextDocumentFromPlainText("Ce que les marées nous ont appris."),
+      ),
+    );
     await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
     await userEvent.fill(body(), "");
 
