@@ -1523,7 +1523,7 @@ function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSect
       {empty ? (
         <div className="editor-empty-page">
           <p>This page has no sections yet.</p>
-          <button type="button" className="button button-primary" disabled={disabled} onClick={onAddSection}>
+          <button type="button" className="dash-button dash-button-plain" disabled={disabled} onClick={onAddSection}>
             Add section
           </button>
         </div>
@@ -2725,7 +2725,9 @@ export function VisualComponentEditor({
                   const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
                   if (menu === null || menu === undefined) return;
                   menu.open = true;
-                  menu.scrollIntoView({ block: "nearest" });
+                  // A keyboard user goes on from the first kind of section.
+                  // The focus also scrolls the menu into view.
+                  menu.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
                 }}
               />
               {/* Phone only: taps the dimmed area to close the panel sheet. */}

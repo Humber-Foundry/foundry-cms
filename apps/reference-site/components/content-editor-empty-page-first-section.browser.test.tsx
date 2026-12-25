@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
@@ -15,6 +18,7 @@ import {
   type FakeRevisionsRoute,
 } from "../src/test-support/page-field-harness";
 import { installedSiteDefinition } from "../foundry/site-definition";
+import { SiteRenderer } from "./site-renderer";
 
 /**
  * Issue #555 in a real browser: on an empty page in Edit mode, the canvas
@@ -80,6 +84,16 @@ function buttonNamed(host: HTMLElement, text: string): HTMLButtonElement | undef
 /** The text of the page drawn in the canvas frame. */
 function canvasFrameText(host: HTMLElement): string {
   return host.querySelector("iframe")?.contentDocument?.body.textContent ?? "";
+}
+
+/** The text of the public home page drawn from `definition`. */
+function publicPageText(definition: SiteDefinition): string {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  flushSync(() => root.render(createElement(SiteRenderer, { definition, page: homePage(definition) })));
+  const text = host.textContent ?? "";
+  flushSync(() => root.unmount());
+  return text;
 }
 
 /**
@@ -176,7 +190,7 @@ describe("the first section of an empty page (#555)", () => {
     await clearContentEditorOutbox("workspace_555_undo");
   });
 
-  it("keeps the sentence and the button out of the saved draft and the page in the canvas frame", async () => {
+  it("keeps the sentence and the button out of the saved draft, the canvas frame and the public page", async () => {
     await page.viewport(1440, 900);
     const { route, editor } = await openEmptyPage("workspace_555_not_saved");
     expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
@@ -185,11 +199,12 @@ describe("the first section of an empty page (#555)", () => {
     await userEvent.fill(name, "A new studio");
     await waitFor(() => fieldText(route.stored(), siteNamePath, "en") === "A new studio", "the saved name");
 
-    // The public page is drawn from the saved draft, as the canvas frame is.
     expect(JSON.stringify(route.stored())).not.toContain(emptySentence);
     expect(JSON.stringify(route.stored())).not.toContain("Add section");
     expect(canvasFrameText(editor.host)).not.toContain(emptySentence);
     expect(canvasFrameText(editor.host)).not.toContain("Add section");
+    expect(publicPageText(route.stored()), "the public page").not.toContain(emptySentence);
+    expect(publicPageText(route.stored()), "the public page").not.toContain("Add section");
     await clearContentEditorOutbox("workspace_555_not_saved");
   });
 });
