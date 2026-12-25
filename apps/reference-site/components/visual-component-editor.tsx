@@ -1064,8 +1064,12 @@ function useCommitTarget(id: string, puckType: string) {
     if (isLocked()) return photoNotChanged.locked;
     const puck = getPuck();
     const selector = puck.getSelectorForId(id);
+    // The place is checked first. getItemById's type says it can give
+    // undefined, but the installed Puck reads nodes[id].data with no check,
+    // so it throws for an id it does not have.
+    if (selector === undefined) return photoNotChanged.gone;
     const item = puck.getItemById(id);
-    if (selector === undefined || item?.type !== puckType) return photoNotChanged.gone;
+    if (item?.type !== puckType) return photoNotChanged.gone;
     return { selector, props: item.props as Record<string, unknown> };
   };
 }
@@ -2998,9 +3002,11 @@ export function VisualComponentEditor({
       data-panel-open={panelOpen ? "true" : "false"}
     >
       <CanvasNotice>{panelOpen ? null : notice}</CanvasNotice>
-      {message !== "" ? (
-        <p className="editor-message" role="status" aria-live="polite">{message}</p>
-      ) : null}
+      {/* The status region is always on the page, so a screen reader reads
+        * each new message once. The line the Owner sees shows only with a
+        * message (#581, as for the panel message below). */}
+      <FieldAnnouncer text={message} />
+      {message !== "" ? <p className="editor-message">{message}</p> : null}
       {/* The status region is always on the page, so a screen reader reads
         * each new message once. The line the Owner sees shows only with a
         * message (#506). */}
