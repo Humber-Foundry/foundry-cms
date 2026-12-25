@@ -411,11 +411,12 @@ function noteHandlesOf(host: HTMLElement): HTMLElement[] {
 
 /**
  * The "Note paper" select of the open note in the side panel. Only that
- * select offers the second paper's value.
+ * select offers the "Second paper" label. It is found by the label, because
+ * the side panel writes each option's value in its own form.
  */
 function notePaperSelect(host: HTMLElement): HTMLSelectElement | undefined {
   return [...host.querySelectorAll<HTMLSelectElement>("select")].find((select) =>
-    [...select.options].some((option) => option.value === "periwinkle"),
+    [...select.options].some((option) => option.label === "Second paper"),
   );
 }
 
@@ -594,7 +595,7 @@ describe("a registered section after another tab's save (#547)", () => {
       // waits at the route.
       await userEvent.click(noteHandlesOf(editor.host)[0]!);
       await waitFor(() => notePaperSelect(editor.host) !== undefined, "the note paper select");
-      await userEvent.selectOptions(notePaperSelect(editor.host)!, "yellow");
+      await userEvent.selectOptions(notePaperSelect(editor.host)!, "Third paper");
       await waitFor(
         () => canvasNotePapers(editor.host)[spaceNote.body] === "yellow",
         "this tab's note paper in the draft",
