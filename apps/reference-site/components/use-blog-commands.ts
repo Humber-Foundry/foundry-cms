@@ -53,6 +53,7 @@ export function useBlogCommands({
   const textSaved = useRef(false);
 
   // The browser warns before a reload, a closed tab or a link loses the text.
+  // Every dashboard link loads a new page, so this is the one warning.
   useEffect(() => {
     if (!unsavedText) return;
     function warn(event: BeforeUnloadEvent) {

@@ -310,7 +310,8 @@ export function BlogPostComposer({
     initialPost?.languages ?? siteLanguages?.available ?? [],
   );
   const { openChecks, toggleCheck } = useOpenTranslationChecks();
-  // Every value the Owner can change, with the body in one written form.
+  // Every value the Owner can change, with the body in one written form, so
+  // the same text typed again does not count as a change.
   const formText = JSON.stringify([
     title, effectiveSlug, summary, seoTitle, seoDescription, keywords,
     shareImageUrl, shareImageAlt, mainImageUrl, mainImageAlt,
