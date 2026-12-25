@@ -1290,7 +1290,9 @@ function SelectedSectionActions({
   ) {
     return (
       <p className="section-actions-hint">
-        Select a section in the page to edit or move it.
+        {content.length === 0
+          ? "This page has no sections yet. Add one to start."
+          : "Select a section in the page to edit or move it."}
       </p>
     );
   }
@@ -1500,6 +1502,33 @@ function SectionLanguageFrame({
         </button>
       </p>
       <div className="section-hidden-body">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * The page in the canvas. On an empty page it also says so, with a button
+ * that opens the "Add section" menu (#555). The sentence and the button are
+ * outside the canvas frame, so they are never in the draft, the preview or
+ * the public page. They go away with the first section, and come back after
+ * an Undo to an empty page.
+ */
+function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSection(): void }) {
+  const empty = useVisualPuck((state) => state.appState.data.content.length === 0);
+  return (
+    <div
+      className="editor-canvas"
+      aria-label={empty ? "Your page. It has no sections yet." : "Your page — click a section to edit it"}
+    >
+      {empty ? (
+        <div className="editor-empty-page">
+          <p>This page has no sections yet.</p>
+          <button type="button" className="button button-primary" disabled={disabled} onClick={onAddSection}>
+            Add section
+          </button>
+        </div>
+      ) : null}
+      <Puck.Preview />
     </div>
   );
 }
@@ -2687,12 +2716,18 @@ export function VisualComponentEditor({
             {/* The page is the editing surface: the live preview dominates,
               * and everything about the selected section sits beside it. */}
             <div className="editor-workbench">
-              <div
-                className="editor-canvas"
-                aria-label="Your page — click a section to edit it"
-              >
-                <Puck.Preview />
-              </div>
+              <EditorCanvas
+                disabled={disabled}
+                onAddSection={() => {
+                  // On a phone the menu is in the panel sheet, so the sheet
+                  // opens first. On a wide screen the panel is always there.
+                  if (window.matchMedia("(max-width: 60rem)").matches) setPanelOpen(true);
+                  const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
+                  if (menu === null || menu === undefined) return;
+                  menu.open = true;
+                  menu.scrollIntoView({ block: "nearest" });
+                }}
+              />
               {/* Phone only: taps the dimmed area to close the panel sheet. */}
               <div
                 className="editor-side-scrim"

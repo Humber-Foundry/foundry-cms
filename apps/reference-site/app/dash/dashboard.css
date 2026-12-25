@@ -3117,6 +3117,20 @@ button.check-translation-mark[aria-expanded="true"] {
   min-width: 0;
 }
 
+/* The sentence and the button on an empty page (#555), above the page. */
+.editor-empty-page {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-bottom: 1px solid #dce1dc;
+}
+
+.editor-empty-page p {
+  margin: 0;
+}
+
 /* The canvas is a tall scrollable viewport onto the real page, the way any
  * mature CMS presents it. Replacing Puck's own layout removed its height
  * chain, so the frame takes its height here. */
