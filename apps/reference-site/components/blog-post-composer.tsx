@@ -473,12 +473,14 @@ export function BlogPostComposer({
     );
   }
 
-  /** The default-language texts of the form. */
+  /**
+   * The default-language texts of the form. The summary is not checked
+   * here: left empty, it is filled from the text (`blogPostSummary`).
+   */
   const defaultTexts: Partial<Record<PostTextKey, string>> = {
     title,
     mainImageAlt,
     body,
-    excerpt: summary,
     slug: effectiveSlug,
     seoTitle,
     seoDescription,
@@ -766,12 +768,14 @@ export function BlogPostComposer({
             label="Summary — shown in the blog list"
             hint={hintOf("excerpt")}
             language={marksOf("excerpt")}
-            input={(describedBy) => (
+            refusal={refusalOf("excerpt")}
+            input={(describedBy, invalid) => (
               <textarea
                 id={`${editorId}-excerpt`}
                 name="excerpt"
                 maxLength={320}
                 placeholder="Left empty, the first lines of the post are used."
+                aria-invalid={invalid}
                 aria-describedby={describedBy}
                 value={summaryText.value}
                 onChange={(event) => summaryText.onChange(event.target.value)}

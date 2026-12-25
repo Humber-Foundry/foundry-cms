@@ -220,7 +220,8 @@ const formOrder: ReadonlyArray<PostTextKey> = [
 
 /** Why the composer refuses one text on Save, or `null` (#521). */
 function postTextRefusal(key: PostTextKey, value: string): string | null {
-  if ((key === "title" || key === "slug") && value.trim() === "") {
+  const required = key === "title" || key === "slug" || key === "excerpt";
+  if (required && value.trim() === "") {
     return blankTextRefusal;
   }
   // With noValidate, the browser no longer checks the form of the address.
@@ -256,12 +257,12 @@ export function postTextRefusals(
 }
 
 /**
- * The translations a save sends (#521). A title, web address or body that
- * is blank in a language counts as no translation when the draft had no
- * translation of it when the form opened: the Owner typed it and erased it
- * again. It is not refused and not sent, and the form still shows it. A
- * translation the draft had is kept, so the check refuses it when it is
- * blank, as the field rule does.
+ * The translations a save sends (#521). A title, web address, summary or
+ * body that is blank in a language counts as no translation when the draft
+ * had no translation of it when the form opened: the Owner typed it and
+ * erased it again. It is not refused and not sent, and the form still shows
+ * it. A translation the draft had is kept, so the check refuses it when it
+ * is blank, as the field rule does.
  */
 export function sentPostTranslations(
   translations: Translations | undefined,
@@ -269,11 +270,14 @@ export function sentPostTranslations(
   postId: BlogPostId,
 ): Translations | undefined {
   if (translations === undefined) return undefined;
-  const titlePath = postTextPath(postId, "title");
   const bodyPath = postTextPath(postId, "body");
-  const slugPath = postTextPath(postId, "slug");
+  const plainPaths = [
+    postTextPath(postId, "title"),
+    postTextPath(postId, "slug"),
+    postTextPath(postId, "excerpt"),
+  ];
   const isBlank = (path: string, value: TranslationText) => {
-    if (path === titlePath || path === slugPath) {
+    if (plainPaths.includes(path)) {
       return typeof value === "string" && value.trim() === "";
     }
     // A body with a picture or any other content is typed content, so it
