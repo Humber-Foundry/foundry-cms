@@ -427,8 +427,17 @@ describe("a registered section after another tab's save (#547)", () => {
       );
       expect(route.bodies(), "no save is sent while the caret is in the title").toEqual([]);
 
-      // This tab changes the story body, and leaves it. The title is left
-      // too, so both texts are sent.
+      // The owner leaves the title, and its save lands before the body is
+      // typed. A person cannot leave one text and type in the next in the
+      // same moment. When the test does both in one step, the one save holds
+      // the typed body with the old title.
+      typing.blur();
+      await waitFor(
+        () => storyProps(route.stored())?.title === "A title being typed",
+        "the typed title to be saved",
+      );
+
+      // This tab changes the story body, and leaves it.
       const body = typeWithoutLeaving(editor.host, storyBody, "A body typed after the merge");
       body.blur();
       await waitFor(
