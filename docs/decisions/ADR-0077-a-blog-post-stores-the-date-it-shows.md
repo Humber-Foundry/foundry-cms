@@ -5,6 +5,7 @@
 - **Issue:** [#271](https://github.com/Humber-Foundry/foundry-cms/issues/271)
 - **Related:** [ADR-0022](ADR-0022-navigation-links-to-pages.md),
   [ADR-0036](ADR-0036-mcp-blog-post-tools.md),
+  [ADR-0056](ADR-0056-schema-1-8-0-stores-languages-and-translations.md),
   [ADR-0058](ADR-0058-publication-dates-feed-the-static-sitemap.md)
 
 ## Context
@@ -44,13 +45,17 @@ and the year.
 7. **MCP.** `foundry.blog.create` and `foundry.blog.update` take
    `publishedOn`. An update sends the whole post (ADR-0036), so a date left
    out is removed: an agent that sends the whole post has read its date
-   before. When a post has no date after a create or an update, the answer
+   before. To keep the date, the agent sends the current date again in an
+   update. When a post has no date after a create or an update, the answer
    says so. A write in another language keeps the date, and is refused when
    it changes it.
-8. **The date is saved before approval.** A date written when a post goes
-   live would change the content after the Owner approved it. The post
-   screen proposes the date, and the Owner can change or clear it before
-   approval. That form is a later pull request of #271.
+8. **The date is saved in the draft, and a dashboard save keeps it.** The
+   date is part of the draft, so the Owner approves it with the rest of the
+   post. A date written when a post goes live would change the content after
+   the Owner approved it. The post screen has no date field yet. A save on
+   the post screen sends the stored date back, and the request reader checks
+   it by the same rule as the definition check, so it refuses a day that
+   does not exist. So a dashboard save does not remove a date.
 
 ## Consequences
 

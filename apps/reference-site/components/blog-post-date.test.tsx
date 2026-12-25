@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
+  homePage,
   referenceSiteDefinition,
   type BlogPost,
   type SiteDefinition,
@@ -13,6 +14,7 @@ import {
 import { BlogIndex, LanguageBlogIndex, publicBlogPosts } from "@/components/blog-index";
 import { BlogPostDate } from "@/components/blog-post-date";
 import { BlogPostRenderer } from "@/components/blog-post-renderer";
+import { SiteRenderer } from "@/components/site-renderer";
 import { blogPostMetadata } from "@/src/blog-post-page";
 import {
   languageBlogPostMetadata,
@@ -108,6 +110,12 @@ describe("the date shown on a blog post", () => {
     expect(markup).toContain('datetime="2026-12-24">December 24, 2026</time>');
     expect(markup).toContain('datetime="2025-03-01">March 1, 2025</time>');
     expect(markup.match(/<time /gu)).toHaveLength(2);
+  });
+
+  it("shows each card's date in the home page's Latest posts", () => {
+    const site = siteWith(post("1", "2026-12-24"));
+    const markup = html(<SiteRenderer definition={site} page={homePage(site)} />);
+    expect(markup).toContain('datetime="2026-12-24">December 24, 2026</time>');
   });
 
   it("keeps the stored order of the blog list on a site where no post has a date", () => {
