@@ -306,9 +306,12 @@ async function open(
     language = "en",
     site,
     beforeMount,
+    phone = false,
   }: {
     language?: Language;
     site?: SiteDefinition;
+    /** The editor is open at a phone's size. */
+    phone?: boolean;
     /** Runs after the save route is made and before the editor mounts. */
     beforeMount?(): void;
   } = {},
@@ -319,7 +322,18 @@ async function open(
   const route = fakeRevisionsRoute(start);
   beforeMount?.();
   const editor = mount(workspaceId, start, language);
-  await enterEditMode(editor.host);
+  if (phone) {
+    // At 390×844 the Edit button is outside the viewport, on main too, so a
+    // real click cannot reach it. The script clicks it, as the phone tests
+    // in panel-text-refused do.
+    const edit = [...editor.host.querySelectorAll<HTMLButtonElement>(".mode-toggle button")].find(
+      (button) => button.textContent === "Edit",
+    );
+    expect(edit, "the Edit button").toBeDefined();
+    edit!.click();
+  } else {
+    await enterEditMode(editor.host);
+  }
   await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
   await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
   expectPageTallerThanCanvas(editor.host);
@@ -597,10 +611,11 @@ describe("the way back to the page field list on a desktop (#512)", () => {
   it("closes the photo picker with the first Escape, and shows the page field list with the second", async () => {
     const { editor, workspaceId } = await open("escape_photo_picker");
     await selectSectionByClick(editor.host, imageStoryId, imageStoryAlt);
-    const change = buttonNamed(editor.host.querySelector(".editor-side-fields")!, "⤢ Change photo")
-      ?? buttonNamed(editor.host.querySelector(".editor-side-fields")!, "Change photo");
-    expect(change, "Change photo in the side panel").toBeDefined();
-    change!.scrollIntoView({ block: "center" });
+    // The photo is changed on the canvas, not in the side panel: the
+    // "Change photo" control sits on the photo of the selected section.
+    const change = buttonNamed(canvasOf(editor.host), "⤢ Change photo");
+    expect(change, "Change photo on the canvas").toBeDefined();
+    change!.scrollIntoView({ block: "center", behavior: "instant" });
     await userEvent.click(change!);
     await waitFor(() => document.querySelector("dialog[open]") !== null, "the open photo picker");
 
@@ -636,7 +651,7 @@ describe("the way back to the page field list on a desktop (#512)", () => {
   // A guard of behaviour that is the same before and after #512.
   it("keeps Done on a phone, with no back button and no Escape", async () => {
     await page.viewport(390, 844);
-    const { editor, workspaceId } = await open("phone");
+    const { editor, workspaceId } = await open("phone", { phone: true });
     // A tap on the section selects it. The sheet stays closed.
     await selectSectionByClick(editor.host, proofId, proofAttribution);
     // Menu, then Page options, opens the sheet with the section's fields.
