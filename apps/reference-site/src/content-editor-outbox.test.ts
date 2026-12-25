@@ -810,3 +810,29 @@ describe("a late save answer's acknowledgement (#456)", () => {
     expect(records.get("workspace_late_answer::tab_one")?.baseRevision).toBe(4);
   });
 });
+
+describe("a section photo kept as an unresolved conflict (#576)", () => {
+  it("reads an edit with the part mark back with it", async () => {
+    const { driver } = memoryDriver();
+    // A photo of a registered section, stored only while its conflict is
+    // open. `part` says that the value is a prop and not a text.
+    const photoPart = {
+      path: "section_story.props.imageSrc",
+      value: "/foundry-gathering.svg",
+      baseValue: "/foundry-workshop.svg",
+      part: true,
+    };
+    const closedTab = createContentEditorOutboxController(
+      "workspace_photo_part",
+      driver,
+    );
+    await closedTab.snapshot(4, [photoPart]);
+
+    const reloadedTab = createContentEditorOutboxController(
+      "workspace_photo_part",
+      driver,
+    );
+    const record = await reloadedTab.read();
+    expect(record?.edits, "the part mark after the read").toEqual([photoPart]);
+  });
+});

@@ -10,6 +10,7 @@ import {
 
 import { preparePreservedRevisionRecovery } from "./content-draft-recovery";
 import { durableSchemaRecoveryEdits } from "../src/content-schema-recovery";
+import type { StaleRecoveryEdit } from "../src/content-editor-recovery";
 import { installedSiteDefinition } from "../foundry/site-definition";
 
 const preservedRevision = {
@@ -644,5 +645,109 @@ describe("recovering edits in another site language (#299)", () => {
       value: "Title typed after the save",
       baseValue: "Get the newsletter",
     });
+  });
+});
+
+describe("an edit carried over from an earlier 'Reload latest' record (#576)", () => {
+  /** A browser storage held in memory, so a test can read what was kept. */
+  function memoryStorage() {
+    const items = new Map<string, string>();
+    return {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+      items,
+    };
+  }
+
+  function keptEdits(storage: ReturnType<typeof memoryStorage>, id: string) {
+    const kept = [...storage.items].find(([key]) => key.endsWith(`:${id}`));
+    expect(kept).toBeDefined();
+    return JSON.parse(kept![1]).edits as unknown[];
+  }
+
+  /**
+   * Keeps `edits` in a first "Reload latest" record, then carries them over
+   * into a second one, as a second "Reload latest" does. Returns the edits
+   * of the second record.
+   */
+  async function carriedOver(edits: ReadonlyArray<StaleRecoveryEdit>) {
+    const storage = memoryStorage();
+    const earlier = await preparePreservedRevisionRecovery({
+      preservedRevision,
+      readOutbox: async () => ({
+        workspaceId: preservedRevision.workspaceId,
+        baseRevision: preservedRevision.revision,
+        edits,
+      }),
+      storage,
+      createRecoveryId: () => "11111111-1111-4111-8111-111111111111",
+    });
+    expect(keptEdits(storage, earlier!.id), "the edits in the first record").toEqual(edits);
+    const later = await preparePreservedRevisionRecovery({
+      preservedRevision: {
+        ...preservedRevision,
+        workspaceId: createContentWorkspaceId("workspace_later"),
+      },
+      activeRecovery: earlier,
+      readOutbox: async () => null,
+      storage,
+      createRecoveryId: () => "22222222-2222-4222-8222-222222222222",
+    });
+    return keptEdits(storage, later!.id);
+  }
+
+  /** A home page with one registered story section that shows `imageSrc`. */
+  const structure = (imageSrc: string) =>
+    JSON.stringify({
+      slotId: "slot_home_sections",
+      components: [
+        {
+          id: "section_story",
+          type: "registered",
+          component: "attentionStory",
+          props: { title: "How it works", imageSrc },
+        },
+      ],
+    });
+
+  it("keeps the part mark of a section photo", async () => {
+    // `part` says that the value is a prop and not a text. Without it the
+    // next editor reads the photo as a text at a path it does not know.
+    const photoPart = {
+      path: "section_story.props.imageSrc",
+      value: "/foundry-gathering.svg",
+      baseValue: "/foundry-workshop.svg",
+      part: true,
+    };
+
+    expect(await carriedOver([photoPart]), "the part mark is kept").toEqual([photoPart]);
+  });
+
+  it("keeps a page record with a photo change whole, with its props", async () => {
+    const pageRecord = {
+      path: "slot_home_sections",
+      value: structure("/foundry-gathering.svg"),
+      baseValue: structure("/foundry-workshop.svg"),
+    };
+
+    expect(await carriedOver([pageRecord]), "the page record with its props").toEqual([
+      pageRecord,
+    ]);
+  });
+
+  it("keeps the English that a French text was checked against", async () => {
+    // A French text the Owner marked "Still correct" carries the English it
+    // was checked against (#300, #391).
+    const checkedFrench = {
+      path: "site_foundry_reference.name",
+      baseValue: "\u0000no-translation",
+      value: "Nom en français",
+      format: "plainText" as const,
+      language: "fr",
+      basis: "Foundry Reference",
+    };
+
+    expect(await carriedOver([checkedFrench]), "the basis is kept").toEqual([checkedFrench]);
   });
 });
