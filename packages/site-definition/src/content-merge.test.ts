@@ -9,6 +9,7 @@ import {
   mergeContentStep,
   referenceSiteDefinition,
   updateEditableSiteField,
+  withSiteHiddenLanguages,
   type ContentMergeDrafts,
   type SiteDefinition,
 } from "./index";
@@ -108,6 +109,21 @@ describe("the content merge walk", () => {
     expect(step).not.toBeNull();
     expect(text(step!, eyebrow)).toBe("Old step");
     expect(text(step!, title)).toBe("Other title");
+  });
+
+  it("keeps only the site's languages in a section's hidden languages", () => {
+    const section = { id: "section_hero", type: "hero" };
+    // Another tab took Spanish off the site (#376). A value that is not a
+    // language tag is not kept either.
+    expect(
+      withSiteHiddenLanguages({ ...section, hiddenIn: ["fr", "es", 7] }, ["en", "fr"]),
+    ).toEqual({ ...section, hiddenIn: ["fr"] });
+    expect(withSiteHiddenLanguages({ ...section, hiddenIn: ["es"] }, ["en", "fr"])).toEqual(
+      section,
+    );
+    expect(withSiteHiddenLanguages({ ...section, hiddenIn: [] }, ["en", "fr"])).toEqual(section);
+    const shown = { ...section };
+    expect(withSiteHiddenLanguages(shown, ["en"])).toBe(shown);
   });
 
   it("does not make the package's canonical JSON text public", () => {
