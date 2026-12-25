@@ -166,6 +166,12 @@ describe("saveRefusalMessage (#434)", () => {
     ).toBe("Review the highlighted fields.");
   });
 
+  it("shows the sentence of a refusal of a page's section list, not the highlighted fields (#554)", () => {
+    expect(saveRefusalMessage({ slot_home_sections: "Use at most 12 components." })).toBe(
+      "Use at most 12 sections on this page.",
+    );
+  });
+
   it("points at the highlighted fields for any other refusal", () => {
     expect(saveRefusalMessage({ "site.name": "Enter a name." })).toBe(
       "Review the highlighted fields.",

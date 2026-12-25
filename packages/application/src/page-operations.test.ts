@@ -574,6 +574,20 @@ describe("restructurePage", () => {
     ]);
   });
 
+  it("saves a page with no sections when the last section is removed (#554)", async () => {
+    const { application, pageId } = await draftWithPage();
+    const result = await restructure(application, {
+      pageId,
+      operations: [
+        { op: "remove", sectionId: `${pageId}_hero` },
+        { op: "remove", sectionId: `${pageId}_services` },
+        { op: "remove", sectionId: `${pageId}_call_to_action` },
+      ],
+    });
+    expect(result.revision.revision).toBe(2);
+    expect(sectionTypes(result.revision.definition, pageId)).toEqual([]);
+  });
+
   it("gives a section the page already held the section style that was chosen", async () => {
     const { application, pageId } = await draftWithPage();
     const result = await restructure(application, {

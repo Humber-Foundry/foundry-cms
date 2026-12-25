@@ -25,7 +25,7 @@ describe("page component composition", () => {
     expect(pageCompositionContract.slot).toEqual({
       id: "slot_home_sections",
       path: "home.sections",
-      minItems: 1,
+      minItems: 0,
       maxItems: 12,
       allowedComponents: [
         "hero",
@@ -1121,6 +1121,62 @@ describe("a section brought back after a saved deletion (#548)", () => {
           judgedBySave,
         ),
       ).toEqual(expect.objectContaining({ ok: false }));
+    });
+  });
+});
+
+describe("a page with no sections (#554)", () => {
+  // The home page links to its sections from the navigation. With no
+  // navigation, no section is protected, so each one can be removed.
+  const noNavigation: SiteDefinition = {
+    ...referenceSiteDefinition,
+    site: { ...referenceSiteDefinition.site, navigation: [] },
+  };
+
+  it("accepts no sections on the home page", () => {
+    const result = applyPageComposition(noNavigation, homePage(noNavigation), {
+      slotId: "slot_home_sections",
+      components: [],
+    });
+
+    expect(result.ok, JSON.stringify(result.ok ? {} : result.errors)).toBe(true);
+    expect(result.ok && homePage(result.definition).sections).toEqual([]);
+  });
+
+  it("accepts no sections on another page", () => {
+    const pageId = mintedPageId("b".repeat(20));
+    const withPage = addPageToDefinition(noNavigation, {
+      pageId,
+      title: "About us",
+      slug: "about-us",
+      startingLayout: "introduction",
+    });
+    const result = applyPageComposition(withPage, findPageById(withPage, pageId)!, {
+      slotId: `slot_${pageId}_sections`,
+      components: [],
+    });
+
+    expect(result.ok, JSON.stringify(result.ok ? {} : result.errors)).toBe(true);
+    expect(result.ok && findPageById(result.definition, pageId)!.sections).toEqual([]);
+  });
+
+  it("still refuses 13 sections, and says the most a page can have", () => {
+    const home = homePage(noNavigation);
+    const added = Array.from({ length: 13 - home.sections.length }, (_, index) =>
+      createDefaultPageSection("callToAction", `section_added_${index}`, {
+        definition: noNavigation,
+        page: home,
+      }),
+    );
+
+    expect(
+      applyPageComposition(noNavigation, home, {
+        slotId: "slot_home_sections",
+        components: [...home.sections, ...added],
+      }),
+    ).toEqual({
+      ok: false,
+      errors: { slot_home_sections: "Use at most 12 components." },
     });
   });
 });

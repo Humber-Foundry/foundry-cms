@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { pageCompositionContract } from "@humber-foundry/site-definition";
-
 import { pageCompositionFailureMessage } from "./page-composition-failure-message";
 
 const internalWords = ["slot", "Site Definition", "Puck"];
@@ -21,10 +19,9 @@ describe("page composition failure sentences", () => {
         "Provide the registered components for this slot.",
         "This page needs at least one section.",
       ],
-      [
-        `Use ${pageCompositionContract.slot.minItems}–${pageCompositionContract.slot.maxItems} components.`,
-        `Use between ${pageCompositionContract.slot.minItems} and ${pageCompositionContract.slot.maxItems} sections on this page.`,
-      ],
+      // A page may have no sections, so the only count refusal is for too
+      // many (#554).
+      ["Use at most 12 components.", "Use at most 12 sections on this page."],
       [
         "Every slot item must be a registered component.",
         "Every section on this page must be a real section. Reload the page and try again.",
