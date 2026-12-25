@@ -4,6 +4,7 @@ import {
   clearTranslation,
   homePage,
   isSiteDefinitionWithPageComponents,
+  listEditableSiteFields,
   pruneTranslations,
   remapPageSectionNestedIds,
   referenceSiteDefinition,
@@ -226,7 +227,7 @@ function generalCheckCases() {
     [{ path: "page_a.slug", value: "about" }, { path: "page_b.slug", value: "alpha" }],
   ];
   const cases: MergeCase[] = [];
-  // A save the final check refuses makes no case. Each one is named here,
+  // A save that the edit or the final check refuses makes no case. Each one is named here,
   // so none is left out without a word.
   const dropped: string[] = [];
   for (const steps of owners) {
@@ -346,11 +347,23 @@ function generatedCases() {
     name: string;
     /** Whether the value depends on the tab, so "mine" and "theirs" differ. */
     tagged?: boolean;
+    /** The field that a field edit writes. */
+    path?: string;
     apply: (definition: SiteDefinition, tag: string) => SiteDefinition | null;
   }>;
   const changes: ReadonlyArray<Change> = [
-    { name: "English title", tagged: true, apply: (d, tag) => text(d, titleA, `Title ${tag}`) },
-    { name: "English eyebrow", tagged: true, apply: (d, tag) => text(d, eyebrowA, `Eyebrow ${tag}`) },
+    {
+      name: "English title",
+      tagged: true,
+      path: titleA,
+      apply: (d, tag) => text(d, titleA, `Title ${tag}`),
+    },
+    {
+      name: "English eyebrow",
+      tagged: true,
+      path: eyebrowA,
+      apply: (d, tag) => text(d, eyebrowA, `Eyebrow ${tag}`),
+    },
     { name: "navigation label", tagged: true, apply: (d, tag) => text(d, "nav_work.label", `Work ${tag}`) },
     { name: "page address", apply: (d) => text(d, `${pageB}.slug`, "about") },
     { name: "other page's address", apply: (d) => text(d, `${pageA}.slug`, "about") },
@@ -392,13 +405,22 @@ function generatedCases() {
         } as SiteDefinition),
     },
   ];
+  // The second step of a history, and the later save after a save.
+  const eyebrowEdit = changes[1]!;
+  const titleEdit = changes[0]!;
+  const fieldIsGone = (definition: SiteDefinition, path: string | undefined) =>
+    path !== undefined &&
+    !listEditableSiteFields(definition, registry).some((field) => field.path === path);
   // Why a change gives no draft, by the name of what it was applied to.
   const reasons: Record<string, string> = {};
   const applied = (definition: SiteDefinition, change: Change, tag: string, name: string) => {
     try {
       const next = change.apply(definition, tag);
-      if (next === null) reasons[name] = "the edit is refused";
-      else if (!passesFinalCheck(next)) reasons[name] = "the final check refuses it";
+      if (next === null) {
+        reasons[name] = fieldIsGone(definition, change.path)
+          ? "the edited field is gone"
+          : "the edit is refused";
+      } else if (!passesFinalCheck(next)) reasons[name] = "the final check refuses it";
       else return next;
     } catch (error) {
       reasons[name] = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -435,7 +457,7 @@ function generatedCases() {
     }
     const one = compose(start(base), once);
     owners.push({ name: change.name, change: change.name, state: one });
-    const twice = applied(once, changes[1]!, "later", `${change.name}, eyebrow`);
+    const twice = applied(once, eyebrowEdit, "later", `${change.name}, eyebrow`);
     if (twice === null) {
       report.noSecondStep.push(change.name);
       continue;
@@ -452,17 +474,17 @@ function generatedCases() {
   // each tagged change with the Owner's values too, so both sides agree.
   const saves = changes.flatMap((change) =>
     (change.tagged === true ? ["theirs", "mine"] : ["theirs"]).flatMap((tag) => {
-      const incoming = applied(base, change, tag, `${change.name} (${tag})`);
-      return incoming === null
-        ? []
-        : [{ name: `${change.name} (${tag})`, change: change.name, incoming }];
+      const name = `${change.name} (${tag})`;
+      const incoming = applied(base, change, tag, name);
+      if (incoming === null) return [];
+      // A later save of an English title, after this save.
+      const later = applied(incoming, titleEdit, "later", `${name}, later`);
+      return [{ name, change: change.name, incoming, later }];
     }),
   );
   for (const save of saves) {
     report.savesPerChange[save.change] = (report.savesPerChange[save.change] ?? 0) + 1;
-    if (applied(save.incoming, changes[0]!, "later", `${save.name}, later`) === null) {
-      report.savesWithNoLater.push(save.name);
-    }
+    if (save.later === null) report.savesWithNoLater.push(save.name);
   }
   // The default set: each history meets one save, in turn, so every save
   // is met too; and each one-change history meets the saves of its own
@@ -473,10 +495,7 @@ function generatedCases() {
       // With no save running, a later save of an English title follows,
       // so a value an earlier merge took from the other tab meets it (the
       // X/Y/Z case).
-      const later =
-        owner.sent === undefined
-          ? applied(save.incoming, changes[0]!, "later", `${save.name}, later`)
-          : null;
+      const later = owner.sent === undefined ? save.later : null;
       cases.push({
         name: `${owner.name} / ${save.name}`,
         inDefault: saveIndex === ownerIndex % saves.length || owner.change === save.change,
@@ -572,6 +591,12 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
     );
     expect.soft(report.noSecondStep, why).toEqual(["section removed"]);
     expect.soft(report.savesWithNoLater, why).toEqual(["section removed (theirs)"]);
+    // Each draft that is not given has a true reason: the removed section
+    // held the edited field.
+    expect.soft(reasons).toEqual({
+      "section removed, eyebrow": "the edited field is gone",
+      "section removed (theirs), later": "the edited field is gone",
+    });
     // The default set meets every history and every save at least once.
     const run = generatedToRun.map(({ name }) => name);
     expect(new Set(run.map((name) => name.split(" / ")[0])).size).toBe(generated.owners);
