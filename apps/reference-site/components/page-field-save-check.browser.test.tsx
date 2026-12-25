@@ -581,6 +581,71 @@ describe.each([
     expect(toolbarButton(editor.host, "Redo").disabled).toBe(true);
     await clearContentEditorOutbox(workspaceId);
   });
+
+  it("B15: keeps the newer refused text when the merge leaves out the older address, and quotes it after leaving", async () => {
+    const { route, editor, workspaceId, input } = await open("newer_refused", teamPageId, teamSlug);
+    // The first save waits, so "contact" is still the Owner's own value
+    // when the other tab's save comes.
+    route.holdAnswers();
+    await userEvent.click(input);
+    await userEvent.fill(input, "contact");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+    // The Owner types on. The field refuses "contact-" and keeps it on
+    // screen with its own reason.
+    input.setSelectionRange(input.value.length, input.value.length);
+    await userEvent.keyboard("-");
+    await waitFor(() => errorText(teamSlug) !== "", "the message for contact-");
+    const typingMessage = errorText(teamSlug);
+    expect(typingMessage.endsWith(` ${notSavedYet}`)).toBe(true);
+    const ownReason = typingMessage.slice(0, -` ${notSavedYet}`.length);
+
+    const elsewhere = withFieldText(route.stored(), aboutSlug, language, "contact");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    input.blur();
+    // The merge put the stored address back into the draft.
+    await waitFor(() => input.value === "team", "the draft's address in the field");
+    // The quote is the Owner's latest text, not the older value the merge
+    // left out. The Owner typed past that value, so it is not named again.
+    expect(errorText(teamSlug)).toBe(afterLeaving("contact-", ownReason));
+    expect(statusSentences(editor.host)).toEqual([]);
+
+    // The held save was sent from the revision before the other tab's
+    // save, so its answer is late and only ends "saving" (#456).
+    route.refuseNextWithConflict();
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("B15 guard: replaces the quote of a refused text the Owner left with the address the merge left out", async () => {
+    const { route, editor, workspaceId, input } = await open("left_refused", teamPageId, teamSlug);
+    route.holdAnswers();
+    await userEvent.click(input);
+    await userEvent.fill(input, "contact");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+    input.setSelectionRange(input.value.length, input.value.length);
+    await userEvent.keyboard("-");
+    await waitFor(() => errorText(teamSlug) !== "", "the message for contact-");
+    const ownReason = errorText(teamSlug).slice(0, -` ${notSavedYet}`.length);
+    input.blur();
+    await waitFor(
+      () => errorText(teamSlug) === afterLeaving("contact-", ownReason),
+      "the quote of contact- after leaving",
+    );
+    // The field showed "contact" as taken. The Owner was told about
+    // "contact-", but not that "contact" is gone, so its quote replaces it.
+    expect(input.value).toBe("contact");
+
+    const elsewhere = withFieldText(route.stored(), aboutSlug, language, "contact");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => input.value === "team", "the draft's address in the field");
+    expect(errorText(teamSlug)).toBe(afterLeaving("contact", reason));
+
+    route.refuseNextWithConflict();
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
+    await clearContentEditorOutbox(workspaceId);
+  });
 });
 
 describe("two values that one merge leaves out, in field order and heard once (#525)", () => {
@@ -651,6 +716,74 @@ describe("two values that one merge leaves out, in field order and heard once (#
     await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
     // The late answer does not remove the values the merge left out.
     expect(statusSentences(editor.host)).toEqual([englishSentence, frenchSentence]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+describe("left-out values and a switch of language, heard once (#525)", () => {
+  it("B16: a field on screen at the merge announces its value once, and switching to French and back announces nothing again", async () => {
+    const workspaceId = "workspace_page_field_merge_left_out_language_switch";
+    await clearContentEditorOutbox(workspaceId);
+    const start = startSite("fr");
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "fr", secondPageId);
+    await enterEditMode(editor.host);
+    await waitFor(() => inField(editor.host, aboutSlug, "input") !== null, "the About web address");
+    const heard = recordAnnouncements(editor.host);
+    const languageButton = (name: string) =>
+      editor.host.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!;
+
+    // The first save waits, so both values are still the Owner's own when
+    // the other tab's save comes. The French value is typed first. The
+    // English field is on screen at the merge, without the caret.
+    route.holdAnswers();
+    const french = textInput(editor.host, aboutSlug);
+    await userEvent.click(french);
+    await userEvent.fill(french, "kontakt");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+    await userEvent.click(languageButton("English"));
+    await waitFor(() => textInput(editor.host, aboutSlug).value === "about", "the English address");
+    const english = textInput(editor.host, aboutSlug);
+    await userEvent.click(english);
+    await userEvent.fill(english, "contact");
+    english.blur();
+
+    let elsewhere = withFieldText(route.stored(), teamSlug, "en", "contact");
+    elsewhere = withFieldText(elsewhere, teamSlug, "fr", "kontakt");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    const englishReason = "Another page already sits at /contact.";
+    const frenchReason = "Another page already sits at /kontakt in French.";
+    const frenchSentence = `Not saved in Web address in French: “kontakt”. ${frenchReason}`;
+    const englishQuote = afterLeaving("contact", englishReason);
+    const frenchQuote = afterLeaving("kontakt", frenchReason);
+    await waitFor(
+      () => statusSentences(editor.host).join("|") === frenchSentence,
+      "the French sentence in the status line",
+    );
+    await waitFor(() => errorText(aboutSlug) === englishQuote, "the English quote at the field");
+
+    // Each view shows its own value at the field, twice in turn.
+    for (const [name, quote] of [
+      ["French", frenchQuote],
+      ["English", englishQuote],
+      ["French", frenchQuote],
+    ] as const) {
+      await userEvent.click(languageButton(name));
+      await waitFor(() => errorText(aboutSlug) === quote, `the quote at the ${name} field`);
+    }
+    expect(statusSentences(editor.host)).toEqual([]);
+
+    // Each value was heard once: the English one at its field at the merge,
+    // the French one in the status line. The switches add nothing.
+    expect(heard.texts.filter((text) => text.includes("“kontakt”"))).toEqual([frenchSentence]);
+    expect(heard.texts.filter((text) => text.includes("“contact”"))).toEqual([englishQuote]);
+    heard.stop();
+
+    // The held save was sent from the revision before the other tab's
+    // save, so its answer is late and only ends "saving" (#456).
+    route.refuseNextWithConflict();
+    route.release();
+    await waitFor(() => editorStatus(editor.host) === "saved", "the held save's late answer");
     await clearContentEditorOutbox(workspaceId);
   });
 });
