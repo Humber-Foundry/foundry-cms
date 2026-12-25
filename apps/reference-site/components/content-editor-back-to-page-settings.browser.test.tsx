@@ -346,6 +346,11 @@ async function open(
   } else {
     await enterEditMode(editor.host);
   }
+  // The canvas frame can come after the switch to edit mode.
+  await waitFor(
+    () => editor.host.querySelector("iframe")?.contentDocument != null,
+    "the canvas",
+  );
   await waitFor(() => canvasText(editor.host, heroTitle) !== null, "the hero title on the canvas");
   await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
   expectPageTallerThanCanvas(editor.host);
@@ -627,9 +632,13 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     const { editor, workspaceId } = await open("escape_photo_picker");
     await selectSectionByClick(editor.host, imageStoryId, imageStoryAlt);
     // The photo is changed on the canvas, not in the side panel: the
-    // "Change photo" control sits on the photo of the selected section.
-    const change = buttonNamed(canvasOf(editor.host), "⤢ Change photo");
-    expect(change, "Change photo on the canvas").toBeDefined();
+    // "Change photo" control sits on the photo of the selected section. The
+    // button also holds an icon, so its text is the icon and then "Change photo".
+    const controls = [...canvasOf(editor.host).querySelectorAll<HTMLButtonElement>("button")].filter(
+      (button) => button.textContent?.trim().endsWith("Change photo") === true,
+    );
+    expect(controls.length, "the Change photo controls on the canvas").toBe(1);
+    const change = controls[0];
     change!.scrollIntoView({ block: "center", behavior: "instant" });
     await userEvent.click(change!);
     await waitFor(() => document.querySelector("dialog[open]") !== null, "the open photo picker");
