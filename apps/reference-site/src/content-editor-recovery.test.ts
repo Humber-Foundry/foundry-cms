@@ -2070,4 +2070,31 @@ describe("the props of a registered section after a reload (#576)", () => {
       "a conflict for an option the site offers",
     ).toBe("conflict");
   });
+
+  it("never makes a row for a choice the site no longer offers, also when another tab changed it", () => {
+    // Another tab chose the third paper. The Owner's paper is not one of the
+    // field's options, so "Use my value" could never put it in. The choice
+    // goes on to be set aside with the sentence about an option.
+    const destination = withStory(story(startPhoto, [{ ...space, tone: "yellow" }]));
+    const paper = {
+      path: `${notesPath}.note_space.tone`,
+      value: "orange",
+      baseValue: "green",
+      part: true,
+    } as StaleRecoveryEdit;
+    const { recovered, conflicts } = recover([paper], destination);
+
+    expect(
+      conflicts.map(({ path }) => path),
+      "no row for a choice the site no longer offers",
+    ).toEqual([]);
+    expect(
+      recovered.map(({ path, value }) => [path, value]),
+      "the choice goes on to the step that sets it aside",
+    ).toEqual([[paper.path, "orange"]]);
+    expect(
+      applyRecoveredFieldEdit(destination, paper).kind,
+      "the choice is set aside as not offered",
+    ).toBe("notOffered");
+  });
 });

@@ -372,6 +372,25 @@ describe("the notes of a section that another tab changed before a reload (#576)
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("names a note with no text by the list's label", async () => {
+    const workspaceId = "workspace_notes_row_empty_note";
+    const emptyNote: Note = { id: "note_empty", body: "", tone: "green" };
+    const host = await openAfterOtherTab(
+      workspaceId,
+      withStory([spaceNote]),
+      withStory([spaceNote, emptyNote]),
+      withStory([spaceNote, otherNote]),
+      listRow,
+    );
+
+    const row = rowNamed(host, listRow);
+    expect(row, `a row named “${listRow}”`).toBeDefined();
+    expect(rowPart(row!, "Your unsaved value:"), "the empty note shows the list's label").toBe(
+      `Your unsaved value: ${spaceNote.body}, Attention notes`,
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
   it("names the paper of a note that another tab took out, with the option's label", async () => {
     const workspaceId = "workspace_notes_row_removed_note";
     const second: Note = { id: "note_second", body: "the words we use", tone: "green" };
@@ -500,6 +519,21 @@ describe("a stored section value whose section another tab removed (#576)", () =
     const row = rowNamed(host, gone);
     expect(row, "a row for the paper of the removed section").toBeDefined();
     expect(rowText(row!), "the paper row's whole text").toBe(`${gone} | This field no longer exists. | OK`);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows no value for notes that have no text, and the button says OK", async () => {
+    const workspaceId = "workspace_gone_section_empty_notes";
+    const host = await openWithoutSection(
+      workspaceId,
+      "notes",
+      JSON.stringify([{ ...spaceNote, body: "" }]),
+      JSON.stringify([spaceNote]),
+    );
+
+    const row = rowNamed(host, gone);
+    expect(row, "a row for the empty notes of the removed section").toBeDefined();
+    expect(rowText(row!), "the empty notes row's whole text").toBe(`${gone} | This field no longer exists. | OK`);
     await clearContentEditorOutbox(workspaceId);
   });
 

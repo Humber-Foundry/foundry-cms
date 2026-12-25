@@ -568,6 +568,88 @@ describe("stored records with section props (#576)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
+  it("says that the site no longer offers the note paper, with no row, also when another tab changed the paper", async () => {
+    // The paper the Owner chose is no longer one of the field's options, and
+    // another tab chose the third paper. "Use my value" could never put the
+    // Owner's paper in, so there is no row: the sentence names the kept paper.
+    // Both recovery paths are checked: a reload of this workspace, and a
+    // "Reload latest" record opened in a fresh workspace.
+    const start = withStory(installedSiteDefinition);
+    const owner = withStoryProps(start, { notes: [{ ...spaceNote, tone: "orange" }] });
+    const latest = withStoryProps(start, { notes: [{ ...spaceNote, tone: "yellow" }] });
+    const sentence =
+      "Not saved in Attention notes 1: Note paper. This site no longer offers the option you chose. The field keeps “Third paper”.";
+    const says = (host: HTMLElement) => host.textContent?.includes(sentence) === true;
+    /** The checks of one path, after the editor has read the record. */
+    const checkScreen = (host: HTMLElement, path: string) => {
+      expect.soft(says(host), `the sentence with the kept paper, on ${path}`).toBe(true);
+      expect.soft(host.querySelector(".editor-recovery-conflicts"), `no row, on ${path}`).toBeNull();
+      expect.soft(host.textContent, `no option code on the screen, on ${path}`).not.toContain("orange");
+      expect.soft(canvasNotes(host)[0]?.tone, `the note keeps the other tab's paper, on ${path}`).toBe("yellow");
+    };
+
+    const workspaceId = "workspace_reload_paper_not_offered_changed";
+    await clearContentEditorOutbox(workspaceId);
+    await writeContentEditorOutbox({ workspaceId, baseRevision: 2, edits: draftRecoveryEdits(start, owner) });
+    route = fakeRevisionsRoute(latest);
+    checkScreen(await reload(workspaceId, latest, says), "a reload of this workspace");
+    await settle(async () => (await listContentEditorOutboxRecords(workspaceId)).every(({ edits }) => edits.length === 0), 2_000);
+    // A second reload: the record no longer holds the paper, so the editor
+    // says nothing about it. The editor then shows no message at all, so
+    // the test gives it two seconds.
+    await closeAll();
+    const second = open(workspaceId, latest);
+    await enterEditMode(second);
+    await waitFor(() => storyPhoto(second) !== null, "the story's photo after a second reload");
+    await settle(() => says(second), 2_000);
+    expect.soft(says(second), "no sentence after a second reload of this workspace").toBe(false);
+    expect
+      .soft(
+        JSON.stringify(await listContentEditorOutboxRecords(workspaceId)),
+        "the record of this workspace no longer holds the paper",
+      )
+      .not.toContain("orange");
+    await clearContentEditorOutbox(workspaceId);
+    route.release();
+    await closeAll();
+
+    const staleWorkspaceId = "workspace_reload_latest_paper_not_offered_changed";
+    const recoveryId = "recovery-576-paper";
+    await clearContentEditorOutbox(staleWorkspaceId);
+    const addressBefore = window.location.href;
+    expect(
+      preserveStaleEdits(window.localStorage, recoveryId, staleWorkspaceId, draftRecoveryEdits(start, owner)),
+      "the Reload latest record is stored",
+    ).toBe(true);
+    const staleRecovery = { id: recoveryId, sourceWorkspaceId: staleWorkspaceId };
+    route = fakeRevisionsRoute(latest);
+    try {
+      const fresh = open(staleWorkspaceId, latest, { staleRecovery });
+      await enterEditMode(fresh);
+      await waitFor(() => storyPhoto(fresh) !== null, "the story's photo in the fresh workspace");
+      await settle(() => says(fresh) || fresh.querySelector(".editor-recovery-conflicts") !== null, 2_000);
+      await settle(() => says(fresh), 1_000);
+      checkScreen(fresh, "Reload latest");
+      await closeAll();
+      // A second reload of the fresh workspace with the same record.
+      const again = open(staleWorkspaceId, latest, { staleRecovery });
+      await enterEditMode(again);
+      await waitFor(() => storyPhoto(again) !== null, "the story's photo after a second reload");
+      await settle(() => says(again), 2_000);
+      expect.soft(says(again), "no sentence after a second reload of the fresh workspace").toBe(false);
+      expect
+        .soft(
+          JSON.stringify(Object.entries(window.localStorage).filter(([key]) => key.endsWith(`:${staleWorkspaceId}:${recoveryId}`))),
+          "the Reload latest record no longer holds the paper",
+        )
+        .not.toContain("orange");
+    } finally {
+      clearStaleEdits(window.localStorage, recoveryId, staleWorkspaceId);
+      window.history.replaceState(null, "", addressBefore);
+      await clearContentEditorOutbox(staleWorkspaceId);
+    }
+  });
+
   it("puts back a stored list whose new note has no id", async () => {
     const workspaceId = "workspace_reload_note_without_id";
     await clearContentEditorOutbox(workspaceId);
