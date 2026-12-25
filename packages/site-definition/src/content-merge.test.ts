@@ -1017,9 +1017,29 @@ describe("the merge walk when the merged draft fails the final check (#543)", ()
   });
 
   it("names no page when the other tab removes a page that no local section links to", () => {
-    const merged = merge(withText(site, title, "Owner title"), withoutP);
+    // This tab also changes the home page's sections: it adds a copy of the
+    // hero that keeps the hero's own link.
+    const unlinked = {
+      ...linked,
+      primaryAction: { ...linked.primaryAction, href: hero.primaryAction.href },
+    } as Hero;
+    const working = withText(
+      {
+        ...site,
+        pages: site.pages.map((page) =>
+          page.id === homeId ? { ...page, sections: [...page.sections, unlinked] } : page,
+        ),
+      } as SiteDefinition,
+      title,
+      "Owner title",
+    );
+    const merged = merge(working, withoutP);
 
     expect(merged.conflicts.hasConflict, "no conflict").toBe(false);
+    expect(
+      homePage(merged.definition).sections.some(({ id }) => id === unlinked.id),
+      "this tab's added section is kept",
+    ).toBe(true);
     expect(merged.conflicts.pages, "no page is named").toEqual([]);
     expect(isFoundationSite(merged.definition), "the merged draft passes the final check").toBe(
       true,

@@ -447,7 +447,7 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
     expect(isSiteDefinitionWithPageComponents(withoutP, registry), "the merged draft").toBe(false);
   });
 
-  it("names the page in the note, and on a phone the note is above the page and fits", async () => {
+  it("names the page in the note, and on a phone the note is on screen and fits", async () => {
     const { route, editor } = await conflictAfterUndo("workspace_543_note");
 
     expect(
