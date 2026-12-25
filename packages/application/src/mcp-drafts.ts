@@ -967,6 +967,13 @@ function startedInLanguageNotice(
   return `This post is shown in ${name(language)} only. To show it in ${name(defaultLanguage)} too, write its ${name(defaultLanguage)} text with foundry.blog.update without "language", and give "languages": ${JSON.stringify([defaultLanguage, language]).replaceAll(",", ", ")} in the post.`;
 }
 
+/**
+ * What a blog write tells the agent when the post has no date (ADR-0077).
+ * An update sends the whole post, so a date it leaves out is removed.
+ */
+const postWithoutDateNotice =
+  'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
+
 function noticeOf(
   notice: ((definition: SiteDefinition) => string | undefined) | undefined,
   definition: SiteDefinition,
@@ -1028,7 +1035,7 @@ function postTranslationChanges(
   if (sharedContent(working) !== sharedContent(definition)) {
     throw new McpReadError(
       "VALIDATION_FAILED",
-      `A write in ${language} changes only ${language} text. Change the main image, the share image and the post's languages without "language".`,
+      `A write in ${language} changes only ${language} text. Change the main image, the share image, the date and the post's languages without "language".`,
       { reason: postSharedFieldInLanguageReason },
     );
   }
@@ -2223,7 +2230,12 @@ export function createMcpDraftApplication({
         context,
         recordKey: "postId",
         notice: (definition) =>
-          startedInLanguageNotice(definition, input.language),
+          [
+            startedInLanguageNotice(definition, input.language),
+            input.post.publishedOn === undefined ? postWithoutDateNotice : undefined,
+          ]
+            .filter((sentence) => sentence !== undefined)
+            .join(" ") || undefined,
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {
@@ -2295,6 +2307,11 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
+        notice: (definition) =>
+          definition.blog.posts.find(({ id }) => id === input.postId)?.publishedOn ===
+          undefined
+            ? postWithoutDateNotice
+            : undefined,
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {

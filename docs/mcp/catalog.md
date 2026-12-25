@@ -558,6 +558,7 @@ be a photo the library holds.
       "shareImage": {"url": "/api/media/asset_open_day", "alt": "The workshop"}
     },
     "mainImage": {"url": "/api/media/asset_open_day", "alt": "The workshop"},
+    "publishedOn": "2026-04-18",
     "body": {
       "version": "1.0.0",
       "type": "document",
@@ -588,6 +589,13 @@ description. An update changes the translations of its own post only. The
 share image description stays a field when the share image is removed, so
 today its translations are kept (#384).
 
+`publishedOn` is the date the post shows: `YYYY-MM-DD`, or `YYYY-MM` for a
+month and year only, and the year does not start with 0 (ADR-0077). It is optional, and one date for every
+language. An update that leaves it out removes the date, so send the current
+date again to keep it. When the post has no date after a create or an
+update, the result's `notice` says so. When a result has two notices,
+they are joined with a space.
+
 Both tools take an optional `language`, the language the post's text is
 written in. Without it, or in the default language, they write the
 default-language post.
@@ -599,7 +607,7 @@ default-language post.
   description (`mainImage.alt`) are translatable. A French slug that another
   post already has in French is refused with `blog_post_refused`, as a clash
   in the default language is. A write that changes a shared field — the main
-  image or share image address, or the post's `languages` — is refused whole
+  image or share image address, the date, or the post's `languages` — is refused whole
   with `post_shared_field_in_language`, and nothing is written.
 - `foundry.blog.create` in another language makes a post shown in that
   language only. Its default-language fields hold the given text, because the

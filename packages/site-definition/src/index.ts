@@ -2,6 +2,7 @@ import {
   installedSiteDefinitionError,
   requireUniqueSectionIds,
 } from "./section-ids";
+import { blogPostDatePattern, isBlogPostDate } from "./blog-post-date";
 import {
   RICH_TEXT_VERSION,
   SAFE_RICH_TEXT_LINK_PATTERN,
@@ -237,6 +238,12 @@ export type BlogPost = ShownInLanguages & Readonly<{
    */
   mainImage: SeoShareImage | null;
   body: RichTextDocument;
+  /**
+   * The date shown on the post: `YYYY-MM-DD`, or `YYYY-MM` for a month and
+   * year only. One date for every language. Absent, the post shows no date
+   * (ADR-0077).
+   */
+  publishedOn?: string;
 }>;
 
 export type SiteLink = Readonly<{
@@ -894,6 +901,7 @@ export const siteDefinitionSchema = {
           ],
         },
         body: { $ref: "#/$defs/richTextDocument" },
+        publishedOn: { type: "string", pattern: blogPostDatePattern },
         languages: { $ref: "#/$defs/languageList" },
         translations: { $ref: "#/$defs/translations" },
       },
@@ -1357,6 +1365,11 @@ export function isBaseSiteDefinition(value: unknown): value is SiteDefinition {
     const postSlugs = new Set<string>();
     definition.blog.posts.forEach((post) => {
       validateRichTextDocument(post.body);
+      // The schema checks the shape of the date. This checks that the day
+      // exists, so 31 February is refused.
+      if (post.publishedOn !== undefined && !isBlogPostDate(post.publishedOn)) {
+        throw new TypeError("blog_post_date_invalid");
+      }
       if (postIds.has(post.id) || postSlugs.has(post.slug)) {
         throw new TypeError("blog_post_identity_duplicate");
       }
@@ -1411,6 +1424,7 @@ export * from "./colour-readability";
 export * from "./design-tokens";
 export * from "./design-presets";
 export * from "./blog";
+export * from "./blog-post-date";
 export * from "./blog-rendering";
 export * from "./page-lifecycle";
 export * from "./section-ids";

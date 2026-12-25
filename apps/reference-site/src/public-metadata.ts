@@ -9,6 +9,8 @@ export type PublicMetadataOptions = Readonly<{
    * uses it to decide how a link preview is laid out.
    */
   kind: "article" | "website";
+  /** `article:published_time`, for a post with a full date (ADR-0077). */
+  publishedTime?: string;
 }>;
 
 /**
@@ -40,7 +42,7 @@ export function shareImages(
  */
 export function publicMetadata(
   seo: ResolvedSeo,
-  { siteName, kind }: PublicMetadataOptions,
+  { siteName, kind, publishedTime }: PublicMetadataOptions,
 ): Metadata {
   const images = shareImages(seo);
 
@@ -59,6 +61,7 @@ export function publicMetadata(
         }),
     openGraph: {
       type: kind,
+      ...(publishedTime === undefined ? {} : { publishedTime }),
       siteName,
       title: seo.title,
       description: seo.description,

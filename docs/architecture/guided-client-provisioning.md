@@ -1030,7 +1030,9 @@ deploy.
 An incompatible migration never runs from a package postinstall or ordinary
 production build. A code rollback may redeploy a previous compatible Worker
 version; a data rollback restores to a new D1 database and explicit cutover
-rather than destructively rewinding the production database.
+rather than destructively rewinding the production database. A previous
+version is compatible only if it reads all stored content. A release that adds
+a new kind of content is not, once that content is stored (ADR-0077).
 
 A client can perform this process themselves, hire another operator, or grant
 Humber Foundry temporary support access. Support access is an explicit,

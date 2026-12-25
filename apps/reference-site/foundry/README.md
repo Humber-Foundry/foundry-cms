@@ -71,6 +71,13 @@ these files. An adopted repository can therefore change its installation
 without modifying published `@humber-foundry/*` packages or synchronized
 foundation source.
 
+## Go back to an earlier release
+
+A release can add a new kind of content, such as the date on a blog post
+(ADR-0077). Once that content is stored, an earlier release cannot read it:
+its build stops, and the live site stays as it is. So you cannot go back
+past such a release by a rebuild.
+
 ## Change a component that a site already uses
 
 A change to a component's fields in `page-components.tsx` applies to every
