@@ -505,8 +505,8 @@ describe("other props of a section changed before a reload (#576)", () => {
     await enterEditMode(first);
     await waitFor(() => canvasTitle(first) !== null, "the story on the canvas");
 
-    // The Owner types at the end of the story's title on the canvas, then
-    // picks another photo. The saves wait.
+    // The Owner types at the end of the story's title on the canvas, leaves
+    // it, and then picks another photo. The saves wait.
     route.holdAnswers();
     const title = canvasTitle(first)!;
     title.scrollIntoView({ block: "center" });
@@ -519,16 +519,19 @@ describe("other props of a section changed before a reload (#576)", () => {
     selection?.collapseToEnd();
     await userEvent.keyboard(" today");
     await waitFor(() => canvasTitle(first)?.textContent?.trim() === typedTitle, "the typed title on the canvas");
+    // Leaving the text puts the title into the draft. This test waits until
+    // the draft has it and the section has drawn again before "Change
+    // photo", so it tests only the reload. A photo picked before that can
+    // write the old title back (#581).
+    title.blur();
+    await waitFor(
+      () => route!.sentBodies().some((body) => JSON.stringify(body).includes(typedTitle)),
+      "the typed title in the draft",
+    );
+    const nextFrame = () => new Promise((resolve) => title.ownerDocument.defaultView!.requestAnimationFrame(resolve));
+    await nextFrame();
+    await nextFrame();
     await choosePhoto(first);
-    await waitFor(() => route!.bodies().length > 0, "the held save");
-    // TEMP: the title each held save carries, and whether it carries the
-    // chosen photo. Taken out before the pull request.
-    route.sentBodies().forEach((body, index) => {
-      const sent = JSON.stringify(body);
-      console.log(
-        `TEMP save ${index}: titles ${JSON.stringify(sent.match(/How it works[^"\\]*/g))}, chosen photo ${sent.includes(chosenPhoto)}`,
-      );
-    });
     expect(canvasTitle(first)?.textContent?.trim(), "the typed title after the photo change").toBe(typedTitle);
 
     const again = await reload(
