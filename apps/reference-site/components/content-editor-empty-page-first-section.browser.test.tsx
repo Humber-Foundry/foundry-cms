@@ -116,13 +116,14 @@ function publicPageText(definition: SiteDefinition): string {
  * Opens the editor on the empty home page in Edit mode, and waits for the
  * canvas frame.
  */
-async function openEmptyPage(workspaceId: string, { phone = false } = {}) {
+async function openEmptyPage(workspaceId: string, { editByScript = false } = {}) {
   await clearContentEditorOutbox(workspaceId);
   const route = fakeRevisionsRoute(emptyHomeSite());
   const editor = mount(workspaceId, emptyHomeSite(), "en");
-  if (phone) {
+  if (editByScript) {
     // At 390×844 the Edit button is outside the viewport, on main too, so a
-    // real click cannot reach it. The script clicks it.
+    // real click cannot reach it. The script clicks it. The tests that start
+    // at 844×390 and then turn to phone width do the same.
     const edit = editButton(editor.host);
     expect(edit, "the Edit button").toBeDefined();
     edit!.click();
@@ -149,6 +150,36 @@ async function addFirstSectionFromCanvas(
   await userEvent.click(addMenu(host).querySelector<HTMLButtonElement>('[role="group"] button')!);
   await waitFor(() => homeSections(route).length === 1, "the saved first section");
   await waitFor(() => editorStatus(host) === "saved", "the saved status after the first section");
+}
+
+/** The panel's open state, as the editor writes it. */
+function panelOpenState(host: HTMLElement): string | null | undefined {
+  return host.querySelector(".visual-component-editor")?.getAttribute("data-panel-open");
+}
+
+function sheetDoneButton(host: HTMLElement): HTMLButtonElement {
+  return host.querySelector<HTMLButtonElement>(".editor-side-done")!;
+}
+
+function firstKindButton(host: HTMLElement): HTMLButtonElement {
+  return addMenu(host).querySelector<HTMLButtonElement>('[role="group"] button')!;
+}
+
+/**
+ * At phone width, presses Menu, then Page options, and waits for the sheet
+ * and for the focus in it.
+ */
+async function openPageOptions(host: HTMLElement) {
+  await userEvent.click(host.querySelector<HTMLButtonElement>(".editor-mobile-menu")!);
+  const options = host.querySelector<HTMLButtonElement>(".editor-menu-page-options");
+  expect(options, "the Page options button").not.toBeNull();
+  await expect.element(options!, { message: "Page options on screen" }).toBeInViewport();
+  await userEvent.click(options!);
+  await waitFor(() => panelOpenState(host) === "true", "the sheet after Page options");
+  await waitFor(
+    () => document.activeElement === sheetDoneButton(host) || document.activeElement === firstKindButton(host),
+    "the focus in the sheet",
+  );
 }
 
 afterEach(async () => {
@@ -183,7 +214,7 @@ describe("the first section of an empty page (#555)", () => {
 
   it("opens the panel sheet with the menu open and the focus in it, and adds the first section at phone width", async () => {
     await page.viewport(390, 844);
-    const { route, editor } = await openEmptyPage("workspace_555_phone", { phone: true });
+    const { route, editor } = await openEmptyPage("workspace_555_phone", { editByScript: true });
     // The panel must be styled as the phone sheet, or the checks below say nothing about it.
     const side = editor.host.querySelector<HTMLElement>(".editor-stage .editor-side")!;
     expect(getComputedStyle(side).position, "the panel's position at phone width").toBe("fixed");
@@ -224,7 +255,7 @@ describe("the first section of an empty page (#555)", () => {
 
   it("starts Page options at Done after the canvas's Add section was closed without a choice at phone width", async () => {
     await page.viewport(390, 844);
-    const { editor } = await openEmptyPage("workspace_555_phone_options", { phone: true });
+    const { editor } = await openEmptyPage("workspace_555_phone_options", { editByScript: true });
     const host = editor.host;
     const sheetOpen = () => host.querySelector('.visual-component-editor[data-panel-open="true"]') !== null;
     const done = () => host.querySelector<HTMLButtonElement>(".editor-side-done")!;
@@ -259,6 +290,42 @@ describe("the first section of an empty page (#555)", () => {
     await focusInSheet();
     expect(document.activeElement, "the focus after the second canvas button").toBe(firstKind());
     await clearContentEditorOutbox("workspace_555_phone_options");
+  });
+
+  it("opens the menu in the docked panel at 844 px, and starts Page options at Done after a turn to phone width", async () => {
+    await page.viewport(844, 390);
+    const { editor } = await openEmptyPage("workspace_555_turn_canvas", { editByScript: true });
+    const host = editor.host;
+
+    expect(canvasAddButton(host), "the canvas's Add section button").not.toBeNull();
+    await userEvent.click(canvasAddButton(host)!);
+    // At 844 px the panel is docked: there is no sheet to open.
+    expect(panelOpenState(host), "data-panel-open is false at 844 px").toBe("false");
+    expect(addMenu(host).open, "the menu after the canvas button at 844 px").toBe(true);
+    expect(document.activeElement, "the focus after the canvas button at 844 px").toBe(firstKindButton(host));
+
+    await page.viewport(390, 844);
+    expect(panelOpenState(host), "the sheet after the turn to phone width").toBe("false");
+    await openPageOptions(host);
+    expect(document.activeElement, "the focus after Page options is on Done").toBe(sheetDoneButton(host));
+    expect(addMenu(host).open, "the menu is closed").toBe(false);
+    await clearContentEditorOutbox("workspace_555_turn_canvas");
+  });
+
+  it("starts Page options at Done after the menu was opened by hand at 844 px and a turn to phone width", async () => {
+    await page.viewport(844, 390);
+    const { editor } = await openEmptyPage("workspace_555_turn_by_hand", { editByScript: true });
+    const host = editor.host;
+
+    // The Owner opens the panel's own "Add section" menu in the docked panel.
+    await userEvent.click(addMenu(host).querySelector("summary")!);
+    expect(addMenu(host).open, "the menu opened by hand at 844 px").toBe(true);
+
+    await page.viewport(390, 844);
+    await openPageOptions(host);
+    expect(document.activeElement, "the focus after Page options is on Done").toBe(sheetDoneButton(host));
+    expect(addMenu(host).open, "the menu is closed").toBe(false);
+    await clearContentEditorOutbox("workspace_555_turn_by_hand");
   });
 
   it("shows the sentence again after Undo to an empty page, and accepts the next save", async () => {

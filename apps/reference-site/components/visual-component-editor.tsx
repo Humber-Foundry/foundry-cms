@@ -2400,6 +2400,16 @@ function EndHighlightOnAction({ doc }: { doc: Document }) {
 }
 
 /**
+ * The sheet's Done button, or `null` when the side panel is not the phone
+ * sheet. Done is laid out only in the sheet. A closed sheet is hidden with
+ * `visibility`, so Done stays laid out; a docked panel does not draw it.
+ */
+function laidOutSheetDone(panel: HTMLElement | null): HTMLElement | null {
+  const done = panel?.querySelector<HTMLElement>(".editor-side-done") ?? null;
+  return done === null || done.offsetParent === null ? null : done;
+}
+
+/**
  * Inside each canvas document: ends the mark on the owner's action, and
  * marks the text on the canvas. A canvas text is an `InlineText`, which
  * carries its field path, so one rule finds it. On the canvas the mark is
@@ -2736,30 +2746,29 @@ export function VisualComponentEditor({
     () => ({ focusOnShow: focusPageSettingsOnShow, locked: lockedForBack }),
     [],
   );
+  // True when the canvas's "Add section" opened the sheet. The sheet then
+  // starts at the add menu. It is false again when the sheet closes.
+  const sheetFromCanvas = useRef(false);
   useEffect(() => {
-    if (!panelOpen) return;
-    const panel = panelRef.current;
-    if (panel === null) return;
-    // Done exists only in the phone sheet, so its being laid out is the test
-    // for "this is a sheet". A docked panel on a wide screen never took focus
-    // and should not start.
-    const done = panel.querySelector<HTMLElement>(".editor-side-done");
-    if (done === null || done.offsetParent === null) return;
-    // The canvas's "Add section" opens the menu with the sheet. Then the
-    // Owner goes on from the menu's first kind of section, not from Done.
-    // The menu is open here only then: the clean-up below closes it with the
-    // sheet.
-    const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button:not(:disabled)');
-    if (firstKind === null) {
-      done.focus({ preventScroll: true });
-    } else {
-      // The menu is at the foot of the sheet, below its visible part, so this
-      // focus scrolls the sheet to the first kind. Done stays in its sticky bar.
-      firstKind.focus();
+    if (!panelOpen) {
+      sheetFromCanvas.current = false;
+      return;
     }
-    // A menu left open would send the next "Page options" to the first kind,
-    // and scroll the sheet past the page settings.
-    return () => panel.querySelector(".add-section-menu")?.removeAttribute("open");
+    const panel = panelRef.current;
+    // A docked panel on a wide screen never took focus and should not start.
+    const done = laidOutSheetDone(panel);
+    if (panel === null || done === null) return;
+    // Any other way in starts at Done with the add menu closed. The menu can
+    // be open from before: opened by hand, or opened on a wider screen.
+    const menu = panel.querySelector<HTMLDetailsElement>(".add-section-menu");
+    if (!sheetFromCanvas.current && menu !== null) menu.open = false;
+    const kind = '[role="group"] button:not(:disabled)';
+    const firstKind = sheetFromCanvas.current ? (menu?.querySelector<HTMLElement>(kind) ?? null) : null;
+    // The menu is at the foot of the sheet, below its visible part, so the
+    // focus on the first kind scrolls the sheet to it. Done stays in its
+    // sticky bar.
+    if (firstKind !== null) firstKind.focus();
+    else done.focus({ preventScroll: true });
   }, [panelOpen]);
   const active = useRef(true);
 
@@ -2914,8 +2923,9 @@ export function VisualComponentEditor({
                 disabled={disabled}
                 onAddSection={() => {
                   // On a phone the menu is in the panel sheet, so the sheet
-                  // opens first. On a wide screen the panel is always there.
-                  if (window.matchMedia("(max-width: 60rem)").matches) setPanelOpen(true);
+                  // opens first, at the menu. Elsewhere the panel is docked.
+                  sheetFromCanvas.current = laidOutSheetDone(panelRef.current) !== null;
+                  if (sheetFromCanvas.current) setPanelOpen(true);
                   const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
                   if (menu === null || menu === undefined) return;
                   menu.open = true;
