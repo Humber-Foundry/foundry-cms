@@ -1299,6 +1299,17 @@
   max-width: 46rem;
 }
 
+/* Holds the blog composer's fields only so that `disabled` turns them all
+ * off. It keeps the composer's own grid and adds no frame. */
+.composer-lock {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
 .composer-title {
   display: grid;
   gap: 0.4rem;

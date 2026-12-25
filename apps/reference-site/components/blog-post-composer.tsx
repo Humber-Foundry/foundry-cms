@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
   formatSeoKeywords,
@@ -221,6 +221,7 @@ export function BlogPostComposer({
   saveLabel,
   onSave,
   onCancel,
+  onUnsavedChange,
 }: {
   editorId: string;
   initialPost?: Pick<
@@ -250,6 +251,8 @@ export function BlogPostComposer({
   onSave(post: BlogPostDraft, translations?: TranslationSaveChanges): void;
   /** What the "Cancel" control does. Every Blog screen gives it one. */
   onCancel(): void;
+  /** Told whether the form now differs from the text it opened with. */
+  onUnsavedChange?(unsaved: boolean): void;
 }) {
   const [title, setTitle] = useState(initialPost?.title ?? "");
   const [slug, setSlug] = useState(initialPost?.slug ?? "");
@@ -307,6 +310,17 @@ export function BlogPostComposer({
     initialPost?.languages ?? siteLanguages?.available ?? [],
   );
   const { openChecks, toggleCheck } = useOpenTranslationChecks();
+  // Every value the Owner can change, with the body in one written form, so
+  // the same text typed again does not count as a change.
+  const formText = JSON.stringify([
+    title, effectiveSlug, summary, seoTitle, seoDescription, keywords,
+    shareImageUrl, shareImageAlt, mainImageUrl, mainImageAlt,
+    serializeRichTextDocument(parseSerializedRichTextDocument(body)),
+    translations, shownIn,
+  ]);
+  const [openedText] = useState(formText);
+  const unsaved = formText !== openedText;
+  useEffect(() => onUnsavedChange?.(unsaved), [unsaved, onUnsavedChange]);
 
   /** The default-language post the form holds now. */
   function defaultLanguagePost(): BlogPostDraft {
@@ -494,6 +508,10 @@ export function BlogPostComposer({
           />
         </div>
       )}
+      {/* While a change waits for its answer, or its result is not known,
+        * every field is off, so a retry saves the text the Owner sees. The
+        * language switch is outside: it changes no text. */}
+      <fieldset className="composer-lock" disabled={busy}>
       <ComposerTextField
         id={`${editorId}-title`}
         label="Title"
@@ -763,6 +781,7 @@ export function BlogPostComposer({
         blocked={bodyInvalid || tooManyKeywords}
         onCancel={onCancel}
       />
+      </fieldset>
     </form>
   );
 }

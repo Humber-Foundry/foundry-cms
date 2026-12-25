@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   sendContentRevisionAttempt,
@@ -13,6 +13,9 @@ import {
   blogOperationErrorMessage,
   changeNotAcceptedMessage,
   changeNotConfirmedMessage,
+  refusedSaveSentence,
+  saveResultUnknownMessage,
+  withUnsavedTextNote,
 } from "./blog-operations";
 
 /**
@@ -30,16 +33,36 @@ import {
 export function useBlogCommands({
   csrfToken,
   returnTo,
+  unsavedText = false,
+  newPost = false,
 }: {
   csrfToken: string;
   /** The address to load once a change is accepted. */
   returnTo: string;
+  /** The form holds text that is not saved, so leaving the page loses it. */
+  unsavedText?: boolean;
+  /** The form writes a post that was never saved. */
+  newPost?: boolean;
 }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [mutationToken, setMutationToken] = useState(csrfToken);
   const [pendingAttempt, setPendingAttempt] =
     useState<ContentRevisionAttempt | null>(null);
+  // An accepted save loads the page again with no warning.
+  const textSaved = useRef(false);
+
+  // The browser warns before a reload, a closed tab or a link loses the text.
+  // Every dashboard link loads a new page, so this is the one warning.
+  useEffect(() => {
+    if (!unsavedText) return;
+    function warn(event: BeforeUnloadEvent) {
+      if (textSaved.current) return;
+      event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsavedText]);
 
   /**
    * Sends one post edit to the content-revisions route.
@@ -51,6 +74,9 @@ export function useBlogCommands({
    */
   async function sendRevisionCommand(body: unknown, operation: string) {
     const written = JSON.stringify(body);
+    const { operation: command } = body as { operation?: unknown };
+    const savesText =
+      command === "create_blog_post" || command === "edit_blog_post";
     const attempt =
       pendingAttempt !== null && pendingAttempt.body === written
         ? pendingAttempt
@@ -64,16 +90,24 @@ export function useBlogCommands({
         mutationToken,
       });
       setMutationToken(result.mutationToken);
-      setPendingAttempt(null);
       if (!result.response.ok) {
-        setMessage(changeNotAcceptedMessage);
+        const sentence = savesText
+          ? refusedSaveSentence(result.response.status, result.body, newPost)
+          : changeNotAcceptedMessage;
+        // A result not known keeps the attempt: a retry sends the same key.
+        if (sentence === null) {
+          setMessage(saveResultUnknownMessage);
+          return;
+        }
+        setPendingAttempt(null);
+        setMessage(sentence);
         return;
       }
+      setPendingAttempt(null);
+      if (savesText) textSaved.current = true;
       window.location.assign(returnTo);
     } catch {
-      setMessage(
-        "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.",
-      );
+      setMessage(saveResultUnknownMessage);
     } finally {
       setBusy(false);
     }
@@ -131,7 +165,7 @@ export function useBlogCommands({
      * key, and nothing collapses the two.
      */
     setBusy,
-    message,
+    message: withUnsavedTextNote(message, unsavedText),
     setMessage,
     mutationToken,
     setMutationToken,
