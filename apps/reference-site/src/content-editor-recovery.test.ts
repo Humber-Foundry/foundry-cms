@@ -1961,7 +1961,7 @@ describe("the props of a registered section after a reload (#576)", () => {
         }) as StaleRecoveryEdit;
       const owner = [{ ...notes[0]!, body: "The Owner's words" }, notes[1]!];
 
-      expect(
+      expect.soft(
         comparableRecoveryValue(listPart(owner)),
         `a changed note text gives another value, with ${name}`,
       ).not.toBe(comparableRecoveryValue(listPart(notes)));

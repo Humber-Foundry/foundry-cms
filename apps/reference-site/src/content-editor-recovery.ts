@@ -22,7 +22,6 @@ import {
   isPageCompositionSlotId,
   pageCompositionSlotId,
   pageFieldPath,
-  projectedItemIdPattern,
   pruneTranslations,
   registeredPropValues,
   serializeRichTextDocument,
@@ -436,22 +435,13 @@ function partText(value: unknown): string {
 /**
  * A part as recovery compares it: a list whose items all have an id is
  * compared by the order of its ids, so another tab's text inside an item is
- * not a conflict. Every other part is compared whole (#576). The ids follow
- * the merge's rule for a list it reads inside: well formed and unique. The
- * merge reads no text inside any other list, so only the whole list can
- * carry a changed text there.
+ * not a conflict. Every other part is compared whole (#576).
  */
 function comparablePart(text: string): string {
   try {
     const items: unknown = JSON.parse(text);
     const ids = Array.isArray(items) ? items.map(idOf) : [];
-    if (
-      ids.length > 0 &&
-      ids.every(
-        (id) => typeof id === "string" && projectedItemIdPattern.test(id),
-      ) &&
-      new Set(ids).size === ids.length
-    ) {
+    if (ids.length > 0 && ids.every((id) => typeof id === "string")) {
       return JSON.stringify(ids);
     }
   } catch {
