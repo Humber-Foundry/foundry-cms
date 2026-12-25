@@ -3012,6 +3012,16 @@ button.check-translation-mark[aria-expanded="true"] {
   max-height: none;
 }
 
+/* The side panel scrolls its own content, and so does the sheet on a phone.
+ * So nothing inside it may be squeezed to fit. Left to shrink, a group
+ * compresses while a field inside it keeps its height: the field then paints
+ * over the controls below it, and the panel reports nothing to scroll, so
+ * those controls cannot be reached at all. Add section is the one at the foot
+ * of the panel. */
+.editor-stage .editor-side > * {
+  flex-shrink: 0;
+}
+
 /* The panel's page-settings body when nothing is selected. */
 .editor-side-page {
   padding: 1rem;
@@ -3167,9 +3177,27 @@ button.check-translation-mark[aria-expanded="true"] {
   font-size: var(--dash-text-small);
 }
 
-.section-actions-label {
+.section-actions-label,
+.section-actions-name {
   font-size: var(--dash-text-small);
   font-weight: 600;
+}
+
+/* On a desktop, the section's name is a back button to the page field list
+ * (#512). A phone shows the plain name, and keeps Done. */
+.section-actions-back {
+  min-height: 2.4rem;
+  border: 0;
+  border-radius: var(--dash-field-radius);
+  padding: 0.3rem 0.5rem 0.3rem 0.2rem;
+  background: none;
+  color: var(--dash-ink);
+  font-size: var(--dash-text-small);
+  cursor: pointer;
+}
+
+.section-actions-name {
+  display: none;
 }
 
 .section-actions-buttons {
@@ -4211,15 +4239,6 @@ button.check-translation-mark[aria-expanded="true"] {
     transition: transform 0.2s ease, visibility 0s;
   }
 
-  /* The sheet scrolls its own content, so nothing inside it may be squeezed to
-   * fit. Left to shrink, a group compresses while a field inside it keeps its
-   * height: the field then paints over the controls below it, and the sheet
-   * reports nothing to scroll, so those controls cannot be reached at all.
-   * Add section is the one at the foot of the sheet. */
-  .editor-stage .editor-side > * {
-    flex-shrink: 0;
-  }
-
   /* The sheet's grab handle and Done button. */
   .editor-side-handle {
     display: flex;
@@ -4267,6 +4286,15 @@ button.check-translation-mark[aria-expanded="true"] {
 
   .section-actions-buttons {
     justify-content: flex-start;
+  }
+
+  /* A phone keeps Done, so the section's name is plain text (#512). */
+  .section-actions-back {
+    display: none;
+  }
+
+  .section-actions-name {
+    display: inline;
   }
 
   /* Puck draws its own floating action bar on the selected section, inside the
