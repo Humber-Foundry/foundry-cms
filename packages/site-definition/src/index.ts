@@ -1391,6 +1391,7 @@ export const referenceSiteDefinition = createReferenceSiteDefinition(
 export * from "./pages";
 export * from "./editable-fields";
 export * from "./component-composition";
+export * from "./content-merge";
 export * from "./page-component-registry";
 export * from "./colour-readability";
 export * from "./design-tokens";
