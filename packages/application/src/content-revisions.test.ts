@@ -2874,7 +2874,7 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
       baseRevision: 0,
       edits: [],
       compositions: [homeComposition(withoutServices)],
-      idempotencyKey: "save-548-delete",
+      idempotencyKey: "save-548-deletion",
     });
     return application;
   }
@@ -2888,7 +2888,7 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
       baseRevision: 1,
       edits: [{ path: "section_hero.title", value: "Edited after Undo" }],
       compositions: [homeComposition(home.sections)],
-      idempotencyKey: "save-548-undo",
+      idempotencyKey: "save-548-undo-saved",
     });
 
     await expect(saved, "the save that brings the section back").resolves.toEqual(
@@ -2915,7 +2915,7 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
       baseRevision: 1,
       edits: [],
       compositions: [homeComposition([...withoutServices, reused])],
-      idempotencyKey: "save-548-reuse",
+      idempotencyKey: "save-548-reuse-id",
     });
     await application.commands.save({
       actorId: editorActorId,
