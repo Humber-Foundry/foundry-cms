@@ -271,8 +271,8 @@ export const changeNotConfirmedMessage =
 export const textNotSavedMessage =
   "Your text is not saved. Copy your text before you refresh.";
 
-/** `message` without its advice to refresh while the form holds unsaved
- * text, which a refresh loses. The sentence that it is not saved is added. */
+/** A refresh loses unsaved text. So while the form holds it, the advice to
+ * refresh goes, and the sentence that the text is not saved comes in. */
 export function withUnsavedTextNote(message: string, unsavedText: boolean): string {
   const reason = message.replace(/ Refresh (the page )?and try again\.$/u, "");
   return !unsavedText || reason === message ? message : `${reason} ${textNotSavedMessage}`;
@@ -286,9 +286,9 @@ export const saveResultUnknownMessage =
 export const slugTakenMessage =
   "Your text is not saved. Another post already uses this web address. Change it under “SEO and sharing”, and save again.";
 
-/** The sentence for a refused save, or `null` when the result is not known:
- * a 503 can come after the save was written. One `revision_conflict` comes
- * for a draft changed elsewhere and for an archived post. */
+/** The sentence for a refused save. `null` means the result is not known: a
+ * 503 can come after the save was written. A draft changed elsewhere and an
+ * archived post both give `revision_conflict`. */
 export function refusedSaveSentence(
   status: number,
   body: unknown,

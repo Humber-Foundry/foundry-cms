@@ -580,7 +580,7 @@ describe("a message while the form holds unsaved text", () => {
     }
   });
 
-  it("keeps a message with no advice to refresh, and every save refusal", () => {
+  it("keeps a message with no advice to refresh, and a save refusal", () => {
     for (const message of messages.filter((value) => !withAdvice.includes(value))) {
       expect(withUnsavedTextNote(message, true)).toBe(message);
     }
