@@ -601,7 +601,10 @@ describe("a registered section after another tab's save (#547)", () => {
         "this tab's note paper in the draft",
       );
       await waitFor(() => route.heldSaves() === 1, "this tab's save to wait at the route");
+      // Fold the note again, and wait until it has folded. The drag measures
+      // the handles, so they must not move while it starts.
       await userEvent.click(noteHandlesOf(editor.host)[0]!);
+      await waitFor(() => notePaperSelect(editor.host) === undefined, "the note to fold");
 
       // Then this tab drags the first note below the second, by its handle
       // in the side panel, with the mouse. A save is running, so this change
