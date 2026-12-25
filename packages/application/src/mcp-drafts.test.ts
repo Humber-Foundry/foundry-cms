@@ -2785,6 +2785,63 @@ describe("MCP blog draft tools", () => {
     });
   });
 
+  it("refuses a post with no visible text in its body, on create and on update (#521)", async () => {
+    const { fixtureValue, workspaceId } = await openedDraft("open-blog-521-000000");
+    const blankBody = {
+      ...post.body,
+      children: [{ type: "paragraph", children: [] }],
+    } as unknown as typeof post.body;
+    await expect(
+      fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "blog-create-blank-body-521",
+          post: { ...post, body: blankBody },
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "post_body_blank",
+      message: "Enter at least one visible character in the post body.",
+    });
+    const created = resultOf<{ postId: string }>(
+      await fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "blog-create-body-521",
+          post,
+        },
+        context,
+      ),
+    );
+    await expect(
+      fixtureValue.application.updateBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 1,
+          idempotencyKey: "blog-update-blank-body-521",
+          postId: created.postId,
+          post: { ...post, body: blankBody },
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "post_body_blank",
+    });
+    expect(
+      (await definitionOf(fixtureValue, workspaceId)).blog.posts.find(
+        ({ id }) => id === created.postId,
+      )?.body,
+    ).toEqual(post.body);
+  });
+
   it("refuses a post write without the content draft permission", async () => {
     const fixtureValue = fixture([mcpInitialScope, mcpDesignDraftScope]);
     const opened = resultOf<{ workspaceId: ContentWorkspaceId }>(
