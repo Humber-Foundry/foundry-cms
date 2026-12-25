@@ -10,6 +10,7 @@ import {
   monthNames,
   type BlogPostDatePart,
   type BlogPostDateParts,
+  type BlogPostDateReading,
 } from "./blog-post-date-fields";
 
 /**
@@ -104,19 +105,20 @@ export function BlogPostDateField({
  * in the words a visitor reads, and changed in the default language only.
  */
 export function SharedBlogPostDateNote({
-  date,
+  reading,
   language,
   languages,
   defaultLanguage,
 }: {
-  /** The date the form holds, or `null` while the typed date is refused. */
-  date: string | undefined | null;
+  /** The date the form holds. A refused date has no date to quote. */
+  reading: BlogPostDateReading;
   language: string;
   languages: ReadonlyArray<string>;
   defaultLanguage: string;
 }) {
   // The first sentence says what a visitor sees; the rest says where to
   // change it.
+  const date = "date" in reading ? reading.date : null;
   const shown =
     date === undefined ? (
       "This post has no date. "

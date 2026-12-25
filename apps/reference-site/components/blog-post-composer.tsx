@@ -619,17 +619,26 @@ export function BlogPostComposer({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        // The fields in form order: the title, then the date, then the rest.
-        const dateFirst =
-          "refusal" in dateReading && refusals[0]?.key !== "title"
-            ? {
-                language: defaultLanguage,
-                key: `date-${dateReading.part}` as const,
-              }
-            : undefined;
+        // The date is a field of the default language, after its title.
+        // The language shown still comes first (#521).
+        const rank = (tag: string) => checkedLanguages.indexOf(tag);
+        const found = refusals.findIndex(({ language: tag, key }) =>
+          tag === defaultLanguage
+            ? key !== "title"
+            : rank(tag) > rank(defaultLanguage),
+        );
+        const at = found < 0 ? refusals.length : found;
+        const part = "refusal" in dateReading ? dateReading.part : null;
+        const ordered = [
+          ...refusals.slice(0, at),
+          ...(part === null
+            ? []
+            : [{ language: defaultLanguage, key: `date-${part}` as const }]),
+          ...refusals.slice(at),
+        ];
         const first = bodyInvalid
           ? { language, key: "body" as const }
-          : (dateFirst ?? refusals[0]);
+          : ordered[0];
         if (first !== undefined) {
           setSaveTried(true);
           setRequestedLanguage(first.language);
@@ -722,7 +731,7 @@ export function BlogPostComposer({
         />
       ) : (
         <SharedBlogPostDateNote
-          date={"date" in dateReading ? dateReading.date : null}
+          reading={dateReading}
           language={language}
           languages={languages.available}
           defaultLanguage={defaultLanguage}

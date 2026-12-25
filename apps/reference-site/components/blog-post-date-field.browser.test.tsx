@@ -13,6 +13,7 @@ import {
   createBlogPostId,
   createRichTextDocumentFromPlainText,
   referenceSiteDefinition,
+  setTranslation,
   type BlogPost,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
@@ -278,6 +279,76 @@ describe("the date field of a blog post (#271)", () => {
       .element(page.getByRole("button", { name: "English", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
     expect(describedText(day())).toContain("Write the day as a number from 1 to 31.");
+  });
+
+  it("keeps the language shown first, and puts the date after the title", async () => {
+    // A French summary the draft has, so a blank one is refused (#521).
+    const saves = render({
+      definition: setTranslation(site("2026-03-01"), "fr", `${postId}.excerpt`, "Les marées."),
+    });
+    await expect.element(dateGroup()).toBeVisible();
+    await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "   ");
+    await userEvent.fill(page.getByRole("textbox", { name: "Day" }), "31");
+    await userEvent.selectOptions(page.getByRole("combobox", { name: "Month" }), "2");
+    await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    const summary = page.getByText(/^Post settings/u);
+    if (!summary.element().closest("details")!.open) await userEvent.click(summary);
+    await userEvent.fill(input("post-body-excerpt"), "");
+
+    await save();
+
+    expect(saves, "the save sent nothing").toEqual([]);
+    await waitFor(
+      () => document.activeElement?.id === "post-body-excerpt",
+      "the focus is on the French summary first",
+    );
+
+    // Then the English title, and only then the date.
+    await userEvent.fill(input("post-body-excerpt"), "Les marées hautes.");
+    await save();
+    await focusIsOn("post-body-title");
+    await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "Tide notes");
+    await save();
+    await focusIsOn("post-body-date-day");
+    expect(describedText(day())).toContain("February 2026 has no day 31.");
+    expect(saves, "nothing was sent").toEqual([]);
+  });
+
+  it("shows a refused date from French in English, as it shows a refused English title", async () => {
+    render({ definition: site("2026-03-01") });
+    await expect.element(dateGroup()).toBeVisible();
+    const french = () => userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+    const english = page.getByRole("button", { name: "English", exact: true });
+
+    // A refused English title, saved from French.
+    await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "   ");
+    await french();
+    await save();
+    await expect.element(english).toHaveAttribute("aria-pressed", "true");
+    await focusIsOn("post-body-title");
+    expect(describedText(input("post-body-title"))).toContain("Enter at least one visible character.");
+
+    // Only a refused date, saved from French: the same way.
+    await userEvent.fill(page.getByRole("textbox", { name: "Title" }), "Tide notes");
+    await userEvent.fill(page.getByRole("textbox", { name: "Day" }), "31");
+    await userEvent.selectOptions(page.getByRole("combobox", { name: "Month" }), "2");
+    await french();
+    await save();
+    await expect.element(english).toHaveAttribute("aria-pressed", "true");
+    await focusIsOn("post-body-date-day");
+    expect(describedText(day())).toContain("February 2026 has no day 31.");
+  });
+
+  it("says in French that an undated post has no date, and where to set it", async () => {
+    render({ definition: site() });
+    await expect.element(dateGroup()).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "French", exact: true }));
+
+    await expect.element(page.getByText(/^This post has no date/u)).toHaveTextContent(
+      "This post has no date. The date is shared by English and French. Set it in English.",
+    );
+    expect(document.getElementById("post-body-date-day")).toBeNull();
   });
 });
 
