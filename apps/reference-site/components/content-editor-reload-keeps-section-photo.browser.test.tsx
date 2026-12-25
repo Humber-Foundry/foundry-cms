@@ -521,6 +521,15 @@ describe("other props of a section changed before a reload (#576)", () => {
     await waitFor(() => canvasTitle(first)?.textContent?.trim() === typedTitle, "the typed title on the canvas");
     await choosePhoto(first);
     await waitFor(() => route!.bodies().length > 0, "the held save");
+    // TEMP: the title each held save carries, and whether it carries the
+    // chosen photo. Taken out before the pull request.
+    route.sentBodies().forEach((body, index) => {
+      const sent = JSON.stringify(body);
+      console.log(
+        `TEMP save ${index}: titles ${JSON.stringify(sent.match(/How it works[^"\\]*/g))}, chosen photo ${sent.includes(chosenPhoto)}`,
+      );
+    });
+    expect(canvasTitle(first)?.textContent?.trim(), "the typed title after the photo change").toBe(typedTitle);
 
     const again = await reload(
       workspaceId,
