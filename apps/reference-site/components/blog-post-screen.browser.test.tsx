@@ -25,6 +25,7 @@ import {
   leaveIsWarned,
   nextNavigation,
 } from "../src/test-support/leave-warning";
+import { twoLanguageSite } from "../src/test-support/two-language-site";
 import { waitFor as waitForCheck } from "../src/test-support/wait-for";
 
 const workspaceId = createContentWorkspaceId("workspace_blog_post_screen");
@@ -114,6 +115,7 @@ describe("one blog post's own screen", () => {
     pendingScheduleRequestAgentName: string | null = null,
     shownPost: BlogPost = post(),
     verifiedPublicPostIds: ReadonlyArray<BlogPostId> = [],
+    shownRevision: ContentRevision = revision,
   ) {
     const host = document.createElement("div");
     document.body.append(host);
@@ -121,7 +123,7 @@ describe("one blog post's own screen", () => {
     flushSync(() => {
       root!.render(
         createElement(BlogPostScreen, {
-          revision,
+          revision: shownRevision,
           post: shownPost,
           csrfToken: "csrf-token",
           siteImages: [],
@@ -135,7 +137,10 @@ describe("one blog post's own screen", () => {
   }
 
   function stubPublishingReadiness(
-    onRequest?: (url: string, init?: RequestInit) => Response | null,
+    onRequest?: (
+      url: string,
+      init?: RequestInit,
+    ) => Response | Promise<Response> | null,
   ) {
     vi.stubGlobal(
       "fetch",
@@ -282,6 +287,37 @@ describe("one blog post's own screen", () => {
     return document.querySelector<HTMLInputElement>('input[name="title"]')!;
   }
 
+  /** True when the form field named `name` is turned off. */
+  function fieldIsOff(name: string): boolean {
+    return document.querySelector(`[name="${name}"]`)!.matches(":disabled");
+  }
+
+  function retryButton(): HTMLButtonElement | undefined {
+    return Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === "Retry the last change",
+    );
+  }
+
+  /** Waits for the sentence of a save whose result is not known. */
+  async function resultUnknownShown(): Promise<void> {
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll('[role="alert"]')).some(
+          (alert) => alert.textContent === resultUnknown,
+        ),
+      "the sentence for a save whose result is not known",
+    );
+  }
+
+  /** While the result is not known, the fields are off and Retry is on. */
+  function expectFieldsOffAndRetryOn(): void {
+    expect(fieldIsOff("title"), "the title is off").toBe(true);
+    expect(fieldIsOff("seoTitle"), "the SEO title is off").toBe(true);
+    expect(retryButton()?.matches(":disabled"), "Retry can be pressed").toBe(
+      false,
+    );
+  }
+
   it("warns before the page is left only while the form holds unsaved text", async () => {
     stubPublishingReadiness();
 
@@ -366,20 +402,10 @@ describe("one blog post's own screen", () => {
     await typeTitle("Tide notes at dawn");
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
 
-    await waitForCheck(
-      () =>
-        Array.from(document.querySelectorAll('[role="alert"]')).some(
-          (alert) => alert.textContent === resultUnknown,
-        ),
-      "the sentence for a save whose result is not known",
-    );
-    expect(
-      Array.from(document.querySelectorAll("button")).some(
-        (button) => button.textContent === "Retry the last change",
-      ),
-    ).toBe(true);
-    // The form waits for the answer: the body cannot be edited, and Save is
+    await resultUnknownShown();
+    // The form waits for the answer: no field can be edited, and Save is
     // off, until the same change is sent again.
+    expectFieldsOffAndRetryOn();
     expect(document.querySelector('[contenteditable="true"]')).toBeNull();
     expect(titleInput().value).toBe("Tide notes at dawn");
     expect(
@@ -390,15 +416,25 @@ describe("one blog post's own screen", () => {
 
   it("sends the same change under the same key again after a 503", async () => {
     const saves: Array<{ key: string; body: string }> = [];
+    let answerFirstSave: (() => void) | undefined;
     stubPublishingReadiness((url, init) => {
       if (url !== "/api/foundry-cms/revisions") return null;
       saves.push({
         key: (init?.headers as Record<string, string>)["idempotency-key"]!,
         body: String(init?.body),
       });
-      // The first answer can come after the save was written.
+      // The first answer waits for the test, and can come after the save
+      // was written.
       return saves.length === 1
-        ? Response.json({ error: "request_check_unavailable" }, { status: 503 })
+        ? new Promise<Response>((resolve) => {
+            answerFirstSave = () =>
+              resolve(
+                Response.json(
+                  { error: "request_check_unavailable" },
+                  { status: 503 },
+                ),
+              );
+          })
         : Response.json(
             { error: "revision_conflict", currentRevision: 5 },
             { status: 409 },
@@ -411,17 +447,17 @@ describe("one blog post's own screen", () => {
     await userEvent.click(page.getByRole("button", { name: "Save changes" }));
 
     await waitForCheck(
-      () =>
-        Array.from(document.querySelectorAll('[role="alert"]')).some(
-          (alert) => alert.textContent === resultUnknown,
-        ),
-      "the sentence for a save whose result is not known",
+      () => answerFirstSave !== undefined,
+      "the first send of the save",
     );
     expect(
-      Array.from(document.querySelectorAll("button")).some(
-        (button) => button.textContent === "Retry the last change",
-      ),
+      fieldIsOff("title"),
+      "the title is off while the first save waits for its answer",
     ).toBe(true);
+    answerFirstSave!();
+
+    await resultUnknownShown();
+    expectFieldsOffAndRetryOn();
     expect(leaveIsWarned(), "a warning after the 503").toBe(true);
 
     await userEvent.click(
@@ -442,11 +478,41 @@ describe("one blog post's own screen", () => {
     );
     expect(document.body.textContent).not.toContain(resultUnknown);
     expect(document.querySelector('[contenteditable="true"]')).not.toBeNull();
-    expect(
-      Array.from(document.querySelectorAll("button")).some(
-        (button) => button.textContent === "Retry the last change",
+    expect(fieldIsOff("title"), "the title is on again").toBe(false);
+    expect(titleInput().value).toBe("Tide notes at dawn");
+    expect(retryButton()).toBeUndefined();
+  });
+
+  it("keeps the language switch on while the result of a save is not known", async () => {
+    stubPublishingReadiness((url) => {
+      if (url === "/api/foundry-cms/revisions") {
+        throw new TypeError("Failed to fetch");
+      }
+      return null;
+    });
+    const site = twoLanguageSite();
+    const twoLanguageRevision: ContentRevision = {
+      ...revision,
+      definition: { ...site, blog: { ...site.blog, posts: [post()] } },
+    };
+
+    render(summary(), null, post(), [], twoLanguageRevision);
+    await bodyEditorShown();
+    await userEvent.click(page.getByRole("button", { name: "Save changes" }));
+
+    await resultUnknownShown();
+    expectFieldsOffAndRetryOn();
+    const languageButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="Language"] button',
       ),
-    ).toBe(false);
+    );
+    expect(languageButtons.length, "a button for each language").toBe(2);
+    await userEvent.click(languageButtons[1]!);
+    await waitForCheck(
+      () => languageButtons[1]!.getAttribute("aria-pressed") === "true",
+      "the second language to be shown",
+    );
   });
 
   it("keeps the text and gives no advice to refresh when another change is refused", async () => {
