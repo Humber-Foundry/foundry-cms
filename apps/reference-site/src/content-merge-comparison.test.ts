@@ -1133,7 +1133,7 @@ describe("the second set: a registered section's photo, url, choice and list (#5
         `${propSet.saves} saves = ${propSet.cases.length} generated cases, ` +
         `${propsToRun.length} of them run`,
     );
-    const { report, reasons } = props;
+    const { report, reasons } = propSet;
     const why = `why a change gives no draft: ${JSON.stringify(reasons, null, 2)}`;
     expect.soft(report.histories, why).toEqual(propSet.changes.map(({ name }) => name));
     expect.soft(report.noChange, why).toEqual([]);
@@ -1151,7 +1151,7 @@ describe("the second set: a registered section's photo, url, choice and list (#5
       expect.soft(row.saves, `${name}: the saves it covers`).toHaveLength(row.covers);
       expect
         .soft(propSet.saveNames, `${name}: real saves`)
-        .toEqual(expect.arrayContaining(row.saves));
+        .toEqual(expect.arrayContaining([...row.saves]));
     }
     const pairs = propRows.flatMap(({ history, saves }) =>
       saves.map((save) => `${history} / ${save}`),
