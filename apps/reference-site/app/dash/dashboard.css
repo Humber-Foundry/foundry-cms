@@ -2421,6 +2421,27 @@
   outline: none;
 }
 
+/* A section an editing surface cannot draw (#522) --------------------------
+ *
+ * The canvas, browse mode and the Design preview draw a placeholder in its
+ * place. It is a band of the page, painted only with the site's design
+ * tokens, because these rules also apply inside the canvas iframe. The frame
+ * keeps the normal corner: square corners are for photos. */
+.site-canvas [data-section-unavailable] {
+  padding-block: var(--design-section-padding);
+  background: var(--design-panel);
+  color: var(--design-ink-soft);
+  font-family: var(--design-body-font);
+}
+
+.site-canvas [data-section-unavailable] p {
+  max-width: var(--design-content-width);
+  margin: 0 auto;
+  padding: 1rem;
+  border: 1px dashed var(--design-line);
+  border-radius: 0.5rem;
+}
+
 /* Immersive page editor ---------------------------------------------------
  *
  * Pages takes the whole window: one slim bar carries the workflow and the

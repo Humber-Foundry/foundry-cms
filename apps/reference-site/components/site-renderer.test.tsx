@@ -694,3 +694,92 @@ describe("BlogPostRenderer photo loading", () => {
     expect(articleLoading(null)).toEqual({ asset_body_one: "eager", asset_body_two: "lazy" });
   });
 });
+
+/**
+ * Issue #522: one section that fails its check must not take down the page
+ * editor. On an editing surface the section draws a placeholder. The public
+ * site and the exact preview still refuse to draw it.
+ *
+ * A stored draft can hold a section that fails its check: a draft in the
+ * installed schema version is loaded with no section check, so a section
+ * that was valid when it was saved fails after a developer changes its
+ * component's registration. The tests build the failing section by hand
+ * to stand for that case.
+ */
+describe("a section that fails its check", () => {
+  const unavailable =
+    "This section cannot be shown. Something in it is missing or not allowed. The rest of the page still works.";
+  const home = homePage(referenceSiteDefinition);
+  const hero = home.sections.find((section) => section.id === "section_hero");
+  if (hero === undefined || hero.type !== "hero") {
+    throw new Error("The reference home page has no hero section.");
+  }
+  const heroTitle = hero.title;
+  // The section check refuses a blank title.
+  const blankHero: PageSection = { ...hero, title: "   " };
+  const withBlankHero: SiteDefinition = {
+    ...referenceSiteDefinition,
+    pages: referenceSiteDefinition.pages.map((page) =>
+      page.id === home.id
+        ? {
+            ...page,
+            sections: page.sections.map((section) =>
+              section.id === hero.id ? blankHero : section,
+            ),
+          }
+        : page,
+    ),
+  };
+
+  it("draws a placeholder on an editing surface, and no part of the section", () => {
+    const markup = renderToStaticMarkup(
+      <SiteSection
+        section={blankHero}
+        definition={withBlankHero}
+        editingSurface
+      />,
+    );
+    expect(markup).toContain(unavailable);
+    expect(markup).toContain('data-section-unavailable="section_hero"');
+    expect(markup).not.toContain(heroTitle);
+    expect(markup).not.toContain(hero.summary);
+    // The placeholder offers nothing that changes data.
+    expect(markup).not.toMatch(/<(button|input|textarea|select|form|a)\b/u);
+    // The technical reason is not on the screen.
+    expect(markup).not.toContain("page_component_renderer_unregistered");
+    expect(markup).not.toContain("Enter at least one visible character.");
+  });
+
+  // This passes before #522 too. It guards the behaviour of the public site
+  // and the exact preview, which must not change.
+  it("is still refused on the public site and in the exact preview", () => {
+    expect(() =>
+      renderToStaticMarkup(
+        <SiteSection section={blankHero} definition={withBlankHero} />,
+      ),
+    ).toThrow(
+      'page_component_renderer_unregistered:{"section_hero.title":"Enter at least one visible character."}',
+    );
+    expect(() =>
+      renderToStaticMarkup(
+        <SiteRenderer definition={withBlankHero} page={homePage(withBlankHero)} />,
+      ),
+    ).toThrow("page_component_renderer_unregistered");
+  });
+
+  it("leaves the other sections of the page drawn on an editing surface", () => {
+    const markup = renderToStaticMarkup(
+      <SiteRenderer
+        definition={withBlankHero}
+        page={homePage(withBlankHero)}
+        editingSurface
+      />,
+    );
+    expect(markup.split(unavailable)).toHaveLength(2);
+    const others = home.sections.filter((section) => section.id !== hero.id);
+    expect(others.length).toBeGreaterThan(0);
+    for (const section of others) {
+      expect(markup, section.id).toContain(`id="${section.id}"`);
+    }
+  });
+});
