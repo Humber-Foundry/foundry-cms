@@ -86,7 +86,8 @@ const invitation = {
   },
 } as unknown as Section;
 
-// A section with many side-panel fields, so the side panel scrolls.
+// A section with many side-panel fields, so the side panel scrolls: eight
+// notes, the most the section takes, are taller than the panel at 1440×900.
 const story = {
   id: storyId,
   type: "registered",
@@ -103,6 +104,11 @@ const story = {
       { id: "note_space", body: "the space between people", tone: "green" },
       { id: "note_pause", body: "the pause before an answer", tone: "periwinkle" },
       { id: "note_word", body: "the word that comes back", tone: "yellow" },
+      { id: "note_look", body: "the look before a reply", tone: "green" },
+      { id: "note_question", body: "the question under the question", tone: "periwinkle" },
+      { id: "note_silence", body: "the silence after a hard thing", tone: "yellow" },
+      { id: "note_name", body: "the name someone uses for it", tone: "green" },
+      { id: "note_step", body: "the next small step", tone: "periwinkle" },
     ],
     quote: "That is not accidental.",
     imageSrc: "/foundry-workshop.svg",
