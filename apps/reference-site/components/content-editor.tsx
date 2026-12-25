@@ -4057,7 +4057,7 @@ function recoveredPartValues(
       items
         .map((item) => {
           const at = base.indexOf(idOf(item));
-          const name = listItemName(item) ?? field.label;
+          const name = listItemName(item) || field.label;
           return numbered && at >= 0 ? `${at + 1}. ${name}` : name;
         })
         .join(", ");
@@ -4087,7 +4087,7 @@ function recoveredPartValues(
  * such as an option code, a "page:" link or an anchor, shows no value.
  */
 function goneValue(value: string): ReactNode {
-  const names = parsedList(value).flatMap((item) => listItemName(item) ?? []);
+  const names = parsedList(value).flatMap((item) => listItemName(item) || []);
   if (names.length > 0) return names.join(", ");
   if (value.startsWith("/")) {
     return (
