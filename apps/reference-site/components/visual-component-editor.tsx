@@ -2567,7 +2567,10 @@ export function VisualComponentEditor({
     // and should not start.
     const done = panel.querySelector<HTMLElement>(".editor-side-done");
     if (done === null || done.offsetParent === null) return;
-    done.focus({ preventScroll: true });
+    // The canvas's "Add section" opens the menu with the sheet. Then the
+    // Owner goes on from the menu's first kind of section, not from Done.
+    const firstKind = panel.querySelector<HTMLElement>('.add-section-menu[open] [role="group"] button');
+    (firstKind ?? done).focus({ preventScroll: true });
   }, [panelOpen]);
   const active = useRef(true);
 
@@ -2725,9 +2728,9 @@ export function VisualComponentEditor({
                   const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
                   if (menu === null || menu === undefined) return;
                   menu.open = true;
-                  // On a wide screen, a keyboard user goes on from the first
-                  // kind of section, and the focus scrolls the menu into view.
-                  // On a phone, the opened sheet then puts the focus on Done.
+                  // A keyboard user goes on from the first kind of section,
+                  // and the focus scrolls the menu into view. On a phone the
+                  // opened sheet puts the focus there again.
                   menu.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
                 }}
               />
