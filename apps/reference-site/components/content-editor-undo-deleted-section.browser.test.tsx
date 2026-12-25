@@ -422,7 +422,7 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
     return { route, editor, withoutP };
   }
 
-  it("is valid before the merge: each tab's draft passes the final check", () => {
+  it("has drafts that pass the final check in each tab, and a merged draft that fails it", () => {
     const withoutP = { ...start, pages: start.pages.filter(({ id }) => id !== pageP) };
     const withoutHero = {
       ...start,
@@ -471,7 +471,7 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
     route.release();
   });
 
-  it("keeps this tab's sections of the page for the Owner after 'Reload latest'", async () => {
+  it("keeps this tab's sections as a row after 'Reload latest', refuses 'Use my value', and saves after 'Keep latest'", async () => {
     const workspaceId = "workspace_543_reload";
     const { route, editor, withoutP } = await conflictAfterUndo(workspaceId);
     await waitFor(
@@ -547,7 +547,9 @@ describe("a recovered deletion of a section with French text (#543)", () => {
     while (performance.now() < end) {
       const record = await readContentEditorOutbox(workspaceId);
       const edits = record === null ? [] : outboxRecordEdits(record);
-      if (edits.some(({ path, value }) => path === "slot_home_sections" && !value.includes(heroId))) {
+      if (
+        edits.some(({ path, value }) => path === "slot_home_sections" && !value.includes(heroId))
+      ) {
         return;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 20));

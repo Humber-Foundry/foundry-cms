@@ -989,7 +989,7 @@ describe("the merge walk when the merged draft fails the final check (#543)", ()
   const merge = (working: SiteDefinition, incoming: SiteDefinition) =>
     mergeContent({ base: site, working, incoming, registry });
 
-  it("is valid before the merge: each tab's draft passes the final check", () => {
+  it("has a stored draft and a draft in each tab that pass the final check", () => {
     expect(isFoundationSite(site), "the stored draft").toBe(true);
     expect(isFoundationSite(withLinked), "this tab's draft").toBe(true);
     expect(isFoundationSite(withoutP), "the other tab's draft").toBe(true);
@@ -1012,6 +1012,9 @@ describe("the merge walk when the merged draft fails the final check (#543)", ()
       withText(withoutP, title, "Other title"),
     );
 
+    expect(isFoundationSite(merged.definition), "the merged draft fails the final check").toBe(
+      false,
+    );
     expect(merged.conflicts.fields, "the field conflict").toEqual([title]);
     expect(merged.conflicts.pages, "no page is named").toEqual([]);
   });
