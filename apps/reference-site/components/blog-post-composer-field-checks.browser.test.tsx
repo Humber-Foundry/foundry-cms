@@ -174,6 +174,7 @@ describe("the blog form's checks on Save (#521)", () => {
     await openSection(/^Post settings/u);
     await userEvent.fill(field("post-body-excerpt"), "");
     await userEvent.click(page.getByText(/^Post settings/u));
+    expect(field("post-body-excerpt").closest("details")!.open, "Post settings is closed").toBe(false);
     await userEvent.fill(body(), "");
 
     await save();

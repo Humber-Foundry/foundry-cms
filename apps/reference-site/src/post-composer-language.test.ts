@@ -184,7 +184,10 @@ describe("a blank title or body in another language (#521)", () => {
     expect(sentPostTranslations(slugErased, undefined, postId)).toEqual({});
     // And a French summary.
     const summaryErased = {
-      fr: { ...slugErased.fr, [postTextPath(postId, "excerpt")]: { value: "", basis: "What the tides taught us." } },
+      fr: {
+        ...slugErased.fr,
+        [postTextPath(postId, "excerpt")]: { value: "", basis: "What the tides taught us." },
+      },
     };
     expect(sentPostTranslations(summaryErased, undefined, postId)).toEqual({});
   });
