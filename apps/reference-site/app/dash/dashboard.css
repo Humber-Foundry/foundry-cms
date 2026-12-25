@@ -3960,7 +3960,11 @@ button.check-translation-mark[aria-expanded="true"] {
    * The main column, the editor section and Puck's own preview wrapper each
    * added their own side padding, which nested to 116px on a 390px screen and
    * left the owner editing their site through a 274px window. On a phone the
-   * canvas runs to the edges instead. */
+   * canvas runs to the edges instead.
+   *
+   * The canvas frame is inside .editor-immersive, which is fixed to the
+   * screen and has no padding. The padding of .dashboard-main does not reach
+   * it (#565). */
   .dashboard-main {
     padding-inline: 1rem;
   }
