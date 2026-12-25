@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { PageComposition } from "@humber-foundry/site-definition";
+
 import {
   saveRefusalMessage,
   sendContentRevisionAttempt,
   sendHumanMutationAttempt,
 } from "./content-revision-client";
+import { installedPageComponentRegistry } from "../foundry/page-components";
+import { installedSiteDefinition } from "../foundry/site-definition";
 
 describe("content revision client", () => {
   it("refreshes an expired mutation token and retries the same attempt", async () => {
@@ -108,6 +112,58 @@ describe("saveRefusalMessage (#434)", () => {
     const sentence =
       'Section id about_hero is on the home page and page "About" (/about). Remove one of these sections, then save again.';
     expect(saveRefusalMessage({ "about_hero.id": sentence })).toBe(sentence);
+  });
+
+  it("names the section when the refusal names a section and no field of its page (#548)", () => {
+    expect(
+      saveRefusalMessage(
+        { "section_hero.primaryAction": "This component scaffolding is protected by the Site Definition." },
+        installedSiteDefinition,
+        installedPageComponentRegistry,
+      ),
+    ).toBe(
+      "The section \u201cHero\u201d could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.",
+    );
+  });
+
+  it("names the section from the sent attempt, or says a deleted section when no label is found (#548)", () => {
+    const hero = installedSiteDefinition.pages[0]!.sections.find(({ id }) => id === "section_hero")!;
+    // The draft no longer holds the hero: the save resent an older attempt.
+    const draft = {
+      ...installedSiteDefinition,
+      pages: installedSiteDefinition.pages.map((candidate) => ({
+        ...candidate,
+        sections: candidate.sections.filter(({ id }) => id !== "section_hero"),
+      })),
+    };
+    const retired = { id: "section_retired", type: "registered", component: "retiredWidget", props: {} };
+    const sent = [{ slotId: "slot_home_sections", components: [hero, retired] }] as PageComposition[];
+    const refusal = "This component scaffolding is protected by the Site Definition.";
+
+    expect(
+      saveRefusalMessage({ "section_hero.primaryAction": refusal }, draft, installedPageComponentRegistry, sent),
+      "the sentence for a section only the attempt holds",
+    ).toBe(
+      "The section \u201cHero\u201d could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.",
+    );
+    expect(
+      saveRefusalMessage({ "section_retired.component": refusal }, draft, installedPageComponentRegistry, sent),
+      "the sentence for a section with no label",
+    ).toBe(
+      "A deleted section could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.",
+    );
+  });
+
+  // A guard: this passes on the code before #548 too. A refusal of a field
+  // the editor shows is shown beside that field.
+  it("points at the highlighted field when the refusal names a field of the section", () => {
+    expect(
+      saveRefusalMessage(
+        { "section_hero.title": "Enter a title." },
+        installedSiteDefinition,
+        installedPageComponentRegistry,
+      ),
+    ).toBe("Review the highlighted fields.");
   });
 
   it("points at the highlighted fields for any other refusal", () => {
