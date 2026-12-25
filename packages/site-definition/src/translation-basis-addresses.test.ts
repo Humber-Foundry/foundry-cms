@@ -16,6 +16,7 @@ import {
   upgradeSiteDefinition,
   withoutRefusedTranslationBases,
   type BlogPost,
+  type BlogPostId,
   type SiteDefinition,
   type SiteDefinitionEdit,
   type SitePage,
@@ -58,7 +59,7 @@ function pageLike(id: string, slug: string): SitePage {
 const postA = createBlogPostId("00000000-0000-4000-8000-000000000557");
 const postB = createBlogPostId("00000000-0000-4000-8000-000000000558");
 
-function post(id: string, slug: string): BlogPost {
+function post(id: BlogPostId, slug: string): BlogPost {
   return {
     id,
     revision: 1,
