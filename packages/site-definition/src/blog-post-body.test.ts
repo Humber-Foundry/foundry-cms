@@ -90,7 +90,8 @@ describe("a blog post body with no visible text (#521)", () => {
     ).toBe("post_body_blank");
   });
 
-  // A guard: it passes on the old code too. It checks that the new refusal does not refuse a body with words.
+  // A guard: it also passes without the #521 refusal. It checks that
+  // the refusal does not refuse a body with words.
   it("is accepted with words, and with a picture and words", () => {
     const site = siteWithPost();
     const body = document([picture, paragraph("New words")]);
