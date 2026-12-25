@@ -9,6 +9,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 
 import {
@@ -33,6 +34,7 @@ import {
   updateEditableSiteField,
   type EditableSiteField,
   type OutOfDateTranslation,
+  type PageComponentField,
   type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
@@ -84,21 +86,27 @@ import {
   draftRecoveryEdits,
   mergeStaleRecoveryEdits,
   mergeRecoverySources,
+  noLongerOnSite,
   noTranslation,
   planStructuralFirstRecovery,
   preserveStaleEdits,
   recoveryEditKey,
   recoveryFieldValues,
+  recoveredPartPlace,
   recoveryToForward,
   recoverStaleEdits,
   resolveStructuralRecovery,
   synchronizeStaleEdits,
   upgradeLegacyRichTextRecoveryEdit,
   withFieldRecordsFromStructure,
+  withoutHeldListValues,
   type StaleRecoveryConflict,
   type StaleRecoveryEdit,
 } from "../src/content-editor-recovery";
-import { installedPageComponentRegistry } from "../foundry/page-components";
+import {
+  installedPageComponentRegistry,
+  listItemName,
+} from "../foundry/page-components";
 import { LanguageSwitch } from "./language-switch";
 import { TranslationWarning } from "./translation-warning";
 import {
@@ -151,6 +159,7 @@ import { HelpTip } from "./help-tip";
 import { RichTextEditor, type RichTextRefusal } from "./rich-text-editor";
 import { FieldAnnouncer } from "./changed-elsewhere-notice";
 import {
+  choiceNotOfferedMessage,
   refusedInFieldStatusMessage,
   refusedInLanguageStatusMessage,
   refusedOnPageInLanguageStatusMessage,
@@ -436,6 +445,15 @@ export function ContentEditor({
   const [blankRecoveredTexts, setBlankRecoveredTexts] = useState<
     ReadonlyMap<string, Readonly<{ value: string; reason: string }>>
   >(() => new Map());
+  /** Takes recovered edits out of this tab's browser recovery record. */
+  const setAsideRecoveredEdits = (
+    edits: ReadonlyArray<StaleRecoveryEdit>,
+  ): void => {
+    const keys = new Set(edits.map((edit) => recoveryEditKey(edit)));
+    recoveryPending.current = recoveryPending.current.filter(
+      (edit) => !keys.has(recoveryEditKey(edit)),
+    );
+  };
   /**
    * Keeps blank recovered rich texts out of the draft and out of the
    * browser recovery record (#516).
@@ -444,10 +462,7 @@ export function ContentEditor({
     blank: ReadonlyArray<BlankRecoveredText>,
   ): void => {
     if (blank.length === 0) return;
-    const keys = new Set(blank.map(({ edit }) => recoveryEditKey(edit)));
-    recoveryPending.current = recoveryPending.current.filter(
-      (edit) => !keys.has(recoveryEditKey(edit)),
-    );
+    setAsideRecoveredEdits(blank.map(({ edit }) => edit));
     setBlankRecoveredTexts((current) => {
       const next = new Map(current);
       for (const { edit, reason } of blank) {
@@ -456,6 +471,25 @@ export function ContentEditor({
       return next;
     });
   };
+  /** A recovered part's name and page, as a recovery row shows it (#576). */
+  const partName = (path: string): string => {
+    const place = recoveredPartPlace(state.workingDefinition, path);
+    return place === undefined
+      ? noLongerOnSite
+      : `${place.name} on the page “${place.page.title}”`;
+  };
+  /** The sentence for each recovered choice the site no longer offers. */
+  const notOfferedNote = (edits: ReadonlyArray<StaleRecoveryEdit>): string =>
+    edits
+      .map((edit) => {
+        const place = recoveredPartPlace(state.workingDefinition, edit.path);
+        const page =
+          place?.page.id === selectedPage.id ? undefined : place?.page.title;
+        const kept = optionLabel(place?.field, place?.value);
+        const name = place?.name ?? noLongerOnSite;
+        return ` ${choiceNotOfferedMessage(name, page, kept)}`;
+      })
+      .join("");
   const [recoverySourcesReady, setRecoverySourcesReady] = useState(
     staleRecovery === undefined,
   );
@@ -981,7 +1015,10 @@ export function ContentEditor({
           state.workingDefinition,
           record.edits.map(upgrade),
         );
-        const recoveredNewerEdits = newerEdits.map(upgrade);
+        const recoveredNewerEdits = withFieldRecordsFromStructure(
+          state.workingDefinition,
+          newerEdits.map(upgrade),
+        );
         // A fresh workspace takes every edit as one list on the stored
         // revision. A newer edit replaces the attempt's edit at its path
         // (#335).
@@ -1003,6 +1040,8 @@ export function ContentEditor({
         // Recovered rich texts with no visible text (#516). They are not
         // conflicts: nobody changed them elsewhere.
         const blank: BlankRecoveredText[] = [];
+        // Recovered choices that the site no longer offers (#576).
+        const notOffered: StaleRecoveryEdit[] = [];
         let alreadyAppliedCount = 0;
         // Whether a recovered basis failed the field checks and was taken
         // out (#391). The message then asks the owner to check.
@@ -1082,6 +1121,8 @@ export function ContentEditor({
                 recovered.push(edit);
               } else if (outcome.kind === "blank") {
                 blank.push(outcome.blank);
+              } else if (outcome.kind === "notOffered") {
+                notOffered.push(edit);
               } else {
                 conflicts.push({
                   ...edit,
@@ -1103,6 +1144,7 @@ export function ContentEditor({
         // Then the edits made after the attempt started, on top of it (#335).
         applyRecovered(recoveredNewerEdits);
         setAsideBlankRecoveredTexts(blank);
+        setAsideRecoveredEdits(notOffered);
         if (
           alreadyAppliedCount ===
           recoveredEdits.length + recoveredNewerEdits.length
@@ -1115,7 +1157,7 @@ export function ContentEditor({
           return;
         }
         setRecoveryConflicts((current) =>
-          addRecoveryConflicts(current, conflicts),
+          addRecoveryConflicts(current, withoutHeldListValues(conflicts)),
         );
         if (
           attemptConflicts === 0 &&
@@ -1145,10 +1187,11 @@ export function ContentEditor({
         }
         // Blank recovered texts left the record, so the message says so,
         // in every case (#516).
-        const blankNote = recoveredBlankTextsNote(
-          blank,
-          state.workingDefinition.site.languages.default,
-        );
+        const blankNote =
+          recoveredBlankTextsNote(
+            blank,
+            state.workingDefinition.site.languages.default,
+          ) + notOfferedNote(notOffered);
         if (conflicts.length > 0) {
           setMessage(
             `Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.${blankNote}`,
@@ -1353,6 +1396,7 @@ export function ContentEditor({
     let recoveryDefinition = state.workingDefinition;
     let basisTakenOut = false;
     const blankStale: BlankRecoveredText[] = [];
+    const notOfferedStale: StaleRecoveryEdit[] = [];
     for (const orderedEdit of orderedRecovered) {
       // The same field checks as the save (#391).
       const edit = withFieldCheckedBasis(recoveryDefinition, orderedEdit);
@@ -1383,6 +1427,8 @@ export function ContentEditor({
         } else if (outcome.kind === "blank") {
           // Not a conflict: nobody changed it elsewhere (#516).
           blankStale.push(outcome.blank);
+        } else if (outcome.kind === "notOffered") {
+          notOfferedStale.push(edit);
         } else {
           nextConflicts.push({
             ...edit,
@@ -1404,10 +1450,11 @@ export function ContentEditor({
     // The message is set before the blank texts leave the record. If the
     // record cannot be written, the storage message below replaces it
     // (#516).
-    const blankNote = recoveredBlankTextsNote(
-      blankStale,
-      state.workingDefinition.site.languages.default,
-    );
+    const blankNote =
+      recoveredBlankTextsNote(
+        blankStale,
+        state.workingDefinition.site.languages.default,
+      ) + notOfferedNote(notOfferedStale);
     if (nextConflicts.length > 0) {
       setMessage(
         `Some unsaved edits overlap newer values or changed field paths. Choose how to resolve each one.${blankNote}`,
@@ -1419,16 +1466,20 @@ export function ContentEditor({
     } else if (blankNote !== "") {
       setMessage(blankNote.trim());
     }
-    if (blankStale.length > 0) {
+    const setAside = [
+      ...blankStale.map(({ edit }) => edit),
+      ...notOfferedStale,
+    ];
+    if (setAside.length > 0) {
       // The stale workspace's browser recovery record loses the blank texts
-      // now: the record sync below does not run again when nothing else
-      // changes (#516).
+      // and the choices the site no longer offers now: the record sync
+      // below does not run again when nothing else changes (#516, #576).
       const left = removeStaleRecoveryEdits(
         recoveryStorage,
         staleRecovery.id,
         staleRecovery.sourceWorkspaceId,
         recoveryPending.current,
-        blankStale.map(({ edit }) => edit),
+        setAside,
       );
       if (left === null) {
         setMessage(
@@ -2086,7 +2137,7 @@ export function ContentEditor({
     recovered: StaleRecoveryEdit,
     definition: SiteDefinition,
   ): void {
-    if (recovered.language === undefined) {
+    if (recovered.language === undefined && recovered.part !== true) {
       dispatch({ type: "edit", ...recovered });
     } else {
       dispatch({ type: "compose", definition, refreshProjection: true });
@@ -2426,7 +2477,7 @@ export function ContentEditor({
           );
           return;
         }
-      } else if (conflict.language !== undefined) {
+      } else if (conflict.language !== undefined || conflict.part === true) {
         const recovered = editsAreAccepted()
           ? applyRecoveryEdit(state.workingDefinition, conflict)
           : null;
@@ -2451,9 +2502,15 @@ export function ContentEditor({
     const remaining = recoveryConflicts.filter(
       (candidate) => recoveryEditKey(candidate) !== conflictKey,
     );
+    // "Keep latest" on a list also ends the values that wait with it (#576).
     recoveryPending.current = recoveryPending.current.filter(
       (candidate) =>
-        recoveryEditKey(candidate) !== conflictKey || resolution === "mine",
+        resolution === "mine" ||
+        (recoveryEditKey(candidate) !== conflictKey &&
+          !(
+            conflict.part === true &&
+            candidate.path.startsWith(`${conflict.path}.`)
+          )),
     );
     void (recoveryPending.current.length === 0
       ? persistence.clear()
@@ -2487,9 +2544,11 @@ export function ContentEditor({
       }
     }
     const conflictName =
-      conflict.language === undefined
-        ? conflict.path
-        : `${conflict.path} (${languageName(conflict.language)})`;
+      conflict.part === true
+        ? partName(conflict.path)
+        : conflict.language === undefined
+          ? conflict.path
+          : `${conflict.path} (${languageName(conflict.language)})`;
     setMessage(
       resolution === "mine"
         ? `Your value for ${conflictName} is ready to save.`
@@ -2844,9 +2903,25 @@ export function ContentEditor({
       <div className="editor-recovery-conflicts" role="alert">
         <p>Resolve these changed field paths manually:</p>
         <ul>
-          {recoveryConflicts.map((edit) => (
+          {recoveryConflicts.map((edit) => {
+            // A part shows its values as the Owner knows them (#576).
+            const [latest, mine] =
+              edit.part === true
+                ? recoveredPartValues(
+                    edit,
+                    recoveredPartPlace(state.workingDefinition, edit.path),
+                  )
+                : [
+                    displayRecoveredText(edit.currentValue),
+                    displayEditableValue(edit),
+                  ];
+            return (
             <li key={recoveryEditKey(edit)}>
-              <code>{edit.path}</code>
+              {edit.part === true ? (
+                <span>{partName(edit.path)}</span>
+              ) : (
+                <code>{edit.path}</code>
+              )}
               {/* The recovered text may be a translation, so the owner is
                 * told which language it is in (#299). */}
               {edit.language === undefined ? null : (
@@ -2856,8 +2931,8 @@ export function ContentEditor({
               )}
               {edit.reason === "changed" ? (
                 <>
-                  <span>Latest: {displayRecoveredText(edit.currentValue)}</span>
-                  <span>Your unsaved value: {displayEditableValue(edit)}</span>
+                  <span>Latest: {latest}</span>
+                  <span>Your unsaved value: {mine}</span>
                   <span className="editor-conflict-actions">
                     <button
                       type="button"
@@ -2880,8 +2955,7 @@ export function ContentEditor({
               ) : (
                 <>
                   <span>
-                    This field no longer exists. Your unsaved value:{" "}
-                    {displayEditableValue(edit)}
+                    This field no longer exists. Your unsaved value: {mine}
                   </span>
                   <button
                     type="button"
@@ -2894,7 +2968,8 @@ export function ContentEditor({
                 </>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       </div>
     ) : null;
@@ -3953,6 +4028,63 @@ function displayEditableValue(edit: SiteDefinitionEdit): string {
       ? displayRecoveredText(edit.value)
       : "Rich-text content"
     : displayRecoveredText(edit.value);
+}
+
+/**
+ * The latest value and the Owner's value of a recovered part, as the Owner
+ * knows them (#576): a small picture, an option's label, an address, or
+ * the names of a list's items. When the two lists read the same, each item
+ * also shows its place in the list both started from.
+ */
+function recoveredPartValues(
+  edit: StaleRecoveryEdit,
+  place: ReturnType<typeof recoveredPartPlace>,
+): [ReactNode, ReactNode] {
+  const field = place?.field;
+  if (field?.control === "array") {
+    const idOf = (item: unknown) => (item as { id?: unknown } | null)?.id;
+    const base = parsedList(edit.baseValue).map(idOf);
+    const names = (items: unknown[], numbered: boolean) =>
+      items
+        .map((item) => {
+          const at = base.indexOf(idOf(item));
+          const name = listItemName(field, item);
+          return numbered && at >= 0 ? `${at + 1}. ${name}` : name;
+        })
+        .join(", ");
+    const [latest, mine] = [parsedList(place?.value), parsedList(edit.value)];
+    const same = names(latest, false) === names(mine, false);
+    return [names(latest, same), names(mine, same)];
+  }
+  const shown = (value: unknown): ReactNode =>
+    field?.control === "image" ? (
+      <img
+        className="editor-conflict-photo"
+        src={String(value)}
+        alt={field.label}
+      />
+    ) : (
+      (optionLabel(field, value) ?? String(value ?? ""))
+    );
+  return [shown(place?.value), shown(edit.value)];
+}
+
+/** A list, or the list a stored JSON text holds, else no items (#576). */
+function parsedList(value: unknown): unknown[] {
+  try {
+    const items: unknown =
+      typeof value === "string" ? JSON.parse(value) : value;
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The label of a choice's option, or `undefined` (#576). */
+function optionLabel(field: PageComponentField | undefined, value: unknown) {
+  return field?.control === "select"
+    ? field.options.find((option) => option.value === value)?.label
+    : undefined;
 }
 
 /** A recovered text as the owner reads it. */

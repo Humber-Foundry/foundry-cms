@@ -222,3 +222,19 @@ export function canvasRefusedRichTextAfterLeavingMessage(left: RefusedRichText):
   }
   return canvasRefusedAfterLeavingMessage({ text: left.words, reason: left.reason });
 }
+
+/**
+ * The sentence for a recovered choice that the site no longer offers
+ * (#576). `pageName` names a page that is not open. `kept` is the label of
+ * the option that the field keeps. With no label, that sentence is left
+ * out.
+ */
+export function choiceNotOfferedMessage(
+  label: string,
+  pageName: string | undefined,
+  kept: string | undefined,
+): string {
+  const field = pageName === undefined ? label : `${label} on the page “${pageName}”`;
+  const keeps = kept === undefined ? "" : ` The field keeps “${kept}”.`;
+  return `Not saved in ${field}. This site no longer offers the option you chose.${keeps}`;
+}

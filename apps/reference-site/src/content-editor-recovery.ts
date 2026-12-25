@@ -18,11 +18,15 @@ import {
   listEditableSiteFields,
   toPageComposition,
   type EditableSiteField,
+  type PageComponentField,
   isPageCompositionSlotId,
   pageCompositionSlotId,
   pageFieldPath,
+  pruneTranslations,
+  registeredPropValues,
   serializeRichTextDocument,
   toPageCompositionIdentity,
+  withPropValue,
   withSiteHiddenLanguages,
   type PageSection,
   type SerializedRichTextDocument,
@@ -33,6 +37,7 @@ import {
 import { canonicalJson } from "@humber-foundry/application";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { pageCompositionChanged } from "./page-composition-puck";
+import { withNewListItemIds } from "./new-list-item-ids";
 
 const staleEditRecoveryPrefix = "foundry-cms:stale-edit-recovery";
 /**
@@ -53,9 +58,14 @@ type RecoveryStorage = Pick<Storage, "getItem" | "removeItem" | "setItem">;
  * French edit carries `language: "fr"`, and `value` and `baseValue` are the
  * French text after and before. `noTranslation` in either one means "no
  * translation", so a record can also say that a translation was taken out.
+ *
+ * `part: true` marks a photo, link, choice or list of a registered section
+ * (#576). Its `path` is the field path form, `<section>.props.<key>`, and
+ * `<list>.<itemId>.<key>` inside a list item. Its `value` is the value, or
+ * the JSON of a whole list.
  */
 export type StaleRecoveryEdit = SiteDefinitionEdit &
-  Readonly<{ baseValue: string }>;
+  Readonly<{ baseValue: string; part?: boolean }>;
 
 /**
  * The value that stands for "this field has no translation" in a recovery
@@ -146,6 +156,7 @@ export function applyRecoveryEdit(
   definition: SiteDefinition,
   edit: StaleRecoveryEdit,
 ): SiteDefinition | null {
+  if (edit.part === true) return applyRecoveredPart(definition, edit);
   edit = withFieldCheckedBasis(definition, edit);
   if (
     edit.language !== undefined &&
@@ -268,11 +279,13 @@ export type BlankRecoveredText = Readonly<{
 /**
  * What happened to one recovered field edit (not a page composition) when
  * it went into the draft: the draft took it, or it is a blank rich text
- * that the editor sets aside (#516), or it is a conflict.
+ * that the editor sets aside (#516), or a choice that the site no longer
+ * offers, which the editor names and sets aside (#576), or it is a conflict.
  */
 export type RecoveredFieldEditOutcome =
   | Readonly<{ kind: "applied"; definition: SiteDefinition }>
   | Readonly<{ kind: "blank"; blank: BlankRecoveredText }>
+  | Readonly<{ kind: "notOffered"; edit: StaleRecoveryEdit }>
   | Readonly<{ kind: "conflict" }>;
 
 /**
@@ -286,6 +299,18 @@ export function applyRecoveredFieldEdit(
 ): RecoveredFieldEditOutcome {
   const updated = applyRecoveryEdit(definition, edit);
   if (updated !== null) return { kind: "applied", definition: updated };
+  // A choice that none of the field's options holds is one the site no
+  // longer offers (#576). Any other refusal is a conflict.
+  const field =
+    edit.part === true
+      ? recoveredPartPlace(definition, edit.path)?.field
+      : undefined;
+  if (
+    field?.control === "select" &&
+    !field.options.some(({ value }) => value === edit.value)
+  ) {
+    return { kind: "notOffered", edit };
+  }
   const reason = blankRichTextRecoveryRefusal(definition, edit);
   return reason === null
     ? { kind: "conflict" }
@@ -378,8 +403,143 @@ export function recoveryFieldValues(
       (field) => [field.path, field.value] as const,
     ),
     ...translationRecoveryValues(definition),
+    ...recoveryPartValues(definition),
   ];
 }
+
+/** The id of a list item, or `undefined`. */
+const idOf = (item: unknown): unknown =>
+  typeof item === "object" && item !== null && "id" in item
+    ? item.id
+    : undefined;
+/** The parts of a draft's registered sections, read once for each draft. */
+const propsOf = (definition: SiteDefinition) =>
+  registeredPropValues(definition, installedPageComponentRegistry);
+
+/**
+ * Each part of a draft as recovery stores it, by its path (#576): a value
+ * as it is, and a list as the JSON of its items.
+ */
+function partTexts(definition: SiteDefinition): Map<string, string> {
+  const { values, lists } = propsOf(definition);
+  return new Map([
+    ...[...values].map(([path, { value }]) => [path, partText(value)] as const),
+    ...[...lists].map(([path, { items }]) => [path, partText(items)] as const),
+  ]);
+}
+
+function partText(value: unknown): string {
+  return typeof value === "string" ? value : canonicalJson(value ?? null);
+}
+
+/**
+ * A part as recovery compares it: a list whose items all have an id is
+ * compared by the order of its ids, so another tab's text inside an item is
+ * not a conflict. Every other part is compared whole (#576).
+ */
+function comparablePart(text: string): string {
+  try {
+    const items: unknown = JSON.parse(text);
+    const ids = Array.isArray(items) ? items.map(idOf) : [];
+    if (ids.length > 0 && ids.every((id) => typeof id === "string")) {
+      return JSON.stringify(ids);
+    }
+  } catch {
+    // A photo, link or choice is not JSON.
+  }
+  return text;
+}
+
+/** The comparable value of each part of a draft, by its path (#576). */
+function recoveryPartValues(definition: SiteDefinition) {
+  return [...partTexts(definition)].map(
+    ([path, text]) => [path, comparablePart(text)] as const,
+  );
+}
+
+/**
+ * `definition` with a recovered part (#576), or `null` when the section
+ * check refuses it. A list keeps the Owner's items in the Owner's order,
+ * each as the draft holds it when the draft has that item, so another tab's
+ * text inside an item stays.
+ */
+function applyRecoveredPart(
+  definition: SiteDefinition,
+  edit: StaleRecoveryEdit,
+): SiteDefinition | null {
+  const { values, lists } = propsOf(definition);
+  const list = lists.get(edit.path);
+  const place = list ?? values.get(edit.path);
+  const field = recoveredPartPlace(definition, edit.path)?.field;
+  if (place === undefined || field === undefined) return null;
+  let value: unknown = edit.value;
+  try {
+    if (list !== undefined) {
+      const held = new Map(list.items.map((item) => [idOf(item), item]));
+      const items = (JSON.parse(edit.value) as unknown[]).map(
+        (item) =>
+          idOf(item) === undefined ? item : (held.get(idOf(item)) ?? item),
+      );
+      // An item stored with no id gets one, as "Add item" gives it.
+      value = withNewListItemIds(place.sectionId, field, items);
+    }
+  } catch {
+    return null;
+  }
+  // The translations of a list item the part takes out go with it, as in the
+  // merge, so the draft passes the final check.
+  const next = pruneTranslations(
+    withPropValue(definition, place, value),
+    installedPageComponentRegistry,
+  );
+  const section = findPageById(next, place.pageId)?.sections.find(
+    ({ id }) => id === place.sectionId,
+  );
+  return installedPageComponentRegistry.validate(section).ok ? next : null;
+}
+
+/**
+ * The field at a part path in `definition`, its page, the value the draft
+ * holds there, and its name as the side panel names it (#576), such as
+ * "Attention notes 1: Note paper". An item is named by its place in the
+ * draft's list, and with no number when the list does not hold it.
+ */
+export function recoveredPartPlace(definition: SiteDefinition, path: string) {
+  for (const page of definition.pages) {
+    for (const section of page.sections) {
+      const prefix = pageFieldPath(page, `${section.id}.props.`);
+      if (section.type !== "registered" || !path.startsWith(prefix)) continue;
+      const registration =
+        installedPageComponentRegistry.components[section.component];
+      let fields = registration?.fields ?? {};
+      let field: PageComponentField | undefined;
+      let value: unknown = section.props;
+      const names: string[] = [];
+      for (const step of path.slice(prefix.length).split(".")) {
+        if (field?.control === "array") {
+          const items: unknown[] = Array.isArray(value) ? value : [];
+          const index = items.findIndex((item) => idOf(item) === step);
+          names.push(index < 0 ? field.label : `${field.label} ${index + 1}`);
+          [fields, field, value] = [field.fields, undefined, items[index]];
+          continue;
+        }
+        if (field?.control === "object") {
+          names.push(field.label);
+          fields = field.fields;
+        }
+        field = Object.hasOwn(fields, step) ? fields[step] : undefined;
+        value = (value as Record<string, unknown> | undefined)?.[step];
+        if (field === undefined) return { page, name: noLongerOnSite };
+      }
+      if (field === undefined) return { page, name: noLongerOnSite };
+      return { page, field, value, name: [...names, field.label].join(": ") };
+    }
+  }
+  return undefined;
+}
+
+/** The name of a recovered field that the site no longer has (#576). */
+export const noLongerOnSite = "A field that is no longer on the site";
 
 /**
  * The translations `working` writes or takes out compared with `persisted`,
@@ -691,6 +851,7 @@ export function recoveryCompositionIdentity(page: SitePage): string {
 }
 
 export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
+  if (edit.part === true) return comparablePart(edit.value);
   if (!isPageCompositionSlotId(edit.path)) {
     return edit.value;
   }
@@ -741,6 +902,7 @@ export function comparableRecoveryValue(edit: StaleRecoveryEdit): string {
 export function comparableRecoveryBaseValue(
   edit: StaleRecoveryEdit,
 ): string {
+  if (edit.part === true) return comparablePart(edit.baseValue);
   return isPageCompositionSlotId(edit.path)
     ? comparableRecoveryValue({
         path: edit.path,
@@ -911,16 +1073,37 @@ export function planStructuralFirstRecovery(
   destinationValues: ReadonlyMap<string, string>;
   projected: boolean;
 }> {
+  // Page records, then parts, a list before the values inside its items,
+  // then texts (#576).
   const orderedEdits = [
     ...edits.filter(
       ({ path }) => isPageCompositionSlotId(path),
     ),
+    ...edits
+      .filter(({ part }) => part === true)
+      .sort((first, second) => first.path.length - second.path.length),
     ...edits.filter(
-      ({ path }) => !isPageCompositionSlotId(path),
+      ({ path, part }) => !isPageCompositionSlotId(path) && part !== true,
     ),
   ];
   let projectedDefinition = definition;
   for (const edit of orderedEdits) {
+    // A part whose base still stands is written, so a new list item, with
+    // its text, is in the draft before its text is compared (#576).
+    if (edit.part === true) {
+      // Only this part's place is read, not every part of the site.
+      const place = recoveredPartPlace(projectedDefinition, edit.path);
+      const current =
+        place?.field === undefined
+          ? undefined
+          : comparablePart(partText(place.value));
+      const written =
+        current === comparableRecoveryBaseValue(edit)
+          ? applyRecoveredPart(projectedDefinition, edit)
+          : null;
+      projectedDefinition = written ?? projectedDefinition;
+      continue;
+    }
     const page = findPageByCompositionSlotId(projectedDefinition, edit.path);
     if (page === undefined) {
       continue;
@@ -939,6 +1122,9 @@ export function planStructuralFirstRecovery(
     // compared with that page and never with another.
     destinationValues: new Map([
       ...recoveryFieldValues(projectedDefinition),
+      // A part is compared with the draft before the projection, as a page
+      // is. Only the parts inside a new list item come from the projection.
+      ...recoveryPartValues(definition),
       ...definition.pages.map(
         (page) =>
           [pageCompositionSlotId(page), recoveryCompositionIdentity(page)] as const,
@@ -1053,38 +1239,62 @@ export function withFieldRecordsFromStructure(
     const base = storedCompositionSections(record.baseValue);
     if (target === null || base === null) continue;
     const baseById = new Map(base.map((section) => [section.id, section]));
+    // `definition` with only `section` on this page.
+    const withOnly = (section: PageSection): SiteDefinition => ({
+      ...definition,
+      pages: definition.pages.map((candidate) =>
+        candidate.id === page.id
+          ? { ...candidate, sections: [section] }
+          : candidate,
+      ),
+    });
     // The fields of one section, as the page would hold it, or `null` when
     // the field list cannot read the stored section.
     const fieldsOf = (section: PageSection) => {
       try {
         const prefix = pageFieldPath(page, `${section.id}.`);
-        return recoveryFields({
-          ...definition,
-          pages: definition.pages.map((candidate) =>
-            candidate.id === page.id
-              ? { ...candidate, sections: [section] }
-              : candidate,
-          ),
-        }).filter(({ path }) => path.startsWith(prefix));
+        return recoveryFields(withOnly(section)).filter(({ path }) =>
+          path.startsWith(prefix),
+        );
       } catch {
         return null;
       }
     };
+    // The parts of one section as recovery stores them, by path (#576).
+    const partsOf = (section?: PageSection) =>
+      section === undefined
+        ? new Map<string, string>()
+        : partTexts(withOnly(section));
+    const sameAs = (section: PageSection, other: PageSection | undefined) =>
+      other !== undefined &&
+      installedPageComponentRegistry.keyFor(other) ===
+        installedPageComponentRegistry.keyFor(section);
     for (const section of target) {
+      if (section.type !== "registered") continue;
       const before = baseById.get(section.id);
-      // Only a registered section both sides hold, as the same component.
-      // An editor before #343 kept a field record for the text of a
+      const held = sameAs(
+        section,
+        page.sections.find(({ id }) => id === section.id),
+      );
+      // The parts of a section the current page holds, as the same
+      // component. A part the base does not hold has no base value (#576).
+      if (held) {
+        const earlier = partsOf(sameAs(section, before) ? before : undefined);
+        for (const [path, value] of partsOf(section)) {
+          const baseValue = earlier.get(path) ?? "";
+          if (comparablePart(value) === comparablePart(baseValue)) continue;
+          if (keys.has(path)) continue;
+          keys.add(path);
+          added.push({ path, value, baseValue, part: true });
+        }
+      }
+      // Texts of a registered section both sides hold, as the same
+      // component, or that the current page holds and the base does not
+      // (#576). An editor before #343 kept a field record for the text of a
       // built-in section. A section the record adds travels whole inside
       // the structure record.
-      if (
-        section.type !== "registered" ||
-        before === undefined ||
-        installedPageComponentRegistry.keyFor(before) !==
-          installedPageComponentRegistry.keyFor(section)
-      ) {
-        continue;
-      }
-      const earlierFields = fieldsOf(before);
+      if (before === undefined ? !held : !sameAs(section, before)) continue;
+      const earlierFields = before === undefined ? [] : fieldsOf(before);
       const fields = fieldsOf(section);
       // A side the field list cannot read gives this section no records. The
       // structure record still reports it, and other sections go on.
@@ -1116,6 +1326,24 @@ export function withFieldRecordsFromStructure(
     }
   }
   return [...edits, ...added];
+}
+
+/**
+ * The conflicts, less each value inside a list item that the draft does not
+ * hold when that list is itself a conflict. The list's own value carries the
+ * item whole, so the value waits with it and is not a row (#576).
+ */
+export function withoutHeldListValues(
+  conflicts: ReadonlyArray<StaleRecoveryConflict>,
+): StaleRecoveryConflict[] {
+  const lists = conflicts.filter(
+    (list) => list.part === true && list.reason === "changed",
+  );
+  return conflicts.filter(
+    ({ path, reason }) =>
+      reason !== "missing" ||
+      !lists.some((list) => path.startsWith(`${list.path}.`)),
+  );
 }
 
 export function recoveryToForward(
@@ -1338,7 +1566,7 @@ export function recoverStaleEdits(
     return {
       available: true,
       recovered,
-      conflicts,
+      conflicts: withoutHeldListValues(conflicts),
     };
   } catch {
     return { available: false, recovered: [], conflicts: [] };

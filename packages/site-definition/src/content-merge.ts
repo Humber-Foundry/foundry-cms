@@ -294,6 +294,9 @@ function sectionValuesOf(definition: SiteDefinition, registry: PageComponentRegi
   return read;
 }
 
+/** The values and lists of each registered section of a draft, read once for each draft (#576). */
+export const registeredPropValues = sectionValuesOf;
+
 /**
  * The values of the registered sections in each draft, as parts (#547).
  * Each value is one part. Each list is an item set and an order, by item id:
@@ -677,7 +680,7 @@ function mergedItems(
 }
 
 /** `definition` with `value` at `place`. A step into a list names an item by its id. */
-function withPropValue(
+export function withPropValue(
   definition: SiteDefinition,
   { pageId, sectionId, steps }: PropPlace,
   value: unknown,
