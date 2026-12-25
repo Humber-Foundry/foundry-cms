@@ -91,6 +91,9 @@ async function waitFor(read: () => boolean): Promise<void> {
   }
 }
 
+const resultUnknown =
+  "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.";
+
 const scheduleNeedsPreview =
   "Scheduling needs a preview of this exact version. Preview this post, " +
   "then schedule it. Editing the post after that clears its schedule, so " +
@@ -363,11 +366,16 @@ describe("one blog post's own screen", () => {
 
     await waitForCheck(
       () =>
-        Array.from(document.querySelectorAll("button")).some(
-          (button) => button.textContent === "Retry the last change",
+        Array.from(document.querySelectorAll('[role="alert"]')).some(
+          (alert) => alert.textContent === resultUnknown,
         ),
-      "the button that sends the same change again",
+      "the sentence for a save whose result is not known",
     );
+    expect(
+      Array.from(document.querySelectorAll("button")).some(
+        (button) => button.textContent === "Retry the last change",
+      ),
+    ).toBe(true);
     // The form waits for the answer: the body cannot be edited, and Save is
     // off, until the same change is sent again.
     expect(document.querySelector('[contenteditable="true"]')).toBeNull();
@@ -402,14 +410,16 @@ describe("one blog post's own screen", () => {
 
     await waitForCheck(
       () =>
-        Array.from(document.querySelectorAll("button")).some(
-          (button) => button.textContent === "Retry the last change",
+        Array.from(document.querySelectorAll('[role="alert"]')).some(
+          (alert) => alert.textContent === resultUnknown,
         ),
-      "the button that sends the same change again after a 503",
+      "the sentence for a save whose result is not known",
     );
-    expect(document.body.textContent).toContain(
-      "The result is not yet known. Retrying sends the exact same change, so nothing is duplicated.",
-    );
+    expect(
+      Array.from(document.querySelectorAll("button")).some(
+        (button) => button.textContent === "Retry the last change",
+      ),
+    ).toBe(true);
     expect(leaveIsWarned(), "a warning after the 503").toBe(true);
 
     await userEvent.click(
