@@ -3971,7 +3971,6 @@ button.check-translation-mark[aria-expanded="true"] {
   }
 
   .puck-editor-frame {
-    margin-inline: -1rem;
     border-inline: 0;
     border-radius: 0;
   }
