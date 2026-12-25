@@ -16,6 +16,7 @@ import {
   type PageComposition,
   type PageSection,
   type SiteDefinition,
+  type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
 
 import {
@@ -2950,6 +2951,68 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
 
     expect(refusal).toBeInstanceOf(ContentRevisionValidationError);
     expect((refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.items": scaffoldRefusal,
+    });
+  });
+
+  const services = home.sections.find(({ id }) => id === "section_services")!;
+
+  /** Saves the home page with `restored` brought back, and gives the save or its refusal. */
+  async function saveRestored(restored: PageSection, edits: ReadonlyArray<SiteDefinitionEdit>, key: string) {
+    const application = await afterSavedDeletion();
+    return application.commands
+      .save({
+        actorId: editorActorId,
+        ...commandInputs,
+        baseRevision: 1,
+        edits,
+        compositions: [homeComposition(home.sections.map((section) => (section.id === services.id ? restored : section)))],
+        idempotencyKey: key,
+      })
+      .then(
+        (saved) => ({ saved, refusal: null }),
+        (refusal: unknown) => ({ saved: null, refusal }),
+      );
+  }
+
+  it("stores the section again with another variant and the variant edit beside it", async () => {
+    const result = await saveRestored(
+      { ...services, variant: "cards" } as PageSection,
+      [{ path: "section_services.variant", value: "cards" }],
+      "save-548-variant-with-edit",
+    );
+
+    expect(result.refusal, "the restored section with another variant and its edit is accepted").toBeNull();
+    const stored = homePage(result.saved!.definition).sections.find(({ id }) => id === services.id);
+    expect(stored).toEqual({ ...services, variant: "cards" });
+  });
+
+  it("stores the section again with another variant and no variant edit", async () => {
+    const result = await saveRestored({ ...services, variant: "cards" } as PageSection, [], "save-548-variant-alone");
+
+    expect(result.refusal, "the restored section with another variant is accepted").toBeNull();
+    const stored = homePage(result.saved!.definition).sections.find(({ id }) => id === services.id);
+    expect(stored).toEqual({ ...services, variant: "cards" });
+  });
+
+  // A guard: refused before and after #548. The variant is still checked against the component's values.
+  it("refuses the section again with a variant the component does not have", async () => {
+    const result = await saveRestored({ ...services, variant: "grid" } as PageSection, [], "save-548-variant-unknown");
+
+    expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
+  });
+
+  // A guard: refused before and after #548. Another protected part still has to match the stored original.
+  it("refuses the section again with another variant and a changed protected part", async () => {
+    const changed = {
+      ...services,
+      variant: "cards",
+      items: services.type === "services" ? services.items.map((item, index) => (index === 0 ? { ...item, number: "09" } : item)) : [],
+    } as PageSection;
+    const result = await saveRestored(changed, [], "save-548-variant-and-number");
+
+    expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((result.refusal as ContentRevisionValidationError).fields).toEqual({
       "section_services.items": scaffoldRefusal,
     });
   });
