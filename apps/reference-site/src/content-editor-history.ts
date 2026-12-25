@@ -1,12 +1,16 @@
 import {
   applyEditableSiteFieldStep,
   breaksFinalCheck,
-  contentMergeConflicts, mergeContent, mergeContentStep, mergeHiddenLanguages,
+  contentMergeConflicts,
+  mergeContent,
+  mergeContentStep,
+  mergeHiddenLanguages,
   languageName,
   listEditableSiteFields,
   pageCompositionSlotId,
   updateEditableSiteField,
-  type ContentMergeConflicts, type ContentMergeDrafts,
+  type ContentMergeConflicts,
+  type ContentMergeDrafts,
   type SiteDefinition,
   type SiteDefinitionEdit,
 } from "@humber-foundry/site-definition";
@@ -80,7 +84,9 @@ function conflictsForEditor(conflicts: ContentMergeConflicts) {
     compositionConflicts: [...conflicts.pages],
     fieldConflicts: conflicts.fields,
     translationConflicts: conflicts.translations.map(({ language, path }) => ({
-      language, path, key: recoveryEditKey({ language, path }),
+      language,
+      path,
+      key: recoveryEditKey({ language, path }),
     })),
     hasConflict: conflicts.hasConflict,
   };
@@ -183,7 +189,9 @@ function mergeExternalRevision(
   return {
     ...conflictsForEditor(merged.conflicts),
     definition: merged.definition,
-    leftOut: merged.leftOut.map((value): MergeRefusal => ({ key: recoveryEditKey(value), ...value })),
+    leftOut: merged.leftOut.map(
+      (value): MergeRefusal => ({ key: recoveryEditKey(value), ...value }),
+    ),
   };
 }
 

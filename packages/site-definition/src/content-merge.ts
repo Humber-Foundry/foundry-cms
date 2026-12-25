@@ -21,11 +21,22 @@
 import { canonicalJson } from "./canonical-json";
 import { toPageCompositionIdentity } from "./component-composition";
 import {
-  applyEditableSiteFieldStep, breaksFinalCheck, listEditableSiteFields, listTranslatableSiteFields,
-  siteFieldEditRefusal, updateEditableSiteField, type EditableSiteField, type SiteDefinitionEdit,
+  applyEditableSiteFieldStep,
+  breaksFinalCheck,
+  listEditableSiteFields,
+  listTranslatableSiteFields,
+  siteFieldEditRefusal,
+  updateEditableSiteField,
+  type EditableSiteField,
+  type SiteDefinitionEdit,
 } from "./editable-fields";
 import type { PageSection, SiteDefinition, SitePage, Translation } from "./index";
-import { clearTranslation, findTranslation, setTranslationEntry, translationChanges } from "./languages";
+import {
+  clearTranslation,
+  findTranslation,
+  setTranslationEntry,
+  translationChanges,
+} from "./languages";
 import type { PageComponentRegistry } from "./page-component-registry";
 import { findPageById, replacePage } from "./pages";
 import { serializeRichTextDocument, type RichTextDocument } from "./rich-text";
@@ -137,7 +148,9 @@ function pageStructures(definition: SiteDefinition, registry: PageComponentRegis
 
 /** Each default-language field's value, by path. */
 function fieldValues(definition: SiteDefinition, registry: PageComponentRegistry) {
-  return new Map(listEditableSiteFields(definition, registry).map(({ path, value }) => [path, value]));
+  return new Map(
+    listEditableSiteFields(definition, registry).map(({ path, value }) => [path, value]),
+  );
 }
 
 /** The key of one translation part. It sorts as the editor's recovery key. */
@@ -159,7 +172,9 @@ function translationEntries(definition: SiteDefinition, registry: PageComponentR
       const entry = findTranslation(definition, language, path, registry);
       entries.set(
         translationKey(language, path),
-        entry === undefined ? null : canonicalJson({ value: entry.value, basis: entry.basis ?? null }),
+        entry === undefined
+          ? null
+          : canonicalJson({ value: entry.value, basis: entry.basis ?? null }),
       );
     }
   }
@@ -175,11 +190,16 @@ function structureConflicts(drafts: ContentMergeDrafts) {
   return { structure, pages };
 }
 
-function conflictsOf(drafts: ContentMergeDrafts, pages: ReadonlyArray<SitePage>): ContentMergeConflicts {
+function conflictsOf(
+  drafts: ContentMergeDrafts,
+  pages: ReadonlyArray<SitePage>,
+): ContentMergeConflicts {
   if (pages.length > 0) return { pages, fields: [], translations: [], hasConflict: true };
   const changedOnBoth = (table: ReturnType<typeof partTable>) =>
     table.keys.filter((key) => changedOnBothSides(table.at(key))).sort();
-  const fields = changedOnBoth(partTable(drafts, (definition) => fieldValues(definition, drafts.registry)));
+  const fields = changedOnBoth(
+    partTable(drafts, (definition) => fieldValues(definition, drafts.registry)),
+  );
   const translations = changedOnBoth(
     partTable(drafts, (definition) => translationEntries(definition, drafts.registry)),
   ).map((key) => {
@@ -215,9 +235,15 @@ export function mergeContent(drafts: ContentMergeDrafts): ContentMerge {
  */
 export function mergeContentStep(drafts: ContentMergeDrafts): SiteDefinition | null {
   const { structure, pages } = structureConflicts(drafts);
-  if (conflictsOf(drafts, pages).hasConflict || stepRemovesSectionChangedElsewhere(drafts)) return null;
+  if (
+    conflictsOf(drafts, pages).hasConflict ||
+    stepRemovesSectionChangedElsewhere(drafts)
+  ) {
+    return null;
+  }
   const merged = mergedDraft(drafts, structure, false);
-  return merged.leftOut.length > 0 || breaksFinalCheck(drafts.incoming, merged.definition, [], drafts.registry)
+  return merged.leftOut.length > 0 ||
+    breaksFinalCheck(drafts.incoming, merged.definition, [], drafts.registry)
     ? null
     : merged.definition;
 }
@@ -231,7 +257,9 @@ export function mergeHiddenLanguages(drafts: ContentMergeDrafts): SiteDefinition
 }
 
 function mergedDraft(
-  drafts: ContentMergeDrafts, structure: ReturnType<typeof partTable>, structureConflict: boolean,
+  drafts: ContentMergeDrafts,
+  structure: ReturnType<typeof partTable>,
+  structureConflict: boolean,
 ): Omit<ContentMerge, "conflicts"> {
   const { working, incoming, registry } = drafts;
   const fieldTable = partTable(drafts, (definition) => fieldValues(definition, registry), false);
@@ -315,9 +343,16 @@ function mergedDraft(
  * against the sent draft. Each language and path is listed once.
  */
 function localTranslationChanges({ base, sent, working }: ContentMergeDrafts) {
-  const changes = [base, ...(sent === undefined ? [] : [sent])].map((from) => translationChanges(from, working));
-  const once = <Change extends Readonly<{ language: string; path: string }>>(list: ReadonlyArray<Change>) => [
-    ...new Map(list.map((change) => [translationKey(change.language, change.path), change])).values(),
+  const changes = [
+    translationChanges(base, working),
+    ...(sent === undefined ? [] : [translationChanges(sent, working)]),
+  ];
+  const once = <Change extends Readonly<{ language: string; path: string }>>(
+    list: ReadonlyArray<Change>,
+  ) => [
+    ...new Map(
+      list.map((change) => [translationKey(change.language, change.path), change]),
+    ).values(),
   ];
   return {
     written: once(changes.flatMap((change) => change.written)),
@@ -358,8 +393,10 @@ function localEdit(local: Exclude<LocalValue, Readonly<{ kind: "cleared" }>>): S
 
 /** The left-out values, each with the sentence the field check gives. */
 function leftOutValues(
-  definition: SiteDefinition, refused: ReadonlyArray<LocalValue>,
-  before: SiteDefinition, registry: PageComponentRegistry,
+  definition: SiteDefinition,
+  refused: ReadonlyArray<LocalValue>,
+  before: SiteDefinition,
+  registry: PageComponentRegistry,
 ): ReadonlyArray<ContentMergeLeftOut> {
   const fieldsBefore = listEditableSiteFields(before, registry);
   return refused.map((local) => {
@@ -403,7 +440,9 @@ function leftOutValues(
  * conflict.
  */
 function writeLocalValue(
-  definition: SiteDefinition, local: LocalValue, rule: "step" | "single",
+  definition: SiteDefinition,
+  local: LocalValue,
+  rule: "step" | "single",
   { working, incomingFields, locallyDirtyPaths, registry }: LocalWriteContext,
 ): SiteDefinition | null {
   if (local.kind === "cleared") {
@@ -453,7 +492,11 @@ function withoutAnySections(definition: SiteDefinition): SiteDefinition {
 }
 
 /** `items` with `item` in place of the item with its id, or put in at `at`. */
-function withPutBack<Item extends Readonly<{ id: string }>>(items: ReadonlyArray<Item>, item: Item, at: number) {
+function withPutBack<Item extends Readonly<{ id: string }>>(
+  items: ReadonlyArray<Item>,
+  item: Item,
+  at: number,
+): Item[] {
   const next = [...items];
   const index = next.findIndex(({ id }) => id === item.id);
   if (index >= 0) next[index] = item;
@@ -469,7 +512,9 @@ function withPutBack<Item extends Readonly<{ id: string }>>(items: ReadonlyArray
  * names neither a section field nor a navigation label.
  */
 function restoreLocalEditableOwner(
-  definition: SiteDefinition, working: SiteDefinition, path: string,
+  definition: SiteDefinition,
+  working: SiteDefinition,
+  path: string,
   listFields: (definition: SiteDefinition) => ReadonlyArray<Readonly<{ path: string }>>,
 ): SiteDefinition | null {
   const empty = withoutAnySections(working);
@@ -520,7 +565,9 @@ function sectionsWithId(definition: SiteDefinition, sectionId: string): Readonly
  * the whole site: then it is one section moved across pages (#431).
  */
 function sectionAt(
-  definition: SiteDefinition | undefined, place: SectionPlace, from: SiteDefinition,
+  definition: SiteDefinition | undefined,
+  place: SectionPlace,
+  from: SiteDefinition,
 ): PageSection | undefined {
   if (definition === undefined) return undefined;
   const page = definition.pages.find(({ id }) => id === place.pageId);
@@ -550,7 +597,8 @@ function hiddenLanguagesKey(section: PageSection | undefined): string {
  * gave it.
  */
 function withLocalSectionLanguages(
-  merged: SiteDefinition, { base, sent, working: workingDraft, incoming }: ContentMergeDrafts,
+  merged: SiteDefinition,
+  { base, sent, working: workingDraft, incoming }: ContentMergeDrafts,
 ): SiteDefinition {
   const available = merged.site.languages.available;
   return merged.pages.reduce((result, page) => {
@@ -561,23 +609,28 @@ function withLocalSectionLanguages(
       const stored = sectionAt(base, place, merged);
       const sentSection = sectionAt(sent, place, merged);
       const theirs = sectionAt(incoming, place, merged) ?? section;
-      const changedHere = (language: string) =>
+      const changedHiddenHere = (language: string) =>
         hiddenInLanguage(working, language) !== hiddenInLanguage(stored, language) ||
-        (sent !== undefined && hiddenInLanguage(working, language) !== hiddenInLanguage(sentSection, language));
+        (sent !== undefined &&
+          hiddenInLanguage(working, language) !== hiddenInLanguage(sentSection, language));
       // The Owner's order first, then the other tab's, so a list neither tab
       // changed keeps its stored order.
       const languages = [...new Set([...(working.hiddenIn ?? []), ...(theirs.hiddenIn ?? [])])];
-      const ordered = languages.every((language) => !changedHere(language))
+      const ordered = languages.every((language) => !changedHiddenHere(language))
         ? [...(theirs.hiddenIn ?? [])]
         : languages.filter((language) =>
-            changedHere(language) ? hiddenInLanguage(working, language) : hiddenInLanguage(theirs, language),
+            changedHiddenHere(language)
+              ? hiddenInLanguage(working, language)
+              : hiddenInLanguage(theirs, language),
           );
       const { hiddenIn: _merged, ...rest } = section;
       const next = withSiteHiddenLanguages(
         (ordered.length === 0 ? rest : { ...rest, hiddenIn: ordered }) as typeof section,
         available,
       );
-      if (JSON.stringify(next.hiddenIn ?? []) === JSON.stringify(section.hiddenIn ?? [])) return section;
+      if (JSON.stringify(next.hiddenIn ?? []) === JSON.stringify(section.hiddenIn ?? [])) {
+        return section;
+      }
       changed = true;
       return next;
     });
@@ -593,7 +646,10 @@ function withLocalSectionLanguages(
  * `content-editor-recovery.ts`. Two copies of one rule can drift apart, so a
  * later pull request moves the rule to one shared function that both call.
  */
-function withSiteHiddenLanguages(section: PageSection, available: ReadonlyArray<string>): PageSection {
+function withSiteHiddenLanguages(
+  section: PageSection,
+  available: ReadonlyArray<string>,
+): PageSection {
   if (!("hiddenIn" in section)) return section;
   const { hiddenIn: listed, ...rest } = section;
   const kept = (Array.isArray(listed) ? (listed as unknown[]) : []).filter(
@@ -608,7 +664,12 @@ function withSiteHiddenLanguages(section: PageSection, available: ReadonlyArray<
  * step does not, and the incoming list differs from the stored and the sent
  * list (#431).
  */
-function stepRemovesSectionChangedElsewhere({ base, sent, working: step, incoming }: ContentMergeDrafts) {
+function stepRemovesSectionChangedElsewhere({
+  base,
+  sent,
+  working: step,
+  incoming,
+}: ContentMergeDrafts): boolean {
   return incoming.pages.some((page) =>
     sectionPlaces(page).some(({ section, place }) => {
       const stored = sectionAt(base, place, incoming);

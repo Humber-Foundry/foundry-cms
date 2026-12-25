@@ -441,8 +441,8 @@ function sectionsWithId(
  * when `from` and `definition` each hold that id exactly once on the whole
  * site: then it is one section moved across pages (#431). When either holds
  * the id more than once, the copies are different sections, so only the same
- * page is searched, and a copy that is not there reads as absent (Codex
- * round 1 on #431). The product refuses a repeated section id (ADR-0072), so
+ * page is searched, and a copy that is not there reads as absent
+ * (#431). The product refuses a repeated section id (ADR-0072), so
  * this is defence in depth.
  */
 function sectionAt(

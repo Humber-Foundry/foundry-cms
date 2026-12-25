@@ -10,7 +10,7 @@ status: active
 src: agent
 touches:
   - apps/reference-site/src/content-editor-history.ts
-  - docs/decisions/ADR-0075-one-merge-walk-merges-another-tabs-save.md
+  - docs/decisions/ADR-0076-one-merge-walk-merges-another-tabs-save.md
   - docs/decisions/DECISION-LOG.md
   - packages/site-definition/src/canonical-json.ts
   - packages/site-definition/src/content-merge.ts
@@ -22,7 +22,7 @@ touches:
 ---
 
 ## Decided
-The content merge walk (ADR-0075) gives exactly the old merge's results in its first step. To stay equal, it keeps the old order of work, not only the old rules.
+The content merge walk (ADR-0076) gives exactly the old merge's results in its first step. To stay equal, it keeps the old order of work, not only the old rules.
 
 ## Watch out
 - Listing a draft's fields throws on a repeated field path. The old merge listed the incoming draft's fields and translations only when no page structure conflicted. If the walk lists them earlier, a merge that used to pass with a structure conflict now throws.
