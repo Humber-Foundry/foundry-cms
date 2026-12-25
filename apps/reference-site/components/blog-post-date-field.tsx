@@ -78,10 +78,15 @@ export function BlogPostDateField({
         </label>
         {numberField("year", "Year", 4)}
       </div>
+      {refusal === undefined ? null : (
+        <small className="composer-error" id={refusalId}>
+          {refusal.reason}
+        </small>
+      )}
       {empty ? null : (
         <button
           type="button"
-          className="button composer-date-remove"
+          className="dash-button dash-button-plain composer-date-remove"
           onClick={() => {
             onChange(emptyBlogPostDateParts);
             document.getElementById(`${id}-day`)?.focus();
@@ -89,11 +94,6 @@ export function BlogPostDateField({
         >
           Remove the date
         </button>
-      )}
-      {refusal === undefined ? null : (
-        <small className="composer-error" id={refusalId}>
-          {refusal.reason}
-        </small>
       )}
     </fieldset>
   );
