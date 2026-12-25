@@ -429,6 +429,22 @@ describe("one blog post's own screen", () => {
 
     expect(saves[1]!.key).toBe(saves[0]!.key);
     expect(saves[1]!.body).toBe(saves[0]!.body);
+    // The second answer is known: its own sentence replaces the unknown
+    // one, and the form opens again.
+    await waitForCheck(
+      () =>
+        Array.from(document.querySelectorAll('[role="alert"]')).some((alert) =>
+          alert.textContent?.startsWith("Your text is not saved. The draft was changed"),
+        ),
+      "the sentence for the retried save's answer",
+    );
+    expect(document.body.textContent).not.toContain(resultUnknown);
+    expect(document.querySelector('[contenteditable="true"]')).not.toBeNull();
+    expect(
+      Array.from(document.querySelectorAll("button")).some(
+        (button) => button.textContent === "Retry the last change",
+      ),
+    ).toBe(false);
   });
 
   it("saves the main image description to the post's main image description field", async () => {
