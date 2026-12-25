@@ -36,6 +36,7 @@ import {
   findTranslation,
   setTranslationEntry,
   translationChanges,
+  translationOfField,
 } from "./languages";
 import type { PageComponentRegistry } from "./page-component-registry";
 import { findPageById, replacePage } from "./pages";
@@ -166,13 +167,15 @@ function translationKey(language: string, path: string): string {
  */
 function translationEntries(definition: SiteDefinition, registry: PageComponentRegistry) {
   const { languages } = definition.site;
-  const paths = listTranslatableSiteFields(definition, registry).map(({ path }) => path);
+  // The field list is built once. Each translation is read from the field's
+  // owner, so the list is not built again for each path.
+  const fields = listTranslatableSiteFields(definition, registry);
   const entries = new Map<string, string | null>();
   for (const language of languages.available.filter((tag) => tag !== languages.default)) {
-    for (const path of paths) {
-      const entry = findTranslation(definition, language, path, registry);
+    for (const field of fields) {
+      const entry = translationOfField(definition, field, language);
       entries.set(
-        translationKey(language, path),
+        translationKey(language, field.path),
         entry === undefined
           ? null
           : canonicalJson({ value: entry.value, basis: entry.basis ?? null }),

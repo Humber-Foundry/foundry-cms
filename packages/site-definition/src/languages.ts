@@ -112,7 +112,19 @@ export function findTranslation(
     (candidate) => candidate.path === path,
   );
   if (field === undefined) return undefined;
-  return ownerTranslations(definition, field.owner)?.[language]?.[path];
+  return translationOfField(definition, field, language);
+}
+
+/**
+ * The translation of a field that the caller already found, or `undefined`.
+ * It reads the field's owner only, so it builds no field list.
+ */
+export function translationOfField(
+  definition: SiteDefinition,
+  field: TranslatableSiteField,
+  language: string,
+): Translation | undefined {
+  return ownerTranslations(definition, field.owner)?.[language]?.[field.path];
 }
 
 export class TranslationRefusedError extends Error {
