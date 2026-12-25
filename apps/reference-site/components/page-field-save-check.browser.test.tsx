@@ -605,7 +605,7 @@ describe.each([
     // The merge put the stored address back into the draft.
     await waitFor(() => input.value === "team", "the draft's address in the field");
     // The quote is the Owner's latest text, not the older value the merge
-    // left out. The Owner typed past that value, so it is not named again.
+    // left out. The Owner typed past that value, so it is not named.
     expect(errorText(teamSlug)).toBe(afterLeaving("contact-", ownReason));
     expect(statusSentences(editor.host)).toEqual([]);
 
