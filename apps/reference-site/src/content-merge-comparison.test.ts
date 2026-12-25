@@ -5,6 +5,7 @@ import {
   homePage,
   isSiteDefinitionWithPageComponents,
   pruneTranslations,
+  remapPageSectionNestedIds,
   referenceSiteDefinition,
   setTranslation,
   setTranslationEntry,
@@ -196,7 +197,7 @@ type MergeCase = Readonly<{
 }>;
 
 /** The pairs of the #525 general check (content-editor-merge-refusal.test.ts). */
-function generalCheckCases(): Readonly<{ cases: MergeCase[]; dropped: string[] }> {
+function generalCheckCases() {
   const base = setTranslation(
     siteWith(["en", "fr"], [["page_a", "alpha"], ["page_b", "beta"]]),
     "fr",
@@ -272,7 +273,7 @@ function generalCheckCases(): Readonly<{ cases: MergeCase[]; dropped: string[] }
       incoming: withSection(sections, "page_b", "page_shared_hero"),
     },
   );
-  return { cases, dropped };
+  return { cases, dropped, histories: owners };
 }
 
 /**
@@ -319,8 +320,14 @@ function generatedCases() {
         return (next.length === 0 ? rest : { ...rest, hiddenIn: next }) as typeof section;
       }),
     }));
+  // The product has no move between pages: the Owner removes the section on
+  // page A and adds it on page B. The editor gives a section it adds as a
+  // copy its own nested ids (remapPageSectionNestedIds), so page B does not
+  // hold the same button id twice; a repeated field path is refused.
   const moved = (definition: SiteDefinition) => {
-    const section = definition.pages.find(({ id }) => id === pageA)!.sections.at(-1)!;
+    const section = remapPageSectionNestedIds(
+      definition.pages.find(({ id }) => id === pageA)!.sections.at(-1)!,
+    );
     return withPage(
       withPage(definition, pageA, (page) => ({
         ...page,
@@ -385,13 +392,18 @@ function generatedCases() {
         } as SiteDefinition),
     },
   ];
-  const applied = (definition: SiteDefinition, change: Change, tag: string) => {
+  // Why a change gives no draft, by the name of what it was applied to.
+  const reasons: Record<string, string> = {};
+  const applied = (definition: SiteDefinition, change: Change, tag: string, name: string) => {
     try {
       const next = change.apply(definition, tag);
-      return next !== null && passesFinalCheck(next) ? next : null;
-    } catch {
-      return null;
+      if (next === null) reasons[name] = "the edit is refused";
+      else if (!passesFinalCheck(next)) reasons[name] = "the final check refuses it";
+      else return next;
+    } catch (error) {
+      reasons[name] = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
     }
+    return null;
   };
   // The Owner's histories: one change; one change and then an English
   // eyebrow edit; the same with one Undo; and the same while a save sent
@@ -414,16 +426,16 @@ function generatedCases() {
     savesWithNoLater: [] as string[],
   };
   for (const change of changes) {
-    const once = applied(base, change, "mine");
+    const once = applied(base, change, "mine", change.name);
     if (once === null) continue;
     report.histories.push(change.name);
-    const theirs = applied(base, change, "theirs");
+    const theirs = applied(base, change, "theirs", `${change.name} (theirs)`);
     if (definitionsAreEqual(once, base) || (theirs !== null && definitionsAreEqual(theirs, base))) {
       report.noChange.push(change.name);
     }
     const one = compose(start(base), once);
     owners.push({ name: change.name, change: change.name, state: one });
-    const twice = applied(once, changes[1]!, "later");
+    const twice = applied(once, changes[1]!, "later", `${change.name}, eyebrow`);
     if (twice === null) {
       report.noSecondStep.push(change.name);
       continue;
@@ -440,7 +452,7 @@ function generatedCases() {
   // each tagged change with the Owner's values too, so both sides agree.
   const saves = changes.flatMap((change) =>
     (change.tagged === true ? ["theirs", "mine"] : ["theirs"]).flatMap((tag) => {
-      const incoming = applied(base, change, tag);
+      const incoming = applied(base, change, tag, `${change.name} (${tag})`);
       return incoming === null
         ? []
         : [{ name: `${change.name} (${tag})`, change: change.name, incoming }];
@@ -448,7 +460,7 @@ function generatedCases() {
   );
   for (const save of saves) {
     report.savesPerChange[save.change] = (report.savesPerChange[save.change] ?? 0) + 1;
-    if (applied(save.incoming, changes[0]!, "later") === null) {
+    if (applied(save.incoming, changes[0]!, "later", `${save.name}, later`) === null) {
       report.savesWithNoLater.push(save.name);
     }
   }
@@ -462,7 +474,9 @@ function generatedCases() {
       // so a value an earlier merge took from the other tab meets it (the
       // X/Y/Z case).
       const later =
-        owner.sent === undefined ? applied(save.incoming, changes[0]!, "later") : null;
+        owner.sent === undefined
+          ? applied(save.incoming, changes[0]!, "later", `${save.name}, later`)
+          : null;
       cases.push({
         name: `${owner.name} / ${save.name}`,
         inDefault: saveIndex === ownerIndex % saves.length || owner.change === save.change,
@@ -479,6 +493,7 @@ function generatedCases() {
     saves: saves.length,
     changes: changes.map(({ name, tagged }) => ({ name, saves: tagged === true ? 2 : 1 })),
     report,
+    reasons,
   };
 }
 
@@ -501,7 +516,11 @@ function xyzCase(): MergeCase {
 }
 
 const fullSet = process.env.MERGE_COMPARISON === "full";
-const { cases: generalCheck, dropped: generalCheckDropped } = generalCheckCases();
+const {
+  cases: generalCheck,
+  dropped: generalCheckDropped,
+  histories: generalCheckHistories,
+} = generalCheckCases();
 const generated = generatedCases();
 const generatedToRun = fullSet
   ? generated.cases
@@ -521,21 +540,38 @@ describe("the content merge walk gives the old merge's results (ADR-0076)", () =
         `${generatedToRun.length} of them run`,
     );
     expect(generalCheck.length).toBeGreaterThan(100);
-    // No save of the general check is left out by the final check.
-    expect(generalCheckDropped).toEqual([]);
+    // Each list below is checked with expect.soft, so one run shows them all.
+    // The general check leaves out exactly 3 saves for each history. The
+    // stored draft already holds these addresses: page B's address is
+    // "beta", and page B's French address is "kontakt", which the one
+    // address mode makes the address of every language. So the edit or the
+    // final check refuses them on the stored draft, and the other tab can
+    // never send them.
+    const refusedSaves = [
+      { path: "page_a.slug", value: "beta" },
+      { path: "page_a.slug", value: "kontakt" },
+      { path: "page_a.slug", language: "fr", value: "kontakt" },
+    ];
+    expect.soft(generalCheckHistories).toHaveLength(15);
+    expect.soft(generalCheckDropped).toEqual(
+      generalCheckHistories.flatMap((steps) =>
+        refusedSaves.map((save) => JSON.stringify({ steps, save })),
+      ),
+    );
     // Each change gives a one-change history, and a draft that differs from
     // the stored draft. Each change gives one save, and a change with a
     // value of each tab gives two. Only the removed section's field is gone,
     // so only it has no second step and no later save.
-    const { report } = generated;
+    const { report, reasons } = generated;
+    const why = `why a change gives no draft: ${JSON.stringify(reasons, null, 2)}`;
     const names = generated.changes.map(({ name }) => name);
-    expect(report.histories).toEqual(names);
-    expect(report.noChange).toEqual([]);
-    expect(report.savesPerChange).toEqual(
+    expect.soft(report.histories, why).toEqual(names);
+    expect.soft(report.noChange, why).toEqual([]);
+    expect.soft(report.savesPerChange, why).toEqual(
       Object.fromEntries(generated.changes.map(({ name, saves }) => [name, saves])),
     );
-    expect(report.noSecondStep).toEqual(["section removed"]);
-    expect(report.savesWithNoLater).toEqual(["section removed (theirs)"]);
+    expect.soft(report.noSecondStep, why).toEqual(["section removed"]);
+    expect.soft(report.savesWithNoLater, why).toEqual(["section removed (theirs)"]);
     // The default set meets every history and every save at least once.
     const run = generatedToRun.map(({ name }) => name);
     expect(new Set(run.map((name) => name.split(" / ")[0])).size).toBe(generated.owners);
