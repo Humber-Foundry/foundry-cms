@@ -30,10 +30,14 @@
   color: var(--design-accent);
 }
 
+/* The home page sections share one width and one side space. The post
+   lists (.blog-index: a Recent posts section and the automatic "Latest
+   posts" list) take the same, so their headings line up (#272, #582). */
 .hero,
 .services,
 .proof,
-.contact {
+.contact,
+.blog-index {
   width: min(100%, var(--design-content-width));
   margin: 0 auto;
   padding-inline: var(--page-gutter);
