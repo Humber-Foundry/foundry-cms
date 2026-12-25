@@ -67,8 +67,8 @@ describe("the canvas projection reads and writes one page", () => {
   });
 
   it("removes a section from the page being edited and leaves the other page whole", () => {
-    // The second page's only section is duplicated first, because a page must
-    // keep at least one section.
+    // The second page's only section is duplicated first, so the page still
+    // has a section after the removal.
     const drawn = definitionToPuckData(second, registry);
     const twice = {
       ...drawn,
