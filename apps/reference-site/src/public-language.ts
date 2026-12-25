@@ -8,6 +8,7 @@ import {
   homePage,
   homePageSlug,
   isShownInLanguage,
+  languagePagePath,
   languageSeoView,
   languageView,
   listTranslatableSiteFields,
@@ -64,10 +65,8 @@ export function languageName(language: string): string {
   return name.charAt(0).toLocaleUpperCase(language) + name.slice(1);
 }
 
-/** The address of one page in one language: `/<lang>/` or `/<lang>/<slug>`. */
-export function languagePagePath(language: string, slug: string): `/${string}` {
-  return slug === homePageSlug ? `/${language}/` : `/${language}/${slug}`;
-}
+// The package holds the address rule, so the build message uses it too (#546).
+export { languagePagePath };
 
 /** Where a link goes, and the language of the page it opens. */
 export type LanguageLinkTarget = Readonly<{ href: string; language: string }>;

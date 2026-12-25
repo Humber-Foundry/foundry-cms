@@ -329,7 +329,7 @@ function translationsInLanguage(
  * Nothing is taken out. The validator uses this to check each language's
  * text, web addresses and slugs with the ordinary rules.
  */
-function translatedDefinition(
+export function translatedDefinition(
   definition: SiteDefinition,
   language: string,
   pageComponents?: PageComponentRegistry,

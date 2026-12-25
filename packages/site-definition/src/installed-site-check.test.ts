@@ -34,8 +34,22 @@ const cardGridComponent = createRegisteredPageComponent({
   },
 });
 
+const cardListComponent = createRegisteredPageComponent({
+  type: "cardList",
+  label: "Card list",
+  fields: {
+    cards: {
+      control: "array",
+      label: "Cards",
+      fields: { title: { control: "text", label: "Title", defaultValue: "A card" } },
+      defaultValue: [{ title: "A card" }],
+    },
+  },
+});
+
 const registry = createPageComponentRegistry(foundationPageComponentRegistry, [
   cardGridComponent,
+  cardListComponent,
 ]);
 
 const homeId = homePage(referenceSiteDefinition).id;
@@ -119,7 +133,7 @@ describe("the build message for a component change (#546)", () => {
       ],
     };
     expect(loadError(translated)).toBe(
-      `installed_site_definition_invalid: The fr translation at section_cards_1.props.note is not at a registered text field of section "section_cards_1" (component cardGrid) on page / (${homeId}). ${fix}`,
+      `installed_site_definition_invalid: The fr translation at section_cards_1.props.note is not at a registered text field of section "section_cards_1" (component cardGrid) on page /en/ (${homeId}). ${fix}`,
     );
   });
 
@@ -145,5 +159,73 @@ describe("the build message for a component change (#546)", () => {
       installedSiteDefinitionError(siteWithCards((props) => ({ ...props, note: "Old text" })))
         .message,
     ).toBe("installed_site_definition_invalid");
+  });
+  it("names a field that a list item holds and the list does not register", () => {
+    const home = homePage(referenceSiteDefinition);
+    const list = cardListComponent.createDefault("section_list") as RegisteredPageSection;
+    const [card] = list.props.cards as ReadonlyArray<Record<string, unknown>>;
+    const site: SiteDefinition = {
+      ...referenceSiteDefinition,
+      pages: [
+        {
+          ...home,
+          sections: [
+            ...home.sections,
+            { ...list, props: { cards: [{ ...card, note: "Old text" }] } } as PageSection,
+          ],
+        },
+      ],
+    };
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: Section "section_list" (component cardList) on page / (${homeId}) fails its check. props.cards.0: Fields that are not registered: note. ${fix}`,
+    );
+  });
+
+  it("names a section hidden in a language that fails its check with that language's translation", () => {
+    const site = siteWithCards((props) => props);
+    const home = homePage(site);
+    const hidden: SiteDefinition = {
+      ...site,
+      site: {
+        ...site.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+      pages: [
+        {
+          ...home,
+          sections: home.sections.map((section) =>
+            section.id === "section_cards_1" ? { ...section, hiddenIn: ["fr"] } : section,
+          ),
+          translations: { fr: { "section_cards_1.props.title": { value: "" } } },
+        },
+      ],
+    };
+    expect(loadError(hidden)).toBe(
+      `installed_site_definition_invalid: With its fr translation, Section "section_cards_1" (component cardGrid) on page / (${homeId}) fails its check. props.title: Enter at least one visible character. ${fix}`,
+    );
+  });
+
+  it("names a page by its address with the language on a site with language addresses", () => {
+    const home = homePage(referenceSiteDefinition);
+    const card = cardGridComponent.createDefault("section_cards_about") as RegisteredPageSection;
+    const about = {
+      ...home,
+      id: "page_about",
+      slug: "about",
+      // The home page's photos name the home page, so the copy holds none.
+      media: undefined,
+      sections: [{ ...card, props: { ...card.props, note: "Old text" } } as PageSection],
+    };
+    const site: SiteDefinition = {
+      ...referenceSiteDefinition,
+      site: {
+        ...referenceSiteDefinition.site,
+        languages: { default: "en", available: ["en"], addressMode: "prefixed" },
+      },
+      pages: [home, about],
+    };
+    expect(loadError(site)).toBe(
+      `installed_site_definition_invalid: Section "section_cards_about" (component cardGrid) on page /en/about (page_about) fails its check. Fields that are not registered: note. ${fix}`,
+    );
   });
 });

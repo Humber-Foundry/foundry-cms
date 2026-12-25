@@ -1,11 +1,13 @@
-import type { PageSection, SiteDefinition } from "./index";
-import { languageView } from "./languages";
+import type { PageSection, SiteDefinition, SitePage } from "./index";
+import { translatedDefinition } from "./languages";
 import { listTranslatableSiteFields } from "./editable-fields";
-import type {
-  PageComponentRegistry,
-  PageComponentRegistration,
+import {
+  hasImplicitItemId,
+  type PageComponentField,
+  type PageComponentRegistry,
 } from "./page-component-registry";
-import { pageFieldPath } from "./pages";
+import { findPageById, pageFieldPath } from "./pages";
+import { languagePagePath, pagePath } from "./seo";
 
 /**
  * Why the installed site definition fails the component check, in words for
@@ -37,22 +39,28 @@ export function failingInstalledSiteSentence(
 }
 
 type FailingSection = Readonly<{
-  page: Readonly<{ id: string; slug: string }>;
+  page: SitePage;
   section: PageSection;
   errors: Readonly<Record<string, string>>;
 }>;
 
+/**
+ * The sections of `checked` that fail their check. Each is named with its
+ * page as `stored` holds it, so a translated view gives the stored address.
+ */
 function failingSections(
-  definition: SiteDefinition,
+  checked: SiteDefinition,
   pageComponents: PageComponentRegistry,
+  stored: SiteDefinition = checked,
 ): FailingSection[] {
   const failing: FailingSection[] = [];
-  for (const page of definition.pages) {
+  for (const page of checked.pages) {
     if (!isRecord(page) || !Array.isArray(page.sections)) continue;
     for (const section of page.sections) {
       const result = pageComponents.validate(section);
       if (!result.ok) {
-        failing.push({ page, section, errors: result.errors });
+        const named = findPageById(stored, page.id) ?? page;
+        failing.push({ page: named, section, errors: result.errors });
       }
     }
   }
@@ -70,7 +78,7 @@ function failingSectionsSentence(
     others === 0
       ? " fails its check."
       : `, and ${others} more ${others === 1 ? "section" : "sections"}, fail their check.`;
-  return `${sectionLabel(failing[0]!, pageComponents)}${more} ${faultSentences(
+  return `${sectionLabel(definition, failing[0]!, pageComponents)}${more} ${faultSentences(
     failing[0]!,
     pageComponents,
   )} ${fixSentence}`;
@@ -96,7 +104,7 @@ function translationAtUnregisteredPathSentence(
             path.startsWith(pageFieldPath(page, `${candidate.id}.props.`)),
         );
         if (section !== undefined && !fields.has(path)) {
-          return `The ${language} translation at ${path} is not at a registered text field of section "${section.id}" (component ${pageComponents.keyFor(section)}) on ${pageLabel(page)}. ${fixSentence}`;
+          return `The ${language} translation at ${path} is not at a registered text field of section "${section.id}" (component ${pageComponents.keyFor(section)}) on ${pageLabel(definition, page)}. ${fixSentence}`;
         }
       }
     }
@@ -104,7 +112,11 @@ function translationAtUnregisteredPathSentence(
   return null;
 }
 
-/** A section that fails its check only with a language's translations in it. */
+/**
+ * A section that fails its check only with a language's translations in it.
+ * The translations are written in as the check writes them, also into a
+ * section hidden in that language.
+ */
 function failingTranslationSentence(
   definition: SiteDefinition,
   pageComponents: PageComponentRegistry,
@@ -112,10 +124,10 @@ function failingTranslationSentence(
   const { default: defaultLanguage, available } = definition.site.languages;
   for (const language of available) {
     if (language === defaultLanguage) continue;
-    const view = languageView(definition, language, pageComponents).definition;
-    const [first] = failingSections(view, pageComponents);
+    const translated = translatedDefinition(definition, language, pageComponents);
+    const [first] = failingSections(translated, pageComponents, definition);
     if (first === undefined) continue;
-    return `With its ${language} translation, ${sectionLabel(first, pageComponents)} fails its check. ${faultSentences(
+    return `With its ${language} translation, ${sectionLabel(definition, first, pageComponents)} fails its check. ${faultSentences(
       first,
       pageComponents,
     )} ${fixSentence}`;
@@ -126,62 +138,99 @@ function failingTranslationSentence(
 const fixSentence = "Fix the installed site definition before you deploy.";
 
 function sectionLabel(
+  definition: SiteDefinition,
   { page, section }: FailingSection,
   pageComponents: PageComponentRegistry,
 ): string {
   const key = pageComponents.keyFor(section);
-  return `Section "${section.id}" (component ${key}) on ${pageLabel(page)}`;
-}
-
-/** A page by its address and its id: never by its title. */
-function pageLabel(page: Readonly<{ id: string; slug: string }>): string {
-  return `page /${page.slug} (${page.id})`;
+  return `Section "${section.id}" (component ${key}) on ${pageLabel(definition, page)}`;
 }
 
 /**
- * The faults of one section. Fields the component does not register, or
- * registered fields the section does not hold, are named by their keys. Every
- * other fault gives its path inside the section and the check's own sentence.
+ * A page by its public address in the default language and its id: never by
+ * its title. On a `prefixed` site the address has the language in it.
+ */
+function pageLabel(definition: SiteDefinition, page: SitePage): string {
+  const { addressMode, default: language } = definition.site.languages;
+  const address =
+    addressMode === "prefixed" ? languagePagePath(language, page.slug) : pagePath(page);
+  return `page ${address} (${page.id})`;
+}
+
+/**
+ * The faults of one section. Fields that are not registered at a place, or
+ * registered fields that a place does not hold, are named by their keys: in
+ * the props, in an object, or in a list item. Every other fault gives its
+ * path inside the section and the check's own sentence.
  */
 function faultSentences(
   { section, errors }: FailingSection,
   pageComponents: PageComponentRegistry,
 ): string {
-  const sentences: string[] = [];
-  const registration: PageComponentRegistration | undefined =
-    pageComponents.components[pageComponents.keyFor(section)];
-  const propsKey = `${section.id}.props`;
-  let keysNamed = false;
-  let missingKeys: string[] = [];
-  if (
-    registration !== undefined &&
-    section.type === "registered" &&
-    isRecord(section.props)
-  ) {
-    const stored = Object.keys(section.props);
-    const registered = Object.keys(registration.fields);
-    const extra = stored.filter((key) => !registered.includes(key));
-    missingKeys = registered.filter((key) => !stored.includes(key));
-    if (extra.length > 0) {
-      sentences.push(`Fields that are not registered: ${extra.join(", ")}.`);
-    }
-    if (missingKeys.length > 0) {
-      sentences.push(`Registered fields that are missing: ${missingKeys.join(", ")}.`);
-    }
-    keysNamed = extra.length > 0 || missingKeys.length > 0;
+  const registration = pageComponents.components[pageComponents.keyFor(section)];
+  const keyed = new Map<string, ReturnType<typeof keyFaults>>();
+  const inSection = (path: string) =>
+    path.startsWith(`${section.id}.`) ? path.slice(section.id.length + 1) : path;
+  for (const path of Object.keys(errors).map(inSection)) {
+    if (registration === undefined || section.type !== "registered") break;
+    const [head, ...segments] = path.split(".");
+    if (head !== "props") continue;
+    const faults = keyFaults(registration.fields, false, section.props, segments);
+    if (faults.sentences.length > 0) keyed.set(path, faults);
   }
-  const missingPaths = new Set(missingKeys.map((key) => `${propsKey}.${key}`));
+  // The props come first, as the props are the first place a reader looks.
+  const sentences = [...(keyed.get("props")?.sentences ?? [])];
   for (const [path, message] of Object.entries(errors)) {
-    if (keysNamed && path === propsKey) continue;
+    const place = inSection(path);
+    if (place === "props" && keyed.has(place)) continue;
+    const faults = keyed.get(place);
+    if (faults !== undefined) {
+      sentences.push(...faults.sentences.map((sentence) => `${place}: ${sentence}`));
+      continue;
+    }
     // A missing field is named above. The check's own sentence for it
     // ("Enter at least one visible character.") reads as if it were blank.
-    if (missingPaths.has(path)) continue;
-    const inSection = path.startsWith(`${section.id}.`)
-      ? path.slice(section.id.length + 1)
-      : path;
-    sentences.push(`${inSection}: ${message}`);
+    const parent = place.slice(0, place.lastIndexOf("."));
+    if (keyed.get(parent)?.missing.includes(place.slice(parent.length + 1))) continue;
+    sentences.push(`${place}: ${message}`);
   }
   return sentences.join(" ");
+}
+
+/**
+ * The keys at `segments` inside `value` that its registered `fields` do not
+ * have, and the registered keys that it does not hold. A list item may also
+ * hold its `id` when the list registers none.
+ */
+function keyFaults(
+  fields: Readonly<Record<string, PageComponentField>>,
+  allowsId: boolean,
+  value: unknown,
+  segments: ReadonlyArray<string>,
+): Readonly<{ sentences: string[]; missing: string[] }> {
+  if (segments.length > 0) {
+    const field = fields[segments[0]!];
+    const next = isRecord(value) ? value[segments[0]!] : undefined;
+    if (field?.control === "object") {
+      return keyFaults(field.fields, false, next, segments.slice(1));
+    }
+    if (field?.control === "array" && Array.isArray(next) && segments.length > 1) {
+      const item = next[Number(segments[1])];
+      return keyFaults(field.fields, hasImplicitItemId(field), item, segments.slice(2));
+    }
+    return { sentences: [], missing: [] };
+  }
+  if (!isRecord(value)) return { sentences: [], missing: [] };
+  const stored = Object.keys(value);
+  const extra = stored.filter(
+    (key) => !Object.hasOwn(fields, key) && !(allowsId && key === "id"),
+  );
+  const missing = Object.keys(fields).filter((key) => !stored.includes(key));
+  const sentences = [
+    ...(extra.length > 0 ? [`Fields that are not registered: ${extra.join(", ")}.`] : []),
+    ...(missing.length > 0 ? [`Registered fields that are missing: ${missing.join(", ")}.`] : []),
+  ];
+  return { sentences, missing };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
