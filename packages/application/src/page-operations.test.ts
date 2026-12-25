@@ -705,20 +705,22 @@ describe("restructurePage", () => {
     );
   });
 
-  it("refuses to leave a page with no sections at all", async () => {
+  // A page may have no sections (#554), so the count refusal is now for more
+  // than 12. The page holds 3 sections, and 10 more make 13.
+  it("refuses to leave a page with more than 12 sections", async () => {
     const { application, pageId } = await draftWithPage();
     const error = await refusal(() =>
       restructure(application, {
         pageId,
-        operations: [
-          { op: "remove", sectionId: `${pageId}_hero` },
-          { op: "remove", sectionId: `${pageId}_services` },
-          { op: "remove", sectionId: `${pageId}_call_to_action` },
-        ],
+        operations: Array.from({ length: 10 }, () => ({
+          op: "add" as const,
+          sectionType: "proof",
+          position: 0,
+        })),
       }),
     );
     expect(error).not.toBeInstanceOf(ContentPageOperationError);
-    expect(Object.values(error.fields).join(" ")).toContain("components");
+    expect(Object.values(error.fields)).toContain("Use at most 12 components.");
   });
 
   it("refuses to remove a section a new button on the page links to", async () => {

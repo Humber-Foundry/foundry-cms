@@ -131,6 +131,9 @@ describe("an empty home page (#554)", () => {
     const editor = mount(workspaceId, emptyHomeSite(), "en");
     await enterEditMode(editor.host);
 
+    // An edit in the field list redraws the canvas, and the canvas then
+    // checks the page's sections. So the check of the messages comes after
+    // the edit.
     await typeSiteName(editor.host, route, "A new studio");
 
     expect(messages(editor.host), "the messages on the empty page").not.toContain(countSentence);

@@ -171,11 +171,12 @@ page, and the blank layout makes an empty page. The home page has no minimum
 either.
 
 `pageCompositionContract.slot.minItems` is 0, and a page still has at most 12
-sections. Every caller of `applyPageComposition` follows: the canvas, the
-save, the MCP restructure, browser recovery and the carry. The refusal for
-too many sections reads "Use at most 12 sections on this page.". The editor
-shows it in its status line, because it names no field. The published Site
-Definition schema does not change.
+sections. So every caller of `applyPageComposition` now accepts a page with no
+sections: the canvas, the save, the MCP restructure and browser recovery.
+
+The refusal for too many sections reads "Use at most 12 sections on this
+page.". The editor shows it in its status line, because it names no field.
+The published Site Definition schema does not change.
 
 ## Alternatives considered
 

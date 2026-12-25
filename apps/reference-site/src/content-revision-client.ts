@@ -118,11 +118,11 @@ export function saveRefusalMessage(
   registry?: PageComponentRegistry,
   sent: ReadonlyArray<PageComposition> = [],
 ): string {
-  const sectionList = Object.keys(fields).find(isPageCompositionSlotId);
+  const refusedSlotId = Object.keys(fields).find(isPageCompositionSlotId);
   return (
     Object.values(fields).find(isRepeatedSectionIdSentence) ??
     (typeof fields.draft === "string" ? fields.draft : undefined) ??
-    (sectionList === undefined ? undefined : pageCompositionFailureMessage(fields[sectionList])) ??
+    (refusedSlotId === undefined ? undefined : pageCompositionFailureMessage(fields[refusedSlotId])) ??
     refusedSectionSentence(Object.keys(fields), draft, registry, sent) ??
     "Review the highlighted fields."
   );
