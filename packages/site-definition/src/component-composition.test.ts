@@ -991,7 +991,7 @@ describe("a section brought back after a saved deletion (#548)", () => {
               ...page,
               sections: page.sections.map((section) =>
                 section.type === "callToAction"
-                  ? { ...section, action: { ...section.action, href: `page:${aboutId}` } }
+                  ? { ...section, action: { ...section.action, href: `page:${aboutId}` as const } }
                   : section,
               ),
             },
