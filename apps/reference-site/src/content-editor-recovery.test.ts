@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyPageComposition,
   applySiteDefinitionEdits,
   clearTranslation,
   createDefaultPageSection,
@@ -8,6 +9,7 @@ import {
   findTranslation,
   setTranslation,
   homePage,
+  pruneTranslations,
   referenceSiteDefinition,
   createSerializedRichTextDocument,
   remapPageSectionNestedIds,
@@ -21,6 +23,7 @@ import {
 
 import {
   addRecoveryConflicts,
+  applyRecoveredFieldEdit,
   applyRecoveryEdit,
   isBlankRichTextRecoveryEdit,
   removeStaleRecoveryEdits,
@@ -47,7 +50,10 @@ import {
   type StaleRecoveryEdit,
 } from "./content-editor-recovery";
 import { installedPageComponentRegistry } from "../foundry/page-components";
-import { installedSiteDefinition } from "../foundry/site-definition";
+import {
+  installedSiteDefinition,
+  isInstalledSiteDefinition,
+} from "../foundry/site-definition";
 
 function createStorage() {
   const values = new Map<string, string>();
@@ -1950,5 +1956,92 @@ describe("the props of a registered section after a reload (#576)", () => {
       plan.destinationValues.get("section_story.props.notes.note_owner.body"),
       "the new note's text",
     ).toBe(typed);
+  });
+
+  /** The recovered parts of `edits`, written into `draft` one by one. */
+  function withRecoveredParts(
+    draft: SiteDefinition,
+    edits: ReadonlyArray<StaleRecoveryEdit>,
+  ): SiteDefinition {
+    const { orderedEdits } = planStructuralFirstRecovery(
+      draft,
+      withFieldRecordsFromStructure(draft, edits),
+    );
+    return orderedEdits.filter(isPart).reduce((current, edit) => {
+      const outcome = applyRecoveredFieldEdit(current, edit);
+      return outcome.kind === "applied" ? outcome.definition : current;
+    }, draft);
+  }
+
+  it("takes out the French text of a note the Owner removed, so the draft passes the final check", () => {
+    // Words that no other text of the site holds. A French text keeps the
+    // English it was checked against, so the French check reads both.
+    const words = { id: "note_words", body: "only this note says so", tone: "green" };
+    const wordsPath = `${notesPath}.note_words.body`;
+    const inFrench = (definition: SiteDefinition): SiteDefinition => ({
+      ...definition,
+      site: {
+        ...definition.site,
+        languages: { default: "en", available: ["en", "fr"], addressMode: "single" },
+      },
+    });
+    const start = setTranslation(
+      inFrench(withStory(story(startPhoto, [space, words]))),
+      "fr",
+      wordsPath,
+      "les mots que nous utilisons",
+      installedPageComponentRegistry,
+    );
+    // The Owner removed the note, and its French text went with it. The
+    // tab closed before the save.
+    const owner = inFrench(withStory(story(startPhoto, [space])));
+    expect(isInstalledSiteDefinition(start), "the start passes the final check").toBe(true);
+
+    const recovered = withRecoveredParts(start, draftRecoveryEdits(start, owner));
+
+    const notes = homePage(recovered).sections.find(({ id }) => id === "section_story");
+    expect(
+      (notes as unknown as { props: { notes: Note[] } }).props.notes.map(({ id }) => id),
+      "the removed note is taken out",
+    ).toEqual([space.id]);
+    expect(
+      JSON.stringify(recovered).includes("les mots que nous utilisons"),
+      "no French text of the removed note",
+    ).toBe(false);
+    expect(isInstalledSiteDefinition(recovered), "the draft passes the final check").toBe(true);
+    // The same removal made in the editor: the page's new structure, by the
+    // step the editor's canvas uses. The editor keeps the French text in its
+    // draft, and the save takes it out (ADR-0056), so the draft the save
+    // stores is compared.
+    const removed = applyPageComposition(
+      start,
+      homePage(start),
+      toPageComposition(homePage(owner)),
+      installedPageComponentRegistry,
+    );
+    expect(removed.ok, "the editor's removal is taken").toBe(true);
+    expect(recovered, "the draft a normal removal stores").toEqual(
+      pruneTranslations(
+        (removed as Extract<typeof removed, { ok: true }>).definition,
+        installedPageComponentRegistry,
+      ),
+    );
+  });
+
+  it("gives a conflict, not the sentence about an option, when the section is refused for another reason", () => {
+    // The paper is one of the field's options. The title the current page
+    // holds is empty, so the section check refuses the whole section.
+    const destination = withStory(story(startPhoto, [space], ""));
+    const paper = {
+      path: `${notesPath}.note_space.tone`,
+      value: "yellow",
+      baseValue: "green",
+      part: true,
+    } as StaleRecoveryEdit;
+
+    expect(
+      applyRecoveredFieldEdit(destination, paper).kind,
+      "a conflict for an option the site offers",
+    ).toBe("conflict");
   });
 });
