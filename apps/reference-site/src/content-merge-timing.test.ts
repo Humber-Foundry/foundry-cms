@@ -24,22 +24,32 @@ import { referenceExternalRevision } from "./test-support/content-merge-referenc
  *
  *     MERGE_TIMING=1 npx vitest run apps/reference-site/src/content-merge-timing.test.ts
  *
- * For 10 pages with 50 and 100 Undo steps, and 30 pages with 100 steps, and
- * for two histories (text edits only, and every step a web address edit),
- * it prints the median time of:
+ * The cases go from small to large: 10 pages with 10, 50 and 100 Undo steps,
+ * then 30 pages with 100 steps. Each has two histories: text edits only, and
+ * every step a web address edit. For each case it prints one row at once:
  *
- * - one merge with the walk, and with the old merge;
+ * - one merge with the walk, and with the old merge, and the walk time for
+ *   one step;
  * - `definitionsAreEqual` for every step, as `rebaseSteps` calls it;
  * - one compare of the incoming draft with the stored draft by value, page
  *   by page and section by section, by id. The walk does not do this yet;
- *   it is measured because a later pull request adds it once for each merge.
+ *   it is measured because a later pull request adds it once for each merge;
+ * - the time to build the edited state, when it is more than the walk merge.
+ *
+ * A time is measured once. When that run takes less than 1 s, two more runs
+ * are added and the row gives the median. The row gives the number of runs.
+ *
+ * The file has a budget of 60 s. Before each case, when the budget is used,
+ * the rest of the cases are printed as "not measured". Set
+ * `MERGE_TIMING_BUDGET_MS` to give a larger budget.
  *
  * The incoming draft is parsed JSON, as a revision from the server is, so it
  * shares no object with the stored draft.
  */
 
 const registry = installedPageComponentRegistry;
-const RUNS = 3;
+const ONE_RUN_IS_ENOUGH_MS = 1_000;
+const budgetMs = Number(process.env.MERGE_TIMING_BUDGET_MS ?? 60_000);
 
 function pageLike(id: string, slug: string): SitePage {
   const home = homePage(referenceSiteDefinition);
@@ -107,6 +117,19 @@ function timed(run: () => unknown): number {
   return performance.now() - started;
 }
 
+type Measured = Readonly<{ ms: number; runs: number }>;
+
+/** One run; two more and the median when the first run is under 1 s. */
+function measured(run: () => unknown): Measured {
+  const first = timed(run);
+  if (first >= ONE_RUN_IS_ENOUGH_MS) return { ms: first, runs: 1 };
+  return { ms: median([first, timed(run), timed(run)]), runs: 3 };
+}
+
+function shown({ ms, runs }: Measured, digits = 0): string {
+  return `${ms.toFixed(digits)} ms (${runs})`;
+}
+
 /** The incoming draft compared with the stored draft by value, by id. */
 function changedParts(stored: SiteDefinition, incoming: SiteDefinition): number {
   let changed = JSON.stringify(stored.site) === JSON.stringify(incoming.site) ? 0 : 1;
@@ -129,63 +152,65 @@ function changedParts(stored: SiteDefinition, incoming: SiteDefinition): number 
 const measure = process.env.MERGE_TIMING === "1";
 
 describe.skipIf(!measure)("content merge timing (a report, not a gate)", () => {
-  it("reports the median times at 50 and 100 steps", () => {
-    const rows: string[] = [];
+  it("prints one row for each case, from small to large, inside the budget", () => {
+    const started = performance.now();
     const cases = [
+      { pages: 10, steps: 10 },
       { pages: 10, steps: 50 },
       { pages: 10, steps: 100 },
       { pages: 30, steps: 100 },
-    ];
-    for (const { pages, steps } of cases) {
-      const base = siteWithPages(pages);
-      const pageIds = base.pages.slice(referenceSiteDefinition.pages.length).map(({ id }) => id);
-      for (const history of ["text", "address"] as const) {
-        const state = editedState(base, steps, history, pageIds);
-        const otherTab = updateEditableSiteField(
-          base,
-          { path: "section_hero.eyebrow", value: "From another tab" },
-          registry,
-        )!;
-        const incoming = JSON.parse(JSON.stringify(otherTab)) as SiteDefinition;
-        const action: Extract<ContentEditorAction, Readonly<{ type: "externalRevision" }>> = {
-          type: "externalRevision",
-          definition: incoming,
-          revision: 2,
-        };
-        const walk = median(
-          Array.from({ length: RUNS }, () => timed(() => contentEditorReducer(state, action))),
-        );
-        const old = median(
-          Array.from({ length: RUNS }, () => timed(() => referenceExternalRevision(state, action))),
-        );
-        const merged = contentEditorReducer(state, action);
-        expect(merged.status).not.toBe("conflict");
-        const equal = median(
-          Array.from({ length: RUNS }, () =>
-            timed(() => {
-              let previous = merged.workingDefinition;
-              for (const step of [...merged.past].reverse()) {
-                definitionsAreEqual(step, previous);
-                previous = step;
-              }
-            }),
-          ),
-        );
-        const compare = median(
-          Array.from({ length: RUNS }, () => timed(() => changedParts(base, incoming))),
-        );
-        expect(changedParts(base, incoming)).toBeGreaterThan(0);
-        rows.push(
-          `| ${pages} | ${steps} | ${history} | ${walk.toFixed(0)} ms | ${old.toFixed(0)} ms | ${equal.toFixed(1)} ms | ${compare.toFixed(1)} ms |`,
-        );
-      }
-    }
+    ].flatMap((size) => (["text", "address"] as const).map((history) => ({ ...size, history })));
     console.info(
       [
-        "| Pages | Steps | History | Merge, walk | Merge, old | definitionsAreEqual, all steps | Value compare, once |",
-        "|---|---|---|---|---|---|---|",
-        ...rows,
+        `Budget ${budgetMs} ms. The number in brackets is the number of runs.`,
+        "| Pages | Steps | History | Merge, walk | Walk, one step | Merge, old |" +
+          " definitionsAreEqual, all steps | Value compare, once | Build state |",
+        "|---|---|---|---|---|---|---|---|---|",
       ].join("\n"),
     );
-  }, 1_800_000);
+    for (const [index, { pages, steps, history }] of cases.entries()) {
+      if (performance.now() - started > budgetMs) {
+        for (const rest of cases.slice(index)) {
+          console.info(`| ${rest.pages} | ${rest.steps} | ${rest.history} | not measured |`);
+        }
+        return;
+      }
+      const base = siteWithPages(pages);
+      const pageIds = base.pages.slice(referenceSiteDefinition.pages.length).map(({ id }) => id);
+      let state = createContentEditorState({ definition: base, revision: 1 });
+      const build = timed(() => {
+        state = editedState(base, steps, history, pageIds);
+      });
+      const otherTab = updateEditableSiteField(
+        base,
+        { path: "section_hero.eyebrow", value: "From another tab" },
+        registry,
+      )!;
+      const incoming = JSON.parse(JSON.stringify(otherTab)) as SiteDefinition;
+      const action: Extract<ContentEditorAction, Readonly<{ type: "externalRevision" }>> = {
+        type: "externalRevision",
+        definition: incoming,
+        revision: 2,
+      };
+      const walk = measured(() => contentEditorReducer(state, action));
+      const old = measured(() => referenceExternalRevision(state, action));
+      const merged = contentEditorReducer(state, action);
+      expect(merged.status).not.toBe("conflict");
+      const equal = measured(() => {
+        let previous = merged.workingDefinition;
+        for (const step of [...merged.past].reverse()) {
+          definitionsAreEqual(step, previous);
+          previous = step;
+        }
+      });
+      const compare = measured(() => changedParts(base, incoming));
+      expect(changedParts(base, incoming)).toBeGreaterThan(0);
+      const buildShown = build > walk.ms ? `${build.toFixed(0)} ms` : "less than the merge";
+      console.info(
+        `| ${pages} | ${steps} | ${history} | ${shown(walk)} | ` +
+          `${(walk.ms / steps).toFixed(1)} ms | ${shown(old)} | ${shown(equal, 1)} | ` +
+          `${shown(compare, 1)} | ${buildShown} |`,
+      );
+    }
+  }, 180_000);
 });
