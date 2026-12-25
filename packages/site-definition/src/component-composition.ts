@@ -626,7 +626,7 @@ export function applyPageComposition(
         ? defaultScaffold ||
           duplicateScaffold ||
           options.newSectionsJudgedBySave === true ||
-          (original !== undefined && equalProtectedShape(original, section, registry))
+          (original !== undefined && equalProtectedShape(original, section, registry, false, false))
         : equalProtectedShape(existing, section, registry);
     if (!scaffoldAllowed) {
       const submittedProtected = protectedShape(section, registry);
