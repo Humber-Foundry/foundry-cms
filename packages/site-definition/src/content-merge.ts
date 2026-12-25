@@ -415,7 +415,7 @@ export function mergeContentStep(drafts: ContentMergeDrafts): SiteDefinition | n
     return null;
   }
   const merged = mergedDraft(drafts, structure, false);
-  return merged.owned.length > 0 ||
+  return merged.failed ||
     merged.leftOut.length > 0 ||
     breaksFinalCheck(drafts.incoming, merged.definition, [], drafts.registry)
     ? null
@@ -492,7 +492,9 @@ function mergedDraft(
   }
   if (!breaksFinalCheck(incoming, first, [], registry)) {
     const leftOut = leftOutValues(first, refusedFirst, working, registry);
-    return { definition: first, leftOut, owned: ownedParts(drafts, owned), failed: false };
+    // A section this tab owns is a conflict, even when no field is named.
+    const failed = owned.size > 0;
+    return { definition: first, leftOut, owned: ownedParts(drafts, owned), failed };
   }
   // The merged values that are not text must pass the final check too
   // (#547). A translation whose text the merge took away is taken out: it
@@ -606,18 +608,19 @@ function withLocalProps(
   const { values, lists } = table.working;
   let result = definition;
   for (const key of changed) {
-    // Only a value the Owner set brings its section back, not one the Owner took out.
-    if (table.at(key).working === undefined) continue;
     const place =
       values.get(key) ?? lists.get(key) ?? lists.get(key.slice(0, key.lastIndexOf(".")));
     const page = place && findPageById(result, place.pageId);
     if (page === undefined || page.sections.some(({ id }) => id === place!.sectionId)) continue;
     // The other tab moved the section to another page: this tab's own
     // section takes its place there, so a section id stays unique (#547).
+    // This holds also when this tab only took a value or an item out.
     if (result.pages.some(({ sections }) => sections.some(({ id }) => id === place!.sectionId))) {
       result = withOwnSection(result, drafts, place!.sectionId, owned);
       continue;
     }
+    // Only a value the Owner set brings its section back, not one the Owner took out.
+    if (table.at(key).working === undefined) continue;
     const sections = findPageById(drafts.working, place!.pageId)!.sections;
     const at = sections.findIndex(({ id }) => id === place!.sectionId);
     result = replacePage(result, {
