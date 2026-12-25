@@ -774,7 +774,8 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
         addPageToDefinition(
           definition,
           { pageId, title: `Page ${index}`, slug: `page-${index}`, startingLayout: "introduction" },
-          (value): value is SiteDefinition => passesFinalCheck(value),
+          (value): value is SiteDefinition =>
+            isSiteDefinitionWithPageComponents(value, cardsRegistry),
           cardsRegistry,
         ),
       {
@@ -846,6 +847,37 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
     };
     const merge = (working: SiteDefinition) =>
       mergeContent({ base: twoPages, working, incoming: moved, registry: storyRegistry });
+
+    // This tab added a section while its save ran, and the other tab moved
+    // it to another page. Each draft is valid, but the merged draft holds the
+    // section on both pages. A draft the save would refuse is a conflict.
+    it("names a conflict when a section this tab added is on two pages after the merge", () => {
+      const added = storyRegistry.createDefault("mergeStory", "section_added");
+      const withAdded = (pageId: string) =>
+        ({
+          ...twoPages,
+          pages: twoPages.pages.map((page) =>
+            page.id === pageId ? { ...page, sections: [...page.sections, added] } : page,
+          ),
+        }) as SiteDefinition;
+      const sent = withAdded(homePage(twoPages).id);
+      const incoming = withAdded(pageB);
+      expect(isSiteDefinitionWithPageComponents(sent, storyRegistry), "this tab's draft").toBe(
+        true,
+      );
+      expect(isSiteDefinitionWithPageComponents(incoming, storyRegistry), "the other draft").toBe(
+        true,
+      );
+      const merged = mergeContent({
+        base: twoPages,
+        sent,
+        working: sent,
+        incoming,
+        registry: storyRegistry,
+      });
+
+      expect(merged.conflicts.hasConflict, "a conflict").toBe(true);
+    });
 
     it("is valid with the story on either page", () => {
       expect(isSiteDefinitionWithPageComponents(twoPages, storyRegistry)).toBe(true);
