@@ -163,6 +163,10 @@ export function editBlogPostDefinition(
     seo: replacement.seo,
     mainImage: replacement.mainImage,
     body: replacement.body,
+    // A date left out of the replacement is removed (ADR-0077).
+    ...(replacement.publishedOn === undefined
+      ? {}
+      : { publishedOn: replacement.publishedOn }),
     ...(languages === undefined ? {} : { languages }),
     ...(translations === undefined ? {} : { translations }),
   };

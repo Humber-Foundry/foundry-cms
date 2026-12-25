@@ -1547,6 +1547,39 @@ function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSect
 }
 
 /**
+ * What needs the Owner, above the page on a phone (#550). It is outside the
+ * canvas frame, which is inert while the editor is locked, so its button can
+ * be pressed. The page in the frame moves down or up by the notice's height
+ * when it comes, goes or changes. While a canvas text has the caret, the
+ * frame scrolls by the same height, so that text stays where it is on the
+ * screen; when the line with the caret would then be above the frame's top
+ * edge, the frame scrolls back until that line is in view. With no caret on
+ * the canvas the frame does not scroll, so nothing goes out of view.
+ */
+function CanvasNotice({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current!;
+    let height = box.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const moved = box.offsetHeight - height;
+      height += moved;
+      const frame = box.parentElement?.querySelector("iframe");
+      const canvas = frame?.contentDocument;
+      const caret = canvas?.activeElement?.closest("[data-inline-edit]");
+      if (document.activeElement !== frame || !canvas || !caret) return;
+      canvas.defaultView?.scrollBy({ top: moved, behavior: "instant" });
+      const range = canvas.getSelection()?.rangeCount ? canvas.getSelection()!.getRangeAt(0) : undefined;
+      const line = range?.getClientRects()[0] ?? caret.getBoundingClientRect();
+      if (line.top < 0) canvas.defaultView?.scrollBy({ top: line.top, behavior: "instant" });
+    });
+    observer.observe(box, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} className="editor-save-notice">{children}</div>;
+}
+
+/**
  * The one place a section is added. The new section lands after the selected
  * one — or at the end when nothing is selected — and becomes the selection, so
  * its fields are immediately in front of the owner.
@@ -2493,6 +2526,44 @@ function PanelFields() {
 }
 
 /**
+ * The top of the panel sheet on a phone: Done and the notice (#550). It stays
+ * at the top of the sheet while the sheet scrolls. The sheet keeps the field
+ * with the caret below it: when the top's height changes, the sheet's scroll
+ * padding becomes the new height plus a small free space, and the field with
+ * the caret scrolls into view under it. With no field focused, the sheet does
+ * not scroll.
+ */
+// The free space under the top. A key brings the caret to the edge of the
+// scroll padding, and the caret is shorter than its line, so without this
+// space the top of the caret's line would be under the notice.
+const panelSheetTopGap = 4;
+
+function PanelSheetTop({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const top = ref.current!;
+    const panel = top.parentElement!;
+    const observer = new ResizeObserver(() => {
+      // The top is sticky only in the phone styles. Its own style says
+      // whether this is a phone, so this check follows the stylesheet's
+      // breakpoint and cannot drift from it.
+      const phone = getComputedStyle(top).position === "sticky";
+      panel.style.scrollPaddingTop = phone ? `${top.offsetHeight + panelSheetTopGap}px` : "";
+      const field = document.activeElement;
+      const isField = field instanceof HTMLElement && field.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+      if (!phone || !isField || !panel.contains(field) || top.contains(field)) return;
+      field.scrollIntoView({ block: "nearest", behavior: "instant" });
+    });
+    observer.observe(top, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      panel.style.scrollPaddingTop = "";
+    };
+  }, []);
+  return <div ref={ref} className="editor-side-top">{children}</div>;
+}
+
+/**
  * The sheet's header on a phone: a grab handle and a Done button. Done clears
  * the selection and closes the sheet, so the canvas returns to the plain site
  * and the whole screen is the page again.
@@ -2544,6 +2615,7 @@ export function VisualComponentEditor({
   conflictPaths = noMissingPaths,
   typing,
   workingDefinition,
+  notice,
 }: {
   definition: SiteDefinition;
   /**
@@ -2636,6 +2708,11 @@ export function VisualComponentEditor({
    * that "Duplicate" makes takes its texts from this draft (#506).
    */
   workingDefinition?: SiteDefinition;
+  /**
+   * What needs the Owner on a phone (#550). It is above the page while the
+   * panel sheet is closed, and under Done while the sheet is open.
+   */
+  notice?: ReactNode;
 }) {
   const textFocusRef = useRef(onTextFocus);
   textFocusRef.current = onTextFocus;
@@ -2765,8 +2842,8 @@ export function VisualComponentEditor({
     const kind = '[role="group"] button:not(:disabled)';
     const firstKind = sheetFromCanvas.current ? (menu?.querySelector<HTMLElement>(kind) ?? null) : null;
     // The menu is at the foot of the sheet, below its visible part, so the
-    // focus on the first kind scrolls the sheet to it. Done stays in its
-    // sticky bar.
+    // focus on the first kind scrolls the sheet to it. Done stays at the top
+    // of the sheet.
     if (firstKind !== null) firstKind.focus();
     else done.focus({ preventScroll: true });
   }, [panelOpen]);
@@ -2880,6 +2957,7 @@ export function VisualComponentEditor({
       aria-label="Page editor"
       data-panel-open={panelOpen ? "true" : "false"}
     >
+      <CanvasNotice>{panelOpen ? null : notice}</CanvasNotice>
       {message !== "" ? (
         <p className="editor-message" role="status" aria-live="polite">{message}</p>
       ) : null}
@@ -2946,7 +3024,10 @@ export function VisualComponentEditor({
                 className="editor-side"
                 aria-label="Page settings and selected section"
               >
-                <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                <PanelSheetTop>
+                  <PanelSheetHeader onClose={() => setPanelOpen(false)} />
+                  <div className="editor-save-notice">{notice}</div>
+                </PanelSheetTop>
                 <SelectedSectionActions
                   disabled={disabled}
                   protectedComponentIds={referencedPageComponentIds(
