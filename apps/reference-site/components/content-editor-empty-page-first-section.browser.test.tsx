@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+
+import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
+
+import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import {
+  editorStatus,
+  enterEditMode,
+  fakeRevisionsRoute,
+  fieldText,
+  mount,
+  unmountAll,
+  waitFor,
+  type FakeRevisionsRoute,
+} from "../src/test-support/page-field-harness";
+import { installedSiteDefinition } from "../foundry/site-definition";
+
+/**
+ * Issue #555 in a real browser: on an empty page in Edit mode, the canvas
+ * says that the page has no sections yet, and its "Add section" button opens
+ * the menu that adds the first section. The page is the home page of a new
+ * installation: no sections and no navigation.
+ */
+
+const emptySentence = "This page has no sections yet.";
+const panelHint = "This page has no sections yet. Add one to start.";
+const emptyCanvasLabel = "Your page. It has no sections yet.";
+const siteNamePath = `${installedSiteDefinition.site.id}.name`;
+
+function emptyHomeSite(): SiteDefinition {
+  const homeId = homePage(installedSiteDefinition).id;
+  return {
+    ...installedSiteDefinition,
+    site: { ...installedSiteDefinition.site, navigation: [] },
+    pages: installedSiteDefinition.pages.map((candidate) =>
+      candidate.id === homeId ? { ...candidate, sections: [] } : candidate,
+    ),
+  };
+}
+
+const homeSections = (route: FakeRevisionsRoute) => homePage(route.stored()).sections;
+
+function canvas(host: HTMLElement): HTMLElement {
+  const found = host.querySelector<HTMLElement>(".editor-canvas");
+  if (found === null) throw new Error("no canvas");
+  return found;
+}
+
+/** The sentence on the canvas, or `null` when the canvas does not show it. */
+function canvasSentence(host: HTMLElement): HTMLElement | null {
+  return [...canvas(host).querySelectorAll<HTMLElement>("p")].find(
+    ({ textContent }) => textContent?.trim() === emptySentence,
+  ) ?? null;
+}
+
+/** The canvas's "Add section" button, or `null`. */
+function canvasAddButton(host: HTMLElement): HTMLButtonElement | null {
+  return [...canvas(host).querySelectorAll<HTMLButtonElement>("button")].find(
+    ({ textContent }) => textContent?.trim() === "Add section",
+  ) ?? null;
+}
+
+function panelHintText(host: HTMLElement): string | undefined {
+  return host.querySelector(".section-actions-hint")?.textContent?.trim();
+}
+
+function addMenu(host: HTMLElement): HTMLDetailsElement {
+  const menu = host.querySelector<HTMLDetailsElement>(".add-section-menu");
+  if (menu === null) throw new Error("no add section menu");
+  return menu;
+}
+
+function buttonNamed(host: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.replace(/\s+/gu, " ").trim() === text,
+  );
+}
+
+/** The text of the page drawn in the canvas frame. */
+function canvasFrameText(host: HTMLElement): string {
+  return host.querySelector("iframe")?.contentDocument?.body.textContent ?? "";
+}
+
+/**
+ * Opens the editor on the empty home page in Edit mode, and waits for the
+ * canvas frame.
+ */
+async function openEmptyPage(workspaceId: string) {
+  await clearContentEditorOutbox(workspaceId);
+  const route = fakeRevisionsRoute(emptyHomeSite());
+  const editor = mount(workspaceId, emptyHomeSite(), "en");
+  await enterEditMode(editor.host);
+  await waitFor(() => editor.host.querySelector(".editor-canvas iframe") !== null, "the canvas frame");
+  return { route, editor };
+}
+
+/**
+ * Presses the canvas's "Add section", runs `whileOpen` with the menu open,
+ * picks the first kind, and waits for the save.
+ */
+async function addFirstSectionFromCanvas(
+  host: HTMLElement,
+  route: FakeRevisionsRoute,
+  whileOpen: () => void = () => undefined,
+) {
+  expect(canvasAddButton(host), "the canvas's Add section button").not.toBeNull();
+  await userEvent.click(canvasAddButton(host)!);
+  expect(addMenu(host).open, "the add section menu after the canvas button").toBe(true);
+  whileOpen();
+  await userEvent.click(addMenu(host).querySelector<HTMLButtonElement>('[role="group"] button')!);
+  await waitFor(() => homeSections(route).length === 1, "the saved first section");
+  await waitFor(() => editorStatus(host) === "saved", "the saved status after the first section");
+}
+
+afterEach(async () => {
+  try {
+    await unmountAll();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+describe("the first section of an empty page (#555)", () => {
+  it("says the page has no sections, and adds the first section from the canvas at 1440 px", async () => {
+    await page.viewport(1440, 900);
+    const { route, editor } = await openEmptyPage("workspace_555_wide");
+
+    expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
+    expect(canvas(editor.host).getAttribute("aria-label"), "the canvas label").toBe(emptyCanvasLabel);
+    expect(panelHintText(editor.host), "the panel's top line").toBe(panelHint);
+
+    await addFirstSectionFromCanvas(editor.host, route);
+
+    expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
+    expect(canvasAddButton(editor.host)).toBeNull();
+    expect(canvas(editor.host).getAttribute("aria-label")).toBe("Your page — click a section to edit it");
+    await clearContentEditorOutbox("workspace_555_wide");
+  });
+
+  it("opens the panel sheet with the menu open, and adds the first section at phone width", async () => {
+    await page.viewport(390, 844);
+    const { route, editor } = await openEmptyPage("workspace_555_phone");
+    expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
+
+    await addFirstSectionFromCanvas(editor.host, route, () => {
+      expect(
+        editor.host.querySelector('.visual-component-editor[data-panel-open="true"]'),
+        "the open panel sheet",
+      ).not.toBeNull();
+    });
+
+    expect(canvasSentence(editor.host), "the sentence after the first section").toBeNull();
+    await clearContentEditorOutbox("workspace_555_phone");
+  });
+
+  it("shows the sentence again after Undo to an empty page, and accepts the next save", async () => {
+    await page.viewport(1440, 900);
+    const { route, editor } = await openEmptyPage("workspace_555_undo");
+    expect(canvasAddButton(editor.host), "the canvas's Add section button").not.toBeNull();
+    await addFirstSectionFromCanvas(editor.host, route);
+
+    await userEvent.click(buttonNamed(editor.host, "Undo")!);
+    await waitFor(() => homeSections(route).length === 0 || route.fieldRefusals() > 0, "the save after Undo");
+
+    expect(canvasSentence(editor.host), "the sentence after Undo").not.toBeNull();
+    expect(panelHintText(editor.host)).toBe(panelHint);
+    const name = editor.host.querySelector<HTMLInputElement>(`[data-field-path="${siteNamePath}"] input`)!;
+    await userEvent.fill(name, "A new studio");
+    await waitFor(
+      () => fieldText(route.stored(), siteNamePath, "en") === "A new studio" || route.fieldRefusals() > 0,
+      "the answer to the next save",
+    );
+    expect(route.fieldRefusals(), "refused saves").toBe(0);
+    await clearContentEditorOutbox("workspace_555_undo");
+  });
+
+  it("keeps the sentence and the button out of the saved draft and the page in the canvas frame", async () => {
+    await page.viewport(1440, 900);
+    const { route, editor } = await openEmptyPage("workspace_555_not_saved");
+    expect(canvasSentence(editor.host), "the sentence on the empty canvas").not.toBeNull();
+
+    const name = editor.host.querySelector<HTMLInputElement>(`[data-field-path="${siteNamePath}"] input`)!;
+    await userEvent.fill(name, "A new studio");
+    await waitFor(() => fieldText(route.stored(), siteNamePath, "en") === "A new studio", "the saved name");
+
+    // The public page is drawn from the saved draft, as the canvas frame is.
+    expect(JSON.stringify(route.stored())).not.toContain(emptySentence);
+    expect(JSON.stringify(route.stored())).not.toContain("Add section");
+    expect(canvasFrameText(editor.host)).not.toContain(emptySentence);
+    expect(canvasFrameText(editor.host)).not.toContain("Add section");
+    await clearContentEditorOutbox("workspace_555_not_saved");
+  });
+});
