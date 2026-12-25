@@ -2725,8 +2725,9 @@ export function VisualComponentEditor({
                   const menu = panelRef.current?.querySelector<HTMLDetailsElement>(".add-section-menu");
                   if (menu === null || menu === undefined) return;
                   menu.open = true;
-                  // A keyboard user goes on from the first kind of section.
-                  // The focus also scrolls the menu into view.
+                  // On a wide screen, a keyboard user goes on from the first
+                  // kind of section, and the focus scrolls the menu into view.
+                  // On a phone, the opened sheet then puts the focus on Done.
                   menu.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
                 }}
               />
