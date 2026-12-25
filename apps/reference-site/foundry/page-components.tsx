@@ -679,15 +679,17 @@ function newItemProps(
 
 /**
  * The name of a list item as the side panel shows it: its title, else its
- * label, else its body, else the list's label. A recovery row names the
- * items of a list the same way (#576).
+ * label, else its body. With none of them, the item has no name, and the side
+ * panel shows the list's label. A recovery row names the items of a list the
+ * same way (#576).
  */
-export function listItemName(list: Readonly<{ label: string }>, item: unknown): string {
+export function listItemName(item: unknown): string | undefined {
   const { title, label, body } = (
     typeof item === "object" && item !== null ? item : {}
   ) as Record<string, unknown>;
-  const name = [title, label, body].find((candidate) => typeof candidate === "string");
-  return (name as string | undefined) ?? list.label;
+  return [title, label, body].find((candidate) => typeof candidate === "string") as
+    | string
+    | undefined;
 }
 
 export function createPuckField(field: PageComponentField): Record<string, unknown> {
@@ -717,7 +719,7 @@ export function createPuckField(field: PageComponentField): Record<string, unkno
       // its check (#506). Puck calls this for each new item, so two items
       // never share one object. The save gives the item its id.
       defaultItemProps: () => newItemProps(field.fields),
-      getItemSummary: (item: Record<string, unknown>) => listItemName(field, item),
+      getItemSummary: (item: Record<string, unknown>) => listItemName(item) ?? field.label,
     };
   }
   if (field.control === "select") {

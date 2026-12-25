@@ -2955,7 +2955,9 @@ export function ContentEditor({
               ) : (
                 <>
                   <span>
-                    This field no longer exists. Your unsaved value: {mine}
+                    This field no longer exists.
+                    {mine === null ? null : " Your unsaved value: "}
+                    {mine}
                   </span>
                   <button
                     type="button"
@@ -2963,7 +2965,7 @@ export function ContentEditor({
                     disabled={!persistence.coordinated}
                     onClick={() => resolveRecoveryConflict(edit, "latest")}
                   >
-                    I’ve copied this value
+                    {mine === null ? "OK" : "I’ve copied this value"}
                   </button>
                 </>
               )}
@@ -4040,7 +4042,8 @@ function recoveredPartValues(
   edit: StaleRecoveryEdit,
   place: ReturnType<typeof recoveredPartPlace>,
 ): [ReactNode, ReactNode] {
-  const field = place?.field;
+  if (place?.field === undefined) return [null, goneValue(edit.value)];
+  const field = place.field;
   if (field?.control === "array") {
     const idOf = (item: unknown) => (item as { id?: unknown } | null)?.id;
     const base = parsedList(edit.baseValue).map(idOf);
@@ -4048,11 +4051,11 @@ function recoveredPartValues(
       items
         .map((item) => {
           const at = base.indexOf(idOf(item));
-          const name = listItemName(field, item);
+          const name = listItemName(item) ?? field.label;
           return numbered && at >= 0 ? `${at + 1}. ${name}` : name;
         })
         .join(", ");
-    const [latest, mine] = [parsedList(place?.value), parsedList(edit.value)];
+    const [latest, mine] = [parsedList(place.value), parsedList(edit.value)];
     const same = names(latest, false) === names(mine, false);
     return [names(latest, same), names(mine, same)];
   }
@@ -4066,7 +4069,26 @@ function recoveredPartValues(
     ) : (
       (optionLabel(field, value) ?? String(value ?? ""))
     );
-  return [shown(place?.value), shown(edit.value)];
+  return [shown(place.value), shown(edit.value)];
+}
+
+/**
+ * What a row shows of a value whose field is gone, judged by the value's own
+ * form (#576): the names of a list's items, a photo, or a web address. A photo
+ * is a site path, as the image rule asks (page-component-registry.ts
+ * validateSafeImage) and as an uploaded photo is stored (seo.ts
+ * publishedMediaPath). No link starts with "/" (site-href.ts). Anything else,
+ * such as an option code, a "page:" link or an anchor, shows no value.
+ */
+function goneValue(value: string): ReactNode {
+  const names = parsedList(value).flatMap((item) => listItemName(item) ?? []);
+  if (names.length > 0) return names.join(", ");
+  if (value.startsWith("/")) {
+    return (
+      <img className="editor-conflict-photo" src={value} alt="Your photo" />
+    );
+  }
+  return /^(https?|mailto):/u.test(value) ? value : null;
 }
 
 /** A list, or the list a stored JSON text holds, else no items (#576). */
