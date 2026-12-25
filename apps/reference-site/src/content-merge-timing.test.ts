@@ -86,7 +86,7 @@ function editedState(
     const pageId = pageIds[step % pageIds.length]!;
     const edit =
       history === "text"
-        ? { path: `${pageId}_section_hero.title`, value: `Title ${step}` }
+        ? { path: `${pageId}.${pageId}_section_hero.title`, value: `Title ${step}` }
         : { path: `${pageId}.slug`, value: `address-${step}` };
     const next = contentEditorReducer(state, { type: "edit", ...edit });
     expect(next, JSON.stringify(edit)).not.toBe(state);

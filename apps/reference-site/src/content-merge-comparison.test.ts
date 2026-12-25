@@ -260,8 +260,9 @@ function generatedCases(): Readonly<{ cases: MergeCase[]; owners: number; saves:
   const pageA = "page_a";
   const pageB = "page_b";
   const heroA = `${pageA}_section_hero`;
-  const titleA = `${heroA}.title`;
-  const eyebrowA = `${heroA}.eyebrow`;
+  // A page other than home puts its page id in front of each field path.
+  const titleA = `${pageA}.${heroA}.title`;
+  const eyebrowA = `${pageA}.${heroA}.eyebrow`;
   const base = setTranslationEntry(
     setTranslation(
       siteWith(["en", "fr", "es"], [[pageA, "alpha"], [pageB, "beta"]]),
