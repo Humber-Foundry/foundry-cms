@@ -30,5 +30,7 @@ export function blogPostMetadata(
   return publicMetadata(resolveBlogPostSeo(definition, post), {
     siteName: definition.site.name,
     kind: "article",
+    // `article:published_time` needs a full date (ADR-0077).
+    publishedTime: post.publishedOn?.length === 10 ? post.publishedOn : undefined,
   });
 }

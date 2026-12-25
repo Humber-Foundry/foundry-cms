@@ -518,6 +518,11 @@ const blogPostContentSchema = {
     seo: { $ref: "#/$defs/seoMetadata" },
     mainImage: siteDefinitionSchema.$defs.blogPost.properties.mainImage,
     body: { $ref: "#/$defs/richTextDocument" },
+    publishedOn: {
+      ...siteDefinitionSchema.$defs.blogPost.properties.publishedOn,
+      description:
+        "The date shown on the post: YYYY-MM-DD, or YYYY-MM for a month and year only. Left out, the post has no date. An update that leaves it out removes the date, so send the current date again to keep it.",
+    },
     languages: languageListSchema,
   },
   required: ["slug", "title", "excerpt", "seo", "mainImage", "body"],

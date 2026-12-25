@@ -1,0 +1,27 @@
+import { blogPostDateStart } from "@humber-foundry/site-definition";
+
+/**
+ * The date shown on a post, in the words of `language`, for example
+ * "December 24, 2026" in English, or "December 2026" for a month-only date
+ * (ADR-0077). Nothing when the post has no date.
+ */
+export function BlogPostDate({
+  publishedOn,
+  language,
+}: {
+  publishedOn: string | undefined;
+  language: string;
+}) {
+  if (publishedOn === undefined) return null;
+  const words = new Intl.DateTimeFormat(language, {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "long",
+    ...(publishedOn.length === 7 ? {} : { day: "numeric" }),
+  }).format(blogPostDateStart(publishedOn));
+  return (
+    <time className="blog-post-date" dateTime={publishedOn}>
+      {words}
+    </time>
+  );
+}

@@ -967,11 +967,46 @@ function startedInLanguageNotice(
   return `This post is shown in ${name(language)} only. To show it in ${name(defaultLanguage)} too, write its ${name(defaultLanguage)} text with foundry.blog.update without "language", and give "languages": ${JSON.stringify([defaultLanguage, language]).replaceAll(",", ", ")} in the post.`;
 }
 
-function noticeOf(
-  notice: ((definition: SiteDefinition) => string | undefined) | undefined,
+/**
+ * What a blog write tells the agent about the post's date (ADR-0077): that
+ * the update removed the date the post had, or that the post has no date.
+ */
+function postDateNotice(
   definition: SiteDefinition,
-): Readonly<{ notice?: string }> {
-  const sentence = notice?.(definition);
+  postId: string,
+  removedDate: string | undefined,
+): string | undefined {
+  if (removedDate !== undefined) {
+    return `This update left out "publishedOn", so the date ${removedDate} was removed from this post. To put it back, send "publishedOn": "${removedDate}" with foundry.blog.update.`;
+  }
+  const post = definition.blog.posts.find(({ id }) => id === postId);
+  if (post === undefined || post.publishedOn !== undefined) return undefined;
+  return 'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
+}
+
+/**
+ * One sentence the result carries for the agent, built from the request, the
+ * saved revision and the record id. `readRevision` reads a stored revision,
+ * such as the one the request was written against. So a replayed request
+ * carries the same sentence. `undefined` adds nothing.
+ */
+type McpNotice = (
+  definition: SiteDefinition,
+  recordId: string,
+  readRevision: (revision: number) => Promise<SiteDefinition | null>,
+) => Promise<string | undefined> | string | undefined;
+
+async function noticeOf(
+  notice: McpNotice | undefined,
+  definition: SiteDefinition,
+  recordId: string,
+  application: ContentRevisionApplication,
+): Promise<Readonly<{ notice?: string }>> {
+  const sentence = await notice?.(
+    definition,
+    recordId,
+    async (revision) => (await application.queries.getRevision(revision))?.definition ?? null,
+  );
   return sentence === undefined ? {} : { notice: sentence };
 }
 
@@ -1028,7 +1063,7 @@ function postTranslationChanges(
   if (sharedContent(working) !== sharedContent(definition)) {
     throw new McpReadError(
       "VALIDATION_FAILED",
-      `A write in ${language} changes only ${language} text. Change the main image, the share image and the post's languages without "language".`,
+      `A write in ${language} changes only ${language} text. Change the main image, the share image, the date and the post's languages without "language".`,
       { reason: postSharedFieldInLanguageReason },
     );
   }
@@ -1454,12 +1489,7 @@ export function createMcpDraftApplication({
   }: DraftRecordMutation<Input> &
     Readonly<{
       recordKey: "pageId" | "postId" | "occurrenceId";
-      /**
-       * One sentence the result carries for the agent, built from the
-       * request and the saved revision, so a replayed request carries the
-       * same sentence. `undefined` adds nothing.
-       */
-      notice?: (definition: SiteDefinition) => string | undefined;
+      notice?: McpNotice;
       run(
         application: ContentRevisionApplication,
         command: PageMutationCommand,
@@ -1514,20 +1544,23 @@ export function createMcpDraftApplication({
             );
           }
           assertSite(replayRevision, principal.siteId);
+          const replayedId = await execution.run(() =>
+            replayedRecordId(
+              replay.workspaceId,
+              storageKey,
+              replayRevision.definition,
+            ),
+          );
           return {
             ...revisionResult(replayRevision),
-            [recordKey]: await execution.run(() =>
-              replayedRecordId(
-                replay.workspaceId,
-                storageKey,
-                replayRevision.definition,
-              ),
-            ),
+            [recordKey]: replayedId,
             replayed: true,
             previewArtifact: await execution.run(() =>
               createCanonicalPreviewArtifactHash(replayRevision),
             ),
-            ...noticeOf(notice, replayRevision.definition),
+            ...(await execution.run(() =>
+              noticeOf(notice, replayRevision.definition, replayedId, replayApplication),
+            )),
           };
         }
         const application = await execution.run(() =>
@@ -1584,7 +1617,9 @@ export function createMcpDraftApplication({
           previewArtifact: await execution.run(() =>
             createCanonicalPreviewArtifactHash(saved),
           ),
-          ...noticeOf(notice, saved.definition),
+          ...(await execution.run(() =>
+            noticeOf(notice, saved.definition, mutation.recordId, application),
+          )),
         };
       },
     });
@@ -2222,8 +2257,13 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
-        notice: (definition) =>
-          startedInLanguageNotice(definition, input.language),
+        notice: (definition, postId) =>
+          [
+            startedInLanguageNotice(definition, input.language),
+            postDateNotice(definition, postId, undefined),
+          ]
+            .filter((sentence) => sentence !== undefined)
+            .join(" ") || undefined,
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {
@@ -2295,6 +2335,16 @@ export function createMcpDraftApplication({
         input,
         context,
         recordKey: "postId",
+        // The whole post is sent, so a date left out is removed. The date
+        // the post had is in the revision the request was written against.
+        notice: async (definition, postId, readRevision) => {
+          const leftOut =
+            input.post.publishedOn === undefined &&
+            !namesOtherLanguage(definition, input.language);
+          const before = leftOut ? await readRevision(input.expectedRevision) : null;
+          const removed = before?.blog.posts.find(({ id }) => id === postId)?.publishedOn;
+          return postDateNotice(definition, postId, removed);
+        },
         refusalReason: blogPostRefusedReason,
         namedRefusal: blogRefusalFor(input.post.languages),
         async run(application, command) {

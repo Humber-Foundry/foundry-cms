@@ -55,7 +55,7 @@ function cardLoading(markup: string): Record<string, string> {
 describe("PublicBlogPostList", () => {
   it("loads the first card photo at once when the list holds the page's first photo", () => {
     const markup = renderToStaticMarkup(
-      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" />,
+      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" language="en" />,
     );
     expect(cardLoading(markup)).toEqual({ asset_post_1: "eager", asset_post_2: "lazy" });
     expect(markup.match(/sizes="100vw"/gu)).toHaveLength(2);
@@ -63,14 +63,14 @@ describe("PublicBlogPostList", () => {
 
   it("loads the first card that has a photo at once, when earlier cards have none", () => {
     const markup = renderToStaticMarkup(
-      <PublicBlogPostList posts={[withoutPhoto(1), post(2), post(3)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" />,
+      <PublicBlogPostList posts={[withoutPhoto(1), post(2), post(3)]} postHref={() => "/"} headingTag="h2" layout="fullWidth" firstPhotoLoading="eager" language="en" />,
     );
     expect(cardLoading(markup)).toEqual({ asset_post_2: "eager", asset_post_3: "lazy" });
   });
 
   it("loads every card lazily when a photo comes before the list, sized by the home grid", () => {
     const markup = renderToStaticMarkup(
-      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h3" layout="homeGrid" firstPhotoLoading="lazy" />,
+      <PublicBlogPostList posts={[post(1), post(2)]} postHref={() => "/"} headingTag="h3" layout="homeGrid" firstPhotoLoading="lazy" language="en" />,
     );
     expect(cardLoading(markup)).toEqual({ asset_post_1: "lazy", asset_post_2: "lazy" });
     expect(markup).toContain('sizes="(min-width: 544px) 50vw, 100vw"');

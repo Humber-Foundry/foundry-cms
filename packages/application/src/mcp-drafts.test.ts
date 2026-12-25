@@ -4965,8 +4965,9 @@ describe("MCP blog writes in one language", () => {
         context,
       ),
     );
+    // The post has no date, so the date notice follows (ADR-0077).
     expect(created.notice).toBe(
-      'This post is shown in French only. To show it in English too, write its English text with foundry.blog.update without "language", and give "languages": ["en", "fr"] in the post.',
+      'This post is shown in French only. To show it in English too, write its English text with foundry.blog.update without "language", and give "languages": ["en", "fr"] in the post. This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.',
     );
     const current = () =>
       fixtureValue.workspaces
@@ -5154,6 +5155,116 @@ describe("MCP blog writes in one language", () => {
     expect(stored((await current()).definition, created.postId).languages).toEqual([
       "fr",
     ]);
+  });
+
+  // The date shown on a post (#271, ADR-0077). The whole post is sent, so a
+  // date left out is removed, and the answer says so.
+  const noDateNotice =
+    'This post has no date, so its page and the blog list show none. To add one, send "publishedOn" as YYYY-MM-DD or YYYY-MM with foundry.blog.update.';
+
+  async function draftWithDatedPost(key: string) {
+    const draft = await draftWithPost(key);
+    await draft.update(1, "date", { post: { ...post, publishedOn: "2025-11-03" } });
+    return draft;
+  }
+
+  it("stores the date a create sends, and reads it back", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-blog-date-01-dated" },
+        context,
+      ),
+    );
+    const created = resultOf<{ postId: string; notice?: string }>(
+      await fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        {
+          workspaceId,
+          expectedRevision: 0,
+          idempotencyKey: "create-blog-date-01-dated",
+          post: { ...post, publishedOn: "2026-12" },
+        },
+        context,
+      ),
+    );
+    const dated = await fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent();
+    expect(stored(dated.definition, created.postId).publishedOn).toBe("2026-12");
+    expect(created.notice).toBeUndefined();
+  });
+
+  it("tells the agent when a created post has no date", async () => {
+    const fixtureValue = fixture([mcpInitialScope, mcpContentDraftScope], {
+      siteDefinition: twoLanguages,
+    });
+    const { workspaceId } = resultOf<{ workspaceId: ContentWorkspaceId }>(
+      await fixtureValue.application.openWorkspace(
+        fixtureValue.activePrincipal,
+        { expectedRevision: 0, idempotencyKey: "open-blog-date-02" },
+        context,
+      ),
+    );
+    const created = resultOf<{ postId: string; notice?: string }>(
+      await fixtureValue.application.createBlogPost(
+        fixtureValue.activePrincipal,
+        { workspaceId, expectedRevision: 0, idempotencyKey: "create-blog-date-02", post },
+        context,
+      ),
+    );
+    expect(created.notice).toBe(noDateNotice);
+    // A post created with no date stays with no date.
+    const after = await fixtureValue.workspaces.get(workspaceId)!.queries.getCurrent();
+    expect("publishedOn" in stored(after.definition, created.postId)).toBe(false);
+  });
+
+  it("names the date an update removed, and gives the same sentence on a replay", async () => {
+    const { postId, current, update } = await draftWithDatedPost("blog-date-03");
+    expect(stored(await current(), postId).publishedOn).toBe("2025-11-03");
+    const removed =
+      'This update left out "publishedOn", so the date 2025-11-03 was removed from this post. To put it back, send "publishedOn": "2025-11-03" with foundry.blog.update.';
+
+    const first = resultOf<{ notice?: string }>(await update(2, "no-date", { post }));
+    expect(first.notice).toBe(removed);
+    expect("publishedOn" in stored(await current(), postId)).toBe(false);
+    const replayed = resultOf<{ notice?: string; replayed: boolean }>(
+      await update(2, "no-date", { post }),
+    );
+    expect(replayed).toMatchObject({ replayed: true, notice: removed });
+  });
+
+  it("tells the agent when an updated post had no date and still has none", async () => {
+    const { update } = await draftWithPost("blog-date-04");
+    const updated = resultOf<{ notice?: string }>(await update(1, "no-date", { post }));
+    expect(updated.notice).toBe(noDateNotice);
+  });
+
+  it("keeps the date in a French write, and refuses a French write that changes it", async () => {
+    const { postId, current, update } = await draftWithDatedPost("blog-date-05");
+    const before = await current();
+    const refused = await update(2, "fr-date", {
+      post: { ...french, publishedOn: "2026-01-01" },
+      language: "fr",
+    }).then(
+      () => null,
+      (error: unknown) => error as { code: string; reason: string; message: string },
+    );
+    expect(refused).toMatchObject({
+      code: "VALIDATION_FAILED",
+      reason: "post_shared_field_in_language",
+    });
+    expect(refused?.message).toBe(
+      'A write in fr changes only fr text. Change the main image, the share image, the date and the post\'s languages without "language".',
+    );
+    expect(await current()).toEqual(before);
+
+    const written = resultOf<{ notice?: string }>(
+      await update(2, "fr", { post: french, language: "fr" }),
+    );
+    expect(stored(await current(), postId).publishedOn).toBe("2025-11-03");
+    expect(written.notice).toBeUndefined();
   });
 });
 

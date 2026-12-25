@@ -13,6 +13,7 @@ import { photoSizes, SitePhoto } from "./site-photo";
 import { BlogFooter, SiteHeader } from "@/foundry/site-shell";
 import type { PublicLanguageContext } from "@/src/public-language";
 
+import { BlogPostDate } from "./blog-post-date";
 import { langAttribute, languageMarkedText } from "./language-text";
 
 export function BlogPostRenderer({
@@ -100,6 +101,10 @@ export function BlogPostRenderer({
           <header>
             <p className="eyebrow">{model.eyebrow}</p>
             <h1>{languageMarkedText(markOf(`${post.id}.title`), model.title)}</h1>
+            <BlogPostDate
+              publishedOn={post.publishedOn}
+              language={language ?? definition.site.languages.default}
+            />
             <p className="blog-post-excerpt" {...langAttribute(markOf(`${post.id}.excerpt`))}>
               {model.excerpt}
             </p>
