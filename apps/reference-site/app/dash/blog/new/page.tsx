@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { blogListHref } from "@/components/blog-links";
+import { todayInTimeZone } from "@/components/blog-post-date-fields";
 import { DashboardBackLink } from "@/components/dashboard-back-link";
 import { DashboardPageHeader } from "@/components/dashboard-page-header";
 import { NewBlogPostScreen } from "@/components/new-blog-post-screen";
@@ -11,6 +12,7 @@ import {
   readWorkspaceSearchParams,
   requireAuthorizedDashboardAccess,
 } from "@/src/dashboard-page-context";
+import { loadSiteTimeZone } from "@/src/site-time-zone";
 import { siteStaticImageTiles } from "@/src/site-used-photos";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +65,7 @@ export default async function NewBlogPostPage({
           definition,
           dashboardWorkspace.contentRevision.definition,
         )}
+        today={todayInTimeZone(new Date(), await loadSiteTimeZone())}
       />
     </main>
   );

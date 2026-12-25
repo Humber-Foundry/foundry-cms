@@ -158,6 +158,7 @@ describe("the post composer in each language (#398)", () => {
           revision: revisionOf(site(["en", "fr"])),
           csrfToken: "csrf-token",
           siteImages: [],
+          today: "2026-12-25",
         }),
       );
     });

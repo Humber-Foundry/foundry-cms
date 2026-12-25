@@ -72,7 +72,9 @@ describe("the date of a post saved on the dashboard (#271)", () => {
     document.body.replaceChildren();
   });
 
-  it("is kept when the owner changes another field", async () => {
+  // Guard: the date field does not change this. A post opened with a date
+  // still saves the same date.
+  it("is kept when the owner changes another field (guard)", async () => {
     const revisions = createContentRevisionApplication({
       siteDefinition: site,
       store: createInMemoryContentRevisionStore(),

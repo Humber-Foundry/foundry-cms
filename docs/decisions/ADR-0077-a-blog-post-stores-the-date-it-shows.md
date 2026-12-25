@@ -50,13 +50,24 @@ and the year.
    update. When a post has no date after a create or an update, the answer
    says so. A write in another language keeps the date, and is refused when
    it changes it.
-8. **The date is saved in the draft, and a dashboard save keeps it.** The
-   date is part of the draft, so the Owner approves it with the rest of the
-   post. A date written when a post goes live would change the content after
-   the Owner approved it. The post screen has no date field yet. A save on
-   the post screen sends the stored date back, and the request reader checks
-   it by the same rule as the definition check, so it refuses a day that
-   does not exist. So a dashboard save does not remove a date.
+8. **The date is saved in the draft, and the post screen has a date
+   field.** The date is part of the draft, so the Owner approves it with the
+   rest of the post. A date written when a post goes live would change the
+   content after the Owner approved it. The field has Day, Month and Year,
+   and the day may stay empty. A new post starts with today's date in the
+   site time zone, and "today" is the day the new-post screen opens. A post
+   with no date is listed after every dated post, so a forgotten date would
+   put a new post at the bottom of the list.
+   The Owner can change the date or remove it. A post with no date opens
+   with empty fields, and opening it changes nothing. The date is shared by
+   every language and is changed in the default language. An impossible or
+   half-filled date is refused at the field, and the typed values stay. The
+   request reader checks the date by the same rule as the definition check.
+
+   A known result: the date does not move to the day the post goes live. A
+   post made on 25 December and published on 28 December, or scheduled for
+   a later day, shows 25 December and is listed by that date, unless the
+   Owner changed it. Issue #588 is about offering the go-live day there.
 
 ## Consequences
 
@@ -76,5 +87,6 @@ and the year.
 - **A date written when the post goes live.** It would change the content
   after the Owner approved it.
 - **`<input type="month">` for a month-only date.** It falls back to a plain
-  text box in some desktop browsers. One date input with a "Show the month
-  only" box works everywhere.
+  text box in some desktop browsers.
+- **One `<input type="date">`.** It cannot hold a month with no day, so the
+  field has three parts: Day, Month and Year.
