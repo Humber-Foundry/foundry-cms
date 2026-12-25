@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 
 import { homePage, type SiteDefinition, type SitePage } from "@humber-foundry/site-definition";
 
-import { clearContentEditorOutbox } from "../src/content-editor-outbox";
+import { clearContentEditorOutbox, writeContentEditorOutbox } from "../src/content-editor-outbox";
 import {
   editorStatus,
   enterEditMode,
@@ -33,7 +33,10 @@ import "@puckeditor/core/no-external.css";
  * - After a save that works, the notice is gone.
  * - "Saving…" and "Saved" stay in the Menu sheet.
  * - The notice takes its own room. When it comes, the canvas text with the
- *   caret stays where it is on the screen, and typing goes on in it.
+ *   caret stays where it is on the screen, and typing goes on in it. A line
+ *   with the caret at the top of the page stays in view under the notice.
+ * - A conflict that comes while the panel sheet is open closes the sheet,
+ *   so the notice and its button can be reached.
  * - The Menu dot is red for a conflict, and the closed Menu sheet casts no
  *   shadow.
  */
@@ -45,6 +48,8 @@ const staleSentence =
   "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
 // The Menu sheet's sentence for a conflict that came with another tab's save.
 const externalConflictSentence = "Text you have not saved was changed elsewhere.";
+const recoveredSentence =
+  "Unsaved browser edits were recovered, but some overlap newer values. Resolve each one before saving.";
 const failedSentence =
   "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
 const homeId = homePage(installedSiteDefinition).id;
@@ -145,6 +150,34 @@ async function editHome(workspaceId: string) {
 const menuClosed = (host: HTMLElement) =>
   waitFor(() => one(host, ".editor-controls").getBoundingClientRect().bottom <= 0, "the closed Menu sheet");
 
+/**
+ * The value `read` gives once it is the same in two frames after each other.
+ * The notice's scroll runs after layout, so one frame is not enough.
+ */
+async function settled(read: () => number): Promise<number> {
+  let last = read();
+  for (let frames = 0; frames < 60; frames += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const now = read();
+    if (now === last) return now;
+    last = now;
+  }
+  return last;
+}
+
+/** The address the next navigation goes to. The navigation itself is stopped. */
+function nextNavigation(): Promise<string> {
+  const navigation = (window as unknown as { navigation: EventTarget }).navigation;
+  return new Promise((resolve) => {
+    const listener = (event: Event) => {
+      navigation.removeEventListener("navigate", listener);
+      event.preventDefault();
+      resolve((event as Event & { destination: { url: string } }).destination.url);
+    };
+    navigation.addEventListener("navigate", listener);
+  });
+}
+
 async function openPanel(host: HTMLElement): Promise<void> {
   await userEvent.click(one(host, ".editor-mobile-menu"));
   await waitFor(() => onScreen(one(host, ".editor-menu-page-options")), "Page options on screen");
@@ -220,6 +253,11 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     answerNextSave(refusal);
     await typeOnCanvas(host, "section_hero.title", "A refused save");
     await waitFor(() => one(host, ".editor-notes-immersive").textContent?.includes(refusedSentence) === true, "the refusal");
+    // Typing on the hero selected it. Done clears the selection, so the
+    // panel opens at the page fields.
+    await openPanel(host);
+    await userEvent.click(one(host, ".editor-side-done"));
+    await waitFor(() => !onScreen(one(host, ".editor-side-done")), "the closed panel sheet");
     await openPanel(host);
     await userEvent.click(one(pageGroup(host), ".editor-group-toggle"));
     await waitFor(() => inField(host, homeTitle, "input") !== null, "the page title field");
@@ -291,6 +329,100 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     // save, so its answer is late and only ends "saving" (#456).
     route.refuseNextWithConflict();
     route.release();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("closes the panel sheet for a conflict from another tab, and shows the conflict with a Reload latest that a click reaches", async () => {
+    const workspaceId = "workspace_phone_notice_conflict_panel_open";
+    const { host, route, editor } = await editHome(workspaceId);
+    route.holdAnswers();
+    await typeOnCanvas(host, "section_hero.title", "The Owner's title");
+    await waitFor(() => route.bodies().length > 0, "the held save");
+    await openPanel(host);
+    await menuClosed(host);
+
+    // Another tab saves the same text while the panel sheet is open.
+    const elsewhere = withFieldText(route.stored(), "section_hero.title", "en", "Another tab's title");
+    editor.receive(elsewhere, route.saveElsewhere(elsewhere));
+    await waitFor(() => editorStatus(host) === "conflict", "the conflict");
+    // The sheet slides down for 0.2 s when it closes.
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+
+    expect(getComputedStyle(one(host, ".editor-stage .editor-side")).visibility, "the sheet is closed").toBe("hidden");
+    expect(seen(host, externalConflictSentence), "the sentence is on screen").toBeDefined();
+    const reload = seenButton(host, "Reload latest");
+    expect(reload, "Reload latest is on screen").toBeDefined();
+    await waitFor(() => !reload!.disabled, "Reload latest ready");
+    const navigated = nextNavigation();
+    await userEvent.click(reload!);
+    expect(new URL(await navigated).searchParams.get("recovery"), "the click reached Reload latest").not.toBeNull();
+
+    route.refuseNextWithConflict();
+    route.release();
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("keeps the line with the caret in view under the notice when the caret is in the title at the top of the page", async () => {
+    const workspaceId = "workspace_phone_notice_caret_top";
+    const { host } = await editHome(workspaceId);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let reached = false;
+    answerNextSave(() => {
+      reached = true;
+      return answered.then(refusal);
+    });
+    await typeOnCanvas(host, "section_hero.title", "A refused title");
+    await waitFor(() => reached, "the held save");
+
+    // The Owner goes on typing in the title.
+    const frame = one<HTMLIFrameElement>(host, ".editor-canvas iframe");
+    const title = canvasText(host, "section_hero.title");
+    title.focus();
+    const selection = canvasOf(host).getSelection()!;
+    selection.selectAllChildren(title);
+    selection.collapseToEnd();
+    answer();
+    await waitFor(() => seen(host, refusedSentence) !== undefined, "the notice above the page");
+    const caretTop = () =>
+      frame.getBoundingClientRect().top +
+      (selection.getRangeAt(0).getClientRects()[0] ?? title.getBoundingClientRect()).top;
+    const top = await settled(caretTop);
+
+    const notice = seen(host, refusedSentence)!.closest(".editor-save-notice")!.getBoundingClientRect();
+    expect(top, "the line with the caret is in view under the notice").toBeGreaterThanOrEqual(notice.bottom);
+    expect(canvasOf(host).activeElement).toBe(title);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows recovered edits that overlap newer values while Menu is closed", async () => {
+    const workspaceId = "workspace_phone_notice_recovered";
+    await clearContentEditorOutbox(workspaceId);
+    const home = homePage(installedSiteDefinition);
+    // Another tab saved a different page name, so the recovered page name
+    // overlaps a newer value.
+    const start: SiteDefinition = {
+      ...installedSiteDefinition,
+      pages: installedSiteDefinition.pages.map((candidate) =>
+        candidate.id === home.id ? { ...candidate, title: "A page name saved in another tab" } : candidate,
+      ),
+    };
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [{ path: homeTitle, baseValue: home.title, value: "The owner's page name" }],
+    });
+    fakeRevisionsRoute(start);
+    const { host } = mount(workspaceId, start, "en", homeId, 3);
+    await waitFor(
+      () => one(host, ".editor-notes-immersive").textContent?.includes(recoveredSentence) === true,
+      "the recovery message",
+    );
+    expect(one(host, ".editor-controls").getBoundingClientRect().bottom).toBeLessThanOrEqual(0);
+
+    expect(seen(host, recoveredSentence), "the sentence is on screen").toBeDefined();
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -407,8 +539,8 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
 
     answer();
     await waitFor(() => seen(host, refusedSentence) !== undefined, "the notice above the page");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(Math.abs(screenTop() - before), "the text's move on the screen").toBeLessThanOrEqual(2);
+    const after = await settled(screenTop);
+    expect(Math.abs(after - before), "the text's move on the screen").toBeLessThanOrEqual(2);
 
     const was = text.textContent ?? "";
     await userEvent.keyboard("ok");

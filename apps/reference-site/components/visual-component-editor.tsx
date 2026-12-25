@@ -1526,14 +1526,13 @@ function SectionLanguageFrame({
  * the public page. They go away with the first section, and come back after
  * an Undo to an empty page.
  */
-function EditorCanvas({ disabled, onAddSection, notice }: { disabled: boolean; onAddSection(): void; notice?: ReactNode }) {
+function EditorCanvas({ disabled, onAddSection }: { disabled: boolean; onAddSection(): void }) {
   const empty = useVisualPuck((state) => state.appState.data.content.length === 0);
   return (
     <div
       className="editor-canvas"
       aria-label={empty ? "Your page. It has no sections yet." : "Your page — click a section to edit it"}
     >
-      <CanvasNotice>{notice}</CanvasNotice>
       {empty ? (
         <div className="editor-empty-page">
           <p>This page has no sections yet.</p>
@@ -1548,10 +1547,14 @@ function EditorCanvas({ disabled, onAddSection, notice }: { disabled: boolean; o
 }
 
 /**
- * What needs the Owner, above the page on a phone (#550). The page in the
- * frame moves down or up by the notice's height when it comes, goes or
- * changes. The frame scrolls by the same height, so the text the Owner
- * types in stays where it is on the screen.
+ * What needs the Owner, above the page on a phone (#550). It is outside the
+ * canvas frame, which is inert while the editor is locked, so its button can
+ * be pressed. The page in the frame moves down or up by the notice's height
+ * when it comes, goes or changes. While a canvas text has the caret, the
+ * frame scrolls by the same height, so that text stays where it is on the
+ * screen; when the line with the caret would then be above the frame's top
+ * edge, the frame scrolls back until that line is in view. With no caret on
+ * the canvas the frame does not scroll, so nothing goes out of view.
  */
 function CanvasNotice({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1561,7 +1564,14 @@ function CanvasNotice({ children }: { children?: ReactNode }) {
     const observer = new ResizeObserver(() => {
       const moved = box.offsetHeight - height;
       height += moved;
-      box.parentElement?.querySelector("iframe")?.contentWindow?.scrollBy({ top: moved, behavior: "instant" });
+      const frame = box.parentElement?.querySelector("iframe");
+      const canvas = frame?.contentDocument;
+      const caret = canvas?.activeElement?.closest("[data-inline-edit]");
+      if (document.activeElement !== frame || !canvas || !caret) return;
+      canvas.defaultView?.scrollBy({ top: moved, behavior: "instant" });
+      const range = canvas.getSelection()?.rangeCount ? canvas.getSelection()!.getRangeAt(0) : undefined;
+      const line = range?.getClientRects()[0] ?? caret.getBoundingClientRect();
+      if (line.top < 0) canvas.defaultView?.scrollBy({ top: line.top, behavior: "instant" });
     });
     observer.observe(box, { box: "border-box" });
     return () => observer.disconnect();
@@ -2909,6 +2919,7 @@ export function VisualComponentEditor({
       aria-label="Page editor"
       data-panel-open={panelOpen ? "true" : "false"}
     >
+      <CanvasNotice>{panelOpen ? null : notice}</CanvasNotice>
       {message !== "" ? (
         <p className="editor-message" role="status" aria-live="polite">{message}</p>
       ) : null}
@@ -2950,7 +2961,6 @@ export function VisualComponentEditor({
             <div className="editor-workbench">
               <EditorCanvas
                 disabled={disabled}
-                notice={panelOpen ? null : notice}
                 onAddSection={() => {
                   // On a phone the menu is in the panel sheet, so the sheet
                   // opens first, at the menu. Elsewhere the panel is docked.

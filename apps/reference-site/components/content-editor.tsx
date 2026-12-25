@@ -898,7 +898,11 @@ export function ContentEditor({
     setHighlight(undefined);
   }, [language, selectedPage.id]);
   useEffect(() => {
-    if (recoveryOpen) setHighlight(undefined);
+    if (!recoveryOpen) return;
+    setHighlight(undefined);
+    // The locked canvas frame is inert, Done with it, so the phone panel
+    // sheet closes, and the notice above the page shows its button (#550).
+    setEditorPanelOpen(false);
   }, [recoveryOpen]);
 
   useEffect(() => {
@@ -2785,9 +2789,10 @@ export function ContentEditor({
   const staleNote =
     "This draft was made against an older version of the site. Start a fresh workspace to keep editing; these edits stay preserved.";
   // The Owner must act: a save the message says was refused or failed, or a
-  // conflict or a stale draft, also one that came with another tab's save
-  // and has no message of its own (#550).
-  const ownerMustAct = shownMessage.needsOwner || state.status === "conflict" || state.status === "stale";
+  // locked editor (a conflict, also one that came with another tab's save
+  // and has no message of its own, a stale draft, or recovered edits that
+  // overlap newer values) (#550).
+  const ownerMustAct = shownMessage.needsOwner || recoveryOpen;
   // On a phone the Menu sheet is closed most of the time. So what needs the
   // Owner is also on the screen, with its button: above the page, in the
   // panel sheet, or first in Browse (#550). Its sentence is the message, or

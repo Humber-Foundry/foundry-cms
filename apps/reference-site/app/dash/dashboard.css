@@ -3130,7 +3130,7 @@ button.check-translation-mark[aria-expanded="true"] {
 /* The sentence and the button on an empty page (#555), above the page. In
  * the editor stage the page has a fixed height, so it gives up the room the
  * sentence takes. */
-.editor-canvas:has(> .editor-empty-page, > .editor-save-notice:not(:empty)) {
+.editor-canvas:has(> .editor-empty-page) {
   display: flex;
   flex-direction: column;
 }
@@ -4077,11 +4077,11 @@ button.check-translation-mark[aria-expanded="true"] {
    * least 2.5rem high, so it ends at about 3.1rem. 3.75rem leaves a gap below
    * it. */
   .editor-empty-page,
-  .editor-canvas > .editor-save-notice {
+  .visual-component-editor > .editor-save-notice {
     padding-top: 3.75rem;
   }
 
-  .editor-save-notice:not(:empty) + .editor-empty-page {
+  .visual-component-editor:has(> .editor-save-notice:not(:empty)) .editor-empty-page {
     padding-top: 1rem;
   }
 
