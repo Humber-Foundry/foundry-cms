@@ -2,12 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import {
+  addPageToDefinition,
   findTranslation,
   homePage,
+  isSiteDefinitionWithPageComponents,
+  mintedPageId,
   setTranslation,
   setTranslationEntry,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
+
+import "../app/globals.css";
+import "../app/dash/dashboard.css";
+import "@puckeditor/core/no-external.css";
 
 import {
   clearContentEditorOutbox,
@@ -324,6 +331,273 @@ describe("a section brought back by Undo, after a reload (#548)", () => {
     expect(conflict(), "the conflict after 'Use my value'").toBeUndefined();
     await waitFor(() => heroOf(route.stored()) !== undefined, "the hero stored again");
     expect(heroOf(route.stored())).toEqual(heroOf(installedSiteDefinition));
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+/** The address the next navigation goes to. The navigation itself is stopped. */
+function nextNavigation(): Promise<string> {
+  const navigation = (window as unknown as { navigation: EventTarget }).navigation;
+  return new Promise((resolve) => {
+    const listener = (event: Event) => {
+      navigation.removeEventListener("navigate", listener);
+      event.preventDefault();
+      resolve((event as Event & { destination: { url: string } }).destination.url);
+    };
+    navigation.addEventListener("navigate", listener);
+  });
+}
+
+/** Whether the Owner can see `element`: inside the window, and not under another element. */
+function onScreen(element: Element): boolean {
+  const box = element.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) return false;
+  if (box.bottom <= 0 || box.top >= window.innerHeight) return false;
+  if (box.right <= 0 || box.left >= window.innerWidth) return false;
+  const top = document.elementFromPoint(
+    Math.min(Math.max(box.left + box.width / 2, 0), window.innerWidth - 1),
+    Math.min(Math.max(box.top + box.height / 2, 0), window.innerHeight - 1),
+  );
+  return top !== null && (element === top || element.contains(top));
+}
+
+// #543: the hero's button links to page P. This tab deletes the hero, the
+// deletion is saved, and Undo brings the hero back. Before that save is
+// answered, another tab removes page P. Each draft is valid, but the merged
+// draft fails the final check, so the merge is a conflict with no field
+// named. The note names the page whose sections this tab changed.
+describe("a merge whose draft fails the final check names the page (#543)", () => {
+  const pageP = mintedPageId("e".repeat(20));
+  const longTitle =
+    "Home, with a page title long enough to wrap onto several lines on a phone screen";
+  const start = (() => {
+    const withP = addPageToDefinition(
+      installedSiteDefinition,
+      { pageId: pageP, title: "Page P", slug: "page-p", startingLayout: "introduction" },
+      (value): value is SiteDefinition => isSiteDefinitionWithPageComponents(value, registry),
+      registry,
+    );
+    return {
+      ...withP,
+      pages: withP.pages.map((page) =>
+        page.id !== homePage(withP).id
+          ? page
+          : {
+              ...page,
+              title: longTitle,
+              sections: page.sections.map((section) =>
+                section.id === heroId && section.type === "hero"
+                  ? {
+                      ...section,
+                      primaryAction: { ...section.primaryAction, href: `page:${pageP}` },
+                    }
+                  : section,
+              ),
+            },
+      ),
+    } as SiteDefinition;
+  })();
+  const note = `Something you have not saved was changed elsewhere. It is about the sections on the page \u201c${longTitle}\u201d.`;
+
+  /**
+   * Deletes the hero, saves, and presses Undo. The save after Undo is held.
+   * Then the other tab's save without page P reaches this tab.
+   */
+  async function conflictAfterUndo(workspaceId: string) {
+    await clearContentEditorOutbox(workspaceId);
+    const route = fakeRevisionsRoute(start);
+    const editor = mount(workspaceId, start, "en");
+    await deleteHeroAndWaitForSave(editor.host, route);
+    const sentBefore = route.bodies().length;
+    route.holdAnswers();
+    await userEvent.click(buttonNamed(editor.host, "Undo")!);
+    await waitFor(() => route.bodies().length > sentBefore, "the held save after Undo");
+    const stored = route.stored();
+    const withoutP = {
+      ...stored,
+      pages: stored.pages.filter(({ id }) => id !== pageP),
+    } as SiteDefinition;
+    editor.receive(withoutP, route.saveElsewhere(withoutP));
+    await waitFor(() => editorStatus(editor.host) === "conflict", "the conflict");
+    return { route, editor, withoutP };
+  }
+
+  it("has drafts that pass the final check in each tab, and a merged draft that fails it", () => {
+    const withoutP = { ...start, pages: start.pages.filter(({ id }) => id !== pageP) };
+    const withoutHero = {
+      ...start,
+      pages: start.pages.map((page) =>
+        page.id === homePage(start).id
+          ? { ...page, sections: page.sections.filter(({ id }) => id !== heroId) }
+          : page,
+      ),
+    };
+    expect(isSiteDefinitionWithPageComponents(start, registry), "this tab's draft").toBe(true);
+    expect(
+      isSiteDefinitionWithPageComponents(withoutHero, registry),
+      "the stored draft without the hero",
+    ).toBe(true);
+    expect(
+      isSiteDefinitionWithPageComponents(
+        { ...withoutHero, pages: withoutHero.pages.filter(({ id }) => id !== pageP) },
+        registry,
+      ),
+      "the other tab's draft",
+    ).toBe(true);
+    expect(isSiteDefinitionWithPageComponents(withoutP, registry), "the merged draft").toBe(false);
+  });
+
+  it("names the page in the note, and on a phone the note is on screen and fits", async () => {
+    const { route, editor } = await conflictAfterUndo("workspace_543_note");
+
+    expect(
+      editor.host.querySelector(".editor-publication-note")?.textContent,
+      "the note names the page",
+    ).toBe(note);
+
+    await page.viewport(375, 800);
+    const shown = () =>
+      [...editor.host.querySelectorAll<HTMLElement>("p")].find(
+        (paragraph) => paragraph.textContent === note && onScreen(paragraph),
+      );
+    await waitFor(() => shown() !== undefined, "the note on screen at 375 px");
+    expect(shown()!.getBoundingClientRect().right, "the note fits the width").toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    expect(
+      document.documentElement.scrollWidth,
+      "no sideways scroll",
+    ).toBeLessThanOrEqual(window.innerWidth);
+    route.release();
+  });
+
+  it("keeps this tab's sections as a row after 'Reload latest', refuses 'Use my value', and saves after 'Keep latest'", async () => {
+    const workspaceId = "workspace_543_reload";
+    const { route, editor, withoutP } = await conflictAfterUndo(workspaceId);
+    await waitFor(
+      () => buttonNamed(editor.host, "Reload latest")?.disabled === false,
+      "the 'Reload latest' control",
+    );
+    const reloaded = nextNavigation();
+    await userEvent.click(buttonNamed(editor.host, "Reload latest")!);
+    const address = new URL(await reloaded);
+    const id = address.searchParams.get("recovery");
+    const sourceWorkspaceId = address.searchParams.get("recoverFrom");
+    expect(id, "the reload names a recovery record").not.toBeNull();
+    editor.unmount();
+    route.release();
+    await waitForSavesInFlight();
+
+    const refusedBefore = route.fieldRefusals();
+    const second = mount(workspaceId, withoutP, "en", undefined, route.revision(), {
+      id: id!,
+      sourceWorkspaceId: sourceWorkspaceId!,
+    });
+    const row = () =>
+      [...second.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (candidate) => candidate.querySelector("code")?.textContent === "slot_home_sections",
+      );
+    const heroShown = () =>
+      second.host.querySelector(`[data-puck-component="${heroId}"], #${heroId}`) !== null;
+    // The recovery has ended when it shows a row or a message.
+    await waitFor(
+      () =>
+        row() !== undefined ||
+        [...second.host.querySelectorAll(".editor-message")].some(({ textContent }) => textContent),
+      "the end of the recovery",
+    );
+    expect(
+      row()?.textContent ?? `no row; the messages: ${messages(second.host)}`,
+      "this tab's home page sections are a row in the recovery notice, with the hero",
+    ).toContain(heroId);
+    expect(heroShown(), "the hero is not in the draft").toBe(false);
+    expect(route.fieldRefusals(), "no save is refused").toBe(refusedBefore);
+
+    // The structure still does not fit, so "Use my value" says so and keeps the row.
+    await waitFor(() => buttonNamed(row()!, "Use my value")?.disabled === false, "'Use my value'");
+    await userEvent.click(buttonNamed(row()!, "Use my value")!);
+    expect(messages(second.host), "the message after 'Use my value'").toContain(
+      "That structural recovery no longer fits the current Site Definition.",
+    );
+    expect(row(), "the row after 'Use my value'").toBeDefined();
+    expect(heroShown(), "the hero is still not in the draft").toBe(false);
+
+    // After "Keep latest", another edit is saved.
+    await userEvent.click(buttonNamed(row()!, "Keep latest")!);
+    await waitFor(() => row() === undefined, "the row gone after 'Keep latest'");
+    await enterEditMode(second.host);
+    const typed = await typeInNavigationLabel(second.host);
+    await waitFor(
+      () => fieldText(route.stored(), otherNavLabel, "en") === typed,
+      "the navigation label saved after 'Keep latest'",
+    );
+    expect(route.fieldRefusals(), "no save is refused after 'Keep latest'").toBe(refusedBefore);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
+
+// #543: the Owner deletes the hero, which has French text, and the tab
+// closes before the save is stored. After the reload, browser recovery
+// brings the deletion back. The hero's French entries leave with the save,
+// so the recovered deletion is no conflict.
+describe("a recovered deletion of a section with French text (#543)", () => {
+  /** Waits until browser recovery storage holds the page without the hero. */
+  async function waitForRecordWithoutHero(workspaceId: string): Promise<void> {
+    const end = performance.now() + 5_000;
+    while (performance.now() < end) {
+      const record = await readContentEditorOutbox(workspaceId);
+      const edits = record === null ? [] : outboxRecordEdits(record);
+      if (
+        edits.some(({ path, value }) => path === "slot_home_sections" && !value.includes(heroId))
+      ) {
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    throw new Error("timed out waiting for the deletion in browser recovery storage");
+  }
+
+  it("keeps the section deleted after a reload, with no row, and stores the next save", async () => {
+    const workspaceId = "workspace_543_french_deletion";
+    await clearContentEditorOutbox(workspaceId);
+    const start = frenchSite();
+    const route = fakeRevisionsRoute(start);
+    const first = mount(workspaceId, start, "en");
+    await enterEditMode(first.host);
+    // The save of the deletion does not land, so the deletion stays only in
+    // browser recovery storage. Then the tab closes.
+    route.refuseNextWithConflict();
+    const sentBefore = route.bodies().length;
+    await removeHero(first.host);
+    await waitFor(() => route.bodies().length > sentBefore, "the save of the deletion");
+    await waitForRecordWithoutHero(workspaceId);
+    first.unmount();
+    await waitForSavesInFlight();
+    expect(heroOf(route.stored()), "the hero is still stored").toBeDefined();
+    const refusedBefore = route.fieldRefusals();
+
+    const second = mount(workspaceId, route.stored(), "en", undefined, route.revision());
+    const row = () =>
+      [...second.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
+        (candidate) => candidate.querySelector("code")?.textContent === "slot_home_sections",
+      );
+    // The recovery has ended when it shows a row or a message.
+    await waitFor(
+      () =>
+        row() !== undefined ||
+        [...second.host.querySelectorAll(".editor-message")].some(({ textContent }) => textContent),
+      "the end of the recovery",
+    );
+    expect(
+      row()?.textContent,
+      "no row for the Owner's own deletion; the messages: " + messages(second.host),
+    ).toBeUndefined();
+    await waitFor(() => heroOf(route.stored()) === undefined, "the deletion stored");
+    expect(route.fieldRefusals(), "no save is refused").toBe(refusedBefore);
+    expect(
+      findTranslation(route.stored(), "fr", heroTitle, registry),
+      "the hero's French left with it",
+    ).toBeUndefined();
     await clearContentEditorOutbox(workspaceId);
   });
 });

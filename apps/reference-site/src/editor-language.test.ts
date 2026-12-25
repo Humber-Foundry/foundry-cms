@@ -16,9 +16,11 @@ import {
   pageTranslationTexts,
   homePage,
   listTranslatableSiteFields,
+  pageCompositionSlotId,
   referenceSiteDefinition,
   setTranslation,
   type SiteDefinition,
+  type SitePage,
 } from "@humber-foundry/site-definition";
 
 import { installedPageComponentRegistry } from "../foundry/page-components";
@@ -256,6 +258,48 @@ describe("the note a conflict shows (#299)", () => {
 
   it("says something changed elsewhere for a conflict with no field named", () => {
     expect(conflictNote({})).toBe("Something you have not saved was changed elsewhere.");
+  });
+});
+
+// #543: a page structure conflict is keyed by the page's slot id. The note
+// names the page by its title, so the Owner knows which page it is about.
+describe("the note for a page structure conflict (#543)", () => {
+  const definition = withSecondPage();
+  const [home, second] = definition.pages as [SitePage, SitePage];
+  const structure = "The page structure changed elsewhere.";
+
+  it("names the page whose sections changed", () => {
+    expect(conflictNote({ [pageCompositionSlotId(home)]: structure }, definition.pages)).toBe(
+      `Something you have not saved was changed elsewhere. It is about the sections on the page “${home.title}”.`,
+    );
+  });
+
+  it("names two pages as a list", () => {
+    expect(
+      conflictNote(
+        {
+          [pageCompositionSlotId(home)]: structure,
+          [pageCompositionSlotId(second)]: structure,
+        },
+        definition.pages,
+      ),
+    ).toBe(
+      `Something you have not saved was changed elsewhere. It is about the sections on the pages “${home.title}” and “${second.title}”.`,
+    );
+  });
+
+  it("names the language first, and then the page", () => {
+    expect(
+      conflictNote(
+        {
+          '["fr","section_proof.quote"]': "French conflict",
+          [pageCompositionSlotId(second)]: structure,
+        },
+        definition.pages,
+      ),
+    ).toBe(
+      `Something you have not saved was changed elsewhere. Some of it is in French. It is about the sections on the page “${second.title}”.`,
+    );
   });
 });
 

@@ -944,3 +944,108 @@ describe("the merge walk when merged lists fail the final check, more cases (#54
     });
   });
 });
+
+// #543: this tab brought back a section with Undo, and its button links to
+// a page that the other tab removed while the Undo was not saved. Each
+// draft is valid, but the merged draft fails the final check. The walk
+// names this tab's restructured page, so the Owner can see which page.
+describe("the merge walk when the merged draft fails the final check (#543)", () => {
+  const pageP = mintedPageId("e".repeat(20));
+  const isFoundationSite = (value: unknown): value is SiteDefinition =>
+    isSiteDefinitionWithPageComponents(value, registry);
+  const site = addPageToDefinition(
+    referenceSiteDefinition,
+    { pageId: pageP, title: "Page P", slug: "page-p", startingLayout: "introduction" },
+    isFoundationSite,
+    registry,
+  );
+  const homeId = homePage(site).id;
+  type Hero = Extract<SiteDefinition["pages"][number]["sections"][number], { type: "hero" }>;
+  const hero = homePage(site).sections.find(
+    (section): section is Hero => section.type === "hero",
+  )!;
+  // This tab's Undo: a copy of the hero, with its own ids, whose button
+  // links to page P.
+  const linked = {
+    ...structuredClone(hero),
+    id: "section_hero_linked",
+    primaryAction: {
+      ...hero.primaryAction,
+      id: "section_hero_linked_primary",
+      href: `page:${pageP}`,
+    },
+    secondaryAction: { ...hero.secondaryAction, id: "section_hero_linked_secondary" },
+  } as Hero;
+  const withLinked = {
+    ...site,
+    pages: site.pages.map((page) =>
+      page.id === homeId ? { ...page, sections: [...page.sections, linked] } : page,
+    ),
+  } as SiteDefinition;
+  const withoutP = {
+    ...site,
+    pages: site.pages.filter(({ id }) => id !== pageP),
+  } as SiteDefinition;
+  const merge = (working: SiteDefinition, incoming: SiteDefinition) =>
+    mergeContent({ base: site, working, incoming, registry });
+
+  it("has a stored draft and a draft in each tab that pass the final check", () => {
+    expect(isFoundationSite(site), "the stored draft").toBe(true);
+    expect(isFoundationSite(withLinked), "this tab's draft").toBe(true);
+    expect(isFoundationSite(withoutP), "the other tab's draft").toBe(true);
+  });
+
+  it("names this tab's restructured page when the merged draft fails the final check", () => {
+    const merged = merge(withLinked, withoutP);
+
+    expect(merged.conflicts.hasConflict, "a conflict").toBe(true);
+    expect(merged.conflicts.fields, "no field is named").toEqual([]);
+    expect(
+      merged.conflicts.pages.map(({ id }) => id),
+      "this tab's restructured page is named",
+    ).toEqual([homeId]);
+  });
+
+  it("names no page when a field conflict names the conflict already", () => {
+    const merged = merge(
+      withText(withLinked, title, "Owner title"),
+      withText(withoutP, title, "Other title"),
+    );
+
+    expect(isFoundationSite(merged.definition), "the merged draft fails the final check").toBe(
+      false,
+    );
+    expect(merged.conflicts.fields, "the field conflict").toEqual([title]);
+    expect(merged.conflicts.pages, "no page is named").toEqual([]);
+  });
+
+  it("names no page when the other tab removes a page that no local section links to", () => {
+    // This tab also changes the home page's sections: it adds a copy of the
+    // hero that keeps the hero's own link.
+    const unlinked = {
+      ...linked,
+      primaryAction: { ...linked.primaryAction, href: hero.primaryAction.href },
+    } as Hero;
+    const working = withText(
+      {
+        ...site,
+        pages: site.pages.map((page) =>
+          page.id === homeId ? { ...page, sections: [...page.sections, unlinked] } : page,
+        ),
+      } as SiteDefinition,
+      title,
+      "Owner title",
+    );
+    const merged = merge(working, withoutP);
+
+    expect(merged.conflicts.hasConflict, "no conflict").toBe(false);
+    expect(
+      homePage(merged.definition).sections.some(({ id }) => id === unlinked.id),
+      "this tab's added section is kept",
+    ).toBe(true);
+    expect(merged.conflicts.pages, "no page is named").toEqual([]);
+    expect(isFoundationSite(merged.definition), "the merged draft passes the final check").toBe(
+      true,
+    );
+  });
+});

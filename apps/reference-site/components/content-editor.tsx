@@ -2502,7 +2502,7 @@ export function ContentEditor({
   // left to right follows the order the work happens.
   const publicationNote =
     state.status === "conflict"
-      ? conflictNote(state.errors)
+      ? conflictNote(state.errors, state.workingDefinition.pages)
       : state.status !== "saved"
       ? ""
       : publication !== null

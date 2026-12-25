@@ -393,7 +393,14 @@ export function mergeContent(drafts: ContentMergeDrafts): ContentMerge {
   const { owned, failed, ...merged } = mergedDraft(drafts, structure, pages.length > 0);
   const fields = [...new Set([...conflicts.fields, ...owned])].sort();
   const hasConflict = conflicts.hasConflict || failed;
-  return { conflicts: { ...conflicts, fields, hasConflict }, ...merged };
+  // A merged draft that fails the final check, with no conflict named, names
+  // each page whose sections this tab changed, so the Owner knows which page
+  // it is about (#543). With two such pages, one of them may not be the cause.
+  const unnamed = failed && pages.length + fields.length + conflicts.translations.length === 0;
+  const named = unnamed
+    ? drafts.working.pages.filter(({ id }) => changedHere(structure.at(id)))
+    : conflicts.pages;
+  return { conflicts: { ...conflicts, pages: named, fields, hasConflict }, ...merged };
 }
 
 /**

@@ -300,6 +300,8 @@ export function mount(
   language: Language,
   pageId: string = homePage(definition).id,
   revision = 2,
+  // The record "Reload latest" stored, as the reloaded address names it.
+  staleRecovery?: Readonly<{ id: string; sourceWorkspaceId: string }>,
 ) {
   const host = document.createElement("div");
   host.className = "dashboard";
@@ -316,6 +318,7 @@ export function mount(
     selectedPageId: pageId,
     pages: listEditorPages(definition),
     initialStale: false,
+    ...(staleRecovery === undefined ? {} : { staleRecovery }),
     // The editor opens in the site's default language unless it is told
     // another one.
     ...(language !== definition.site.languages.default
