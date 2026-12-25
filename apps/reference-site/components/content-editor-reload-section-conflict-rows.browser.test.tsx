@@ -439,3 +439,80 @@ describe("the notes of a section that another tab changed before a reload (#576)
     await clearContentEditorOutbox(workspaceId);
   });
 });
+
+describe("a stored section value whose section another tab removed (#576)", () => {
+  const gone = "A field that is no longer on the site";
+  const ownerNote: Note = { id: "note_owner", body: "A note typed by the Owner", tone: "yellow" };
+
+  /**
+   * Stores a part record, as a record left before a reload holds it, and
+   * opens the editor on a draft that another tab saved without the story
+   * section. It waits until the editor has read the record, then up to one
+   * second more for the row.
+   */
+  async function openWithoutSection(
+    workspaceId: string,
+    prop: string,
+    value: string,
+    baseValue: string,
+  ): Promise<HTMLElement> {
+    await clearContentEditorOutbox(workspaceId);
+    await writeContentEditorOutbox({
+      workspaceId,
+      baseRevision: 2,
+      edits: [{ path: `${storyId}.props.${prop}`, value, baseValue, part: true } as never],
+    });
+    route = fakeRevisionsRoute(withStory());
+    const revision = route.saveElsewhere(installedSiteDefinition);
+    const host = open(workspaceId, route.stored(), revision);
+    await enterEditMode(host);
+    await waitFor(() => recoveryEnded(host), "the end of the recovery");
+    await settle(() => rowNamed(host, gone) !== undefined, 1_000);
+    return host;
+  }
+
+  /** The row's name, its sentence and its button, as the Owner reads them. */
+  function rowText(row: HTMLElement): string {
+    return [...row.children].map((part) => part.textContent?.replace(/\s+/gu, " ").trim() ?? "").join(" | ");
+  }
+
+  it("shows the names of the Owner's notes, and no stored JSON", async () => {
+    const workspaceId = "workspace_gone_section_notes";
+    const host = await openWithoutSection(
+      workspaceId,
+      "notes",
+      JSON.stringify([spaceNote, ownerNote]),
+      JSON.stringify([spaceNote]),
+    );
+
+    const row = rowNamed(host, gone);
+    expect(row, "a row for the notes of the removed section").toBeDefined();
+    expect(rowText(row!), "the notes row's whole text").toBe(
+      `${gone} | This field no longer exists. Your unsaved value: ${spaceNote.body}, ${ownerNote.body} | I’ve copied this value`,
+    );
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows no value for a choice, and the button says OK", async () => {
+    const workspaceId = "workspace_gone_section_paper";
+    const host = await openWithoutSection(workspaceId, "notes.note_space.tone", "yellow", "green");
+
+    const row = rowNamed(host, gone);
+    expect(row, "a row for the paper of the removed section").toBeDefined();
+    expect(rowText(row!), "the paper row's whole text").toBe(`${gone} | This field no longer exists. | OK`);
+    await clearContentEditorOutbox(workspaceId);
+  });
+
+  it("shows the Owner's photo as a picture, and no path", async () => {
+    const workspaceId = "workspace_gone_section_photo";
+    const host = await openWithoutSection(workspaceId, "imageSrc", chosenPhoto, startPhoto);
+
+    const row = rowNamed(host, gone);
+    expect(row, "a row for the photo of the removed section").toBeDefined();
+    expect(rowText(row!), "the photo row's whole text").toBe(
+      `${gone} | This field no longer exists. Your unsaved value: | I’ve copied this value`,
+    );
+    expect(rowPictures(row!), "the Owner's photo in the row").toEqual([{ src: chosenPhoto, alt: "Your photo" }]);
+    await clearContentEditorOutbox(workspaceId);
+  });
+});
