@@ -1083,8 +1083,8 @@ export function ContentEditor({
               alreadyAppliedCount += 1;
               continue;
             }
-            // A choice the site no longer offers is never a row: it goes on
-            // to be set aside with its sentence (#576).
+            // A choice the site no longer offers is never a row: the editor
+            // sets it aside with its sentence (#576).
             if (
               currentValue !== comparableRecoveryBaseValue(edit) &&
               !choiceNotOffered(recoveryDefinition, edit)

@@ -23,10 +23,10 @@ import {
   pageCompositionSlotId,
   pageFieldPath,
   pruneTranslations,
-  readableItemIds,
   registeredPropValues,
   serializeRichTextDocument,
   toPageCompositionIdentity,
+  validItemIds,
   withPropValue,
   withSiteHiddenLanguages,
   type PageSection,
@@ -455,7 +455,7 @@ function partText(value: unknown): string {
 function comparablePart(text: string): string {
   try {
     const items: unknown = JSON.parse(text);
-    const ids = Array.isArray(items) ? readableItemIds(items) : null;
+    const ids = Array.isArray(items) ? validItemIds(items) : null;
     if (ids !== null && ids.length > 0) return JSON.stringify(ids);
   } catch {
     // A photo, link or choice is not JSON.
@@ -1574,8 +1574,8 @@ export function recoverStaleEdits(
         currentValue === comparableRecoveryBaseValue(edit) ||
         (destination !== undefined && choiceNotOffered(destination, edit))
       ) {
-        // A choice the site no longer offers goes on, so the editor sets it
-        // aside with its sentence (#576).
+        // The editor sets aside a choice the site no longer offers, with its
+        // sentence (#576).
         recovered.push(edit);
       } else {
         conflicts.push({ ...edit, currentValue, reason: "changed" });

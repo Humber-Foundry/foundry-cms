@@ -225,7 +225,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * missing or repeated, or does not have the item id form. Recovery compares a
  * list by these ids by the same rule (#576).
  */
-export function readableItemIds(items: ReadonlyArray<unknown>): string[] | null {
+export function validItemIds(items: ReadonlyArray<unknown>): string[] | null {
   const ids = items.map((item) => (isRecord(item) && typeof item.id === "string" ? item.id : ""));
   return ids.every((id) => projectedItemIdPattern.test(id)) && new Set(ids).size === ids.length
     ? ids
@@ -258,7 +258,7 @@ function registeredSectionValues(definition: SiteDefinition, registry: PageCompo
       else if (field.control !== "array") values.set(next.path, { ...next, value });
       else {
         const items = Array.isArray(value) ? value : [];
-        const ids = readableItemIds(items);
+        const ids = validItemIds(items);
         lists.set(next.path, { ...next, items, ids });
         if (ids === null) continue;
         items.forEach((item, index) => {
