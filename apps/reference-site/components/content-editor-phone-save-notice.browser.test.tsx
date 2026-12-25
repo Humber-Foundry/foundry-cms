@@ -152,12 +152,16 @@ const menuClosed = (host: HTMLElement) =>
 
 /**
  * The value `read` gives once it is the same in two frames after each other.
- * The notice's scroll runs after layout, so one frame is not enough.
+ * Each value is read in a frame's requestAnimationFrame callback. Those run
+ * before the notice's ResizeObserver scrolls in the same frame, so a read
+ * outside a frame could equal the first frame's read before any scroll.
  */
 async function settled(read: () => number): Promise<number> {
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  await nextFrame();
   let last = read();
   for (let frames = 0; frames < 60; frames += 1) {
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await nextFrame();
     const now = read();
     if (now === last) return now;
     last = now;
