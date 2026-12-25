@@ -1368,6 +1368,11 @@
   max-width: 26rem;
 }
 
+/* A phone tap target is at least 44px high; a select draws lower. */
+.composer-date :is(input, select) {
+  min-height: var(--dash-control-height);
+}
+
 .composer-date-remove {
   justify-self: start;
 }
