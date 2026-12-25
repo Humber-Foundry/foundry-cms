@@ -478,6 +478,10 @@ describe("a photo change on the canvas after another change to its section (#581
     expect(stored?.title, "the title in the stored draft").toBe(before.title);
     expect(stored?.quote, "the quote in the stored draft").toBe(before.quote);
     expect(stored?.notes, "the notes in the stored draft").toEqual(before.notes);
+    expect(stored, "every stored prop of the story, with only the photo changed").toEqual({
+      ...before,
+      imageSrc: chosenPhoto,
+    });
     await clearContentEditorOutbox(workspaceId);
   });
 });
@@ -555,10 +559,12 @@ describe("two texts of one section committed before it renders again (#581)", ()
  * Opens the picker on the story. While it is open, another tab's save
  * removes the story, and this tab merges it. Then the Owner uses a photo.
  * `heard` records what a screen reader hears from just before the merge.
+ * `statusTexts` records each text of the editor's status region from just
+ * before "Use this photo".
  */
 async function useAfterSectionRemoved(
   editor: OpenEditor,
-): Promise<{ texts: string[]; stop(): void }> {
+): Promise<{ texts: string[]; statusTexts: string[]; stop(): void }> {
   const { host } = editor;
   await selectStory(host);
   await openPicker(host);
@@ -569,12 +575,30 @@ async function useAfterSectionRemoved(
     () => canvasOf(host)?.querySelector(`[data-puck-component="${storyId}"]`) === null,
     "the story gone from the canvas",
   );
+  // The editor's status region is on the page, empty, before the choice.
+  const status = host.querySelector<HTMLElement>('.visual-component-editor > [role="status"]');
+  expect(status, "the editor's status region before Use this photo").not.toBeNull();
+  expect(status!.textContent, "the status region is empty before Use this photo").toBe("");
+  const statusTexts: string[] = [];
+  const statusObserver = new MutationObserver(() => statusTexts.push(status!.textContent ?? ""));
+  statusObserver.observe(status!, { subtree: true, childList: true, characterData: true });
   await pressUseThisPhoto();
   // A photo choice for a section that is gone must still close the picker.
   await settle(() => document.querySelector("dialog[open]") === null, 1_000);
   expect(document.querySelector("dialog[open]"), "the picker closes after Use this photo").toBeNull();
   await settle(() => seenSentence(host, sectionGoneSentence) !== undefined, 1_000);
-  return heard;
+  expect(
+    host.querySelector('.visual-component-editor > [role="status"]'),
+    "the same status region after Use this photo",
+  ).toBe(status);
+  return {
+    texts: heard.texts,
+    statusTexts,
+    stop: () => {
+      heard.stop();
+      statusObserver.disconnect();
+    },
+  };
 }
 
 describe("a photo choice that the editor cannot use (#581)", () => {
@@ -633,8 +657,12 @@ describe("a photo choice that the editor cannot use (#581)", () => {
       "the sentence is below the Menu button",
     ).toBeGreaterThanOrEqual(menu!.getBoundingClientRect().bottom);
     expect(
+      heard.statusTexts.filter((text) => text === sectionGoneSentence).length,
+      "the status region's text changes to the sentence once",
+    ).toBe(1);
+    expect(
       heard.texts.filter((text) => text.includes(sectionGoneSentence)).length,
-      "a screen reader hears the sentence once",
+      "one live region gets the sentence, once",
     ).toBe(1);
     await clearContentEditorOutbox(workspaceId);
   });
