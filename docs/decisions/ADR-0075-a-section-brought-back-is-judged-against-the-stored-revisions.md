@@ -37,8 +37,8 @@ after a reload refused the section for the same reason.
 2. **The protected part must be equal.** The section passes the scaffold
    check when its protected part equals the one in that revision. The
    variant is not part of this comparison, as for every section new to a
-   page; the check of its value still runs. Every other check still runs. A protected value that no stored revision held
-   on that page is still refused.
+   page. The variant's value and every other check still run. A protected
+   value that no stored revision held on that page is still refused.
 3. **The search has a limit.** The store searches the newest 200
    revisions at or below the base, and revision 0, which holds the seeded
    sections (`sectionOriginalSearchLength`). Past that limit, or when the

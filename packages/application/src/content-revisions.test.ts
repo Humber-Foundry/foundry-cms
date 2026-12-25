@@ -3000,6 +3000,9 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
     const result = await saveRestored({ ...services, variant: "grid" } as unknown as PageSection, [], "save-548-variant-unknown");
 
     expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
+    expect((result.refusal as ContentRevisionValidationError).fields).toEqual({
+      "section_services.variant": "Choose a value registered for this component.",
+    });
   });
 
   // A guard: refused before and after #548. Another protected part still has to match the stored original.
