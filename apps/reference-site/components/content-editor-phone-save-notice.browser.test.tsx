@@ -172,6 +172,13 @@ async function settled(read: () => number): Promise<number> {
   return last;
 }
 
+/** Every notice element. The editor always has one, also when it is empty. */
+function noticesOf(host: HTMLElement): HTMLElement[] {
+  const notices = [...host.querySelectorAll<HTMLElement>(".editor-save-notice")];
+  expect(notices.length, "the notice elements").toBeGreaterThan(0);
+  return notices;
+}
+
 /** The address the next navigation goes to. The navigation itself is stopped. */
 function nextNavigation(): Promise<string> {
   const navigation = (window as unknown as { navigation: EventTarget }).navigation;
@@ -235,7 +242,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await userEvent.click(seenButton(host, "Save")!);
     await waitFor(() => editorStatus(host) === "saved", "the save that works");
     expect(seen(host, refusedSentence)).toBeUndefined();
-    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -256,7 +263,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     route.release();
     await waitFor(() => editorStatus(host) === "saved", "the save that works");
     expect(seen(host, refusedSentence), "the sentence after the save works").toBeUndefined();
-    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -463,9 +470,10 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     expect(seen(host, leftOut), "the sentence is on screen").toBeDefined();
     expect(heard.texts.filter((text) => text.includes("“contact”")).length).toBe(1);
     heard.stop();
-    for (const notice of host.querySelectorAll(".editor-save-notice")) {
-      const live = notice.matches(liveRegion) || notice.querySelector(liveRegion) !== null;
-      expect(live, "the notice has a live region").toBe(false);
+    for (const notice of noticesOf(host)) {
+      const live =
+        notice.closest(liveRegion) !== null || notice.querySelector(liveRegion) !== null;
+      expect(live, "the notice is a live region").toBe(false);
     }
 
     // The held save was sent from the revision before the other tab's
@@ -490,7 +498,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     route.release();
     await waitFor(() => editorStatus(host) === "saved", "the save that works");
     expect(outsideMenu("Saved")).toEqual([]);
-    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -581,19 +589,20 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
   it.each([
     {
       name: "its own revision comes before its answer",
+      workspaceId: "workspace_phone_notice_retry_own_revision",
       arrive: (route: FakeRevisionsRoute, editor: MountedEditor, text: string) =>
         editor.receive(withFieldText(route.stored(), "section_hero.title", "en", text), route.revision() + 1),
     },
     {
       name: "a newer revision with the same text comes, and its answer is late",
+      workspaceId: "workspace_phone_notice_retry_late",
       arrive: (route: FakeRevisionsRoute, editor: MountedEditor, text: string) => {
         const elsewhere = withFieldText(route.stored(), "section_hero.title", "en", text);
         editor.receive(elsewhere, route.saveElsewhere(elsewhere));
         route.refuseNextWithConflict();
       },
     },
-  ])("ends a failed save's notice when the retry is saved and $name", async ({ arrive }) => {
-    const workspaceId = "workspace_phone_notice_retry_saved";
+  ])("ends a failed save's notice when the retry is saved and $name", async ({ arrive, workspaceId }) => {
     const { host, route, editor } = await editHome(workspaceId);
     const text = "A save that failed first";
     answerNextSave(() => Promise.reject(new TypeError("Failed to fetch")));
@@ -609,7 +618,7 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await settled(() => host.querySelectorAll(".editor-save-notice > *").length);
 
     expect(seen(host, failedSentence), "the sentence after the retry is saved").toBeUndefined();
-    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
@@ -631,11 +640,11 @@ describe("a save that needs the Owner, on a phone (#550)", () => {
     await menuClosed(host);
 
     expect(seen(host, refusedSentence), "the sentence after Undo").toBeUndefined();
-    for (const notice of host.querySelectorAll(".editor-save-notice")) expect(notice.childElementCount).toBe(0);
+    for (const notice of noticesOf(host)) expect(notice.childElementCount).toBe(0);
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // A guard: Browse keeps its own room for Menu above the site.
+  // A guard: Browse keeps its own space above the site for Menu.
   it("starts a stale draft's notice below Menu in Browse", async () => {
     const workspaceId = "workspace_phone_notice_browse";
     const { host } = await editHome(workspaceId);

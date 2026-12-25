@@ -904,6 +904,7 @@ export function ContentEditor({
     // sheet closes, and the notice above the page shows its button (#550).
     setEditorPanelOpen(false);
   }, [recoveryOpen]);
+
   // A message that needs the Owner ends when the draft is saved, by any
   // path: an answer, a newer revision first, or Undo back to the stored
   // draft. Other messages stay (#550).
