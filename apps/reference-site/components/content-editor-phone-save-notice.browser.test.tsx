@@ -56,7 +56,7 @@ const conflictSentence =
 const staleSentence =
   "This workspace is based on an older production version. Start a fresh workspace to edit the current site; this draft will remain preserved.";
 // The Menu sheet's sentence for a conflict that came with another tab's save.
-const externalConflictSentence = "Text you have not saved was changed elsewhere.";
+const externalConflictSentence = "Something you have not saved was changed elsewhere.";
 const failedSentence =
   "The save did not finish. Press Save to try again — the same change is sent, so nothing is duplicated.";
 const homeId = homePage(installedSiteDefinition).id;

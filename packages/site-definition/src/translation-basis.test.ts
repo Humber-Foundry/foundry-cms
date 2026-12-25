@@ -19,7 +19,7 @@ import {
 } from "./index";
 
 /**
- * Codex round 1 on #300, finding 1: a translation keeps the default-language
+ * A #300 case: a translation keeps the default-language
  * text the translator checked (`basis`) through a save. A save edit may carry
  * that `basis`. Without it, the server sets `basis` to the text the save
  * leaves in the field, as before.
