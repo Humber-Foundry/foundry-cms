@@ -8,6 +8,7 @@ import {
   imageDescriptionHint,
   languageName,
   parseSeoKeywords,
+  postSlugRefusal,
   parseSerializedRichTextDocument,
   seoFieldHints,
   serializeRichTextDocument,
@@ -501,7 +502,9 @@ export function BlogPostComposer({
     const reason = refusals.find(
       (refused) => refused.language === language && refused.key === key,
     )?.reason;
-    return reason === blankTextRefusal && !saveTried ? undefined : reason;
+    // A blank text and a badly formed address are said after a Save.
+    const onSaveOnly = reason === blankTextRefusal || reason === postSlugRefusal;
+    return onSaveOnly && !saveTried ? undefined : reason;
   }
 
   // A change of any text ends the search for a field to focus, so the
@@ -807,7 +810,8 @@ export function BlogPostComposer({
             label="Web address"
             hint={hintOf("slug")}
             language={marksOf("slug")}
-            input={(describedBy) => (
+            refusal={refusalOf("slug")}
+            input={(describedBy, invalid) => (
               <span className="composer-slug">
                 <span aria-hidden="true">/blog/</span>
                 <input
@@ -816,6 +820,7 @@ export function BlogPostComposer({
                   required
                   pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
                   maxLength={120}
+                  aria-invalid={invalid}
                   aria-describedby={describedBy}
                   value={slugText.value}
                   onChange={(event) => slugText.onChange(event.target.value)}

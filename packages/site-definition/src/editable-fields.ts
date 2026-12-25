@@ -103,6 +103,16 @@ function translationValue(edit: SiteDefinitionEdit): string | RichTextDocument {
     : edit.value;
 }
 
+/** The form of a post web address: lowercase words joined by single hyphens. */
+export const postSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/**
+ * Why a post web address is refused: a bad form, or more than 120
+ * characters. The blog form says it too (#521).
+ */
+export const postSlugRefusal =
+  "Use at most 120 lowercase letters, numbers, and single hyphens.";
+
 /**
  * Why the text an edit carries is refused by the checks one field makes on
  * its own text, or `null` when they accept it: the format, a text that may
@@ -125,9 +135,9 @@ function textRefusal(
   }
   if (
     definition.blog.posts.some(({ id }) => edit.path === `${id}.slug`) &&
-    (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(edit.value) || edit.value.length > 120)
+    (!postSlugPattern.test(edit.value) || edit.value.length > 120)
   ) {
-    return "Use at most 120 lowercase letters, numbers, and single hyphens.";
+    return postSlugRefusal;
   }
   if (field.format === "richText") {
     try {

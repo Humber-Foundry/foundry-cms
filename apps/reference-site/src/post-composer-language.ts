@@ -4,6 +4,8 @@ import {
   listEditableSiteFields,
   parseSeoKeywords,
   parseSerializedRichTextDocument,
+  postSlugPattern,
+  postSlugRefusal,
   richTextDocumentHasVisibleText,
   seoFieldHints,
   seoKeywordLimit,
@@ -218,7 +220,11 @@ const formOrder: ReadonlyArray<PostTextKey> = [
 
 /** Why the composer refuses one text on Save, or `null` (#521). */
 function postTextRefusal(key: PostTextKey, value: string): string | null {
-  if (key === "title" && value.trim() === "") return blankTextRefusal;
+  if ((key === "title" || key === "slug") && value.trim() === "") {
+    return blankTextRefusal;
+  }
+  // With noValidate, the browser no longer checks the form of the address.
+  if (key === "slug" && !postSlugPattern.test(value)) return postSlugRefusal;
   // The one rule for a blank rich text (#516): a picture is not text.
   if (key === "body" && serializedRichTextHasNoVisibleText(value)) {
     return blankTextRefusal;
@@ -269,20 +275,25 @@ export function sentPostTranslations(
     if (path === titlePath) {
       return typeof value === "string" && value.trim() === "";
     }
+    // A body with a picture or any other content is typed content, so it
+    // is checked and refused, never left out. Only empty paragraphs are.
     if (path === bodyPath) {
-      return typeof value !== "string" && !richTextDocumentHasVisibleText(value);
+      return (
+        typeof value !== "string" &&
+        value.children.every((block) => block.type === "paragraph") &&
+        !richTextDocumentHasVisibleText(value)
+      );
     }
     return false;
   };
+  // A language with no text left is left out, so no empty map is sent.
   return Object.fromEntries(
-    Object.entries(translations).map(([language, entries]) => [
-      language,
-      Object.fromEntries(
-        Object.entries(entries).filter(
-          ([path, { value }]) =>
-            opened?.[language]?.[path] !== undefined || !isBlank(path, value),
-        ),
-      ),
-    ]),
+    Object.entries(translations).flatMap(([language, entries]) => {
+      const sent = Object.entries(entries).filter(
+        ([path, { value }]) =>
+          opened?.[language]?.[path] !== undefined || !isBlank(path, value),
+      );
+      return sent.length === 0 ? [] : [[language, Object.fromEntries(sent)] as const];
+    }),
   );
 }
