@@ -576,14 +576,18 @@ describe("restructurePage", () => {
 
   it("saves a page with no sections when the last section is removed (#554)", async () => {
     const { application, pageId } = await draftWithPage();
-    const result = await restructure(application, {
+    const answer = await restructure(application, {
       pageId,
       operations: [
         { op: "remove", sectionId: `${pageId}_hero` },
         { op: "remove", sectionId: `${pageId}_services` },
         { op: "remove", sectionId: `${pageId}_call_to_action` },
       ],
-    });
+    }).catch((error: unknown) => error);
+    expect(answer, "the refusal of the last section's removal").not.toBeInstanceOf(
+      ContentRevisionValidationError,
+    );
+    const result = answer as Awaited<ReturnType<typeof restructure>>;
     expect(result.revision.revision).toBe(2);
     expect(sectionTypes(result.revision.definition, pageId)).toEqual([]);
   });
@@ -705,7 +709,7 @@ describe("restructurePage", () => {
     );
   });
 
-  // A page may have no sections (#554), so the count refusal is now for more
+  // A page may have no sections (#554), so the count refusal is for more
   // than 12. The page holds 3 sections, and 10 more make 13.
   it("refuses to leave a page with more than 12 sections", async () => {
     const { application, pageId } = await draftWithPage();
