@@ -434,4 +434,40 @@ describe("publication over every page", () => {
       ),
     ).toEqual(artifacts);
   });
+
+  // A guard: this passes on the code before #554 too. Publication runs no
+  // check of a page's section count, so a page with no sections publishes.
+  it("publishes a page with no sections (#554)", async () => {
+    const emptyAboutPage: SiteDefinition = {
+      ...twoPageDefinition,
+      pages: twoPageDefinition.pages.map((page) =>
+        page.id === aboutPageId ? { ...page, sections: [] } : page,
+      ),
+    };
+    // The repository reads this application from now on.
+    application = (await revisionFixture(emptyAboutPage)).application;
+    const app = publicationApplication();
+    const approval = await app.commands.approve({
+      workspaceId,
+      revision: 0,
+      approvedBy: membershipId,
+      previewConfirmed: true,
+    });
+
+    const publication = await app.commands.publish({
+      workspaceId,
+      approvalId: approval.id,
+      requestedBy: membershipId,
+      idempotencyKey: "publish-page-with-no-sections",
+    });
+
+    const published = (await application.queries.getCurrent()).definition;
+    expect(published.pages.find(({ id }) => id === aboutPageId)!.sections).toEqual([]);
+    expect(publication.status).toBe("committed");
+    expect(publisher.createCommit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        artifacts: serializeContentPublicationArtifacts(published),
+      }),
+    );
+  });
 });

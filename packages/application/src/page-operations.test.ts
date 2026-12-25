@@ -574,6 +574,24 @@ describe("restructurePage", () => {
     ]);
   });
 
+  it("saves a page with no sections when the last section is removed (#554)", async () => {
+    const { application, pageId } = await draftWithPage();
+    const answer = await restructure(application, {
+      pageId,
+      operations: [
+        { op: "remove", sectionId: `${pageId}_hero` },
+        { op: "remove", sectionId: `${pageId}_services` },
+        { op: "remove", sectionId: `${pageId}_call_to_action` },
+      ],
+    }).catch((error: unknown) => error);
+    expect(answer, "the refusal of the last section's removal").not.toBeInstanceOf(
+      ContentRevisionValidationError,
+    );
+    const result = answer as Awaited<ReturnType<typeof restructure>>;
+    expect(result.revision.revision).toBe(2);
+    expect(sectionTypes(result.revision.definition, pageId)).toEqual([]);
+  });
+
   it("gives a section the page already held the section style that was chosen", async () => {
     const { application, pageId } = await draftWithPage();
     const result = await restructure(application, {
@@ -691,20 +709,22 @@ describe("restructurePage", () => {
     );
   });
 
-  it("refuses to leave a page with no sections at all", async () => {
+  // A page may have no sections (#554), so the count refusal is for more
+  // than 12. The page holds 3 sections, and 10 more make 13.
+  it("refuses to leave a page with more than 12 sections", async () => {
     const { application, pageId } = await draftWithPage();
     const error = await refusal(() =>
       restructure(application, {
         pageId,
-        operations: [
-          { op: "remove", sectionId: `${pageId}_hero` },
-          { op: "remove", sectionId: `${pageId}_services` },
-          { op: "remove", sectionId: `${pageId}_call_to_action` },
-        ],
+        operations: Array.from({ length: 10 }, () => ({
+          op: "add" as const,
+          sectionType: "proof",
+          position: 0,
+        })),
       }),
     );
     expect(error).not.toBeInstanceOf(ContentPageOperationError);
-    expect(Object.values(error.fields).join(" ")).toContain("components");
+    expect(Object.values(error.fields)).toContain("Use at most 12 components.");
   });
 
   it("refuses to remove a section a new button on the page links to", async () => {

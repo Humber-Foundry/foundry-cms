@@ -54,7 +54,9 @@ export const pageCompositionContract = Object.freeze({
   slot: Object.freeze({
     id: "slot_home_sections" as const,
     path: "home.sections" as const,
-    minItems: 1,
+    // A page may have no sections: a new installation starts with an empty
+    // home page, and the blank layout makes an empty page (ADR-0032).
+    minItems: 0,
     maxItems: 12,
     allowedComponents: foundationPageComponentRegistry.allowedComponents,
   }),
@@ -477,12 +479,9 @@ export function applyPageComposition(
       },
     };
   }
-  if (
-    value.components.length < pageCompositionContract.slot.minItems ||
-    value.components.length > pageCompositionContract.slot.maxItems
-  ) {
+  if (value.components.length > pageCompositionContract.slot.maxItems) {
     errors[slotIdOfPage] =
-      `Use ${pageCompositionContract.slot.minItems}–${pageCompositionContract.slot.maxItems} components.`;
+      `Use at most ${pageCompositionContract.slot.maxItems} components.`;
   }
 
   const existingById = new Map(
