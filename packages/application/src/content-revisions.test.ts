@@ -3003,13 +3003,14 @@ describe("a save that brings back a section a saved deletion removed (#548)", ()
   });
 
   // A guard: refused before and after #548. Another protected part still has to match the stored original.
+  // The list of items is protected: here the last item is left out.
   it("refuses the section again with another variant and a changed protected part", async () => {
     const changed = {
       ...services,
       variant: "cards",
-      items: services.type === "services" ? services.items.map((item, index) => (index === 0 ? { ...item, number: "09" } : item)) : [],
+      items: services.type === "services" ? services.items.slice(0, -1) : [],
     } as PageSection;
-    const result = await saveRestored(changed, [], "save-548-variant-and-number");
+    const result = await saveRestored(changed, [], "save-548-variant-and-items");
 
     expect(result.refusal).toBeInstanceOf(ContentRevisionValidationError);
     expect((result.refusal as ContentRevisionValidationError).fields).toEqual({
