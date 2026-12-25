@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addPageToDefinition,
   applySiteDefinitionEdits,
   clearTranslation,
   createDefaultPageSection,
@@ -8,6 +9,8 @@ import {
   findTranslation,
   setTranslation,
   homePage,
+  isSiteDefinitionWithPageComponents,
+  mintedPageId,
   referenceSiteDefinition,
   createSerializedRichTextDocument,
   remapPageSectionNestedIds,
@@ -1753,5 +1756,74 @@ describe("a section brought back after a saved deletion (#548)", () => {
     const result = resolveStructuralRecovery(reordered, record, "the latest structure");
 
     expect(result.ok, "the hero is restored").toBe(true);
+  });
+});
+
+// #543: this tab brought the hero back with Undo, and its button links to
+// page P. Another tab removed page P. Each step alone looks right, but the
+// recovered draft fails the final check, and then every save is refused.
+describe("a structural recovery whose draft fails the final check (#543)", () => {
+  const registry = installedPageComponentRegistry;
+  const fits = (value: unknown) => isSiteDefinitionWithPageComponents(value, registry);
+  const pageP = mintedPageId("e".repeat(20));
+  const withP = addPageToDefinition(
+    installedSiteDefinition,
+    { pageId: pageP, title: "Page P", slug: "page-p", startingLayout: "introduction" },
+    (value): value is SiteDefinition => fits(value),
+    registry,
+  );
+  type Sections = SiteDefinition["pages"][number]["sections"];
+  const withHomeSections = (definition: SiteDefinition, sections: Sections) =>
+    ({
+      ...definition,
+      pages: definition.pages.map((page) =>
+        page.id === homePage(definition).id ? { ...page, sections } : page,
+      ),
+    }) as SiteDefinition;
+  const withoutPageP = (definition: SiteDefinition) =>
+    ({ ...definition, pages: definition.pages.filter(({ id }) => id !== pageP) }) as SiteDefinition;
+  const home = homePage(withP);
+  const heroLinkedToP = home.sections.map((section) =>
+    section.type === "hero"
+      ? { ...section, primaryAction: { ...section.primaryAction, href: `page:${pageP}` } }
+      : section,
+  ) as Sections;
+  const withoutHero = home.sections.filter(({ type }) => type !== "hero") as Sections;
+  const record = (sections: Sections): StaleRecoveryEdit => ({
+    path: "slot_home_sections",
+    baseValue: JSON.stringify(toPageComposition({ ...home, sections: withoutHero })),
+    value: JSON.stringify(toPageComposition({ ...home, sections })),
+  });
+
+  it("refuses a record whose section links to a page that is gone", () => {
+    const stored = withoutPageP(withHomeSections(withP, withoutHero));
+    expect(fits(stored), "the draft before the recovery passes the final check").toBe(true);
+
+    expect(
+      applyStructuralRecovery(stored, record(heroLinkedToP)),
+      "the record is refused, so it stays a conflict",
+    ).toEqual({ ok: false });
+  });
+
+  it("still takes a record when the draft fails the final check before it", () => {
+    const stored = withoutPageP(withHomeSections(withP, withoutHero));
+    const failing = {
+      ...stored,
+      site: {
+        ...stored.site,
+        navigation: stored.site.navigation.map((item, index) =>
+          index === 0 ? { ...item, href: `page:${pageP}` } : item,
+        ),
+      },
+    } as SiteDefinition;
+    expect(fits(failing), "the draft before the recovery fails the final check").toBe(false);
+
+    const result = applyStructuralRecovery(failing, record(home.sections));
+
+    expect(result.ok, "the record is taken").toBe(true);
+    expect(
+      result.ok && homePage(result.definition).sections.map(({ id }) => id),
+      "the hero is back",
+    ).toEqual(home.sections.map(({ id }) => id));
   });
 });

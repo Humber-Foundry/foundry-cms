@@ -484,6 +484,7 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
     route.release();
     await waitForSavesInFlight();
 
+    const refusedBefore = route.fieldRefusals();
     const second = mount(workspaceId, withoutP, "en", undefined, route.revision(), {
       id: id!,
       sourceWorkspaceId: sourceWorkspaceId!,
@@ -492,8 +493,41 @@ describe("a merge whose draft fails the final check names the page (#543)", () =
       [...second.host.querySelectorAll<HTMLLIElement>(".editor-recovery-conflicts li")].find(
         (candidate) => candidate.querySelector("code")?.textContent === "slot_home_sections",
       );
-    await waitFor(() => row() !== undefined, "the home page's sections in the recovery notice");
-    expect(row()!.textContent, "this tab's sections, with the hero").toContain(heroId);
+    const heroShown = () =>
+      second.host.querySelector(`[data-puck-component="${heroId}"], #${heroId}`) !== null;
+    // The recovery has ended when it shows a row or a message.
+    await waitFor(
+      () =>
+        row() !== undefined ||
+        [...second.host.querySelectorAll(".editor-message")].some(({ textContent }) => textContent),
+      "the end of the recovery",
+    );
+    expect(
+      row()?.textContent ?? `no row; the messages: ${messages(second.host)}`,
+      "this tab's home page sections are a row in the recovery notice, with the hero",
+    ).toContain(heroId);
+    expect(heroShown(), "the hero is not in the draft").toBe(false);
+    expect(route.fieldRefusals(), "no save is refused").toBe(refusedBefore);
+
+    // The structure still does not fit, so "Use my value" says so and keeps the row.
+    await waitFor(() => buttonNamed(row()!, "Use my value")?.disabled === false, "'Use my value'");
+    await userEvent.click(buttonNamed(row()!, "Use my value")!);
+    expect(messages(second.host), "the message after 'Use my value'").toContain(
+      "That structural recovery no longer fits the current Site Definition.",
+    );
+    expect(row(), "the row after 'Use my value'").toBeDefined();
+    expect(heroShown(), "the hero is still not in the draft").toBe(false);
+
+    // After "Keep latest", another edit is saved.
+    await userEvent.click(buttonNamed(row()!, "Keep latest")!);
+    await waitFor(() => row() === undefined, "the row gone after 'Keep latest'");
+    await enterEditMode(second.host);
+    const typed = await typeInNavigationLabel(second.host);
+    await waitFor(
+      () => fieldText(route.stored(), otherNavLabel, "en") === typed,
+      "the navigation label saved after 'Keep latest'",
+    );
+    expect(route.fieldRefusals(), "no save is refused after 'Keep latest'").toBe(refusedBefore);
     await clearContentEditorOutbox(workspaceId);
   });
 });
