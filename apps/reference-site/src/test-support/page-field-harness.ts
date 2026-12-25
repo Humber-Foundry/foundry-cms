@@ -350,6 +350,20 @@ export function pageFieldList(host: HTMLElement): HTMLElement | null {
   return host.querySelector<HTMLElement>(".editor-side-page");
 }
 
+/**
+ * Runs the back action with `click()` from script while `field` still has
+ * the focus, and waits for the page field list (#512). A click from script
+ * moves no focus, as in a browser that gives a clicked button no focus. So
+ * the back action itself must take the focus out of the field.
+ */
+export async function backWhileFocused(host: HTMLElement, field: HTMLElement): Promise<void> {
+  const back = backButton(host);
+  expect(back).not.toBeNull();
+  expect(field.ownerDocument.activeElement).toBe(field);
+  back!.click();
+  await waitFor(() => pageFieldList(host) !== null, "the page field list");
+}
+
 export function editorStatus(host: HTMLElement): string | null {
   return host.querySelector("[data-status]")?.getAttribute("data-status") ?? null;
 }

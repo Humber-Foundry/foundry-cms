@@ -22,6 +22,7 @@ import {
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
   backButton,
+  backWhileFocused,
   editorStatus,
   fakeRevisionsRoute,
   fieldText,
@@ -1185,10 +1186,6 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // The back action takes the focus out of the field itself (#512). A
-  // `click()` from script moves no focus, so the field still has the caret
-  // when the back action runs, as in a browser that gives a clicked button
-  // no focus.
   it("says in the status line which field did not save what when the back action runs while the field has the focus", async () => {
     const { route, editor, workspaceId } = await open("back_refused");
     await selectInvitation(editor.host);
@@ -1197,11 +1194,7 @@ describe.each([
     await emptyText();
     await expectMessage(editor.host, invitationTitle, whileTyping(blankText));
 
-    const back = backButton(editor.host);
-    expect(back).not.toBeNull();
-    expect(document.activeElement).toBe(field);
-    back!.click();
-    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await backWhileFocused(editor.host, field);
     expect(panelField(editor.host, invitationTitle)).toBeNull();
     const message = inStatusLine("Title", "", blankText);
     await waitFor(() => statusLine(editor.host).includes(message), "the status line message");
@@ -1243,11 +1236,7 @@ describe.each([
     await userEvent.keyboard("!");
     expect(field.value).toBe(typed);
 
-    const back = backButton(editor.host);
-    expect(back).not.toBeNull();
-    expect(document.activeElement).toBe(field);
-    back!.click();
-    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await backWhileFocused(editor.host, field);
     expect(await savesOfPathSince(editor.host, route, language, mark, invitationTitle)).toBe(1);
     expect(fieldText(route.stored(), invitationTitle, language)).toBe(typed);
     expect(editor.host.querySelector("[data-panel-not-saved]")).toBeNull();

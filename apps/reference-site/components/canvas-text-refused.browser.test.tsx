@@ -6,12 +6,12 @@ import { homePage, type SiteDefinition } from "@humber-foundry/site-definition";
 import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
-  backButton,
+  backWhileFocused,
   editorStatus,
   fakeRevisionsRoute,
   fieldText,
+  inField,
   mount,
-  pageFieldList,
   savesOfPathSince,
   unmountAll,
   waitFor,
@@ -756,10 +756,6 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // The back action takes the focus out of the text itself (#512). A
-  // `click()` from script moves no focus, so the text still has the caret
-  // when the back action runs, as in a browser that gives a clicked button
-  // no focus.
   it("saves the canvas text the Owner typed when the back action runs while the text has the focus", async () => {
     const { route, editor, workspaceId } = await open("back_saves");
     const mark = route.bodies().length;
@@ -767,16 +763,14 @@ describe.each([
     await emptyText();
     await typeKeyByKey("A new title");
 
-    const back = backButton(editor.host);
-    expect(back).not.toBeNull();
-    expect(target.ownerDocument.activeElement).toBe(target);
-    back!.click();
-    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await backWhileFocused(editor.host, target);
     await waitFor(
       () => fieldText(route.stored(), heroTitle, language) === "A new title",
       "the new title to be saved",
     );
-    expect(pageFieldText(editor.host, heroTitle)).toBe("A new title");
+    expect(
+      inField<HTMLInputElement | HTMLTextAreaElement>(editor.host, heroTitle, ":is(input, textarea)")?.value,
+    ).toBe("A new title");
     expectNoMessage(editor.host, heroTitle);
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(1);
     await clearContentEditorOutbox(workspaceId);
@@ -790,11 +784,7 @@ describe.each([
     await emptyText();
     await expectMessage(editor.host, heroTitle, whileTyping(blankText));
 
-    const back = backButton(editor.host);
-    expect(back).not.toBeNull();
-    expect(target.ownerDocument.activeElement).toBe(target);
-    back!.click();
-    await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+    await backWhileFocused(editor.host, target);
     await waitFor(() => shown(editor.host, heroTitle) === before, "the draft's text on the canvas");
     await expectMessage(editor.host, heroTitle, afterLeaving("", blankText));
     expect(await savesOfPathSince(editor.host, route, language, mark, heroTitle)).toBe(0);
@@ -803,10 +793,3 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 });
-
-/** The text of a field in the page field list. */
-function pageFieldText(host: HTMLElement, path: string): string | undefined {
-  return host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-    `.editor-side-page [data-field-path="${path}"] :is(input, textarea)`,
-  )?.value;
-}

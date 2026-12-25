@@ -269,11 +269,6 @@ async function neutralEscapeGoesBack(host: HTMLElement): Promise<void> {
   expect(pageFieldList(host)).not.toBeNull();
 }
 
-/** The number of saves that reached the fake save route. */
-function saveCount(route: FakeRevisionsRoute): number {
-  return route.bodies().length;
-}
-
 /**
  * Waits until `check` holds, or for at most `ms` milliseconds, and does not
  * fail. The test's own check after it then fails with its name, not at a
@@ -359,7 +354,7 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     panel.scrollTop = panel.scrollHeight;
     await waitFor(() => panel.scrollTop > 0, "the side panel scrolled to its foot");
     await quietTime();
-    const saves = saveCount(route);
+    const saves = route.bodies().length;
 
     const back = backButton(editor.host);
     expect(back).not.toBeNull();
@@ -387,13 +382,13 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     expect(document.activeElement).toBe(first);
 
     await quietTime();
-    expect(saveCount(route)).toBe(saves);
+    expect(route.bodies().length).toBe(saves);
     await clearContentEditorOutbox(workspaceId);
   });
 
   it("leaves the canvas text with the first Escape, and shows the page field list with the second", async () => {
     const { route, editor, workspaceId } = await open("escape_twice");
-    const saves = saveCount(route);
+    const saves = route.bodies().length;
     await clickCanvasText(editor.host, heroTitle);
 
     await userEvent.keyboard("{Escape}");
@@ -406,7 +401,7 @@ describe("the way back to the page field list on a desktop (#512)", () => {
     await expectPageFieldListWithFocus(editor.host, "the second Escape");
 
     await quietTime();
-    expect(saveCount(route)).toBe(saves);
+    expect(route.bodies().length).toBe(saves);
     await clearContentEditorOutbox(workspaceId);
   });
 

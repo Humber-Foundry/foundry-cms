@@ -20,12 +20,11 @@ import { clearContentEditorOutbox } from "../src/content-editor-outbox";
 import { installedPageComponentRegistry } from "../foundry/page-components";
 import { installedSiteDefinition } from "../foundry/site-definition";
 import {
-  backButton,
+  backWhileFocused,
   editorStatus,
   enterEditMode,
   fakeRevisionsRoute,
   mount,
-  pageFieldList,
   savesOfPathSoFar,
   selectSectionByClick,
   unmountAll,
@@ -500,9 +499,6 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
-    // The back action takes the focus out of the body itself (#512). A
-    // `click()` from script moves no focus, so the body still has the caret
-    // when the back action runs.
     it("shows the draft's body and says the text was empty when the back action runs while the emptied body has the focus, and makes zero saves of the body", async () => {
       const { route, editor, workspaceId, shown } = await open("canvas_back");
       await selectSectionByClick(editor.host, ctaId, body, () => panelBody(editor.host) !== null);
@@ -513,11 +509,7 @@ describe.each([
       expectBodyEditorStays(field);
       await expectMessage(editor.host, () => canvasBody(editor.host), canvasWhileTyping(blankText));
 
-      const back = backButton(editor.host);
-      expect(back).not.toBeNull();
-      expect(field.ownerDocument.activeElement).toBe(field);
-      back!.click();
-      await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+      await backWhileFocused(editor.host, field);
       await waitFor(() => field.textContent === shownText, "the draft's body on the canvas");
       await expectMessage(editor.host, () => canvasBody(editor.host), canvasEmptyAfterLeaving);
       await saveTitleOnCanvas(editor.host, route);
@@ -629,11 +621,7 @@ describe.each([
       expectBodyEditorStays(field);
       await expectMessage(editor.host, () => panelBody(editor.host), fieldWhileTyping(blankText));
 
-      const back = backButton(editor.host);
-      expect(back).not.toBeNull();
-      expect(document.activeElement).toBe(field);
-      back!.click();
-      await waitFor(() => pageFieldList(editor.host) !== null, "the page field list");
+      await backWhileFocused(editor.host, field);
       const message = `Not saved in Body: the field was empty. ${blankText}`;
       await waitFor(() => statusLine(editor.host).some((text) => text.includes(message)), "the status line's message");
       expect(statusLine(editor.host).filter((text) => text.includes(message))).toHaveLength(1);
