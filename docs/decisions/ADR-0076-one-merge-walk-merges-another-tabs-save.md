@@ -11,8 +11,8 @@
 ## Context
 
 When another tab saves the draft, the page editor merges that save with the
-Owner's unsaved draft. Before this decision, the merge had four separate
-parts in `content-editor-history.ts`:
+Owner's unsaved draft. Before this decision, the merge was four separate
+pieces of code in `content-editor-history.ts`:
 
 - three conflict checks: page structure, default-language text, and
   translations;
@@ -25,8 +25,8 @@ whose place is gone), #543 (sections that fail the final check) and #547
 (values that are not text, and list items). The ways considered were:
 
 - **A. Four separate fixes.** Each ticket changes the same functions in
-  turn. Each change must rebuild the old/new comparison, and the parts keep
-  separate rules for "changed".
+  turn. Each change must rebuild the old/new comparison, and the four pieces
+  keep separate rules for "changed".
 - **B. One three-way merge walk.** The stored draft is the base. The walk
   reads the base, the Owner's draft and the incoming draft part by part, by
   stable id, and one rule decides each part.
@@ -53,9 +53,9 @@ whose place is gone), #543 (sections that fail the final check) and #547
      conflict. Only an owner that cannot come back (a page, a language or a
      post) can later send its text to a recovery list (#540).
    - **Base.** The base is the stored draft and, while a save runs, the
-     draft it was sent from too (#326). A part is changed here when the
-     Owner's value differs from either. It is changed on both sides when the
-     incoming value also differs from both, and from the Owner's value.
+     draft it was sent from too (#326). A part is changed by the Owner when
+     the Owner's value differs from either. It is changed on both sides when
+     the incoming value also differs from both, and from the Owner's value.
    - **Final check.** The merged draft is judged once. When it fails, the
      local values are put back one at a time in passes, and the values still
      refused are left out (ADR-0074, #525).
@@ -83,7 +83,7 @@ whose place is gone), #543 (sections that fail the final check) and #547
 ## Why not A or C
 
 - **A** changes the same lines four times, and each change must prove again
-  that the other results stay. Its parts build their field lists for each
+  that the other results stay. Its pieces build their field lists for each
   draft object, so it cannot skip the parts that did not change, and the
   speed goal of #539 is out of reach with 100 Undo steps.
 - **C** is coarser. A save carries a whole section, so two tabs that change

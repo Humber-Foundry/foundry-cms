@@ -81,19 +81,21 @@ the edits made after the attempt started, on top of the draft it sends. After
 a reload the attempt is sent again first, and the newer edits go in a later
 save. In code it is the content editor outbox.
 
-**Merge walk** — The one function that merges another tab's save into the
-page editor's draft, and into each Undo and Redo step (ADR-0076). It
-compares three drafts part by part: the **base**, the Owner's draft or
-step, and the draft the other tab saved. In code it is `mergeContent` in
-`packages/site-definition/src/content-merge.ts`.
+**Merge walk** — The one merge of another tab's save into the page
+editor's draft, and into each Undo and Redo step (ADR-0076). It compares
+the Owner's draft or step and the draft the other tab saved with the
+**base**, part by part. In code it is `mergeContent`, `mergeContentStep`
+for one Undo or Redo step, and `contentMergeConflicts` for the conflicts
+alone.
 
 **Part** — One thing the merge walk compares on its own: the structure of
 one page, found by page id; one default-language field, found by its path;
 or one translation, found by its language and path.
 
-**Base** — The draft the merge walk compares the two sides with: the stored
-draft and, while a save runs, the draft that save sent. A part is changed
-by the Owner when the Owner's value differs from the base.
+**Base** — What the merge walk compares the two sides with: the stored
+draft and, while a save runs, also the draft that save sent. A part is
+changed by the Owner when the Owner's value differs from the stored draft
+or from the sent draft.
 
 **Rendered artifact** — The immutable output produced from one revision by one
 schema and renderer version for a specific channel.
