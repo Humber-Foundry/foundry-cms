@@ -1567,7 +1567,7 @@ describe("French text edited while a save is running (#299)", () => {
 });
 
 /**
- * Codex round 1 on #391, finding 1: a merge with a revision saved elsewhere
+ * A #391 case: a merge with a revision saved elsewhere
  * judges each translation as a whole entry, its text and its basis, with an
  * absent basis counted as a value. "Still correct" changes only the basis.
  * If both tabs changed the same entry in different ways, it is a conflict.

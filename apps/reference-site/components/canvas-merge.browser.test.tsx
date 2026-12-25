@@ -856,7 +856,7 @@ describe.each([
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // The orchestrator's ruling (#427, Codex round 1): the button drops only
+  // A #427 rule: the button drops only
   // this text's unsent typing. That typing never reached the draft, so there
   // is no undo step for it. Other edits stay as they are.
   it("drops only this text's unsent typing when the button is pressed, and keeps the owner's other edit", async () => {
@@ -1178,7 +1178,7 @@ describe.each([
       "the owner's typing in the body",
     );
     // The message stays while the body has the caret, so the owner can
-    // read it after the first key (#427, the orchestrator's ruling).
+    // read it after the first key (#427).
     expect(bodyMessage(editor.host)).not.toBeNull();
     await waitFor(() => editorStatus(editor.host) === "saved", "the saved status");
 
@@ -1528,7 +1528,7 @@ describe.each([
       await clearContentEditorOutbox(workspaceId);
     });
 
-    // The Foreman's ruling (option A): every keystroke in the panel is
+    // The #427 option A rule: every keystroke in the panel is
     // already saved, so nothing is unsent. With no keystroke after the
     // message, the other tab's later text stands.
     it("keeps the other tab's text and saves nothing when the owner leaves with no keystroke after the message", async () => {
@@ -2144,7 +2144,7 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // Codex round 1 on #456, finding 1. The newer revision reaches the editor
+  // A #456 case. The newer revision reaches the editor
   // before browser recovery storage is read, so the restored save from
   // revision 2 is sent after the editor already has revision 3. Its answer
   // is judged by the attempt's own base: the refusal is late. The Owner's
@@ -2198,7 +2198,7 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // Codex round 1 on #456, finding 2. The editor takes this save's own
+  // A #456 case. The editor takes this save's own
   // revision before the save's answer comes. That answer is for the
   // revision the editor already has: it only ends "saving", and browser
   // recovery storage takes the acknowledgement. The message on the page
@@ -2240,7 +2240,7 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // The ruling on Codex round 1, item (a): on the same path, a failed
+  // A #456 rule: on the same path, a failed
   // acknowledgement in browser recovery storage is shown as for any answer.
   it("says the browser could not clear its recovery copy when the acknowledgement of an answer for the revision the editor has fails", async () => {
     const workspaceId = "workspace_save_answer_equal_revision_storage_fails";
@@ -2297,7 +2297,7 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
     await clearContentEditorOutbox(workspaceId);
   });
 
-  // Condition 3 of the ruling on #456: no resend loop. The save autosave
+  // A #456 rule: no resend loop. The save autosave
   // sends on the newer revision is refused. No further save starts over two
   // autosave intervals, because nothing changed: no new edit and no newer
   // revision.
@@ -2323,7 +2323,7 @@ describe("a save restored after a reload whose answer is late (#456)", () => {
   });
 });
 
-// Condition 1 of the ruling on #456: a newer revision with no edits to
+// A #456 rule: a newer revision with no edits to
 // send never starts a save.
 describe("a newer revision with nothing to save (#456)", () => {
   const language: Language = "en";
@@ -2379,7 +2379,7 @@ describe("a newer revision with nothing to save (#456)", () => {
  * already says what happened.
  *
  * Typing made before the conflict starts, while the caret is still in a
- * canvas text, is kept (the orchestrator's ruling on #462). It goes into
+ * canvas text, is kept (#462). It goes into
  * the draft as leaving the text puts it there, before the conflict locks
  * the text. The recovery record then holds it, and a reload brings it back.
  *
@@ -2589,7 +2589,7 @@ describe.each([
     }
   });
 
-  // The orchestrator's ruling on #462: typing made before the Owner could
+  // A #462 rule: typing made before the Owner could
   // know about the conflict is treated as if the Owner left the text a
   // moment before the 409. It goes into the draft as one Undo step, and
   // then the text is locked. No save is sent while the conflict lasts.
@@ -2781,7 +2781,7 @@ describe.each([
     return `${original}!`;
   }
 
-  // The orchestrator's ruling on #462: when another tab's save conflicts
+  // A #462 rule: when another tab's save conflicts
   // with a committed edit, unsent typing in the text with the caret goes
   // into the draft first, and then the editor is locked.
   it("keeps the Owner's typing when another tab's save conflicts with another committed edit, and locks the text", async () => {
@@ -2821,7 +2821,7 @@ describe.each([
     }
   });
 
-  // The orchestrator's ruling on #462, rule 3: the conflict is on the
+  // #462, rule 3: the conflict is on the
   // committed eyebrow, and the other tab also changed the headline that
   // holds the Owner's unsent typing. After the flush the Owner sees that
   // both changed elsewhere, and the other tab's headline never replaces
@@ -2850,8 +2850,8 @@ describe.each([
       // In the conflict: the Owner's text in both fields, locked. The
       // headline keeps the #427 message that another tab changed it, and the
       // conflict note shows. While the text is locked, the button to load the
-      // other tab's text is not on the page at all (the orchestrator's ruling
-      // on #462, rule 3). The side-panel notes per field are #461.
+      // other tab's text is not on the page at all (#462,
+      // rule 3). The side-panel notes per field are #461.
       expect(target!.textContent).toBe(typed);
       expect(canvasText(editor.host, eyebrow)?.textContent).toBe(ownersEyebrow);
       expect(editorStatus(editor.host)).toBe("conflict");
@@ -2887,7 +2887,7 @@ describe.each([
     }
   });
 
-  // The orchestrator's ruling on #462: a save refused as stale (409
+  // A #462 rule: a save refused as stale (409
   // revision_stale) locks the editor too. Typing not sent yet goes into the
   // draft first, on the same path as a conflict, and then the lock applies.
   it("keeps the Owner's typing from before a stale refusal in the draft, and locks the text", async () => {
@@ -2921,7 +2921,7 @@ describe.each([
     }
   });
 
-  // Codex round 1 on #462, finding 1. The Owner commits a new headline,
+  // A #462 case. The Owner commits a new headline,
   // then goes back and types the stored headline again. Another tab's
   // headline arrives before autosave sends anything. The check on the
   // committed draft finds a conflict, so the typing is flushed. The flushed
@@ -3119,7 +3119,7 @@ describe.each([
     }
   });
 
-  // The orchestrator's ruling on #462, rule 5: the editor decides whether
+  // #462, rule 5: the editor decides whether
   // another tab's save is a conflict with the reducer's own exported check,
   // never a copy. This fails if the editor stops calling that export. It
   // proves only that: the reducer's own call stays inside its module and
@@ -3198,7 +3198,7 @@ describe.each([
     }
   });
 
-  // The orchestrator's ruling on #462: another tab's save that changes only
+  // A #462 rule: another tab's save that changes only
   // another field is no conflict. The #427 behaviour stays: the typing is
   // not put into the draft, and it stays unsent in the text with the caret.
   it("keeps typing unsent in the text with the caret when another tab changes another field", async () => {

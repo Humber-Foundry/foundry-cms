@@ -33,7 +33,7 @@ import {
 } from "./content-editor-recovery";
 
 /**
- * Codex round 1 on #300, finding 3: "Hide in French" and "Show in French"
+ * A #300 case: "Hide in French" and "Show in French"
  * change only a section's `hiddenIn` list. Browser recovery and the merge of a
  * revision saved in another tab must keep that change, as they keep a move.
  */
@@ -240,7 +240,7 @@ describe("a section's languages when another tab saves (#300)", () => {
 });
 
 /**
- * Codex round 1 on #300, findings 1 and 2: "Still correct" stores the English
+ * A #300 case: "Still correct" stores the English
  * the owner checked as the French text's `basis`. Another tab's change of the
  * English, and a reload before the save, must keep that basis, so a later
  * English change shows the mark again and an unsaved check is not lost.

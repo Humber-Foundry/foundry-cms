@@ -307,7 +307,7 @@ export function InlineText({
    * The text's own record of the visit is not changed: the typing still
    * counts as typed in this visit. A conflict can end up not being one once
    * the typing is in the draft, for example when the typing puts back the
-   * stored text and another tab changed it (Codex round 1 on #462). Then no
+   * stored text and another tab changed it (#462). Then no
    * lock follows, the editor takes the other tab's text, and the text is in
    * the #427 state: the message shows, and leaving still commits the
    * Owner's text. When a lock follows, a locked text commits nothing.
@@ -361,7 +361,7 @@ export function InlineText({
   }, [locked]);
 
   // A conflict that lists this field shows the message on the text with the
-  // caret, as another tab's change does (#462, the orchestrator's ruling).
+  // caret, as another tab's change does (#462).
   useLayoutEffect(() => {
     if (locked && conflictedElsewhere && ownerIsHere()) {
       setChangedElsewhere(true);
@@ -374,7 +374,7 @@ export function InlineText({
    * The message's button: loads the draft's text for this field, which is
    * the other tab's text, and puts the caret back in the text. It drops this
    * text's unsent typing with no undo step, because that typing never
-   * reached the draft (the orchestrator's ruling, #427).
+   * reached the draft (#427).
    */
   const loadOtherTabText = () => {
     const element = ref.current;
