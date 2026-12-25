@@ -58,7 +58,10 @@ after a reload refused the section for the same reason.
    and no field on screen shows: "The section “<name>” could not be put
    back, so your changes are not saved. Delete the section, and saving goes
    on. Your other changes stay." `<name>` is the label of the section type
-   in the section menu.
+   in the section menu. The section is read from the sent save first, then
+   from the draft. When no label is found, the sentence starts "A deleted
+   section could not be put back". "Review the highlighted fields." is not
+   shown when no field is highlighted.
 
 ## Consequences
 

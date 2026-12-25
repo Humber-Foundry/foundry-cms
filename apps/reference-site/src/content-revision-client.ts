@@ -3,6 +3,7 @@ import {
   listEditableSiteFields,
   pageFieldPath,
   type PageComponentRegistry,
+  type PageComposition,
   type SiteDefinition,
 } from "@humber-foundry/site-definition";
 
@@ -102,31 +103,36 @@ export async function sendContentRevisionAttempt({
  * sentence, which names the id and the pages (ADR-0072), is the message.
  * A refusal of the whole draft (`draft`) names no field either, so its
  * sentence is the message too (#525). A refusal that names a section of
- * `draft`, the draft the save sent, and no field of its page names the
- * section (ADR-0075). Any other refusal is shown beside its field.
+ * `sent`, the compositions of the save, or of `draft`, and no field of its
+ * page, names the section (ADR-0075). Any other refusal is shown beside its
+ * field.
  */
 export function saveRefusalMessage(
   fields: Readonly<Record<string, string>>,
   draft?: SiteDefinition,
   registry?: PageComponentRegistry,
+  sent: ReadonlyArray<PageComposition> = [],
 ): string {
   return (
     Object.values(fields).find(isRepeatedSectionIdSentence) ??
     (typeof fields.draft === "string" ? fields.draft : undefined) ??
-    refusedSectionSentence(Object.keys(fields), draft, registry) ??
+    refusedSectionSentence(Object.keys(fields), draft, registry, sent) ??
     "Review the highlighted fields."
   );
 }
 
 /**
  * The sentence for the first refused key `<section id>.<property>` of a
- * section in `draft` that is no field of the section's page, or `undefined`.
- * Deleting the section always lets the save go on, so the sentence says so.
+ * section that is no field of the section's page, or `undefined`. The
+ * section is read from `sent` first, then from `draft`. Deleting the
+ * section always lets the save go on, so the sentence says so. With no
+ * label for the section, it names no section.
  */
 function refusedSectionSentence(
   keys: ReadonlyArray<string>,
   draft: SiteDefinition | undefined,
   registry: PageComponentRegistry | undefined,
+  sent: ReadonlyArray<PageComposition>,
 ): string | undefined {
   if (draft === undefined || registry === undefined) return undefined;
   const fieldPaths = new Set(
@@ -134,12 +140,16 @@ function refusedSectionSentence(
   );
   for (const key of keys) {
     const sectionId = key.split(".")[0];
-    for (const page of draft.pages) {
-      const section = page.sections.find(({ id }) => id === sectionId);
-      if (section === undefined || fieldPaths.has(pageFieldPath(page, key))) continue;
-      const label = registry.components[registry.keyFor(section)]?.label ?? section.type;
-      return `The section “${label}” could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.`;
+    const page = draft.pages.find(({ sections }) => sections.some(({ id }) => id === sectionId));
+    const section =
+      sent.flatMap(({ components }) => components).find(({ id }) => id === sectionId) ??
+      page?.sections.find(({ id }) => id === sectionId);
+    if (section === undefined || (page !== undefined && fieldPaths.has(pageFieldPath(page, key)))) {
+      continue;
     }
+    const label = registry.components[registry.keyFor(section)]?.label;
+    const name = label === undefined ? "A deleted section" : `The section “${label}”`;
+    return `${name} could not be put back, so your changes are not saved. Delete the section, and saving goes on. Your other changes stay.`;
   }
   return undefined;
 }
