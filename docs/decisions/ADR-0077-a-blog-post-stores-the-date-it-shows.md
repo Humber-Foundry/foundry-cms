@@ -19,10 +19,11 @@ and the year.
 ## Decision
 
 1. **One optional field.** A post has an optional `publishedOn`: a full
-   date `YYYY-MM-DD`, or `YYYY-MM` for a month and year only. It is one date
-   for every language, so it is not translatable. The schema checks the
-   shape, and the definition check refuses a day that does not exist, such
-   as 31 February.
+   date `YYYY-MM-DD`, or `YYYY-MM` for a month and year only. The year has
+   four digits and does not start with 0. It is one date for every
+   language, so it is not translatable. The schema checks the shape, and
+   the definition check refuses a day that does not exist, such as
+   31 February.
 2. **No schema version step.** The field is optional, so every stored post
    stays valid as it is. This is a compatible widening, as in ADR-0022. The
    schema version stays 1.8.0, with no upgrade and no projection step.

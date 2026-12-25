@@ -3,10 +3,11 @@ import type { BlogPost } from "./index";
 /**
  * The date shown on a blog post (ADR-0077): `YYYY-MM-DD` for a full date, or
  * `YYYY-MM` for a month and year only. The schema checks this shape, and
- * `isBlogPostDate` also checks that the day exists.
+ * `isBlogPostDate` also checks that the day exists. The year does not start
+ * with 0, so 0000 and a mistake such as 0021 for 2021 are refused.
  */
 export const blogPostDatePattern =
-  "^[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$";
+  "^[1-9][0-9]{3}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?$";
 
 const blogPostDateShape = new RegExp(blogPostDatePattern, "u");
 

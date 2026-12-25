@@ -63,6 +63,16 @@ describe("the date stored on a blog post", () => {
     }
   });
 
+  it("refuses a year that starts with 0", () => {
+    for (const date of ["0000-01", "0000-01-01", "0021-05-01"]) {
+      expect(isSiteDefinition(siteWith(post("1", date))), date).toBe(false);
+    }
+  });
+
+  it("accepts the year 1000", () => {
+    expect(isSiteDefinition(siteWith(post("1", "1000-01")))).toBe(true);
+  });
+
   it("accepts a post with no date, so a site made before the date still validates", () => {
     expect(isSiteDefinition(siteWith(post("1")))).toBe(true);
   });

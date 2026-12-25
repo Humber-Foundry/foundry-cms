@@ -40,4 +40,10 @@ describe("the date in a dashboard save of a post", () => {
       "blog_command_invalid",
     );
   });
+
+  it("refuses a year that starts with 0", () => {
+    for (const date of ["0000-01", "0000-01-01", "0021-05-01"]) {
+      expect(() => parseBlogMutation(editWithDate(date)), date).toThrow("blog_command_invalid");
+    }
+  });
 });
