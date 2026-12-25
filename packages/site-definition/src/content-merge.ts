@@ -221,6 +221,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
+ * The item ids of a list the merge reads inside, or `null` when an id is
+ * missing or repeated, or does not have the item id form. Recovery compares a
+ * list by these ids by the same rule (#576).
+ */
+export function readableItemIds(items: ReadonlyArray<unknown>): string[] | null {
+  const ids = items.map((item) => (isRecord(item) && typeof item.id === "string" ? item.id : ""));
+  return ids.every((id) => projectedItemIdPattern.test(id)) && new Set(ids).size === ids.length
+    ? ids
+    : null;
+}
+
+/**
  * The values of each registered section that are not text, by the path the
  * text rule gives (editable-fields.ts): `<sectionId>.props.<key>`, a key
  * inside an object, and `<list>.<itemId>.<key>` in a list item (#547). A prop
@@ -246,13 +258,9 @@ function registeredSectionValues(definition: SiteDefinition, registry: PageCompo
       else if (field.control !== "array") values.set(next.path, { ...next, value });
       else {
         const items = Array.isArray(value) ? value : [];
-        const ids = items.map((item) =>
-          isRecord(item) && typeof item.id === "string" ? item.id : "",
-        );
-        const usable =
-          ids.every((id) => projectedItemIdPattern.test(id)) && new Set(ids).size === ids.length;
-        lists.set(next.path, { ...next, items, ids: usable ? ids : null });
-        if (!usable) continue;
+        const ids = readableItemIds(items);
+        lists.set(next.path, { ...next, items, ids });
+        if (ids === null) continue;
         items.forEach((item, index) => {
           const id = ids[index]!;
           walk(field.fields, item, {

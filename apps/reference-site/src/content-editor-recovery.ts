@@ -22,8 +22,8 @@ import {
   isPageCompositionSlotId,
   pageCompositionSlotId,
   pageFieldPath,
-  projectedItemIdPattern,
   pruneTranslations,
+  readableItemIds,
   registeredPropValues,
   serializeRichTextDocument,
   toPageCompositionIdentity,
@@ -455,16 +455,8 @@ function partText(value: unknown): string {
 function comparablePart(text: string): string {
   try {
     const items: unknown = JSON.parse(text);
-    const ids = Array.isArray(items) ? items.map(idOf) : [];
-    if (
-      ids.length > 0 &&
-      ids.every(
-        (id) => typeof id === "string" && projectedItemIdPattern.test(id),
-      ) &&
-      new Set(ids).size === ids.length
-    ) {
-      return JSON.stringify(ids);
-    }
+    const ids = Array.isArray(items) ? readableItemIds(items) : null;
+    if (ids !== null && ids.length > 0) return JSON.stringify(ids);
   } catch {
     // A photo, link or choice is not JSON.
   }
